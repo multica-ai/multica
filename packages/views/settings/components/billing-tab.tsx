@@ -842,6 +842,11 @@ function BillingTabContent() {
       handlePlanChangeOpenChange(true, "business");
     } else if (upgradeRequest === "business" && !held && summary.availableActions.checkout === true) {
       openCheckoutConfirm("business");
+    } else if (
+      upgradeRequest === "seats" && !held && summary.entitlement.plan === "business" &&
+      summary.availableActions.purchaseSeats && summary.seatCapacity
+    ) {
+      handleSeatPurchaseOpenChange(true);
     } else if (held) {
       clearUpgradeInvite(workspaceSlug, held.token);
     }

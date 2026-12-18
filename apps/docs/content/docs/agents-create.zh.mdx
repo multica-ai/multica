@@ -39,7 +39,7 @@ import { CreateAgentDemo } from "@/components/demos/create-agent-demo";
 
 创建智能体只要求两项：
 
-- **名称**：在当前工作区中必须唯一。
+- **名称**：在当前工作区的未归档智能体中必须唯一，已归档的智能体不占用名称。
 - **运行时**：选择实际运行的环境。
 
 其他字段可以先使用默认值，创建后再调整。新智能体默认只有创建者可以运行。
@@ -104,7 +104,7 @@ Access 决定哪些成员可以运行这名智能体（分配、@提及或对话
 |---|---|
 | **仅自己**（Only me） | 只有你可以运行。默认选项。 |
 | **整个工作区**（Entire workspace） | 角色为 `owner`、`admin` 或 `member` 的成员。 |
-| **指定成员**（Specific people） | 只有你和选中的成员可以运行。 |
+| **指定成员**（Specific people） | 只有你和选中的成员可以运行。在 Multica Cloud 上需要 Business 套餐，见[套餐与计费](/billing#business-features)。 |
 
 ![Access 设置：仅自己、整个工作区、指定成员三档](/images/docs/agent-access-settings.webp)
 
@@ -162,7 +162,7 @@ MCP 配置可能包含 token，保存与展示规则和环境变量相同。只�
 | **工作区 MCP Server** | 从工作区共享库里分配给它的 server，见下一节。 |
 | **从运行时继承** | 运行时所在电脑上 AI 编程工具自己的用户配置，只读。只有本地运行时在线时才能读取。 |
 
-名称相同时，智能体自己的配置优先于工作区分配的 server，两者又都优先于运行时里的同名 server。被盖住的一项会标上**已覆盖**或**已由 Multica 覆盖**。
+名称相同时，智能体自己的配置优先于工作区分配的 server，两者又都优先于运行时里的同名 server。被盖住的一项会标上**已覆盖**或**已由 Multica 覆盖**。Antigravity 例外：它自己的 server 优先于 Multica 的同名 server，因此运行时里的那一项会标上**名称冲突**，运行会在启动前失败，参见[本机 MCP 配置](/daemon-runtimes#local-mcp)。
 
 ### 工作区共享的 MCP Server
 

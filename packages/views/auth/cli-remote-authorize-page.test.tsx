@@ -6,9 +6,11 @@ const apiMocks = vi.hoisted(() => ({
   createCliLoginCode: vi.fn(),
 }));
 
-vi.mock("@multica/core/api", () => ({
-  api: apiMocks,
-}));
+vi.mock("@multica/core/api", async () => {
+  const { ApiError } =
+    await vi.importActual<typeof import("@multica/core/api")>("@multica/core/api");
+  return { ApiError, api: apiMocks };
+});
 
 const clipboardMocks = vi.hoisted(() => ({
   copyText: vi.fn(),
@@ -16,6 +18,7 @@ const clipboardMocks = vi.hoisted(() => ({
 
 vi.mock("@multica/ui/lib/clipboard", () => clipboardMocks);
 
+import { ApiError } from "@multica/core/api";
 import { CliRemoteAuthorizePage } from "./cli-remote-authorize-page";
 
 // RFC 7636 Appendix B challenge.
@@ -67,6 +70,20 @@ describe("CliRemoteAuthorizePage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("rate limited");
     expect(screen.queryByTestId("cli-remote-code")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Authorize" })).toBeEnabled();
+  });
+
+  it("tells the user the link is used up when its login already succeeded", async () => {
+    apiMocks.createCliLoginCode.mockRejectedValueOnce(
+      new ApiError("this sign-in link has already been used", 410, "Gone"),
+    );
+    renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+    expect(await screen.findByText("Sign-in link already used")).toBeInTheDocument();
+    expect(screen.getByText(/run multica login --remote/)).toBeInTheDocument();
+    expect(screen.queryByTestId("cli-remote-code")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
   });
 
   it("treats an unreadable mint response as a failure instead of showing an empty code", async () => {

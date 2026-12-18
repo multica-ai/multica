@@ -3,8 +3,10 @@ package publicmcp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +60,19 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 		writeJSON(w, http.StatusOK, []map[string]any{
 			{"id": "ws-1", "name": "Acme", "slug": "acme", "issue_prefix": "ACM"},
 			{"id": "ws-2", "name": "Beta", "slug": "beta", "issue_prefix": "BET"},
+		})
+	})
+	r.Get("/api/workspaces/{id}/members", func(w http.ResponseWriter, req *http.Request) {
+		record(req)
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{
+				"id":          "member-row-1",
+				"user_id":     "user-1",
+				"name":        "Alice",
+				"email":       "alice@example.test",
+				"role":        "owner",
+				"project_ids": []string{"secret-project"},
+			},
 		})
 	})
 
@@ -136,12 +151,18 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 	})
 	r.Get("/api/issues/{id}", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
-		writeJSON(w, http.StatusOK, map[string]any{
+		issue := map[string]any{
 			"id":         "iss-1",
 			"identifier": "ACM-42",
 			"title":      "MCP support",
 			"status":     "in_progress",
-		})
+		}
+		if req.URL.Query().Get("include") == "pinned_comments" {
+			issue["pinned_comments"] = []map[string]any{
+				{"id": "c-pin", "content": "Decision: ship M1"},
+			}
+		}
+		writeJSON(w, http.StatusOK, issue)
 	})
 	r.Put("/api/issues/{id}", func(w http.ResponseWriter, req *http.Request) {
 		body := record(req)
@@ -152,17 +173,19 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 		})
 	})
 	r.Post("/api/issues/{id}/description/edits", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
+		body := record(req)
+		// The issue is at revision 3; edits bump it to 4.
+		if rev, ok := body["expected_revision"]; ok && rev != float64(3) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"code": "revision_conflict", "error": "issue changed since it was read", "current_revision": 3,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":          "iss-1",
 			"identifier":  "ACM-42",
 			"description": "updated via edits",
-		})
-	})
-	r.Get("/api/issues/{id}/pinned-comments", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
-		writeJSON(w, http.StatusOK, []map[string]any{
-			{"id": "c-pin", "content": "Decision: ship M1"},
+			"revision":    4,
 		})
 	})
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
@@ -242,6 +265,11 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 
 func postMCP(t *testing.T, svc *Service, path string, pat middleware.PATAuth, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	return postMCPWithHeader(t, svc, path, pat, nil, body)
+}
+
+func postMCPWithHeader(t *testing.T, svc *Service, path string, pat middleware.PATAuth, header http.Header, body any) *httptest.ResponseRecorder {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal rpc: %v", err)
@@ -252,6 +280,9 @@ func postMCP(t *testing.T, svc *Service, path string, pat middleware.PATAuth, bo
 
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	req = req.WithContext(middleware.WithPersonalAccessToken(req.Context(), pat))
 
 	rec := httptest.NewRecorder()
@@ -362,7 +393,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 		Scopes: []string{auth.PATScopeMCPRead},
 	}
 
-	// tools/list must expose only the 8 read tools.
+	// tools/list must expose only the 9 read tools.
 	rec := postMCP(t, svc, "/mcp", readOnlyPAT, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -378,8 +409,8 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 8 {
-		t.Fatalf("read-only tools count = %d, want 8", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 9 {
+		t.Fatalf("read-only tools count = %d, want 9", len(listResp.Result.Tools))
 	}
 	for _, tool := range listResp.Result.Tools {
 		if spec, _ := lookupTool(tool.Name); spec.write {
@@ -470,7 +501,118 @@ func TestWorkspaceBindingPreventsCrossWorkspaceAccess(t *testing.T) {
 	}
 }
 
-func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
+// `multica mcp --workspace <slug>` connects to /w/{slug}/mcp and locks the
+// connection; `--workspace <uuid>` only sends X-Workspace-ID, which is a
+// default that a tool's workspace argument can override within the token's
+// scope. A workspace-scoped token stays locked either way.
+func TestWorkspaceSelectorLockVersusDefault(t *testing.T) {
+	unscopedPAT := middleware.PATAuth{
+		UserID: "user-1",
+		Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+	}
+	scopedPAT := unscopedPAT
+	scopedPAT.WorkspaceID = "ws-1"
+	uuidHeader := http.Header{"X-Workspace-Id": []string{"ws-2"}}
+
+	listIssues := func(t *testing.T, path string, pat middleware.PATAuth, header http.Header, args map[string]any) (map[string]any, bool, string) {
+		t.Helper()
+		var calls []recordedCall
+		svc := New(Config{Backend: newFakeBackend(t, &calls)})
+		rec := postMCPWithHeader(t, svc, path, pat, header, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": toolListIssues, "arguments": args},
+		})
+		payload, isErr := decodeToolPayload(t, rec)
+		for _, c := range calls {
+			if c.Path == "/api/issues" {
+				return payload, isErr, c.WorkspaceID
+			}
+		}
+		return payload, isErr, ""
+	}
+
+	t.Run("slug URL locks an unscoped token", func(t *testing.T) {
+		payload, isErr, _ := listIssues(t, "/w/acme/mcp", unscopedPAT, nil, map[string]any{"workspace": "beta"})
+		if !isErr || !strings.Contains(stringVal(payload["error"]), "locked to workspace") {
+			t.Fatalf("expected locked workspace denial, got isErr=%v payload=%v", isErr, payload)
+		}
+	})
+
+	t.Run("UUID header is the default when no argument is passed", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", unscopedPAT, uuidHeader, map[string]any{})
+		if isErr || ws != "ws-2" {
+			t.Fatalf("workspace = %q, want ws-2 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+	})
+
+	t.Run("tool argument overrides the UUID header for an unscoped token", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", unscopedPAT, uuidHeader, map[string]any{"workspace": "acme"})
+		if isErr || ws != "ws-1" {
+			t.Fatalf("workspace = %q, want ws-1 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+	})
+
+	t.Run("workspace-scoped token ignores the UUID header and rejects other workspaces", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", scopedPAT, uuidHeader, map[string]any{})
+		if isErr || ws != "ws-1" {
+			t.Fatalf("workspace = %q, want ws-1 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+		payload, isErr, _ = listIssues(t, "/mcp", scopedPAT, uuidHeader, map[string]any{"workspace": "beta"})
+		if !isErr || !strings.Contains(stringVal(payload["error"]), "locked to workspace") {
+			t.Fatalf("expected locked workspace denial, got isErr=%v payload=%v", isErr, payload)
+		}
+	})
+}
+
+func TestCreateIssueDates(t *testing.T) {
+	schema := toolIndex[toolCreateIssue].definition["inputSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	for _, field := range []string{"start_date", "due_date"} {
+		prop, _ := props[field].(map[string]any)
+		if prop["type"] != "string" || slices.Contains(schema["required"].([]string), field) {
+			t.Errorf("create_issue should expose %s as an optional string", field)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"start only", map[string]any{"title": "Plan", "start_date": "2026-03-02"}},
+		{"both dates", map[string]any{"title": "Plan", "start_date": "2026-03-02", "due_date": "2026-03-06"}},
+		{"due only", map[string]any{"title": "Plan", "due_date": "2026-03-06"}},
+		{"no dates", map[string]any{"title": "Plan"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []recordedCall
+			svc := New(Config{Backend: newFakeBackend(t, &calls)})
+			pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+			rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": toolCreateIssue, "arguments": tc.args},
+			})
+			if result, failed := decodeToolPayload(t, rec); failed {
+				t.Fatalf("create_issue failed: %v", result)
+			}
+			var creates int
+			for _, call := range calls {
+				if call.Method == http.MethodPost && call.Path == "/api/issues" {
+					creates++
+					if !maps.Equal(call.Body, tc.args) {
+						t.Errorf("create body = %v, want %v", call.Body, tc.args)
+					}
+				}
+			}
+			if creates != 1 {
+				t.Fatalf("got %d POST /api/issues calls, want 1", creates)
+			}
+		})
+	}
+}
+
+func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 	var calls []recordedCall
 	svc := New(Config{Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai"})
 	rwPAT := middleware.PATAuth{
@@ -479,7 +621,7 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 13 tools
+	// 1. tools/list returns all 14 tools
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -487,8 +629,8 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 13 {
-		t.Fatalf("tools/list count = %d, want 13", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 14 {
+		t.Fatalf("tools/list count = %d, want 14", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {
@@ -521,8 +663,17 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 	// 4. list_issues & 5. get_issue
 	_ = callTool(toolListIssues, map[string]any{"status": "in_progress"})
 	issueRes := callTool(toolGetIssue, map[string]any{"issue": "ACM-42"})
-	if issueMap := issueRes["issue"].(map[string]any); issueMap["url"] != "https://multica.ai/acme/issues/ACM-42" {
+	issueMap := issueRes["issue"].(map[string]any)
+	if issueMap["url"] != "https://multica.ai/acme/issues/ACM-42" {
 		t.Fatalf("expected deep link on get_issue, got %v", issueMap["url"])
+	}
+	// Pinned comments ride on the issue read (MUL-11318) but are reported
+	// beside the issue, as before.
+	if pinned, _ := issueRes["pinned_comments"].([]any); len(pinned) != 1 || pinned[0].(map[string]any)["content"] != "Decision: ship M1" {
+		t.Fatalf("get_issue pinned_comments = %v, want the pinned decision", issueRes["pinned_comments"])
+	}
+	if _, present := issueMap["pinned_comments"]; present {
+		t.Fatalf("get_issue left pinned_comments inside the issue: %v", issueMap)
 	}
 
 	// 6. list_docs & 7. get_doc
@@ -541,6 +692,22 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 	squad0 := asRes["squads"].([]any)[0].(map[string]any)
 	if squad0["leader_id"] != "ag-0" {
 		t.Fatalf("list_agents_and_squads squad leader_id = %v, want ag-0", squad0["leader_id"])
+	}
+
+	// 8b. list_members (must return current_user_id and compact fields without row id or project_ids)
+	memRes := callTool(toolListMembers, map[string]any{})
+	if memRes["current_user_id"] != "user-1" {
+		t.Fatalf("list_members current_user_id = %v, want user-1", memRes["current_user_id"])
+	}
+	member0 := memRes["members"].([]any)[0].(map[string]any)
+	if member0["user_id"] != "user-1" {
+		t.Fatalf("list_members member0 user_id = %v, want user-1", member0["user_id"])
+	}
+	if _, leaked := member0["id"]; leaked {
+		t.Fatalf("list_members leaked membership row id")
+	}
+	if _, leaked := member0["project_ids"]; leaked {
+		t.Fatalf("list_members leaked project_ids")
 	}
 
 	// 9. create_issue
@@ -647,5 +814,81 @@ func TestEditDocRefusesUnguardedFullOverwrite(t *testing.T) {
 	payload, isErr := decodeToolPayload(t, rec)
 	if !isErr || !strings.Contains(stringVal(payload["error"]), "base_revision") {
 		t.Fatalf("expected base_revision requirement error, got isErr=%v payload=%v", isErr, payload)
+	}
+}
+
+func TestUpdateIssueDates(t *testing.T) {
+	var calls []recordedCall
+	svc := New(Config{Backend: newFakeBackend(t, &calls)})
+	pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+	schema := toolIndex[toolUpdateIssue].definition["inputSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	required := schema["required"].([]string)
+
+	t.Run("title and due date", func(t *testing.T) {
+		rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": toolUpdateIssue, "arguments": map[string]any{
+				"issue": "ACM-42", "title": "Check dates", "due_date": "2027-01-15",
+			}},
+		})
+		if payload, isErr := decodeToolPayload(t, rec); isErr {
+			t.Fatalf("update_issue failed: %v", payload)
+		}
+		puts := 0
+		for _, call := range calls {
+			if call.Method != http.MethodPut {
+				continue
+			}
+			puts++
+			if call.Path != "/api/issues/ACM-42" || len(call.Body) != 2 ||
+				call.Body["title"] != "Check dates" || call.Body["due_date"] != "2027-01-15" {
+				t.Fatalf("want only title and due_date in update, got %+v", call)
+			}
+		}
+		if puts != 1 {
+			t.Fatalf("got %d PUT requests, want one", puts)
+		}
+	})
+
+	for _, field := range []string{"due_date", "start_date"} {
+		t.Run(field, func(t *testing.T) {
+			if slices.Contains(required, field) {
+				t.Errorf("%s must be optional", field)
+			}
+			prop, _ := props[field].(map[string]any)
+			types, _ := prop["type"].([]string)
+			if !slices.Contains(types, "string") || !slices.Contains(types, "null") {
+				t.Errorf("expected a nullable string in update_issue schema, got %v", prop)
+			}
+			for _, tc := range []struct {
+				name        string
+				input, want any
+			}{
+				{"set", "2026-12-20", "2026-12-20"},
+				{"change", "2026-12-30", "2026-12-30"},
+				{"clear-empty", "", nil},
+				{"clear-null", nil, nil},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					calls = nil
+					rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+						"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+						"params": map[string]any{"name": toolUpdateIssue, "arguments": map[string]any{
+							"issue": "ACM-42", field: tc.input,
+						}},
+					})
+					if payload, isErr := decodeToolPayload(t, rec); isErr || len(calls) == 0 {
+						t.Fatalf("update_issue failed: %v", payload)
+					}
+					got := calls[len(calls)-1]
+					value, present := got.Body[field]
+					if got.Method != http.MethodPut || got.Path != "/api/issues/ACM-42" ||
+						!present || value != tc.want || len(got.Body) != 1 {
+						t.Fatalf("want only %s=%v in update, got %+v", field, tc.want, got)
+					}
+				})
+			}
+		})
 	}
 }

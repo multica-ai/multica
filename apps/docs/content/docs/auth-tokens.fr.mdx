@@ -44,7 +44,7 @@ Lorsque vous exécutez `multica login`, le CLI ouvre le navigateur sur une étap
 
 Le daemon se connecte à Multica avec ce même PAT. Un PAT `mul_` doté d'une date d'expiration est renouvelé automatiquement lorsqu'il lui reste moins de 7 jours, ce qui le prolonge jusqu'à 90 jours à compter de ce moment. Un renouvellement en échec laisse le jeton inchangé ; une fois un jeton expiré ou révoqué, exécutez de nouveau `multica login`.
 
-Sur une machine dont le navigateur ne peut pas atteindre ce callback, comme une session SSH, un conteneur ou une VM cloud, exécutez `multica login --remote`. Le CLI affiche une URL ; autorisez la demande dans un navigateur sur n'importe quel appareil, collez dans le terminal le code à usage unique affiché par la page, et le CLI crée le même PAT valable 90 jours. Le code est lié à un challenge PKCE généré par cette exécution du CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)) : seul le CLI qui a affiché l'URL peut l'utiliser. Il ne fonctionne qu'une fois et expire après 5 minutes. N'autorisez que les demandes que vous avez lancées vous-même.
+Sur une machine dont le navigateur ne peut pas atteindre ce callback, comme une session SSH, un conteneur ou une VM cloud, exécutez `multica login --remote`. Le CLI affiche une URL ; autorisez la demande dans un navigateur sur n'importe quel appareil, collez dans le terminal le code à usage unique affiché par la page, et le CLI crée le même PAT valable 90 jours. Le code est lié à un challenge PKCE généré par cette exécution du CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)) : seul le CLI qui a affiché l'URL peut l'utiliser. Il ne fonctionne qu'une fois et expire après 5 minutes. Une fois la connexion réussie, l'URL ne sert plus : l'autoriser à nouveau indique que le lien a déjà été utilisé au lieu d'afficher un nouveau code. N'autorisez que les demandes que vous avez lancées vous-même.
 
 Vous pouvez aussi créer d'abord un PAT sur le web, puis laisser le CLI vous le demander de manière sécurisée :
 
@@ -72,6 +72,33 @@ curl https://api.multica.ai/api/issues \
 ```
 
 Dans les scripts, récupérez le jeton depuis un gestionnaire de secrets ou une variable d'environnement protégée — ne l'écrivez jamais en dur. Sur les instances auto-hébergées, remplacez le domaine par votre propre adresse d'API publique.
+
+## Limites de débit [#rate-limits]
+
+Les requêtes API sont limitées par appelant selon un seau percé : un seau contient l'allocation d'une heure et se remplit régulièrement au fil de l'heure, si bien qu'un client qui étale ses requêtes n'est pas refusé. Ces appelants sont comptés séparément :
+
+- **Jetons d'accès personnels** : un seau par personne et par espace de travail, partagé par tous les jetons de cette personne. L'espace de travail est celui auquel le jeton est lié, ou celui que nomme l'en-tête `X-Workspace-ID` ou le paramètre de requête `workspace_id`. Les requêtes sans espace de travail partagent un seau de plus par personne, tout comme celles qui nomment leur espace de travail par son slug ou nomment deux ID différents.
+- **Sessions de connexion** sur le web, Desktop et mobile, comptées à part des jetons : un script qui épuise sa limite ne vous empêche pas d'utiliser l'application.
+- **Exécutions d'agents** : le jeton temporaire de chaque exécution a son propre seau.
+- **Échecs d'authentification**, par adresse IP.
+
+Sur Multica Cloud, la limite des jetons d'accès personnels dépend de l'offre de l'espace de travail. Les instances auto-hébergées ne sont pas limitées tant qu'un administrateur ne fixe pas de limites ; voir [Variables d'environnement](/environment-variables).
+
+Chaque réponse comptée porte ces en-têtes :
+
+| En-tête | Signification |
+|---|---|
+| `X-RateLimit-Requests-Limit` | Requêtes autorisées par heure |
+| `X-RateLimit-Requests-Remaining` | Requêtes que vous pouvez envoyer tout de suite |
+| `X-RateLimit-Requests-Reset` | Moment où le seau est de nouveau plein, en millisecondes epoch UTC |
+
+Une requête au-delà de la limite reçoit HTTP `429`, un en-tête `Retry-After` en secondes et un corps comme :
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+Attendez la durée de `Retry-After` avant la requête suivante ; le CLI affiche l'attente et ne réessaie pas de lui-même. Plutôt que d'interroger en boucle, utilisez `multica issue wakeup` pour reprendre le travail quand une issue change, ou écoutez le flux d'événements `/ws`.
 
 ## Déconnexion et révocation
 

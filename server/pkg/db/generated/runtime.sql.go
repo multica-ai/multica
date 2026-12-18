@@ -421,6 +421,25 @@ func (q *Queries) CountUndrainedTasksByRuntimeOrAgent(ctx context.Context, arg C
 	return count, err
 }
 
+const countUnfinishedSystemAgentTasksElsewhere = `-- name: CountUnfinishedSystemAgentTasksElsewhere :one
+SELECT count(*) FROM agent_task_queue t
+WHERE t.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
+)
+  AND t.runtime_id IS DISTINCT FROM $1
+  AND t.completed_at IS NULL
+`
+
+// Read-only companion to LockRuntimeRetirementTasks for refusal guidance: an
+// unfinished run of one of this runtime's system agents that is pinned to a
+// different runtime blocks retirement, yet GC's drain count cannot see it.
+func (q *Queries) CountUnfinishedSystemAgentTasksElsewhere(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnfinishedSystemAgentTasksElsewhere, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAgentRuntime = `-- name: DeleteAgentRuntime :exec
 WITH deleted_rate_limit AS (
     DELETE FROM runtime_rate_limit WHERE runtime_id = $1
@@ -873,7 +892,8 @@ SELECT EXISTS (
   SELECT 1 FROM agent_runtime
   WHERE agent_runtime.id = $1
     AND status = 'offline'
-    AND last_seen_at < now() - make_interval(secs => $2::double precision)
+    AND ($2::boolean
+         OR last_seen_at < now() - make_interval(secs => $3::double precision))
     AND NOT EXISTS (
       SELECT 1 FROM runtime_profile p
       WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
@@ -891,8 +911,9 @@ SELECT EXISTS (
 `
 
 type IsAgentRuntimeEligibleForGCParams struct {
-	ID           pgtype.UUID `json:"id"`
-	StaleSeconds float64     `json:"stale_seconds"`
+	ID                  pgtype.UUID `json:"id"`
+	SkipRetentionPeriod bool        `json:"skip_retention_period"`
+	StaleSeconds        float64     `json:"stale_seconds"`
 }
 
 // Re-checks the mutable GC predicates after the caller has locked the runtime
@@ -900,7 +921,7 @@ type IsAgentRuntimeEligibleForGCParams struct {
 // SHARE on that row, so no new dependency can commit between this check and
 // DeleteAgentRuntime in the same transaction.
 func (q *Queries) IsAgentRuntimeEligibleForGC(ctx context.Context, arg IsAgentRuntimeEligibleForGCParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isAgentRuntimeEligibleForGC, arg.ID, arg.StaleSeconds)
+	row := q.db.QueryRow(ctx, isAgentRuntimeEligibleForGC, arg.ID, arg.SkipRetentionPeriod, arg.StaleSeconds)
 	var eligible bool
 	err := row.Scan(&eligible)
 	return eligible, err
@@ -1284,6 +1305,61 @@ func (q *Queries) ListNonOwnerActiveTasksByRuntimeForUpdate(ctx context.Context,
 	return items, nil
 }
 
+const listOnlinePersonalLocalRuntimes = `-- name: ListOnlinePersonalLocalRuntimes :many
+SELECT ar.id, ar.workspace_id, ar.daemon_id, ar.owner_id, ar.runtime_mode, ar.status, ar.metadata, ar.last_seen_at
+FROM agent_runtime ar
+INNER JOIN member m ON m.workspace_id = ar.workspace_id AND m.user_id = ar.owner_id
+WHERE ar.owner_id = $1
+  AND ar.runtime_mode = 'local'
+  AND ar.status = 'online'
+ORDER BY ar.last_seen_at DESC NULLS LAST, ar.updated_at DESC
+`
+
+type ListOnlinePersonalLocalRuntimesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	DaemonID    pgtype.Text        `json:"daemon_id"`
+	OwnerID     pgtype.UUID        `json:"owner_id"`
+	RuntimeMode string             `json:"runtime_mode"`
+	Status      string             `json:"status"`
+	Metadata    []byte             `json:"metadata"`
+	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
+}
+
+// Online local runtimes owned by a specific user in workspaces they still
+// belong to. Strictly excludes cloud/sandbox runtimes and runtimes owned by
+// any other member (even public/shared ones or workspace admin access).
+// Liveness is read from agent_runtime.status (the liveness authority);
+// last_seen_at only breaks ties.
+func (q *Queries) ListOnlinePersonalLocalRuntimes(ctx context.Context, userID pgtype.UUID) ([]ListOnlinePersonalLocalRuntimesRow, error) {
+	rows, err := q.db.Query(ctx, listOnlinePersonalLocalRuntimes, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlinePersonalLocalRuntimesRow{}
+	for rows.Next() {
+		var i ListOnlinePersonalLocalRuntimesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DaemonID,
+			&i.OwnerID,
+			&i.RuntimeMode,
+			&i.Status,
+			&i.Metadata,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeOwnersByDaemon = `-- name: ListRuntimeOwnersByDaemon :many
 SELECT id, owner_id FROM agent_runtime
 WHERE workspace_id = $1 AND daemon_id = $2
@@ -1606,6 +1682,44 @@ func (q *Queries) LockAgentRuntimeForClaimDelivery(ctx context.Context, id pgtyp
 	return i, err
 }
 
+const lockProfileForInstanceRetirement = `-- name: LockProfileForInstanceRetirement :one
+SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id FROM runtime_profile p
+JOIN member m ON m.workspace_id = p.workspace_id
+WHERE p.id = $1 AND p.workspace_id = $2
+  AND m.user_id = $3 AND m.role IN ('owner', 'admin')
+FOR SHARE OF p, m NOWAIT
+`
+
+type LockProfileForInstanceRetirementParams struct {
+	ProfileID   pgtype.UUID `json:"profile_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+// Freeze the profile's legacy binding and the caller's role through commit.
+// Other paths can hold either row before they acquire the runtime lock.
+func (q *Queries) LockProfileForInstanceRetirement(ctx context.Context, arg LockProfileForInstanceRetirementParams) (RuntimeProfile, error) {
+	row := q.db.QueryRow(ctx, lockProfileForInstanceRetirement, arg.ProfileID, arg.WorkspaceID, arg.UserID)
+	var i RuntimeProfile
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DisplayName,
+		&i.ProtocolFamily,
+		&i.CommandName,
+		&i.Description,
+		&i.FixedArgs,
+		&i.Visibility,
+		&i.CreatedBy,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RuntimeType,
+		&i.DaemonID,
+	)
+	return i, err
+}
+
 const lockRuntimeClaimCapacity = `-- name: LockRuntimeClaimCapacity :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':runtime_claim_capacity', 0))
 `
@@ -1623,6 +1737,55 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':runtime_claim_
 func (q *Queries) LockRuntimeClaimCapacity(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockRuntimeClaimCapacity, runtimeID)
 	return err
+}
+
+const lockRuntimeRetirementAgents = `-- name: LockRuntimeRetirementAgents :exec
+SELECT id FROM agent WHERE runtime_id = $1 ORDER BY id FOR UPDATE NOWAIT
+`
+
+// The runtime FOR UPDATE already fences new references. Never wait on an
+// existing agent: an enqueue can hold it while waiting for the runtime.
+func (q *Queries) LockRuntimeRetirementAgents(ctx context.Context, runtimeID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockRuntimeRetirementAgents, runtimeID)
+	return err
+}
+
+const lockRuntimeRetirementSessions = `-- name: LockRuntimeRetirementSessions :exec
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = $1 OR cs.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
+)
+ORDER BY cs.id FOR UPDATE NOWAIT
+`
+
+// Direct chat may hold a session before it locks its agent. Teardown deletes
+// system-agent sessions and the runtime FK detaches other sessions.
+func (q *Queries) LockRuntimeRetirementSessions(ctx context.Context, runtimeID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockRuntimeRetirementSessions, runtimeID)
+	return err
+}
+
+const lockRuntimeRetirementTasks = `-- name: LockRuntimeRetirementTasks :one
+WITH locked_tasks AS (
+    SELECT (t.runtime_id IS DISTINCT FROM $1 AND t.completed_at IS NULL) AS pending_elsewhere
+    FROM agent_task_queue t
+    WHERE t.runtime_id = $1 OR t.agent_id IN (
+        SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
+    )
+    ORDER BY t.id FOR UPDATE NOWAIT
+)
+SELECT count(*) FILTER (WHERE pending_elsewhere)
+FROM locked_tasks
+`
+
+// Teardown detaches the target's history and deletes its system agents.
+// An unfinished run pinned elsewhere could cascade through its system agent
+// without appearing in GC's runtime-or-user-agent drain count.
+func (q *Queries) LockRuntimeRetirementTasks(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, lockRuntimeRetirementTasks, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const lockRuntimeRevocationChatSessions = `-- name: LockRuntimeRevocationChatSessions :many

@@ -382,3 +382,38 @@ func TestLarkSidecar_LegacyHMACStillWorks(t *testing.T) {
 		}
 	}
 }
+
+// The brief prints a lark-cli invocation only when the sidecar runs with a
+// verified binary; every other state is annotated here (MUL-11230).
+func TestLarkSidecarAnnotateConnectedAppsByReadiness(t *testing.T) {
+	t.Parallel()
+	lark := func(status string) []runtimeapps.ConnectedApp {
+		return []runtimeapps.ConnectedApp{
+			{Provider: connectedapps.CLIProvider, ToolkitSlug: connectedapps.LarkAppSlug, AccountStatus: status},
+			{Provider: "multica", ToolkitSlug: "gmail", AccountStatus: "connected"},
+		}
+	}
+	cases := []struct {
+		name        string
+		broker      *larkSidecarBroker
+		status      string
+		wantMissing bool
+		wantProxy   bool
+	}{
+		{"ready", &larkSidecarBroker{cliBinary: "/bin/lark-cli"}, "connected", false, false},
+		{"binary missing", &larkSidecarBroker{}, "connected", true, false},
+		{"sidecar did not start", nil, "connected", false, true},
+		{"not connected", nil, "not_connected", false, false},
+	}
+	for _, tc := range cases {
+		apps := lark(tc.status)
+		tc.broker.AnnotateConnectedApps(apps)
+		if apps[0].CLIBinaryMissing != tc.wantMissing || apps[0].CLIProxyUnavailable != tc.wantProxy {
+			t.Errorf("%s: CLIBinaryMissing=%v CLIProxyUnavailable=%v, want %v %v",
+				tc.name, apps[0].CLIBinaryMissing, apps[0].CLIProxyUnavailable, tc.wantMissing, tc.wantProxy)
+		}
+		if apps[1].CLIBinaryMissing || apps[1].CLIProxyUnavailable {
+			t.Errorf("%s: non-CLI app was annotated: %+v", tc.name, apps[1])
+		}
+	}
+}

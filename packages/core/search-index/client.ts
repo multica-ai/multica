@@ -1,4 +1,4 @@
-import { ApiError, errorCode } from "../api/client";
+import { ApiError, errorCode } from "../api/errors";
 import type {
   SearchIndexChanges,
   SearchIndexManifest,

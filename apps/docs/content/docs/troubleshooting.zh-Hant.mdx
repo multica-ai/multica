@@ -71,14 +71,14 @@ multica config show
 在 macOS 上，如果守護程序日誌顯示 `connect: no route to host`，但同一台 Mac 的終端機可以成功執行 `curl -fsS <server-url>/health`，請記錄同一時段的兩項結果。附上守護程序的啟動方式（Desktop、登入服務或終端機），以及 macOS 和守護程序的版本。終端機的結果只說明該 shell 程序可以連線。
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> 報告伺服器不可達</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> 報告伺服器不可達</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-CLI 的可達性探測會 GET `<server-url>/health` 並要求 200。backend 提供這個路徑。新版 web 前端會把 `/health` 轉發給 backend，舊版不會。反向代理如果把所有流量都轉給舊版 frontend，就會返回 404，CLI 因此判斷服務不可用，而服務其實是健康的。
+`multica setup self-host` 請求 `<server-url>/health`，包含重新導向在內的逾時時間為 2 秒。最終回應必須是 HTTP 200，內容必須是包含 `"status":"ok"` 的 JSON，且不超過 4 KiB。閘道傳回的登入頁面即使是 200 也無法通過檢查。
 
-在代理裡把 `/health` 顯式轉給 backend（8080 埠），對所有版本都適用，[自託管快速上手](/self-host-quickstart#remote-access)裡的兩個 Caddy 示例都包含這條。確認方法：
+在執行 CLI 的電腦上查看回應。如果收到 HTML 或 404，請依照[自託管快速上手](/self-host-quickstart#remote-access)中的範例，檢查代理伺服器是否將 `/health` 轉送到後端的 8080 連接埠。
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>

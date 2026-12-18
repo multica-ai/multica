@@ -169,7 +169,7 @@ export function InlineCreateIssuePopover({
   // Dismiss on Escape when no child picker owns the key.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isImeComposing(event)) return;
       if (childPopupOpenRef.current || submittingRef.current) return;
       event.preventDefault();
       event.stopPropagation();
@@ -365,7 +365,8 @@ export function InlineCreateIssuePopover({
           assigneeType={assigneeType}
           assigneeId={assigneeId}
           status={status}
-          className="px-0.5 py-0"
+          onSwitchToTodo={() => setStatus("todo")}
+          className="mx-0 px-1.5 py-1"
         />
       )}
 

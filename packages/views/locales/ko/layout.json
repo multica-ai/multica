@@ -41,6 +41,7 @@
     "changelog": "변경 로그",
     "discord": "Discord",
     "star_on_github": "GitHub에서 Star 하기",
+    "starred_on_github": "GitHub에서 Star 완료",
     "feedback": "피드백",
     "server_version": "서버 버전 {{version}}"
   },
@@ -71,7 +72,16 @@
     "star": "Star",
     "star_label": "GitHub에서 Multica에 Star 하기",
     "later": "나중에",
-    "close": "닫기"
+    "close": "닫기",
+    "title_agents_other": "에이전트가 태스크 {{count}}개를 완료했습니다",
+    "body_direct": "Multica가 도움이 되었다면 클릭 한 번으로 GitHub에 Star를 남길 수 있습니다.",
+    "body_fallback": "로컬 gh로 Star를 완료하지 못했습니다. GitHub에서 직접 열 수 있습니다.",
+    "starring": "Star 처리 중...",
+    "open_github": "GitHub 열기",
+    "dont_ask_again": "다시 묻지 않기",
+    "starred_title": "Multica에 Star를 남겨 주셔서 감사합니다",
+    "starred_body": "로컬 gh CLI를 통해 GitHub에 Star를 완료했습니다.",
+    "dismiss_failed": "설정을 저장하지 못했습니다. 다시 시도해 주세요."
   },
   "workspace_loader": {
     "loading_workspace": "워크스페이스 로딩 중...",

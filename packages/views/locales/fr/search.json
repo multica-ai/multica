@@ -42,6 +42,7 @@
     "new_autopilot": "Nouvelle automatisation",
     "chat_with_agent": "Discuter avec un agent",
     "change_theme": "Changer de thème...",
+    "cycle_page_width": "Changer la largeur de page",
     "send_feedback": "Envoyer un retour",
     "copy_issue_link": "Copier le lien de la tâche",
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
@@ -92,7 +93,8 @@
     "archive": "Archiver",
     "mark_unread": "Marquer comme non lu",
     "mark_all_read": "Tout marquer comme lu dans la boîte de réception",
-    "archive_all_read": "Archiver tous les éléments lus"
+    "archive_all_read": "Archiver tous les éléments lus",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "chat": {
     "link_project": "Associer à un projet...",

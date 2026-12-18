@@ -5,7 +5,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
+
+// CanonicalTempDir returns os.TempDir(), on Windows in the spelling the OS
+// resolves it to. Windows hands out TMP/TEMP with 8.3 short names
+// (C:\Users\LONGNA~1\AppData\Local\Temp) when the profile folder name is
+// longer than eight characters, and every directory created under it inherits
+// that spelling. Codex's unelevated Windows sandbox compares the writable roots
+// it reads from TMPDIR verbatim against the same roots canonicalized to long
+// names; a short spelling makes the sets differ and Codex refuses every command
+// (#12853). Directories handed to agents as TMPDIR must therefore be created
+// under this base. When the base cannot be resolved it is returned unchanged.
+// Other platforms get os.TempDir() as is.
+func CanonicalTempDir() string {
+	base := os.TempDir()
+	if runtime.GOOS != "windows" {
+		return base
+	}
+	resolved, err := ResolveSymlinks(base)
+	if err != nil || resolved == "" {
+		return base
+	}
+	return resolved
+}
 
 // ErrUnresolvablePath is returned by ResolveSymlinks and
 // ResolveSymlinksBestEffort when the operating system's own resolution of the

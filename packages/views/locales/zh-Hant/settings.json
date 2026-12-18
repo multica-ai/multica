@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工審查。會結束自動化執行。",
       "blocked": "被外部依賴阻塞。",
       "done": "已完成。",
-      "cancelled": "決定不做。"
+      "cancelled": "決定不做。",
+      "backlog_auto_start": "未開始。指派智能體或小隊後會立即開始處理。"
     },
     "pr_auto_complete_badge": "PR 合併後自動進入",
     "built_in_locked": "內建狀態驅動系統行為，不能編輯或歸檔，但可以調整順序。",
     "builtin_badge": "內建",
     "workflow_usage_other": "{{count}} 個工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自動觸發",
+    "auto_start_label": "自動觸發智能體",
+    "auto_start_on_hint": "指派智能體或小隊後會立即開始處理。",
+    "auto_start_off_hint": "暫存狀態。指派智能體或小隊不會自動開始。",
+    "auto_start_safety_note": "僅對後續指派與狀態流轉生效，不會批次觸發已有任務。",
+    "auto_start_locked_todo": "工作流程預設入口狀態，始終自動觸發。",
+    "auto_start_locked_builtin": "內建狀態維持預設執行規則。",
+    "auto_start_locked_terminal": "終態永不觸發智能體。",
+    "auto_start_toggle_aria": "為 {{name}} 開啟智能體自動觸發",
+    "auto_start_update_failed": "更新自動觸發設定失敗"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -351,9 +362,17 @@
     "layout": {
       "title": "版面與輔助功能"
     },
+    "content_width": {
+      "title": "頁面寬度",
+      "description": "任務、文件、對話與詳細頁面的內容寬度；窄分欄下會自動收緊留白。",
+      "standard": "標準",
+      "wide": "寬螢幕",
+      "full": "鋪滿",
+      "switched_toast": "頁面寬度：{{width}}"
+    },
     "density": {
       "title": "資訊密度",
-      "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",
+      "description": "清單、搜尋結果與側邊欄的行高，以及看板與詳細頁面的間距。",
       "compact": "緊湊",
       "default": "標準",
       "comfortable": "寬鬆"
@@ -419,6 +438,10 @@
         "label": "顯示或隱藏右側邊欄",
         "description": "僅在有右側欄的頁面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切換頁面寬度",
+        "description": "在標準、寬螢幕與鋪滿之間循環切換閱讀頁面寬度。"
+      },
       "toggleChat": {
         "label": "顯示或隱藏聊天窗",
         "description": "開啟或關閉懸浮聊天窗，開啟時自動聚焦輸入框。"
@@ -434,6 +457,10 @@
       "archiveInboxItem": {
         "label": "歸檔通知",
         "description": "歸檔當前開啟的收件箱通知；在歸檔列表中則取消歸檔。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "標為完成並封存",
+        "description": "將目前開啟通知對應的任務設為已完成，並封存進入下一則。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消訂閱並歸檔",
@@ -1587,6 +1614,12 @@
       "signin_again": "重新登入",
       "external_description_before": "此裝置的守護程序在應用之外執行（例如 WSL2 中），因此應用無法啟動或停止它。請在相應環境中執行",
       "external_description_after": "。",
+      "codex_hooks": "繼承 Codex 使用者層級 Hooks",
+      "codex_hooks_description": "此常駐程式上的所有 Codex 工作都可能觸發已授權的本機命令，包括其他成員發起的工作。指令碼必須在本機可用。",
+      "codex_hooks_pending": "已儲存，待常駐程式閒置後重新啟動即可套用。",
+      "codex_hooks_override": "由環境變數管理",
+      "codex_hooks_external": "請在常駐程式所在的主機上設定並重新啟動。",
+      "codex_hooks_unavailable": "設定無法使用，請檢查常駐程式版本和設定檔。",
       "auto_start_title": "啟動應用時自動執行",
       "auto_start_description": "開啟 Multica 桌面端時自動啟動本機守護程序",
       "auto_stop_title": "退出應用時自動停止",
@@ -1620,6 +1653,7 @@
       "restarting": "正在重啟守護程序",
       "restarting_description": "執行時將在幾秒後恢復線上。",
       "view_logs": "檢視日誌",
+      "start_local": "啟動本機守護程序",
       "managed_externally": "由應用外部管理",
       "restart": "重啟",
       "stop": "停止",
@@ -1810,6 +1844,9 @@
     "toast_invitation_pending": "已經有一封發給 {{email}} 的待接受邀請。",
     "toast_invite_check_unavailable": "暫時無法核對現有成員和邀請，請稍後再試。",
     "member_limit_full_description_billing": "工作區的訂閱需要處理。到「帳單與套餐」恢復訂閱後才能加人，也可以先移除一位成員。",
+    "member_limit_over_description": "已佔用 {{used}} / {{limit}} 個成員名額（含待接受的邀請）。升級到 Pro 後成員不限（每位成員佔一個付費席位，這次升級會為這份邀請多買一個）；或者移除成員、撤回邀請，直到佔用少於 {{limit}} 個。",
+    "member_limit_over_description_no_upgrade": "已佔用 {{used}} / {{limit}} 個成員名額（含待接受的邀請）。移除成員或撤回邀請，直到佔用少於 {{limit}} 個，才能邀請新成員。",
+    "member_limit_over_description_billing": "工作區的訂閱需要處理。到「帳單與套餐」恢復訂閱後才能加人；或者移除成員、撤回邀請，直到佔用的成員名額少於 {{limit}} 個（目前 {{used}} 個）。",
     "open_billing": "開啟帳單與套餐",
     "guest_free_tag": "免費 · 不佔席位",
     "guest_paid_tag": "Business",
@@ -1823,9 +1860,8 @@
     "guest_count": "{{count}} 位訪客",
     "guest_limit_usage": "{{used}} / {{limit}} 位訪客",
     "guest_limit_full_title": "訪客數量已達上限",
-    "guest_limit_full_description": "上限為 {{limit}} 位訪客（含待接受的訪客邀請）。可移除訪客釋放名額，或聯絡我們取得更高額度。",
-    "guest_limit_full_description_no_billing": "上限為 {{limit}} 位訪客（含待接受的訪客邀請）。撤回待接受的訪客邀請或移除訪客後，才能邀請新訪客。",
-    "toast_guest_limit_reached": "訪客數量已達上限。可移除訪客釋放名額，或聯絡我們取得更高額度。",
+    "guest_limit_full_description": "上限為 {{limit}} 位訪客（含待接受的訪客邀請）。撤回待接受的訪客邀請或移除訪客後，才能邀請新訪客。",
+    "toast_guest_limit_reached": "訪客數量已達上限。請先撤回待接受的訪客邀請或移除訪客。",
     "list_separator": "、",
     "takes_seat": "佔 1 個席位",
     "frees_seat": "不佔席位",
@@ -1894,7 +1930,7 @@
   },
   "channels": {
     "breadcrumb": "路徑",
-    "add": "新增訊息管道",
+    "empty": "尚未連接訊息渠道",
     "connect": "連接",
     "disconnect": "中斷連接",
     "open": "開啟",
@@ -2592,6 +2628,7 @@
         "list_docs": "列出文件",
         "get_doc": "讀取文件",
         "list_agents_and_squads": "列出智能體與小隊",
+        "list_members": "列出成員",
         "create_issue": "建立任務",
         "update_issue": "更新任務",
         "add_comment": "寫入評論",

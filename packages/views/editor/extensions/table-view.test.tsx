@@ -52,6 +52,7 @@ vi.mock("../link-hover-card", () => ({
 }));
 
 import { createEditorExtensions } from ".";
+import { createDocumentCodec } from "../schema/codec";
 
 const TABLE = [
   "| GitHub | Relation | Count |",
@@ -115,6 +116,21 @@ afterEach(() => {
 });
 
 describe("editor TableView", () => {
+  it("counts the same Markdown toward the live limit in both editors for a wide table", async () => {
+    const source = [
+      "| Name | Relation |",
+      "| --- | --- |",
+      `| A | ${"x".repeat(1000)} |`,
+      ...Array.from({ length: 65 }, () => "| B | short |"),
+    ].join("\n");
+    const { editor } = await renderEditor(source, "Name");
+    const codec = createDocumentCodec();
+    const live = codec.ydocToMarkdown(codec.createYDoc(source));
+    expect(source.length).toBeLessThan(65_536);
+    expect(live.length).toBeGreaterThan(65_536);
+    expect(editor.getMarkdown().trim()).toBe(live);
+  });
+
   it("puts ProseMirror's rows inside the shared table frame", async () => {
     const { table } = await renderEditor();
     expect(table.firstElementChild?.tagName).toBe("COLGROUP");

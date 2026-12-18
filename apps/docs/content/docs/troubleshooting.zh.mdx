@@ -71,14 +71,14 @@ multica config show
 在 macOS 上，如果守护进程日志显示 `connect: no route to host`，但同一台 Mac 的终端可以成功运行 `curl -fsS <server-url>/health`，请记录同一时段内的两项结果。附上守护进程的启动方式（Desktop、登录服务或终端），以及 macOS 和守护进程的版本。终端的结果只说明该 shell 进程能连通。
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> 报告服务器不可达</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> 报告服务器不可达</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-CLI 的可达性探测会 GET `<server-url>/health` 并要求 200。backend 提供这个路径。新版 web 前端会把 `/health` 转发给 backend，旧版不会。反向代理如果把所有流量都转给旧版 frontend，就会返回 404，CLI 因此判断服务不可用，而服务其实是健康的。
+`multica setup self-host` 请求 `<server-url>/health`，包括重定向在内的超时时间为 2 秒。最终响应必须是 HTTP 200，正文必须是包含 `"status":"ok"` 的 JSON，且不超过 4 KiB。网关返回的登录页即使是 200 也无法通过检查。
 
-在代理里把 `/health` 显式转给 backend（8080 端口），对所有版本都适用，[自托管快速上手](/self-host-quickstart#remote-access)里的两个 Caddy 示例都包含这条。确认方法：
+在运行 CLI 的电脑上查看响应。如果收到 HTML 或 404，按[自托管快速上手](/self-host-quickstart#remote-access)中的示例检查代理是否将 `/health` 转发到后端的 8080 端口。
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>
