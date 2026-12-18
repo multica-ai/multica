@@ -97,6 +97,12 @@ export function usePreviewDock(hasDetails: boolean, {
 
 export type PreviewDock = ReturnType<typeof usePreviewDock>;
 
+// A floating chat has a separate viewer. Its modal can own the keyboard
+// even when a click on a non-focusable image left focus on document.body.
+export function hasFullscreenPreview() {
+  return document.querySelector('[data-preview-fullscreen]:not([aria-hidden="true"])') !== null;
+}
+
 // The full conversation owns the dock outside its virtualized message list.
 // Floating chats and the issue rendered inside a peek do not opt in.
 export const ChatPreviewDockContext = createContext<PreviewDock | undefined>(undefined);

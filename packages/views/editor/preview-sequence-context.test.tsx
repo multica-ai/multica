@@ -289,6 +289,31 @@ describe("Attachment dock", () => {
     expect(screen.getByRole("region")).toHaveAttribute("aria-label", "paper-3.pdf");
   });
 
+  it("yields page keys to a fullscreen preview from a different surface", async () => {
+    render(<DockedSurface />);
+    openDock();
+    const frame = await screen.findByTitle("paper-1.pdf");
+
+    // A floating chat has its own provider, so it cannot mark the issue
+    // viewer as covered via the issue's session state.
+    render(
+      <PreviewSequenceProvider items={sequenceOf(THREE)}>
+        <Opener openKey={THREE[0]!.id} />
+      </PreviewSequenceProvider>,
+    );
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    draft.focus();
+    fireEvent.click(screen.getAllByText("open")[1]!);
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    // Clicking non-focusable content can then move focus back to the body.
+    screen.getByRole("dialog").blur();
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-label", THREE[1]!.filename);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region")).toContainElement(frame);
+  });
+
   it("reserves G and I for the focused preview and leaves the page its shortcuts", () => {
     const overview = vi.fn();
     function IssueSurface() {

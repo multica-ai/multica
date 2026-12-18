@@ -97,7 +97,7 @@ import {
 } from "@multica/ui/lib/motion";
 import { DockDivider } from "../layout/dock-divider";
 import { ImageReply } from "./image-reply";
-import { PreviewDockTitle, type PreviewDock, type PreviewFiles } from "./preview-dock";
+import { hasFullscreenPreview, PreviewDockTitle, type PreviewDock, type PreviewFiles } from "./preview-dock";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { openExternal } from "../platform";
@@ -586,6 +586,13 @@ export function AttachmentPreviewModal({
   // file name. No-op on web and other platforms.
   useImmersiveMode(open && !inline);
 
+  // A preview button can leave focus in the floating chat editor, whose
+  // Escape shortcut would otherwise blur it behind the fullscreen viewer.
+  // Split view deliberately leaves focus in the conversation.
+  useEffect(() => {
+    if (open && !inline && !hidden) panelRef.current?.focus({ preventScroll: true });
+  }, [open, inline, hidden]);
+
   useEffect(() => {
     if (!open || hidden) return;
     const handler = (e: KeyboardEvent) => {
@@ -596,6 +603,7 @@ export function AttachmentPreviewModal({
         if (e.target !== document.body && !panelRef.current?.contains(e.target)) return;
         if (e.key !== "Escape" && e.target.closest('[role="tablist"], [role="separator"]')) return;
       }
+      if (inline && hasFullscreenPreview()) return;
       // A menu opened from the chrome (the version switcher) owns its keys:
       // Escape closes the menu, not the viewer, and arrows move its focus.
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
@@ -702,7 +710,7 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           ref={panelRef}
-          data-preview-fullscreen={dock?.fullscreen ? "" : undefined}
+          data-preview-fullscreen={inline ? undefined : ""}
           className={cn(
             "flex flex-col",
             inline
@@ -714,6 +722,7 @@ export function AttachmentPreviewModal({
             dock?.collapsed && "pointer-events-none",
           )}
           {...(!inline ? backdrop : {})}
+          tabIndex={inline ? undefined : -1}
           role={inline ? "region" : "dialog"}
           aria-modal={inline ? undefined : true}
           aria-keyshortcuts={dockShortcuts || undefined}

@@ -39,7 +39,7 @@ import {
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { AppLink } from "../../navigation";
-import { ChatPreviewDockContext, PreviewBack, usePreviewDock } from "../../editor/preview-dock";
+import { ChatPreviewDockContext, hasFullscreenPreview, PreviewBack, usePreviewDock } from "../../editor/preview-dock";
 import { DockDivider, MIN_CONTENT_WIDTH } from "../../layout/dock-divider";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { WindowTitleBarProvider } from "../../platform/window-title-bar";
@@ -212,7 +212,7 @@ export function IssuePeekHost({
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       // A focused control keeps its own Space: buttons press, inputs type.
       if (isEditableShortcutTarget(event.target) || isControlTarget(event.target)) return;
-      if (isPortalLayerShortcutTarget(event.target)) return;
+      if (isPortalLayerShortcutTarget(event.target) || hasFullscreenPreview()) return;
       if (useModalStore.getState().modal) return;
       const hovered = hoveredCardRef.current;
       if (!hovered) return;
@@ -453,7 +453,7 @@ function IssuePeekFollow({
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isEditableShortcutTarget(event.target)) return;
-      if (isPortalLayerShortcutTarget(event.target)) return;
+      if (isPortalLayerShortcutTarget(event.target) || hasFullscreenPreview()) return;
       if (useModalStore.getState().modal) return;
 
       if (event.key === "Escape") {
