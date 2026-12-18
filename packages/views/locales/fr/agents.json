@@ -569,7 +569,7 @@
       "runtime_disabled_badge": "Désactivé dans le runtime",
       "runtime_overridden_badge": "Remplacé par Multica",
       "runtime_conflict_badge": "Conflit de nom",
-      "runtime_always_loaded_hint": "Antigravity charge ces serveurs à chaque exécution et ils ne peuvent pas être désactivés ici. Si un serveur Multica porte le même nom que l'un d'eux, l'exécution échoue.",
+      "runtime_always_loaded_hint": "Antigravity charge ces serveurs à chaque exécution et ils ne peuvent pas être désactivés ici. Si un serveur Multica porte le même nom, Antigravity utilise sa propre entrée et Multica consigne un avertissement au lieu de faire échouer l'exécution.",
       "workspace_title": "Depuis la bibliothèque de l'espace de travail",
       "workspace_action_failed": "Impossible de mettre à jour les serveurs MCP de cet agent",
       "workspace_removed_toast": "Serveur MCP retiré de cet agent",
