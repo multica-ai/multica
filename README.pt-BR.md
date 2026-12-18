@@ -212,9 +212,10 @@ o runtime que você acabou de conectar, selecione um provedor e dê um nome a el
 quadro e nos comentários.
 
 **3. Atribua uma tarefa ao agente.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar
-a execução na sua máquina. Se **Iniciar agentes automaticamente** estiver desativado para o
-**Backlog**, as tarefas atribuídas nesse status ficam em espera. Quando quiser começar, mova a
-tarefa para **A fazer**. O agente comenta o andamento e move a tarefa para **Em revisão** ao terminar.
+a execução na sua máquina. Em novos espaços de trabalho, o **Backlog** também inicia execuções por
+padrão. Se **Início auto** estiver desativado para o Backlog em **Configurações → Fluxos de trabalho →
+Biblioteca de status**, mova a tarefa para **A fazer** quando quiser começar. O agente comenta o
+andamento e move a tarefa para **Em revisão** ao terminar.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)
 
