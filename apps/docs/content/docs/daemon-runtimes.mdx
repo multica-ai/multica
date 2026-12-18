@@ -101,6 +101,12 @@ The registered command is `multica daemon start --foreground` for that profile, 
 - If a file Multica did not create already sits at that location (your own systemd unit, for example), `enable` and `disable` refuse to modify it.
 - A daemon launched by Desktop is managed by Desktop; `daemon start` neither hints nor refreshes a registration for it.
 
+### Restarting the CLI daemon [#restarting-cli]
+
+On **Runtimes**, open your machine and choose **Restart CLI**. Only the owner can restart a single online CLI process that supports this action. The daemon checks your login before stopping and reloads the profile from disk on startup. All workspaces sharing the process briefly disconnect. You can cancel while waiting for runs to finish. A queued request expires after 30 minutes.
+
+Use the terminal guide for an older, offline or ambiguous daemon. If you changed environment variables in another terminal, run `multica daemon restart` there with the same `--profile` and startup flags. Check `multica daemon status --output json` before and after. Wait for zero active tasks first, then verify the new PID and `running`. If the page cannot confirm the restart, check status before retrying. Review registration and fallback commands, then start a new run to verify third-party routing.
+
 ### Updating the CLI from Runtimes [#updating-cli]
 
 When a newer release is available for a standalone CLI daemon, runtime owners and workspace admins can click **Update** on the **Runtimes** page. If the machine is running tasks and the daemon supports queued updates, the update is held without interrupting active work, and the **Runtimes** page shows **Updates when idle** with the running task count and a **Cancel** button across every runtime on that machine.
