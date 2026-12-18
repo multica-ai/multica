@@ -101,6 +101,12 @@ La commande enregistrée est `multica daemon start --foreground` pour ce profil,
 - Si un fichier que Multica n'a pas créé occupe déjà cet emplacement (votre propre unité systemd, par exemple), `enable` et `disable` refusent de le modifier.
 - Un daemon lancé par Desktop est géré par Desktop ; `daemon start` n'affiche pas d'indication et ne met pas à jour d'enregistrement pour lui.
 
+### Redémarrer le démon de la CLI [#restarting-cli]
+
+Dans **Runtimes**, ouvrez votre machine et choisissez **Redémarrer la CLI**. Seul le propriétaire peut redémarrer un processus CLI compatible, en ligne et identifié sans ambiguïté. Le démon vérifie la connexion avant l’arrêt et relit la configuration au démarrage. Tous les espaces de travail qui le partagent sont brièvement déconnectés. Vous pouvez annuler pendant l’attente des exécutions. La demande en attente expire après 30 minutes.
+
+Pour une ancienne version, une machine hors ligne ou plusieurs processus, suivez le guide du terminal. Si vous avez modifié des variables d’environnement, lancez `multica daemon restart` dans ce terminal avec le même `--profile` et les mêmes options. Utilisez `multica daemon status --output json` avant et après pour vérifier l’absence de tâches actives, puis le nouveau PID et l’état `running`. Vérifiez l’état avant de réessayer si le résultat est incertain. Consultez les enregistrements et les commandes de secours, puis lancez une exécution pour tester le routage tiers.
+
 ### Mettre à jour la CLI depuis Runtimes [#updating-cli]
 
 Lorsqu'une version plus récente est disponible pour un daemon CLI autonome, les propriétaires du runtime et les administrateurs de l'espace de travail peuvent cliquer sur **Mettre à jour** depuis la page **Runtimes**. Si la machine exécute des tâches et que le daemon prend en charge la mise en file d'attente, la mise à jour est mise en attente sans interrompre le travail en cours, et la page **Runtimes** affiche **Mise à jour à l'inactivité**, le nombre de tâches en cours et un bouton **Annuler** sur tous les runtimes de cette machine.

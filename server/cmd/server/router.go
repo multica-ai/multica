@@ -625,6 +625,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
 	}
 	if rdb != nil {
+		h.Restarts = handler.NewRestartStore(rdb)
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
@@ -1889,6 +1890,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/tasks/{taskId}/prepare-lease", h.ExtendTaskPrepareLease)
 		r.Post("/runtimes/{runtimeId}/tasks/{taskId}/skill-bundles/resolve", h.ResolveTaskSkillBundles)
 		r.Get("/runtimes/{runtimeId}/tasks/pending", h.ListPendingTasksByRuntime)
+		r.Post("/runtimes/{runtimeId}/restart/{restartId}/result", h.ReportRestart)
 		r.Post("/runtimes/{runtimeId}/update/{updateId}/result", h.ReportUpdateResult)
 		r.Post("/runtimes/{runtimeId}/cli-tools", h.ReportDaemonCLITools)
 		r.Post("/runtimes/{runtimeId}/rate-limits", h.ReportRuntimeRateLimits)
@@ -2956,6 +2958,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)
 					r.Get("/rate-limits", h.GetRuntimeRateLimits)
 					r.Get("/activity", h.GetRuntimeTaskActivity)
+					r.Get("/restart", h.RuntimeRestart)
+					r.Post("/restart", h.RuntimeRestart)
+					r.Post("/restart/{restartId}/cancel", h.RuntimeRestart)
 					r.Post("/update", h.InitiateUpdate)
 					r.Get("/update", h.GetActiveUpdate)
 					r.Get("/update/{updateId}", h.GetUpdate)

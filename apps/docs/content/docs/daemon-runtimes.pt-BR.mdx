@@ -101,6 +101,12 @@ O comando registrado é `multica daemon start --foreground` para aquele perfil, 
 - Se um arquivo que o Multica não criou já estiver naquele local (sua própria unit do systemd, por exemplo), `enable` e `disable` se recusam a modificá-lo.
 - Um daemon iniciado pelo Desktop é gerenciado pelo Desktop; `daemon start` não exibe dica nem atualiza registro para ele.
 
+### Reiniciar o daemon da CLI [#restarting-cli]
+
+Em **Runtimes**, abra sua máquina e escolha **Reiniciar CLI**. Apenas o proprietário pode reiniciar um processo da CLI compatível, online e identificado sem ambiguidade. O daemon verifica o login antes de parar e relê a configuração ao iniciar. Todos os espaços de trabalho que usam o processo perdem a conexão por um instante. Você pode cancelar enquanto aguarda o fim das execuções. O pedido na fila expira em 30 minutos.
+
+Se a versão for antiga, a máquina estiver offline ou houver vários processos, siga o guia do terminal. Se mudou variáveis de ambiente, execute `multica daemon restart` nesse terminal com o mesmo `--profile` e as opções originais. Use `multica daemon status --output json` antes e depois para verificar se não há tarefas ativas e depois confirmar o novo PID e o status `running`. Em caso de dúvida, confira o status antes de tentar novamente. Verifique o registro e os comandos alternativos e inicie uma nova execução para testar o roteamento de terceiros.
+
 ### Atualizando a CLI pela página Runtimes [#updating-cli]
 
 Quando uma versão mais recente estiver disponível para um daemon standalone da CLI, proprietários do runtime e administradores do espaço de trabalho podem clicar em **Atualizar** na página **Runtimes**. Se a máquina estiver executando tarefas e o daemon suportar atualizações em fila, a atualização fica aguardando sem interromper o trabalho ativo, e a página **Runtimes** mostra **Atualiza quando ocioso** com a contagem de tarefas em execução e um botão **Cancelar** em todos os runtimes daquela máquina.
