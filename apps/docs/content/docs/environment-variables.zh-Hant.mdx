@@ -50,7 +50,6 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（關閉） | 如果 cron 的分鐘欄位包含 0 或 30，每次觸發都會加上由觸發器 ID 決定的固定延遲。延遲大於等於零且小於設定的 Go 時長（如 `4m`）。其他排程不受影響。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
-| `FF_AGENT_QUESTIONS` | `on` | 在新的任務簡報中說明如何用 `multica issue question ask` 傳送提問卡片。設為 `off` 只會隱藏這段說明，AI 代理仍可提問，成員仍可回答。 |
 
 在 Kubernetes 中設定 shutdown hold 時，`terminationGracePeriodSeconds` 要大於 hold 與實際退出所需時間之和。
 
