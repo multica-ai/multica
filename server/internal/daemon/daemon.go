@@ -4591,16 +4591,28 @@ const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 // startup request budget. Registration still runs only once after the read.
 func (d *Daemon) listStartupWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 	const maxRetries = 3
+	var lastErr error
 	for attempt := 0; ; attempt++ {
 		workspaces, err := d.client.ListWorkspaces(ctx)
-		if err == nil || attempt == maxRetries || !isStartupWorkspaceRetryable(err) {
-			return workspaces, err
+		if err == nil || attempt == maxRetries || ctx.Err() != nil || !isStartupWorkspaceRetryable(err) {
+			return workspaces, startupWorkspaceError(ctx, err, lastErr)
 		}
+		lastErr = err
 		d.logger.Debug("retrying startup workspace list", "attempt", attempt+2)
 		if err := retrySleep(ctx, time.Second<<attempt); err != nil {
-			return nil, err
+			return nil, startupWorkspaceError(ctx, err, lastErr)
 		}
 	}
+}
+
+// startupWorkspaceError keeps the previous attempt's failure when the startup
+// budget runs out mid-retry, so a diagnosable cause such as a TLS handshake
+// timeout is not replaced by a bare deadline. Shutdown stays a cancellation.
+func startupWorkspaceError(ctx context.Context, err, lastErr error) error {
+	if err != nil && lastErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return lastErr
+	}
+	return err
 }
 
 func isStartupWorkspaceRetryable(err error) bool {

@@ -88,6 +88,42 @@ func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
 	}
 }
 
+func TestStartupWorkspaceRetryKeepsErrorWhenBudgetExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		hang  bool                                             // second request outlives the budget
+		sleep func(ctx context.Context, _ time.Duration) error // backoff outlives the budget
+	}{
+		{"request outlives budget", true, func(context.Context, time.Duration) error { return nil }},
+		{"backoff outlives budget", false, func(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var workspaceRequests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if workspaceRequests.Add(1) > 1 && tc.hang {
+					<-r.Context().Done()
+					return
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(server.Close)
+			previousSleep := retrySleep
+			retrySleep = tc.sleep
+			t.Cleanup(func() { retrySleep = previousSleep })
+
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			d := &Daemon{client: NewClient(server.URL), logger: captureLogger(&bytes.Buffer{})}
+			d.client.SetToken("mul_test")
+			_, err := d.listStartupWorkspaces(ctx)
+			var response *requestError
+			if !errors.As(err, &response) || response.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("expired budget must report the earlier 503, got %v", err)
+			}
+		})
+	}
+}
+
 func TestPreflightWorkspaceRetryStopsOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
