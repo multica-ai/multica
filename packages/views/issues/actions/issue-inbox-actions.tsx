@@ -103,7 +103,6 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
       id: item.id,
       issueId,
       prevStatus: currentStatus,
-      label,
       returnHref: href,
     });
     leave(issueId, next, {

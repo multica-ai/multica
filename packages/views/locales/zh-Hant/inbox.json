@@ -150,12 +150,9 @@
     "unarchived": "已恢復通知",
     "deleted": "通知已刪除",
     "unsubscribed_archived": "已取消訂閱並歸檔",
-    "unsubscribed_archived_subtree": "已取消訂閱此任務及其子任務",
-    "unsubscribed_hint": "之後的一般動態不會再進收件匣，@你時仍會通知",
+    "unsubscribed_archived_subtree": "已取消訂閱此任務及子任務",
     "undo": "復原",
-    "done_archived": "已將 {{label}} 標為完成並封存",
-    "done_archived_undo_hint": "復原會同時恢復狀態為「{{status}}」並移回收件匣",
-    "done_archived_partial_undo_hint": "復原會恢復狀態為 {{status}}"
+    "done_archived": "已完成並歸檔"
   },
   "kept": {
     "archived": "已歸檔",
@@ -194,7 +191,7 @@
     "done_archive_failed": "標為完成失敗",
     "undo_done_archive_failed": "復原失敗",
     "undo_done_conflict": "任務已在別處更新，已重新整理為最新狀態",
-    "done_archived_partial": "已將 {{label}} 標為完成，但封存失敗"
+    "done_archived_partial": "已完成，但歸檔失敗"
   },
   "delete_dialog": {
     "title": "刪除通知？",
@@ -276,6 +273,6 @@
     "filtered_remaining_other": "收件箱裡還有 {{count}} 則其他通知待處理",
     "clear_and_continue": "清除篩選，繼續處理",
     "undo_item": "復原 {{label}}",
-    "just_done_archived": "剛將 {{label}} 標為完成並封存"
+    "just_done_archived": "已完成並歸檔 {{label}}"
   }
 }

@@ -150,12 +150,9 @@
     "unarchived": "已恢复通知",
     "deleted": "通知已删除",
     "unsubscribed_archived": "已取消订阅并归档",
-    "unsubscribed_archived_subtree": "已取消订阅此任务及其子任务",
-    "unsubscribed_hint": "之后的普通动态不会再进收件箱，@你时仍会通知",
+    "unsubscribed_archived_subtree": "已取消订阅此任务及子任务",
     "undo": "撤销",
-    "done_archived": "已将 {{label}} 标为完成并归档",
-    "done_archived_undo_hint": "撤销将同时恢复状态为 {{status}} 并移回收件箱",
-    "done_archived_partial_undo_hint": "撤销将恢复状态为 {{status}}"
+    "done_archived": "已完成并归档"
   },
   "kept": {
     "archived": "已归档",
@@ -194,7 +191,7 @@
     "done_archive_failed": "标为完成失败",
     "undo_done_archive_failed": "撤销失败",
     "undo_done_conflict": "任务已在别处更新，已刷新为最新状态",
-    "done_archived_partial": "已将 {{label}} 标为完成，但归档失败"
+    "done_archived_partial": "已完成，但归档失败"
   },
   "delete_dialog": {
     "title": "删除通知？",
@@ -276,6 +273,6 @@
     "filtered_remaining_other": "收件箱里还有 {{count}} 条其他通知待处理",
     "clear_and_continue": "清除筛选，继续处理",
     "undo_item": "撤销 {{label}}",
-    "just_done_archived": "刚将 {{label}} 标为完成并归档"
+    "just_done_archived": "已完成并归档 {{label}}"
   }
 }

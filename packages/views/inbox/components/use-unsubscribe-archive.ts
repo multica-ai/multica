@@ -72,13 +72,11 @@ export function useUnsubscribeArchive() {
   };
   const { mutate } = useUnsubscribeArchiveInbox({
     onSuccess: ({ id, issueId, scope, undoTurn }) => {
-      const description = t(($) => $.toasts.unsubscribed_hint);
       if (scope === "subtree") {
-        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree), { description });
+        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree));
         return;
       }
       toastInboxUndo(t(($) => $.toasts.unsubscribed_archived), {
-        description,
         label: t(($) => $.toasts.undo),
         turn: undoTurn ?? beginInboxUndoAction(),
         undo: () => {

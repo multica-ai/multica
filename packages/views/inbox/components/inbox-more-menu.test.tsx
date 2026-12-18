@@ -255,7 +255,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue", req.call);
     unmount();
     await req.resolve();
-    expect(toast.success).toHaveBeenCalledWith("Unsubscribed", expect.any(Object));
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed");
   });
 
   it("still reports a failed unsubscribe after moving on", async () => {
@@ -274,7 +274,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue and its sub-issues", ok.call);
     first.unmount();
     await ok.resolve();
-    expect(toast.success).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed with sub-issues");
 
     const fail = pending();
     const second = render({ unsubscribeFromIssueSubtree: fail.call }, [{ id: "c1" }]);
