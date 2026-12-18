@@ -1738,7 +1738,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		proc.endTurn()
+		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
+			len(c.openCommands) == 0 && len(c.openCollabCalls) == 0 && len(c.activeAgents) == 0 &&
 			finalStatus == "completed" &&
 			finalError == "" &&
 			!guardianRateLimitTripped.Load() &&
@@ -2624,6 +2626,8 @@ type codexClient struct {
 	// duplicate delivery idempotent while retaining multi-response turns.
 	usageTotal    codexRawTokenUsage
 	usageTotalSet bool
+
+	openCommands, openCollabCalls, activeAgents map[string]bool
 
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
@@ -4031,7 +4035,34 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		delta, _ := params["delta"].(string)
 		c.handleAgentMessageDelta(itemID, delta)
 
+	case method == "item/started" && itemType == "collabAgentToolCall":
+		if c.openCollabCalls == nil {
+			c.openCollabCalls = make(map[string]bool)
+		}
+		c.openCollabCalls[itemID] = true
+
+	case method == "item/completed" && itemType == "collabAgentToolCall":
+		delete(c.openCollabCalls, itemID)
+		// spawnAgent can complete while its child is still pendingInit.
+		// Later calls (e.g. wait) report updated states keyed by thread ID.
+		states, _ := item["agentsStates"].(map[string]any)
+		for id := range states {
+			switch extractNestedString(states, id, "status") {
+			case "pendingInit", "running":
+				if c.activeAgents == nil {
+					c.activeAgents = make(map[string]bool)
+				}
+				c.activeAgents[id] = true
+			default:
+				delete(c.activeAgents, id)
+			}
+		}
+
 	case method == "item/started" && itemType == "commandExecution":
+		if c.openCommands == nil {
+			c.openCommands = make(map[string]bool)
+		}
+		c.openCommands[itemID] = true
 		command, _ := item["command"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -4043,6 +4074,7 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		}
 
 	case method == "item/completed" && itemType == "commandExecution":
+		delete(c.openCommands, itemID)
 		output, _ := item["aggregatedOutput"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{

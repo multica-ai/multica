@@ -77,6 +77,9 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
+	clear(c.openCommands)
+	clear(c.openCollabCalls)
+	clear(c.activeAgents)
 	c.turnCompleted = false
 	c.turnQuotaRefused = false
 	c.turnMayHaveModelWork = false
