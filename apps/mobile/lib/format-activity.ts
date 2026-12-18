@@ -108,6 +108,8 @@ export function formatActivity(
       });
     case "description_updated":
       return t("issues:activity.description_updated");
+    case "comment_deleted":
+      return t("issues:activity.comment_deleted");
     case "project_changed": {
       if (details.to_name) return t("issues:activity.project_moved", { name: details.to_name });
       if (details.from_name && !details.to_id) return t("issues:activity.project_removed_from", { name: details.from_name });

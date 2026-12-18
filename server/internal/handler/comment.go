@@ -78,7 +78,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -145,22 +145,22 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		attachments = []AttachmentResponse{}
 	}
 	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
+		ID:               uuidToString(c.ID),
+		IssueID:          uuidToString(c.IssueID),
+		AuthorType:       c.AuthorType,
+		AuthorID:         uuidToString(c.AuthorID),
+		Content:          c.Content,
+		Type:             c.Type,
+		ParentID:         uuidToPtr(c.ParentID),
+		CreatedAt:        timestampToString(c.CreatedAt),
+		UpdatedAt:        timestampToString(c.UpdatedAt),
+		Revision:         c.Revision,
+		ResolvedAt:       timestampToPtr(c.ResolvedAt),
+		ResolvedByType:   textToPtr(c.ResolvedByType),
+		ResolvedByID:     uuidToPtr(c.ResolvedByID),
+		PinnedAt:         timestampToPtr(c.PinnedAt),
+		PinnedByType:     textToPtr(c.PinnedByType),
+		PinnedByID:       uuidToPtr(c.PinnedByID),
 		SourceTaskID:     uuidToPtr(c.SourceTaskID),
 		DeletedAt:        timestampToPtr(c.DeletedAt),
 		QuickActionID:    uuidToPtr(c.QuickActionID),
@@ -171,7 +171,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		ActorSource:      textToPtr(c.ActorSource),
 		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 		Reactions:        reactions,
-		Attachments:    attachments,
+		Attachments:      attachments,
 	}
 }
 
@@ -857,22 +857,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -957,22 +957,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1051,22 +1051,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -4338,6 +4338,20 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
+	// Publish the committed audit so an already-open client can refresh its
+	// timeline without waiting for navigation or reconnect.
+	h.publish(protocol.EventActivityCreated, workspaceID, actorType, actorID, map[string]any{
+		"issue_id": uuidToString(comment.IssueID),
+		"entry": map[string]any{
+			"type":       "activity",
+			"id":         uuidToString(deleted.Activity.ID),
+			"actor_type": actorType,
+			"actor_id":   actorID,
+			"action":     deleted.Activity.Action,
+			"details":    json.RawMessage(deleted.Activity.Details),
+			"created_at": timestampToString(deleted.Activity.CreatedAt),
+		},
+	})
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, cancelled, comment.ID)
 	}
@@ -4349,6 +4363,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 
 // commentDeletion is the committed outcome of deleteComment.
 type commentDeletion struct {
+	Activity db.ActivityLog
 	// Tombstone is the cleared row when the comment still had replies.
 	Tombstone *db.Comment
 	// RemovedIDs lists every row removed outright: the comment itself when it
@@ -4585,6 +4600,30 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		WorkspaceID: target.WorkspaceID,
 		CommentIds:  append([]pgtype.UUID{target.ID}, out.RemovedIDs...),
 	}); err != nil {
+		return out, err
+	}
+
+	// Preserve the locked comment's posting run, not the deleting run. Pruned
+	// ancestors were already audited when they became tombstones.
+	details, _ := json.Marshal(map[string]any{
+		"comment_id":     uuidToString(target.ID),
+		"parent_id":      uuidToPtr(target.ParentID),
+		"author_type":    target.AuthorType,
+		"author_id":      uuidToString(target.AuthorID),
+		"source_task_id": uuidToPtr(target.SourceTaskID),
+		"tombstoned":     out.Tombstone != nil,
+	})
+	actor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
+	out.Activity, err = qtx.CreateActivity(ctx, db.CreateActivityParams{
+		ID:          dbid.NewV7(),
+		WorkspaceID: target.WorkspaceID,
+		IssueID:     target.IssueID,
+		ActorType:   strToText(actor.kind),
+		ActorID:     optionalActorUUID(actor.id),
+		Action:      "comment_deleted",
+		Details:     details,
+	})
+	if err != nil {
 		return out, err
 	}
 

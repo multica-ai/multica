@@ -681,6 +681,7 @@
     "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
   },
   "activity": {
+    "comment_deleted": "刪除了評論",
     "created": "建立了這個任務",
     "created_on_behalf_of": "代表 {{name}} 建立了這個任務",
     "self_assigned": "把這個任務分配給了自己",

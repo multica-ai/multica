@@ -696,6 +696,7 @@
     "quiet_runs_summary_other": "{{count}} execuções silenciosas"
   },
   "activity": {
+    "comment_deleted": "excluiu um comentário",
     "created": "criou esta tarefa",
     "created_on_behalf_of": "criou esta tarefa em nome de {{name}}",
     "self_assigned": "autoatribuiu esta tarefa",
