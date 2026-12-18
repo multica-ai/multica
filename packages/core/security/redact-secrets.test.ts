@@ -142,11 +142,32 @@ describe("redactSecrets", () => {
       [`JELLYFIN_API_KEY=${["a1b2c3d4", "e5f60718293a4b5c6d7e8f90"].join("")}`, "JELLYFIN_API_KEY=[REDACTED CREDENTIAL]"],
       [`export DB_PASSWORD: ${["hunter2", "-extra"].join("")}`, "export DB_PASSWORD: [REDACTED CREDENTIAL]"],
       [`gitea_token=${["abc123", "def456"].join("")}`, "gitea_token=[REDACTED CREDENTIAL]"],
+      [`OPENAI_API_KEY="${["sk-", "proj-", "a".repeat(24)].join("")}"`, "OPENAI_API_KEY=[REDACTED CREDENTIAL]"],
+      [`DATABASE_URL="${["postgres://user:", "pass@host/db"].join("")}"`, "DATABASE_URL=[REDACTED CREDENTIAL]"],
+      [`api_key="[REDACTED CREDENTIAL]"`, "api_key=[REDACTED CREDENTIAL]"],
+      // Only the exact markers Multica emits are kept.
+      [`API_KEY=[REDACTED_${["my_real", "_secret_key"].join("")}]`, "API_KEY=[REDACTED CREDENTIAL]"],
+      ["api_key=[redacted]", "api_key=[REDACTED CREDENTIAL]"],
+      [
+        `TOKEN=[REDACTED_${["secret", "_1"].join("")} other_field=hello [tag]suffix`,
+        "TOKEN=[REDACTED CREDENTIAL] other_field=hello [tag]suffix",
+      ],
     ];
     for (const [input, want] of cases) {
       const result = redactSecrets(input);
       expect(result).toBe(want);
       expect(redactSecrets(result)).toBe(result);
+    }
+  });
+
+  it("keeps every marker the redactors emit as a whole value", () => {
+    const labels = [
+      "API KEY", "AWS KEY", "AWS SECRET", "BASE64 SECRET", "CONNECTION STRING", "CREDENTIAL", "DEPTH LIMIT",
+      "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
+      "URL CREDENTIALS",
+    ];
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+      expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
 

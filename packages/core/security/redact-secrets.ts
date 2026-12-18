@@ -39,11 +39,14 @@ const patterns: { re: RegExp; replacement: string }[] = [
 ];
 
 // Apply after specific rules and recognize complete markers from the server.
-// Keep this in sync with server/pkg/redact/redact.go.
+// Keep this in sync with server/pkg/redact/redact.go. Names match in any case;
+// markers only in their exact form. RegExp has no scoped case-insensitivity,
+// so the name keywords get per-letter classes instead of the `i` flag.
+const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
-  String.raw`(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|CONNECTION STRING|CREDENTIAL|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
-  "gi",
+  String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
+  "g",
 );
 
 export function redactSecrets(text: string): string {

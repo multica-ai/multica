@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -340,6 +341,17 @@ func TestRedactPrefixedCredentialKeepsTheName(t *testing.T) {
 		{"lowercase name", "gitea_token=" + asm("abc123", "def456"), "gitea_token=[REDACTED CREDENTIAL]"},
 		{"bare keyword", "TOKEN=" + asm("abc123", "xyz"), "TOKEN=[REDACTED CREDENTIAL]"},
 		{"two on one line", "A_TOKEN=" + asm("one1", "one2") + " B_SECRET=" + asm("two1", "two2"), "A_TOKEN=[REDACTED CREDENTIAL] B_SECRET=[REDACTED CREDENTIAL]"},
+		{"quoted API key", `OPENAI_API_KEY="` + asm("sk-", "proj-", strings.Repeat("a", 24)) + `"`, "OPENAI_API_KEY=[REDACTED CREDENTIAL]"},
+		{"quoted connection string", `DATABASE_URL="` + asm("postgres://user:", "pass@host/db") + `"`, "DATABASE_URL=[REDACTED CREDENTIAL]"},
+		{"quoted marker", `api_key="[REDACTED CREDENTIAL]"`, "api_key=[REDACTED CREDENTIAL]"},
+		// Only the exact markers Multica emits are kept; anything else that
+		// starts with "[REDACTED" is a value like any other.
+		{"marker-like value", "API_KEY=[REDACTED_" + asm("my_real", "_secret_key") + "]", "API_KEY=[REDACTED CREDENTIAL]"},
+		{"lowercase marker", "api_key=[redacted]", "api_key=[REDACTED CREDENTIAL]"},
+		{"unclosed marker before a log tag", "PASSWORD=[REDACTED_" + asm("real", "_secret_123") + " and some log [info]", "PASSWORD=[REDACTED CREDENTIAL] and some log [info]"},
+		{"unclosed marker before more fields", "TOKEN=[REDACTED_" + asm("secret", "_1") + " other_field=hello [tag]suffix", "TOKEN=[REDACTED CREDENTIAL] other_field=hello [tag]suffix"},
+		// As before this change, a value ends at the first space.
+		{"unknown marker label", "PASSWORD=[REDACTED " + asm("hunter", "2") + "]", "PASSWORD=[REDACTED CREDENTIAL] hunter2]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -351,6 +363,29 @@ func TestRedactPrefixedCredentialKeepsTheName(t *testing.T) {
 				t.Fatalf("second redaction changed the result:\n  got:  %s\n  want: %s", again, got)
 			}
 		})
+	}
+}
+
+// Every marker a redactor emits must survive the generic rule as a whole value.
+// A specific rule whose label is missing from credentialAssignment would render
+// as "NAME=[REDACTED CREDENTIAL] NEW LABEL]".
+func TestRedactKeepsEveryMarkerAsAWholeValue(t *testing.T) {
+	t.Parallel()
+	markers := []string{
+		base64Placeholder,
+		depthLimitPlaceholder,
+		"[REDACTED]",                 // agent diagnostic sanitizers
+		"[REDACTED URL CREDENTIALS]", // daemon dsh profile diagnostics
+	}
+	marker := regexp.MustCompile(`\[REDACTED[^\]]*\]`)
+	for _, p := range patterns {
+		markers = append(markers, marker.FindAllString(p.replacement, -1)...)
+	}
+	for _, m := range markers {
+		input := "API_KEY=" + m
+		if got := Text(input); got != input {
+			t.Errorf("marker rewritten:\n  got:  %s\n  want: %s", got, input)
+		}
 	}
 }
 

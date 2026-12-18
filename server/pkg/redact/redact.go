@@ -78,9 +78,13 @@ var patterns = []secretPattern{
 // The generic rule runs last so specific rules can label credentials first.
 // Keep this in sync with packages/core/security/redact-secrets.ts: transcripts
 // may pass through both implementations.
+//
+// A value is kept only when it is exactly one of the markers Multica emits, in
+// its exact case: a looser match such as `\[REDACTED[^\]]*\]` would pass
+// `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|CONNECTION STRING|CREDENTIAL|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
 )
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
