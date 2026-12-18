@@ -4360,7 +4360,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Decided after the resume source, since only a run that resumes
 		// nothing opens with those reads.
 		if claimNeedsFirstTurnIssue(r, task, &resp) {
-			resp.FirstTurnIssue = h.firstTurnIssue(r, task, issue)
+			var handed db.Issue
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			// The record may carry a description flushed from the live
+			// session after the snapshot above was taken; the snapshot must
+			// describe what this run was handed.
+			if len(resp.FirstTurnIssue) > 0 {
+				if encoded, err := json.Marshal(buildIssueStateSnapshot(handed)); err == nil {
+					issueSnapshot = encoded
+				}
+			}
 		}
 	}
 

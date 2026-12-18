@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -193,5 +195,54 @@ func TestClaimFirstTurnIssueOnlyForColdStartsWithoutComments(t *testing.T) {
 				t.Fatalf("first_turn_issue = %s, want none", claim.FirstTurnIssue)
 			}
 		})
+	}
+}
+
+// With live editing on, the record carries the description flushed from the
+// live session, which can be newer than the row the claim loaded. The claim's
+// issue snapshot is what a later resumed run compares against, so it must
+// describe that flushed description too.
+func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	ctx := context.Background()
+	runtimeID := createClaimReclaimRuntime(t, ctx, "First turn live runtime")
+	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "First turn live agent")
+	dbfx.Exec(t, `UPDATE issue SET description = 'Saved' WHERE id = $1`, issueID)
+
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/documents/issue:"+issueID+"/flush" {
+			_, _ = w.Write([]byte(`{"loaded":false}`))
+			return
+		}
+		// The live session stores what was typed since the last save.
+		if _, err := testPool.Exec(r.Context(), `UPDATE issue SET description = 'Typed live' WHERE id = $1`, issueID); err != nil {
+			t.Errorf("store flushed description: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"loaded":true}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
+
+	claim := claimFirstTurn(t, runtimeID, true)
+	var carried struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(claim.FirstTurnIssue, &carried); err != nil || carried.Description != "Typed live" {
+		t.Fatalf("first_turn_issue must carry the flushed description, got %s (%v)", claim.FirstTurnIssue, err)
+	}
+	var raw []byte
+	if err := testPool.QueryRow(ctx, `SELECT issue_snapshot FROM agent_task_queue WHERE id = $1`, taskID).Scan(&raw); err != nil {
+		t.Fatalf("read back issue_snapshot: %v", err)
+	}
+	stored, ok := decodeIssueStateSnapshot(raw)
+	if !ok {
+		t.Fatalf("claim did not persist a decodable issue snapshot, got %q", raw)
+	}
+	if stored.DescriptionSHA256 != sha256Hex("Typed live") {
+		t.Fatalf("issue snapshot describes the description before the flush, not the one handed to the run")
 	}
 }

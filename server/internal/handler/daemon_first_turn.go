@@ -20,14 +20,14 @@ const maxFirstTurnIssueBytes = 16 << 10
 // claimNeedsFirstTurnIssue reports whether this claim starts an agent cold on
 // an issue with nothing but the assignment to go on: the run whose prompt opens
 // with the issue read and the comment scan. Every other issue run has its own
-// opening — a triggering comment, a wakeup, an autopilot run, a resumed
-// session with its deltas — and keeps it.
+// opening — a triggering comment, a wakeup, an autopilot run, a doc
+// discussion, a resumed session with its deltas — and keeps it.
 func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *AgentTaskResponse) bool {
 	return requestHasClientCapability(r, protocol.DaemonCapabilityFirstTurnIssueV1) &&
 		task.IssueID.Valid &&
 		!task.TriggerCommentID.Valid && len(task.CoalescedCommentIds) == 0 &&
-		!task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && resp.WakeupID == "" &&
-		resp.PriorSessionID == ""
+		!task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid &&
+		resp.WakeupID == "" && resp.PriorSessionID == ""
 }
 
 // firstTurnIssue renders the claim's FirstTurnIssue (MUL-11514): the record
@@ -42,10 +42,14 @@ func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *Ag
 // comments need no read: an issue without comments has none, and the compact
 // record omits an empty list.
 //
-// It returns nil whenever any part of that cannot be established — a failed
-// read, a comment on the issue, an issue the run may not see, a record over
-// maxFirstTurnIssueBytes — and the agent then reads the issue itself.
-func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue db.Issue) json.RawMessage {
+// It also returns the issue the record was rendered from, which can carry a
+// newer description than the row the claim loaded, so that the claim's issue
+// snapshot describes what this run was handed.
+//
+// It returns a nil record whenever any part of that cannot be established — a
+// failed read, a comment on the issue, an issue the run may not see, a record
+// over maxFirstTurnIssueBytes — and the agent then reads the issue itself.
+func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue db.Issue) (json.RawMessage, db.Issue) {
 	ctx := r.Context()
 	comments, err := h.Queries.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
 		IssueID:     issue.ID,
@@ -53,11 +57,11 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue
 		Limit:       1,
 	})
 	if err != nil || len(comments) > 0 {
-		return nil
+		return nil, issue
 	}
 	hidden, err := h.hiddenProjectsForAgentRun(ctx, issue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
 	if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
-		return nil
+		return nil, issue
 	}
 	issue = h.flushIssueDescriptionForAgent(ctx, issue)
 
@@ -72,16 +76,16 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue
 
 	detail, err := h.issueDetailResponse(agentRead, issue, hidden, allIssueDetailReadNeeds(), attachmentURLModeStable)
 	if err != nil {
-		return nil
+		return nil, issue
 	}
 	encoded, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
 	if err != nil {
-		return nil
+		return nil, issue
 	}
 	if len(encoded) > maxFirstTurnIssueBytes {
 		slog.Debug("claim: first-turn issue over budget; agent reads it",
 			"task_id", uuidToString(task.ID), "issue_id", uuidToString(issue.ID), "bytes", len(encoded))
-		return nil
+		return nil, issue
 	}
-	return encoded
+	return encoded, issue
 }

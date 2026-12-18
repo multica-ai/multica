@@ -66,3 +66,25 @@ func TestBuildPromptFirstTurnIssueOnlyReplacesAssignmentOpening(t *testing.T) {
 		t.Errorf("sub-issue prompt points at opening reads the record replaced:\n%s", out)
 	}
 }
+
+// A first-turn record must not push a turn past the Windows command-line limit
+// for runtimes that take the turn, and possibly the runtime brief, as an
+// argument. The daemon drops the record when this reports false.
+func TestFirstTurnIssueFitsCommandLine(t *testing.T) {
+	t.Parallel()
+	text := func(n int) string { return strings.Repeat("a", n) }
+	for _, tc := range []struct {
+		name, goos, provider, brief, prompt string
+		want                                bool
+	}{
+		{"other platforms take long arguments", "linux", "openclaw", text(40 << 10), text(20 << 10), true},
+		{"a turn within the budget", "windows", "openclaw", text(10 << 10), text(6 << 10), true},
+		{"the inline brief counts", "windows", "openclaw", text(20 << 10), text(6 << 10), false},
+		{"a brief kept on disk does not", "windows", "claude", text(20 << 10), text(6 << 10), true},
+		{"quoting counts", "windows", "claude", "", strings.Repeat(`"`, 13<<10), false},
+	} {
+		if got := firstTurnIssueFitsCommandLine(tc.goos, tc.provider, tc.brief, tc.prompt); got != tc.want {
+			t.Errorf("%s: fits = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
