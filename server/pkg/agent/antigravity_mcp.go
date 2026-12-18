@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // Managed MCP delivery for Antigravity (MUL-11306).
@@ -68,17 +70,16 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 	if !hasManagedMcpConfig(opts.McpConfig) {
 		return "", "", nil
 	}
-	env := antigravityMcpEnv(b.cfg.Env)
-	lookup := func(name string) (string, bool) {
-		value, ok := env[name]
-		return value, ok
-	}
-	servers, dropped, err := antigravityMcpServers(opts.McpConfig, lookup)
+	resolver := newAntigravityMcpEnvResolver(buildEnv(b.cfg.Env))
+	servers, dropped, err := antigravityMcpServers(opts.McpConfig, resolver)
 	if err != nil {
 		return "", "", err
 	}
-	if unresolved := antigravityMcpUnresolvedRefs(servers); len(unresolved) > 0 {
-		b.cfg.Logger.Warn("agy MCP config references unset environment variables; left literal", "variables", unresolved)
+	if missing := resolver.missingNames(); len(missing) > 0 {
+		b.cfg.Logger.Warn("agy MCP config references unset environment variables; left literal", "variables", missing)
+	}
+	if invalid := resolver.invalidHeaderNames(); len(invalid) > 0 {
+		b.cfg.Logger.Warn("agy MCP env_http_headers skipped: header name or variable value is not a valid HTTP header", "headers", invalid)
 	}
 	if len(dropped) > 0 {
 		notice = mcpServersUnavailableNotice(dropped)
@@ -106,7 +107,7 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 // ignores `enabled: false`, so disabled entries are left out here. An SSE
 // entry, which agy would dial as Streamable HTTP, and an entry with neither a
 // command nor a URL are returned in dropped.
-func antigravityMcpServers(raw json.RawMessage, lookup func(string) (string, bool)) (map[string]any, []string, error) {
+func antigravityMcpServers(raw json.RawMessage, env *antigravityMcpEnvResolver) (map[string]any, []string, error) {
 	var doc struct {
 		McpServers map[string]json.RawMessage `json:"mcpServers"`
 	}
@@ -127,53 +128,81 @@ func antigravityMcpServers(raw json.RawMessage, lookup func(string) (string, boo
 		if disabled, ok := entry["disabled"].(bool); ok && disabled {
 			continue
 		}
-		server, ok := antigravityMcpServer(entry, lookup)
+		server, missing, ok := antigravityMcpServer(entry, env)
 		if !ok {
 			dropped = append(dropped, name)
 			continue
 		}
+		env.addMissing(missing)
 		servers[name] = server
 	}
 	sort.Strings(dropped)
 	return servers, dropped, nil
 }
 
-func antigravityMcpServer(entry map[string]any, lookup func(string) (string, bool)) (map[string]any, bool) {
+// antigravityMcpServer translates one entry. It also returns the variables
+// that stayed unresolved in what was written, so a header later replaced by
+// env_http_headers does not report a missing variable.
+func antigravityMcpServer(entry map[string]any, env *antigravityMcpEnvResolver) (map[string]any, map[string]bool, bool) {
+	missing := map[string]bool{}
 	if _, ok := entry["command"]; ok {
 		command, err := openCodeCommand(entry)
 		if err != nil || len(command) == 0 {
-			return nil, false
+			return nil, nil, false
 		}
 		for i := range command {
-			command[i] = expandAntigravityMcpEnv(command[i], lookup)
+			command[i] = env.expand(command[i], missing)
 		}
 		if strings.TrimSpace(command[0]) == "" {
-			return nil, false
+			return nil, nil, false
 		}
 		server := map[string]any{"command": command[0]}
 		if len(command) > 1 {
 			server["args"] = command[1:]
 		}
-		if env, ok := entry["env"].(map[string]any); ok {
-			server["env"] = expandAntigravityMcpEnvValues(env, lookup)
+		if values, ok := entry["env"].(map[string]any); ok {
+			expanded := make(map[string]any, len(values))
+			for key, value := range values {
+				if s, ok := value.(string); ok {
+					value = env.expand(s, missing)
+				}
+				expanded[key] = value
+			}
+			server["env"] = expanded
 		}
-		return server, true
+		return server, missing, true
 	}
 	url, _ := entry["url"].(string)
 	kind, _ := entry["type"].(string)
 	if strings.TrimSpace(url) == "" || strings.EqualFold(strings.TrimSpace(kind), "sse") {
-		return nil, false
+		return nil, nil, false
 	}
-	server := map[string]any{"url": expandAntigravityMcpEnv(url, lookup)}
-	headers, _ := entry["headers"].(map[string]any)
-	if headers != nil {
-		headers = expandAntigravityMcpEnvValues(headers, lookup)
+	server := map[string]any{"url": env.expand(url, missing)}
+	var headers map[string]any
+	headerMissing := map[string]map[string]bool{}
+	if static, ok := entry["headers"].(map[string]any); ok {
+		headers = make(map[string]any, len(static))
+		for key, value := range static {
+			if s, ok := value.(string); ok {
+				refs := map[string]bool{}
+				value = env.expand(s, refs)
+				headerMissing[key] = refs
+			}
+			headers[key] = value
+		}
 	}
-	headers = applyAntigravityEnvHTTPHeaders(headers, entry["env_http_headers"], lookup)
+	headers = env.applyEnvHTTPHeaders(headers, entry["env_http_headers"])
+	for key, refs := range headerMissing {
+		if _, kept := headers[key]; kept {
+			for name := range refs {
+				missing[name] = true
+			}
+		}
+	}
 	if headers != nil {
 		server["headers"] = headers
 	}
-	return server, true
+	return server, missing, true
 }
 
 // antigravityMcpEnvRefRe matches `${VAR}` and `${VAR:-default}`, the forms
@@ -181,48 +210,63 @@ func antigravityMcpServer(entry map[string]any, lookup func(string) (string, boo
 // credential that happens to contain `$` is never rewritten.
 var antigravityMcpEnvRefRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
-// expandAntigravityMcpEnv resolves the references in one value. An unset
-// variable takes its default when it has one and otherwise stays literal, as
-// in Claude Code, so a missing credential shows up as the placeholder rather
-// than as an empty value.
-func expandAntigravityMcpEnv(value string, lookup func(string) (string, bool)) string {
-	if lookup == nil || !strings.Contains(value, "${") {
+// antigravityMcpEnvResolver resolves references against the environment agy
+// is started with and records what the run log should mention: names of
+// variables left unresolved and of env_http_headers entries skipped. It never
+// records a value.
+type antigravityMcpEnvResolver struct {
+	env           []string
+	missing       map[string]bool
+	invalidHeader map[string]bool
+}
+
+// newAntigravityMcpEnvResolver takes agy's environment as built for exec.Cmd.
+// A nil resolver resolves nothing.
+func newAntigravityMcpEnvResolver(env []string) *antigravityMcpEnvResolver {
+	return &antigravityMcpEnvResolver{env: env, missing: map[string]bool{}, invalidHeader: map[string]bool{}}
+}
+
+// lookup reads a variable the way the agy process will see it: the last
+// assignment wins, and names are case-insensitive on Windows.
+func (r *antigravityMcpEnvResolver) lookup(name string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	return lastAgentEnvValue(r.env, name)
+}
+
+// expand resolves the references in one value. An unset variable takes its
+// default when it has one and otherwise stays literal, as in Claude Code, so a
+// missing credential shows up as the placeholder rather than as an empty
+// value; its name is added to missing. Only references in the original value
+// are resolved: a resolved value is never scanned again.
+func (r *antigravityMcpEnvResolver) expand(value string, missing map[string]bool) string {
+	if r == nil || !strings.Contains(value, "${") {
 		return value
 	}
 	return antigravityMcpEnvRefRe.ReplaceAllStringFunc(value, func(ref string) string {
 		match := antigravityMcpEnvRefRe.FindStringSubmatch(ref)
-		if resolved, ok := lookup(match[1]); ok {
+		if resolved, ok := r.lookup(match[1]); ok {
 			return resolved
 		}
 		if strings.Contains(ref, ":-") {
 			return match[2]
 		}
+		missing[match[1]] = true
 		return ref
 	})
 }
 
-// expandAntigravityMcpEnvValues returns a copy of values with every string
-// expanded; other JSON values are kept as they are.
-func expandAntigravityMcpEnvValues(values map[string]any, lookup func(string) (string, bool)) map[string]any {
-	out := make(map[string]any, len(values))
-	for key, value := range values {
-		if s, ok := value.(string); ok {
-			out[key] = expandAntigravityMcpEnv(s, lookup)
-			continue
-		}
-		out[key] = value
-	}
-	return out
-}
-
-// applyAntigravityEnvHTTPHeaders adds the headers an `env_http_headers` map
+// applyEnvHTTPHeaders adds the headers an `env_http_headers` map
 // ({"<Header>": "<ENV_VAR>"}, the field Codex reads for the same purpose)
 // asks for. As in Codex, a header whose variable is unset or blank is skipped,
-// and a set one replaces a static header of the same name, compared without
-// regard to case since HTTP header names are case-insensitive.
-func applyAntigravityEnvHTTPHeaders(headers map[string]any, raw any, lookup func(string) (string, bool)) map[string]any {
+// and so is one whose name or value is not a valid HTTP header, which keeps a
+// static header of the same name. Otherwise the value replaces that static
+// header, compared without regard to case since header names are
+// case-insensitive.
+func (r *antigravityMcpEnvResolver) applyEnvHTTPHeaders(headers map[string]any, raw any) map[string]any {
 	mapping, ok := raw.(map[string]any)
-	if !ok || lookup == nil {
+	if !ok || r == nil {
 		return headers
 	}
 	names := make([]string, 0, len(mapping))
@@ -232,11 +276,15 @@ func applyAntigravityEnvHTTPHeaders(headers map[string]any, raw any, lookup func
 	sort.Strings(names)
 	for _, name := range names {
 		variable, ok := mapping[name].(string)
-		if !ok || strings.TrimSpace(name) == "" {
+		if !ok {
 			continue
 		}
-		value, ok := lookup(variable)
+		value, ok := r.lookup(variable)
 		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
+			r.invalidHeader[name] = true
 			continue
 		}
 		if headers == nil {
@@ -252,47 +300,25 @@ func applyAntigravityEnvHTTPHeaders(headers map[string]any, raw any, lookup func
 	return headers
 }
 
-// antigravityMcpEnv is the environment agy runs with, as a map.
-func antigravityMcpEnv(extra map[string]string) map[string]string {
-	env := make(map[string]string)
-	for _, entry := range buildEnv(extra) {
-		name, value, ok := strings.Cut(entry, "=")
-		if ok && name != "" {
-			env[name] = value
-		}
+func (r *antigravityMcpEnvResolver) addMissing(names map[string]bool) {
+	for name := range names {
+		r.missing[name] = true
 	}
-	return env
 }
 
-// antigravityMcpUnresolvedRefs names the variables still referenced in the
-// translated set, so the run log says why a server may reject the request.
-// Only names are returned; values never reach the log.
-func antigravityMcpUnresolvedRefs(servers map[string]any) []string {
-	seen := map[string]bool{}
-	var walk func(any)
-	walk = func(value any) {
-		switch v := value.(type) {
-		case string:
-			for _, match := range antigravityMcpEnvRefRe.FindAllStringSubmatch(v, -1) {
-				seen[match[1]] = true
-			}
-		case []string:
-			for _, item := range v {
-				walk(item)
-			}
-		case map[string]any:
-			for _, item := range v {
-				walk(item)
-			}
-		}
+func (r *antigravityMcpEnvResolver) missingNames() []string { return antigravitySortedNames(r.missing) }
+
+func (r *antigravityMcpEnvResolver) invalidHeaderNames() []string {
+	return antigravitySortedNames(r.invalidHeader)
+}
+
+func antigravitySortedNames(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
 	}
-	walk(servers)
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	sort.Strings(keys)
+	return keys
 }
 
 func antigravityGlobalMcpConfigPath() string {
