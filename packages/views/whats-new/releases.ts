@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, AtSign, BellOff, Blocks, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MENTION_TABS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -181,6 +181,49 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Digite $ para usar uma skill",
             body: "No chat ou em um comentário de tarefa, digite $ e escolha uma skill. Uma skill do espaço que o agente não tem é adicionada só para essa execução, se ambos tiverem acesso.",
+          },
+        },
+      },
+      {
+        id: "mention-tabs",
+        icon: AtSign,
+        hero: MENTION_TABS_HERO,
+        copy: {
+          en: {
+            title: "Tabs in the @ menu",
+            body: "Type @, then switch between All, People, and Issues & Docs at the top of the menu. Before you type anything after @, ← and → switch tabs too.",
+          },
+          "zh-Hans": {
+            title: "@ 菜单支持分类筛选",
+            body: "输入 @ 后，可以在菜单顶部切换「全部」「协作者」「任务/文档」。@ 后面还没输入内容时，也可以用 ← 和 → 切换。",
+          },
+          "zh-Hant": {
+            title: "@ 選單支援分類篩選",
+            body: "輸入 @ 後，可以在選單頂部切換「全部」「協作者」「任務/文件」。@ 後面還沒輸入內容時，也可以用 ← 和 → 切換。",
+          },
+          ja: {
+            title: "@ メニューを種類で絞り込む",
+            body: "@ を入力したら、メニュー上部で「すべて」「メンバー」「タスク・ドキュメント」を切り替えられます。@ の後にまだ何も入力していなければ、← と → でも切り替えられます。",
+          },
+          ko: {
+            title: "@ 메뉴를 종류별로 거르기",
+            body: "@를 입력한 뒤 메뉴 위쪽에서 전체, 협업자, 이슈·문서를 전환하세요. @ 뒤에 아직 아무것도 입력하지 않았다면 ←와 →로도 전환할 수 있습니다.",
+          },
+          fr: {
+            title: "Des onglets dans le menu @",
+            body: "Tapez @, puis passez de Tout à Membres ou à Tâches et docs en haut du menu. Tant que rien n'est tapé après @, ← et → changent aussi d'onglet.",
+          },
+          es: {
+            title: "Pestañas en el menú @",
+            body: "Escribe @ y cambia entre Todo, Personas y Tareas y docs en la parte superior del menú. Mientras no hayas escrito nada después de @, ← y → también cambian de pestaña.",
+          },
+          ru: {
+            title: "Вкладки в меню @",
+            body: "Введите @ и переключайтесь между вкладками «Все», «Участники» и «Задачи и доки» вверху меню. Пока после @ ничего не введено, вкладки переключаются и клавишами ← и →.",
+          },
+          "pt-BR": {
+            title: "Abas no menu @",
+            body: "Digite @ e alterne entre Tudo, Pessoas e Tarefas e docs no topo do menu. Enquanto nada for digitado depois do @, ← e → também trocam de aba.",
           },
         },
       },

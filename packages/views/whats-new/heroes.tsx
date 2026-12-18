@@ -1221,6 +1221,66 @@ function SkillTriggerArt() {
   );
 }
 
+/* ── @ tabs: the mention menu filtered to issues and docs ─────────── */
+
+const MENTION_SAMPLE = { issue: "MUL-12", doc: DOCS_SAMPLE.doc };
+
+function MentionGroupLabelArt({ children }: { children: ReactNode }) {
+  return (
+    <div className="px-3 pt-1 pb-0.5 text-micro font-semibold tracking-wide text-muted-foreground uppercase">
+      {children}
+    </div>
+  );
+}
+
+function MentionTabsArt() {
+  const { t } = useT("editor");
+  const tabs = [
+    { id: "all", label: t(($) => $.mention.tab_all) },
+    { id: "actors", label: t(($) => $.mention.tab_people) },
+    { id: "objects", label: t(($) => $.mention.tab_objects) },
+  ];
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[22rem]">
+        <div className="flex items-center px-3.5 pt-2.5 pb-24">
+          <TextLine words={[36, 24]} />
+          <span className="flex h-5 items-center px-[3px] text-label">
+            @
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </span>
+        </div>
+      </Surface>
+      <Menu className="top-11 left-[5rem] w-[18rem] overflow-hidden p-0">
+        <div className="flex items-center gap-1 border-b border-border/70 bg-muted/30 px-2 py-1.5">
+          {tabs.map((tab) => (
+            <span
+              key={tab.id}
+              className={cn(
+                "rounded-sm px-2 py-0.5 text-micro font-medium whitespace-nowrap",
+                tab.id === "objects" ? "border border-border/80 bg-surface text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {tab.label}
+            </span>
+          ))}
+        </div>
+        <MentionGroupLabelArt>{t(($) => $.mention.group_issues)}</MentionGroupLabelArt>
+        <div className="flex h-7 items-center gap-2.5 bg-accent px-3 text-caption">
+          <StatusIcon status="in_progress" className="size-3.5 shrink-0" />
+          <span className="shrink-0 font-medium text-muted-foreground">{MENTION_SAMPLE.issue}</span>
+          <span className="h-1.5 w-24 rounded-full bg-foreground/55" />
+        </div>
+        <MentionGroupLabelArt>{t(($) => $.mention.group_docs)}</MentionGroupLabelArt>
+        <div className="flex h-7 items-center gap-2.5 px-3 text-caption">
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium">{MENTION_SAMPLE.doc}</span>
+        </div>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1243,3 +1303,4 @@ export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: Workf
 export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };
 export const AGENT_QUESTIONS_HERO: WhatsNewHero = { ground: "orange", Art: AgentQuestionArt };
 export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTriggerArt };
+export const MENTION_TABS_HERO: WhatsNewHero = { ground: "lime", Art: MentionTabsArt };
