@@ -308,10 +308,46 @@ func jsonResult(v any) map[string]any {
 		return textResult("failed to encode result", true)
 	}
 	text := string(raw)
-	if len(text) > maxResultBytes {
-		text = text[:maxResultBytes] + "\n…(truncated)"
+	if len(text) <= maxResultBytes {
+		return textResult(text, false)
 	}
-	return textResult(text, false)
+	// A byte cut through the JSON (and possibly through a multi-byte
+	// character) leaves the agent text it cannot parse. Return a valid JSON
+	// envelope instead, keeping as much of the original text as fits.
+	return textResult(truncatedJSONResult(text), false)
+}
+
+// truncatedJSONResult wraps the start of an oversized JSON result in
+// {"truncated":true,"preview":"..."} and keeps the whole envelope within
+// maxResultBytes.
+func truncatedJSONResult(text string) string {
+	encode := func(preview string) string {
+		out, _ := json.Marshal(struct {
+			Truncated bool   `json:"truncated"`
+			Preview   string `json:"preview"`
+		}{Truncated: true, Preview: preview})
+		return string(out)
+	}
+	limit := min(len(text), maxResultBytes)
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	for {
+		out := encode(text[:limit])
+		if len(out) <= maxResultBytes || limit == 0 {
+			return out
+		}
+		// Escaping can expand the preview (quotes, control characters), so
+		// shrink it in proportion to the overflow and retry.
+		next := limit - (len(out) - maxResultBytes) - 1
+		if next < 0 {
+			next = 0
+		}
+		for next > 0 && !utf8.RuneStart(text[next]) {
+			next--
+		}
+		limit = next
+	}
 }
 
 type toolCallParams struct {
