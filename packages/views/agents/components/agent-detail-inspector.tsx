@@ -194,11 +194,21 @@ export function AgentDetailInspector({
       if (nameField.edited) changes.name = next.name;
       if (descriptionField.edited) changes.description = next.description;
       if (Object.keys(changes).length === 0) return;
-      await profileSaves.track(() => saveEdit(changes));
+      try {
+        await profileSaves.track(() => saveEdit(changes));
+      } catch (error) {
+        if (changes.name !== undefined) {
+          nameField.markFailed(changes.name, savedProfile.name);
+        }
+        if (changes.description !== undefined) {
+          descriptionField.markFailed(changes.description, savedProfile.description);
+        }
+        throw error;
+      }
       nameField.markSaved(next.name);
       descriptionField.markSaved(next.description);
     },
-    [descriptionField, nameField, profileSaves, saveEdit],
+    [descriptionField, nameField, profileSaves, saveEdit, savedProfile],
   );
   const profileAutoSave = useAutoSave({
     value: profileDraft,
@@ -227,10 +237,15 @@ export function AgentDetailInspector({
   );
   const saveStarters = useCallback(
     async (next: AgentConversationStarter[]) => {
-      await startersSaves.track(() => saveEdit({ conversation_starters: next }));
+      try {
+        await startersSaves.track(() => saveEdit({ conversation_starters: next }));
+      } catch (error) {
+        startersField.markFailed(next, savedStarters);
+        throw error;
+      }
       startersField.markSaved(next);
     },
-    [saveEdit, startersField, startersSaves],
+    [saveEdit, savedStarters, startersField, startersSaves],
   );
   const startersAutoSave = useAutoSave({
     value: starters,

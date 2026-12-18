@@ -6,7 +6,14 @@ interface EditedValue<T> {
   value: T;
   edited: boolean;
   edit: (value: T) => void;
+  /** The save of `value` succeeded. */
   markSaved: (value: T) => void;
+  /**
+   * The save of `sent` failed, and the saved value rolls back to `before`. An
+   * edit undone back to `before` while that save was in flight is what the
+   * server has, so it ends once the saved value is no longer `sent`.
+   */
+  markFailed: (sent: T, before: T) => void;
 }
 
 interface EditedValueOptions<T> {
@@ -30,9 +37,12 @@ interface EditedValueOptions<T> {
 
 interface Draft<T> {
   value: T;
+  /** The server has this value; the edit ends once the saved value catches up. */
   saved: boolean;
   /** Matches the saved value; kept only so the typed text stays as typed. */
   inSync: boolean;
+  /** The optimistic value of a failed save, still shown until its rollback. */
+  failed?: { value: T };
 }
 
 function sameValue<T>(left: T, right: T) {
@@ -65,9 +75,13 @@ export function useEditedValue<T = string>(
       return;
     }
     if (!draft.saved) return;
+    if (draft.failed && isEqual(savedValue, draft.failed.value)) return;
     if (isEqual(draft.value, savedValue)) setDraft(null);
     else if (matchesSaved(draft.value, savedValue)) {
-      setDraft({ ...draft, inSync: true });
+      setDraft({ value: draft.value, saved: true, inSync: true });
+    } else if (draft.failed) {
+      // The saved value moved past the rollback: follow it.
+      setDraft(null);
     }
   }, [draft, isEqual, matchesSaved, savedValue]);
 
@@ -86,12 +100,22 @@ export function useEditedValue<T = string>(
   const markSaved = useCallback(
     (value: T) => {
       setDraft((current) =>
-        current && isEqual(current.value, value)
+        current && matchesSaved(current.value, value)
           ? { ...current, saved: true }
           : current,
       );
     },
-    [isEqual],
+    [matchesSaved],
+  );
+  const markFailed = useCallback(
+    (sent: T, before: T) => {
+      setDraft((current) =>
+        current && !current.saved && matchesSaved(current.value, before)
+          ? { ...current, saved: true, failed: { value: sent } }
+          : current,
+      );
+    },
+    [matchesSaved],
   );
 
   return {
@@ -99,5 +123,6 @@ export function useEditedValue<T = string>(
     edited: draft !== null && !draft.inSync,
     edit,
     markSaved,
+    markFailed,
   };
 }

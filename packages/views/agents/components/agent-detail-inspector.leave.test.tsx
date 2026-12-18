@@ -476,4 +476,71 @@ describe("AgentDetailInspector leaving General", () => {
       expect(screen.queryByLabelText(label)).toHaveValue(expected);
     },
   );
+
+  it("follows a remote rename after saving a name with a trailing space", async () => {
+    const user = userEvent.setup();
+    const { update, rerender } = renderSettings();
+    await user.type(screen.getByLabelText("Name"), "X ");
+    await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith(
+      "agent-1", { name: "LambdaX" },
+    ), { timeout: 2500 });
+    rerender({ agent: { ...makeAgent("agent-1"), name: "LambdaX" } });
+    rerender({ agent: { ...makeAgent("agent-1"), name: "Theirs" } });
+    await user.keyboard("{Escape}");
+    await generalClosed();
+    expect(update.mock.calls.map(([, data]) => data)).toEqual([{ name: "LambdaX" }]);
+  });
+
+  it.each(["space during save", "undo before rejection"])(
+    "does not replace a remote starter after %s",
+    async (scenario) => {
+      const user = userEvent.setup();
+      let finish = () => {};
+      const { update, rerender } = renderSettings(makeAgent("agent-1"), async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        if (scenario === "undo before rejection") throw new Error("Rejected");
+      });
+      await startStarter(user, { complete: true });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      // The optimistic cache now contains the starter in the outgoing request.
+      rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
+      if (scenario === "space during save") {
+        await user.type(screen.getByLabelText("Suggestion 1 prompt"), " ");
+        await act(async () => finish());
+      } else {
+        await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
+        await act(async () => finish());
+        rerender({ agent: makeAgent("agent-1") });
+      }
+      expect(update).toHaveBeenCalledTimes(1);
+      rerender({ agent: makeAgent("agent-1", [{ label: "Theirs", prompt: "New" }]) });
+      await user.keyboard("{Escape}");
+      await generalClosed();
+      expect(update.mock.calls.map(([, data]) => data)).toEqual([reviewStarter]);
+    },
+  );
+
+  it("follows a newer starter list that replaces a failed save's rollback", async () => {
+    const user = userEvent.setup();
+    let finish = () => {};
+    const { update, rerender } = renderSettings(makeAgent("agent-1"), async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      throw new Error("Rejected");
+    });
+
+    await startStarter(user, { complete: true });
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
+    await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
+    await act(async () => finish());
+    // A refetch lands someone else's list without the rollback showing first.
+    rerender({ agent: makeAgent("agent-1", [{ label: "Theirs", prompt: "New" }]) });
+    expect(await screen.findAllByText("Theirs")).not.toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await generalClosed();
+
+    expect(update.mock.calls.map(([, data]) => data)).toEqual([reviewStarter]);
+  });
 });
