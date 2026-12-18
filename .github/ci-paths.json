@@ -30,6 +30,7 @@
     "README.md",
     "README.zh.md",
     "README.ja.md",
+    "README.pt-BR.md",
     "apps/web/features/landing/i18n/en.ts",
     "apps/web/features/landing/i18n/zh.ts",
     "apps/web/features/landing/i18n/ja.ts",
@@ -51,6 +52,7 @@
   ],
   "backend": [
     "server/**",
+    "packages/core/agents/mcp-support.ts",
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
     ".multica/environments.toml",
@@ -117,6 +119,7 @@
     "scripts/brand/*.mjs",
     "scripts/motion/*.mjs",
     "scripts/pr-shots",
+    "scripts/co-author",
     "server/cmd/multica/cmd_auth.go",
     "docs/assets/logo-*.svg",
     ".github/workflows/mobile-verify.yml",

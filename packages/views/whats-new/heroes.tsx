@@ -3,6 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
 import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
+import { createShortcutChord } from "@multica/core/shortcuts";
 import {
   AlarmClock,
   AppWindow,
@@ -11,28 +12,41 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronRight,
+  CircleCheck,
   CircleDot,
-  Clock,
+  Copy,
   Ellipsis,
+  FileText,
+  Flag,
   Folder,
   FolderKanban,
   FolderOpen,
+  GripVertical,
+  Info,
   Laptop,
+  Lightbulb,
+  MessageSquare,
   Paperclip,
+  Pin,
   Plus,
   Quote,
   RotateCw,
   ScrollText,
   Search,
   Server,
+  Sparkles,
   Square,
   Trash2,
+  Users,
   WeChat,
 } from "@multica/ui/icons";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
+import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useLocale, useT } from "../i18n";
 import { formatSnoozeTime } from "../inbox/components/inbox-snooze-time";
+import { StatusIcon } from "../issues/components/status-icon";
 
 /**
  * Hero art for the What's new deck: a small mock of the feature built from
@@ -74,7 +88,7 @@ function Surface({ className, children }: { className?: string; children: ReactN
   return (
     <div
       className={cn(
-        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute overflow-hidden rounded-lg bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -87,7 +101,7 @@ function Menu({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-[var(--menu-shadow)] ring-1 ring-black/5 dark:ring-white/10",
+        "absolute z-10 rounded-lg bg-popover p-1 text-popover-foreground shadow-menu ring-1 ring-black/5 dark:ring-white/10",
         className,
       )}
     >
@@ -110,7 +124,7 @@ function MenuItem({
   return (
     <div
       className={cn(
-        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:text-muted-foreground",
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         active && "bg-accent",
         danger && "text-destructive [&_svg]:text-destructive",
       )}
@@ -128,6 +142,7 @@ const SAMPLE = {
   webApp: "Web app",
   desktopApp: "Desktop app",
   agent: "Builder",
+  mcpUrl: "https://api.multica.ai/w/acme/mcp",
 };
 
 /* ── Community themes: the theme store ─────────────────────────────── */
@@ -224,7 +239,7 @@ function EnvRow({ icon, name, meta, active }: { icon: ReactNode; name: string; m
         <p className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-label font-medium">{name}</span>
           {active ? (
-            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-sm ring-1 ring-border">
+            <span className="grid size-5 place-items-center rounded-md bg-surface-raised text-muted-foreground shadow-surface ring-1 ring-border">
               <Ellipsis className="size-3.5" />
             </span>
           ) : (
@@ -369,8 +384,6 @@ function InboxRowArt({ title, detail, agent, active }: { title: number; detail: 
   );
 }
 
-const SNOOZE_PRESETS_SHOWN: InboxSnoozePreset[] = ["hours_1", "hours_3", "days_1", "days_3"];
-
 function SnoozeArt() {
   const { t } = useT("inbox");
   const { t: tLayout } = useT("layout");
@@ -379,11 +392,27 @@ function SnoozeArt() {
   const presetLabel: Record<InboxSnoozePreset, string> = {
     hours_1: t(($) => $.snooze.hours_1),
     hours_3: t(($) => $.snooze.hours_3),
-    days_1: t(($) => $.snooze.days_1),
-    days_3: t(($) => $.snooze.days_3),
-    weeks_1: t(($) => $.snooze.weeks_1),
+    today: t(($) => $.snooze.today),
+    tomorrow: t(($) => $.snooze.tomorrow),
+    next_week: t(($) => $.snooze.next_week),
   };
-  const options = inboxSnoozeOptions(now).filter((option) => SNOOZE_PRESETS_SHOWN.includes(option.preset));
+  const options = inboxSnoozeOptions(now);
+  const relativeOptions = options.filter((o) => o.group === "relative");
+  const calendarOptions = options.filter((o) => o.group === "calendar");
+  const renderRow = (option: (typeof options)[number], active: boolean) => (
+    <div
+      key={option.preset}
+      className={cn(
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap",
+        active && "bg-accent",
+      )}
+    >
+      <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+      <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+        {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
+      </span>
+    </div>
+  );
   return (
     <>
       <Surface className="top-4 left-6 w-[15rem]">
@@ -398,16 +427,11 @@ function SnoozeArt() {
           <InboxRowArt title={136} detail={72} agent />
         </div>
       </Surface>
-      <Menu className="top-[3.25rem] left-[10.75rem] w-52">
+      <Menu className="top-[2.75rem] left-[8.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
-        {options.map((option, i) => (
-          <MenuItem key={option.preset} icon={<Clock />} active={i === 0}>
-            <span>{presetLabel[option.preset]}</span>
-            <span className="ml-auto pl-2 text-caption text-muted-foreground tabular-nums">
-              {formatSnoozeTime(option.until, now, locale)}
-            </span>
-          </MenuItem>
-        ))}
+        {relativeOptions.map((option, i) => renderRow(option, i === 0))}
+        <div className="-mx-1 my-1 h-px bg-border" />
+        {calendarOptions.map((option) => renderRow(option, false))}
       </Menu>
     </>
   );
@@ -423,7 +447,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-[var(--floating-shadow)]">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (
@@ -746,6 +770,366 @@ function InboxTriageArt() {
   );
 }
 
+/* ── Create with agent: frequent agent and squad chips, ⌥1–⌥3 ──────── */
+
+const QUICK_SWITCH_ACTORS = [
+  { name: SAMPLE.agent, squad: false },
+  { name: "Scout", squad: false },
+  { name: "Atlas", squad: true },
+];
+
+function ActorChipArt({ name, squad, selected }: { name: string; squad: boolean; selected?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 items-center gap-1.5 rounded-md pr-2 pl-1",
+        selected ? "bg-surface-selected font-medium text-surface-selected-foreground" : "text-muted-foreground",
+      )}
+    >
+      <span className="grid size-4 place-items-center rounded-full bg-brand/10 text-brand">
+        {squad ? <Users className="size-2.5" /> : <Bot className="size-2.5" />}
+      </span>
+      {name}
+    </span>
+  );
+}
+
+function QuickSwitchArt() {
+  const { t } = useT("modals");
+  return (
+    <>
+      <Surface className="top-6 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption text-muted-foreground">{t(($) => $.create_issue.agent_breadcrumb)}</div>
+        <div className="px-3 pt-2 pb-3">
+          <TextLine words={[44, 30, 58, 36, 48]} />
+          <TextLine words={[52, 34]} />
+        </div>
+        <div className="flex items-center gap-2 px-4 pb-12 text-caption whitespace-nowrap">
+          <span className="text-muted-foreground">{t(($) => $.create_issue.agent.created_by)}</span>
+          <span className="flex items-center gap-0.5">
+            {QUICK_SWITCH_ACTORS.map((actor, i) => (
+              <ActorChipArt key={actor.name} name={actor.name} squad={actor.squad} selected={i === 1} />
+            ))}
+          </span>
+          <span className="grid size-6 place-items-center text-muted-foreground">
+            <ChevronDown className="size-3.5" />
+          </span>
+        </div>
+      </Surface>
+      <div className="dark absolute top-[5.1rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
+        {QUICK_SWITCH_ACTORS[1]!.name}
+        <ShortcutKeycaps shortcut={createShortcutChord("2", { alt: true })} decorative />
+      </div>
+    </>
+  );
+}
+
+/* ── Issue relations: Blocked by in the sidebar, with what starts next ── */
+
+const RELATION_BLOCKERS = [
+  { identifier: "MUL-12", ended: true, title: [44, 58] },
+  { identifier: "MUL-15", ended: false, title: [52, 36] },
+];
+
+function IssueRelationsArt() {
+  const { t } = useT("issues");
+  const ended = RELATION_BLOCKERS.filter((b) => b.ended).length;
+  return (
+    <Surface className="top-5 left-6 w-[19rem]">
+      <div className="flex h-8 items-center px-3">
+        <span className="text-label font-medium">{t(($) => $.relations.title)}</span>
+        <Plus className="ml-auto size-3.5 text-muted-foreground" />
+      </div>
+      <div className="px-1.5 pb-12">
+        <div className="flex items-center gap-1.5 px-1.5 pb-0.5 text-caption font-medium text-muted-foreground">
+          <Flag className="size-3.5 text-destructive" />
+          <span className="truncate">{t(($) => $.relations.blocked_by)}</span>
+          <span className="ml-auto shrink-0 font-normal tabular-nums">
+            {t(($) => $.waiting.marker_ended, { finished: ended, total: RELATION_BLOCKERS.length })}
+          </span>
+        </div>
+        {RELATION_BLOCKERS.map((blocker) => (
+          <div key={blocker.identifier} className="flex h-7 items-center gap-1.5 px-1.5 text-label">
+            {blocker.ended ? (
+              <CircleCheck className="size-3.5 shrink-0 text-success" />
+            ) : (
+              <CircleDot className="size-3.5 shrink-0 text-warning" />
+            )}
+            <span className="shrink-0 text-muted-foreground">{blocker.identifier}</span>
+            <TextLine words={blocker.title} />
+          </div>
+        ))}
+        <p className="px-1.5 pt-1 text-caption text-muted-foreground">
+          {t(($) => $.waiting.marker_auto_start, { name: SAMPLE.agent })}
+        </p>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── Workspace docs: the Docs tree and a passage picked for a comment ── */
+
+const DOCS_SAMPLE = { folder: "Runbooks", doc: "Deploy", other: "Onboarding" };
+
+function DocsArt() {
+  const { t } = useT("docs");
+  const { t: tLayout } = useT("layout");
+  return (
+    <>
+      <Surface className="top-4 left-6 flex w-[21.5rem]">
+        <div className="w-[9rem] shrink-0 border-r border-surface-border px-1 pt-1 pb-8">
+          <div className="flex h-7 items-center px-2 text-label font-medium">
+            {tLayout(($) => $.nav.docs)}
+            <Plus className="ml-auto size-3.5 text-muted-foreground" />
+          </div>
+          <FolderTreeRow icon={<FolderOpen />} label={DOCS_SAMPLE.folder} className="px-2" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.doc} className="bg-accent pl-5" />
+          <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.other} className="px-2" />
+        </div>
+        <div className="min-w-0 flex-1 px-3 pt-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-label font-medium">{DOCS_SAMPLE.doc}</span>
+            <span className="ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-success/10 px-1.5 text-micro font-medium text-success">
+              <span className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.editor.live)}
+            </span>
+          </div>
+          <div className="mt-2.5">
+            <TextLine words={[30, 42, 24]} />
+            <TextLine words={[40, 26, 32]} />
+            <TextLine words={[22, 36, 28, 18]} selected={[1, 2]} />
+            <TextLine words={[34, 44]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[4.05rem] left-[13.5rem] flex items-center py-0.5">
+        <MenuItem icon={<MessageSquare />}>{t(($) => $.comments.add)}</MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Pinned comments: the pinned list atop Activity, and Pin to top ── */
+
+function CommentAvatarArt({ agent, name }: { agent?: boolean; name: string }) {
+  return agent ? (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
+      <Bot className="size-3" />
+    </span>
+  ) : (
+    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-micro font-medium text-muted-foreground">
+      {name.charAt(0)}
+    </span>
+  );
+}
+
+function PinnedRowArt({ agent, name, preview }: { agent?: boolean; name: string; preview: number[] }) {
+  return (
+    <div className="flex h-7 items-center gap-2 px-2.5">
+      <Pin className="size-3 shrink-0 text-muted-foreground" />
+      <CommentAvatarArt agent={agent} name={name} />
+      <span className="shrink-0 text-label font-medium">{name}</span>
+      <div className="min-w-0 overflow-hidden">
+        <TextLine words={preview} />
+      </div>
+    </div>
+  );
+}
+
+function PinnedCommentsArt() {
+  const { t } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[24rem]">
+        <div className="flex h-7 items-center px-3.5 pt-1 text-label font-medium">
+          {t(($) => $.detail.activity_section)}
+        </div>
+        <div className="mx-3 mt-1 overflow-hidden rounded-lg ring-1 ring-border">
+          <PinnedRowArt agent name={SAMPLE.agent} preview={[56, 38, 64, 30]} />
+          <div className="border-t border-border/50">
+            <PinnedRowArt name={SAMPLE.author} preview={[44, 60, 30, 48]} />
+          </div>
+        </div>
+        <div className="px-3.5 pt-3 pb-8">
+          <div className="flex items-center gap-2">
+            <CommentAvatarArt agent name={SAMPLE.agent} />
+            <span className="text-label font-medium">{SAMPLE.agent}</span>
+          </div>
+          <div className="mt-1 pl-7">
+            <TextLine words={[40, 56, 30, 48, 36]} />
+            <TextLine words={[52, 34, 60]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[8.5rem] left-[9rem] flex items-center py-0.5">
+        <MenuItem icon={<Pin />} active>
+          {t(($) => $.comment.pin.pin_action)}
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Block editing: a tip callout, a block handle, and the / menu ──── */
+
+function BlockEditingArt() {
+  const { t } = useT("editor");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[24rem]">
+        <div className="space-y-1.5 pt-2 pr-3.5 pb-8 pl-6">
+          <div className="relative">
+            <GripVertical className="absolute top-[3px] -left-5 size-3.5 text-muted-foreground" />
+            <TextLine words={[44, 58, 32, 50]} />
+          </div>
+          <div className="flex items-center gap-2 rounded-md border border-success/25 bg-success/10 px-2 py-1.5">
+            <Lightbulb className="size-3.5 shrink-0 text-success" />
+            <TextLine words={[52, 36, 60, 28]} />
+          </div>
+          <div className="flex h-5 items-center px-[3px] text-label">
+            /
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </div>
+          <div>
+            <TextLine words={[60, 40, 52, 36]} />
+            <TextLine words={[48, 30, 56]} />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[6.85rem] left-12 w-40">
+        <MenuItem icon={<Info />} active>
+          {t(($) => $.block_menu.blocks.callout)}
+        </MenuItem>
+        <MenuItem icon={<ChevronRight />}>{t(($) => $.block_menu.blocks.toggle)}</MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Multica MCP: the endpoint URL, and a comment an MCP client posted ── */
+
+function MulticaMcpArt() {
+  const { t } = useT("settings");
+  const { t: tIssues } = useT("issues");
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[21.5rem]">
+        <div className="px-4 pt-3.5 pb-10">
+          <div className="flex items-center gap-2">
+            <span className="text-label font-medium">{t(($) => $.multica_mcp.endpoint_label)}</span>
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.multica_mcp.oauth_badge)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-2.5 py-1.5 font-mono text-caption">
+              {SAMPLE.mcpUrl}
+            </span>
+            <span className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-border">
+              <Copy className="size-3.5" />
+              {t(($) => $.multica_mcp.copy_url)}
+            </span>
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-2.5">
+        <div className="flex items-center gap-2">
+          <CommentAvatarArt name={SAMPLE.author} />
+          <span className="shrink-0 text-label font-medium">{SAMPLE.author}</span>
+          <span className="inline-flex min-w-0 items-center truncate rounded-sm border border-border bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+            {tIssues(($) => $.comment.mcp_source.badge_with_client, { client: t(($) => $.multica_mcp.clients.claude) })}
+          </span>
+        </div>
+        <div className="mt-1 pl-7">
+          <TextLine words={[40, 56, 30, 44]} />
+        </div>
+      </Menu>
+    </>
+  );
+}
+
+/* ── Workflow routing: a step reference in the instructions, Next step by instructions ── */
+
+function StepRefArt({ status, label }: { status: "in_review" | "blocked"; label: string }) {
+  return (
+    <span className="mx-[3px] inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-label font-medium whitespace-nowrap">
+      <StatusIcon status={status} className="size-3.5" />
+      {label}
+    </span>
+  );
+}
+
+function WorkflowRoutingArt() {
+  const { t } = useT("issues");
+  return (
+    <Surface className="top-4 left-6 w-[21rem]">
+      <div className="px-4 pt-3 pb-10">
+        <span className="text-caption font-medium">{t(($) => $.workflows.handoff.instructions)}</span>
+        <div className="mt-1.5 rounded-md border border-input">
+          <div className="flex items-center overflow-hidden px-2 py-1.5">
+            <TextLine words={[30, 44]} />
+            <StepRefArt status="in_review" label={t(($) => $.status.in_review)} />
+            <TextLine words={[26, 40, 34]} />
+          </div>
+          <div className="mx-2 flex items-center gap-2 border-t border-surface-border py-1.5 text-caption">
+            <span className="shrink-0 font-medium text-brand">{t(($) => $.workflows.handoff.ref_insert)}</span>
+            <span className="truncate text-muted-foreground">{t(($) => $.workflows.handoff.ref_insert_hint)}</span>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-surface-border pt-3">
+          <span className="text-caption font-medium">{t(($) => $.workflows.handoff.next_step)}</span>
+          <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-caption font-medium ring-1 ring-border">
+            {t(($) => $.workflows.handoff.route_instructions)}
+            <ChevronDown className="size-3.5 text-muted-foreground" />
+          </span>
+        </div>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── Billing: the Business plan card and the free trial offer ──────── */
+
+function BillingPlansArt() {
+  const { t } = useT("billing");
+  const features = [
+    t(($) => $.workspace.upgrade.features.business_everything),
+    t(($) => $.workspace.upgrade.features.business_access),
+  ];
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[21rem]">
+        <div className="px-4 pt-3 pb-10">
+          <div className="flex items-center gap-2">
+            <span className="text-body font-semibold">{t(($) => $.workspace.plan.business)}</span>
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 text-micro font-medium text-primary-foreground">
+              {t(($) => $.workspace.upgrade.recommended)}
+            </span>
+          </div>
+          <ul className="mt-2 space-y-1">
+            {features.map((feature) => (
+              <li key={feature} className="flex items-center gap-2 text-caption">
+                <Check className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{feature}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Surface>
+      <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
+        <div className="flex h-5 items-center gap-2 px-0.5">
+          <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
+        </div>
+        <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.launch.start)}
+        </span>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -758,3 +1142,11 @@ export const PROJECT_FOLDERS_HERO: WhatsNewHero = { ground: "brand", Art: Projec
 export const INBOX_TABS_HERO: WhatsNewHero = { ground: "lime", Art: InboxTabsArt };
 export const PROJECT_OVERVIEW_HERO: WhatsNewHero = { ground: "ice", Art: ProjectOverviewArt };
 export const INBOX_TRIAGE_HERO: WhatsNewHero = { ground: "orange", Art: InboxTriageArt };
+export const QUICK_SWITCH_HERO: WhatsNewHero = { ground: "lime", Art: QuickSwitchArt };
+export const ISSUE_RELATIONS_HERO: WhatsNewHero = { ground: "ice", Art: IssueRelationsArt };
+export const DOCS_HERO: WhatsNewHero = { ground: "brand", Art: DocsArt };
+export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: PinnedCommentsArt };
+export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEditingArt };
+export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };
+export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: WorkflowRoutingArt };
+export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };

@@ -37,6 +37,7 @@ type IssueStatusResponse struct {
 	Color       string  `json:"color"`
 	Icon        string  `json:"icon"`
 	IsSystem    bool    `json:"is_system"`
+	ParksAgent  bool    `json:"parks_agent"`
 	Position    float64 `json:"position"`
 	ArchivedAt  *string `json:"archived_at"`
 	CreatedAt   string  `json:"created_at"`
@@ -65,6 +66,7 @@ func issueStatusToResponse(s db.IssueStatus) IssueStatusResponse {
 		Color:       s.Color,
 		Icon:        s.Icon,
 		IsSystem:    s.IsSystem,
+		ParksAgent:  s.ParksAgent && s.Category != issuestatus.CategoryDone && s.Category != issuestatus.CategoryClosed,
 		Position:    s.Position,
 		ArchivedAt:  timestampToPtr(s.ArchivedAt),
 		CreatedAt:   timestampToString(s.CreatedAt),
@@ -81,6 +83,7 @@ type CreateIssueStatusRequest struct {
 	Category    string `json:"category"`
 	Color       string `json:"color"`
 	Icon        string `json:"icon"`
+	ParksAgent  *bool  `json:"parks_agent,omitempty"`
 }
 
 // UpdateIssueStatusRequest deliberately has no Key or Category field. Both are
@@ -92,6 +95,7 @@ type UpdateIssueStatusRequest struct {
 	Color       *string  `json:"color"`
 	Icon        *string  `json:"icon"`
 	Position    *float64 `json:"position"`
+	ParksAgent  *bool    `json:"parks_agent,omitempty"`
 }
 
 // ListIssueStatuses returns the workspace's status catalog in display order.
@@ -192,6 +196,12 @@ func (h *Handler) CreateIssueStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	parksAgent := req.ParksAgent != nil && *req.ParksAgent
+	if parksAgent && !issuestatus.CanConfigureParking(explicitKey, category, false) {
+		writeError(w, http.StatusBadRequest, "terminal statuses cannot configure agent parking")
+		return
+	}
+
 	entry, badRequest, err := h.createIssueStatusEntry(r.Context(), wsUUID, req.Category, db.CreateIssueStatusEntryParams{
 		WorkspaceID: wsUUID,
 		Key:         explicitKey,
@@ -200,6 +210,7 @@ func (h *Handler) CreateIssueStatus(w http.ResponseWriter, r *http.Request) {
 		Category:    category,
 		Color:       strings.ToLower(color),
 		Icon:        req.Icon,
+		ParksAgent:  parksAgent,
 	})
 	if badRequest != "" {
 		writeError(w, http.StatusBadRequest, badRequest)
@@ -295,9 +306,9 @@ func createIssueStatusEntryLocked(ctx context.Context, qtx *db.Queries, workspac
 	return entry, "", nil
 }
 
-// UpdateIssueStatus edits a custom status's presentation. Built-in statuses are
-// immutable in v1 — name and color included — so the default workspace looks
-// and behaves identically for everyone who never opens this settings page.
+// UpdateIssueStatus edits a custom status's presentation and per-status agent
+// parking, or toggles parks_agent on built-in backlog (MUL-11419). Built-in
+// presentation fields (name, description, color, icon) remain locked.
 func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 	entry, wsUUID, member, ok := h.loadIssueStatusForAdmin(w, r)
 	if !ok {
@@ -310,12 +321,19 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	hasPresentationFields := req.Name != nil || req.Description != nil || req.Color != nil || req.Icon != nil || req.Position != nil
 	if entry.IsSystem {
-		writeError(w, http.StatusForbidden, "built-in statuses cannot be modified")
-		return
+		if entry.Key != issuestatus.Backlog || hasPresentationFields || req.ParksAgent == nil {
+			writeError(w, http.StatusForbidden, "built-in statuses cannot be modified")
+			return
+		}
 	}
 	if entry.ArchivedAt.Valid {
 		writeError(w, http.StatusConflict, "archived statuses cannot be modified")
+		return
+	}
+	if req.ParksAgent != nil && !issuestatus.CanConfigureParking(entry.Key, entry.Category, entry.IsSystem) {
+		writeError(w, http.StatusBadRequest, "agent auto-start cannot be configured for this status")
 		return
 	}
 
@@ -357,16 +375,84 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 	if req.Position != nil {
 		position = pgtype.Float8{Float64: *req.Position, Valid: true}
 	}
+	var parksAgent pgtype.Bool
+	if req.ParksAgent != nil {
+		parksAgent = pgtype.Bool{Bool: *req.ParksAgent, Valid: true}
+	}
 
-	updated, err := h.Queries.UpdateIssueStatusEntry(r.Context(), db.UpdateIssueStatusEntryParams{
-		ID:          entry.ID,
-		WorkspaceID: wsUUID,
-		Name:        name,
-		Description: description,
-		Color:       color,
-		Icon:        icon,
-		Position:    position,
-	})
+	// Enabling parking is mutually exclusive with workflow handoffs on this
+	// status. Take the exclusive catalog lock so a concurrent workflow save
+	// cannot add a handoff between this check and the update.
+	enablingParking := req.ParksAgent != nil && *req.ParksAgent && !entry.ParksAgent
+	var updated db.IssueStatus
+	var err error
+	if enablingParking {
+		tx, txErr := h.TxStarter.Begin(r.Context())
+		if txErr != nil {
+			slog.Warn("UpdateIssueStatus begin failed", append(logger.RequestAttrs(r), "error", txErr)...)
+			writeError(w, http.StatusInternalServerError, "failed to update issue status")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		qtx := h.Queries.WithTx(tx)
+		if lockErr := qtx.LockIssueStatusCatalog(r.Context(), wsUUID); lockErr != nil {
+			slog.Warn("UpdateIssueStatus lock failed", append(logger.RequestAttrs(r), "error", lockErr)...)
+			writeError(w, http.StatusInternalServerError, "failed to update issue status")
+			return
+		}
+		handoffWorkflows, wfErr := workflowNamesWithHandoffOnStatus(r.Context(), qtx, wsUUID, entry.Key)
+		if wfErr != nil {
+			slog.Warn("UpdateIssueStatus workflow check failed", append(logger.RequestAttrs(r), "error", wfErr)...)
+			writeError(w, http.StatusInternalServerError, "failed to check workflows using status")
+			return
+		}
+		if len(handoffWorkflows) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":     fmt.Sprintf("cannot park status: workflow %q hands issues off on this status; remove that handoff first", handoffWorkflows[0]),
+				"code":      "status_has_workflow_handoff",
+				"workflows": handoffWorkflows,
+			})
+			return
+		}
+		if entry.IsSystem {
+			updated, err = qtx.UpdateBuiltInStatusParksAgent(r.Context(), db.UpdateBuiltInStatusParksAgentParams{
+				ID:          entry.ID,
+				WorkspaceID: wsUUID,
+				ParksAgent:  *req.ParksAgent,
+			})
+		} else {
+			updated, err = qtx.UpdateIssueStatusEntry(r.Context(), db.UpdateIssueStatusEntryParams{
+				ID:          entry.ID,
+				WorkspaceID: wsUUID,
+				Name:        name,
+				Description: description,
+				Color:       color,
+				Icon:        icon,
+				Position:    position,
+				ParksAgent:  parksAgent,
+			})
+		}
+		if err == nil {
+			err = tx.Commit(r.Context())
+		}
+	} else if entry.IsSystem {
+		updated, err = h.Queries.UpdateBuiltInStatusParksAgent(r.Context(), db.UpdateBuiltInStatusParksAgentParams{
+			ID:          entry.ID,
+			WorkspaceID: wsUUID,
+			ParksAgent:  *req.ParksAgent,
+		})
+	} else {
+		updated, err = h.Queries.UpdateIssueStatusEntry(r.Context(), db.UpdateIssueStatusEntryParams{
+			ID:          entry.ID,
+			WorkspaceID: wsUUID,
+			Name:        name,
+			Description: description,
+			Color:       color,
+			Icon:        icon,
+			Position:    position,
+			ParksAgent:  parksAgent,
+		})
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The row moved out from under us (archived concurrently, or the
@@ -384,6 +470,29 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishIssueStatusChanged(uuidToString(wsUUID), member, "updated")
 	writeJSON(w, http.StatusOK, issueStatusToResponse(updated))
+}
+
+// workflowNamesWithHandoffOnStatus lists workspace workflows that configure a
+// handoff handler on statusKey.
+func workflowNamesWithHandoffOnStatus(ctx context.Context, q *db.Queries, wsUUID pgtype.UUID, statusKey string) ([]string, error) {
+	rows, err := q.ListIssueWorkflows(ctx, wsUUID)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, row := range rows {
+		steps, err := issueworkflow.DecodeSteps(row.Steps)
+		if err != nil {
+			continue
+		}
+		for _, step := range steps {
+			if step.StatusKey == statusKey && step.HandsOff() {
+				names = append(names, row.Name)
+				break
+			}
+		}
+	}
+	return names, nil
 }
 
 // These identifiers describe geometry, not workflow semantics. Empty selects

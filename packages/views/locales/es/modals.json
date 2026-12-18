@@ -63,7 +63,19 @@
     "toast_failed": "La acción falló",
     "create_will_start": "{{name}} empezará a trabajar justo después de la creación.",
     "create_will_start_squad": "El líder de {{name}} lo revisará y empezará a asignar trabajo justo después de la creación.",
-    "create_parked": "Asignada: no empezará a trabajar en el backlog."
+    "create_parked": "Asignada: no empezará a trabajar en el backlog.",
+    "title_assign_parked": "La tarea está en {{status}}",
+    "assign_parked_single": "Asignar esta tarea a {{name}}. Los agentes permanecen en pausa mientras esté en {{status}}.",
+    "keep_parked": "Asignar en {{status}}",
+    "move_todo_and_start": "Mover a Por hacer e iniciar",
+    "title_assign_batch_parked": "Las tareas están en estados en pausa",
+    "assign_batch_all_parked": "Las {{count}} tareas seleccionadas están en pausa. Asignar a {{name}} no las iniciará automáticamente.",
+    "keep_batch_parked": "Asignar y dejar en pausa",
+    "assign_batch_mixed": "Asignar {{count}} tareas a {{name}}. {{parkedCount}} están en pausa y no se iniciarán automáticamente.",
+    "promote_batch_parked_checkbox": "Mover también esas {{parkedCount}} tareas a Por hacer e iniciar",
+    "confirm_assign_and_move": "Asignar y mover a Por hacer",
+    "create_parked_status": "Asignada a {{name}}, pero {{status}} está en pausa y no iniciará automáticamente.",
+    "switch_to_todo": "Cambiar a Por hacer"
   },
   "create_squad": {
     "title": "Crear squad",
@@ -79,8 +91,6 @@
     "members_optional": "(opcional)",
     "members_hint": "El líder puede delegar subtareas en estos miembros.",
     "members_placeholder": "Añade agentes o miembros del espacio de trabajo",
-    "members_selected_count_one": "{{count}} seleccionado",
-    "members_selected_count_other": "{{count}} seleccionados",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Quitar a {{name}}",
     "picker_search_placeholder": "Buscar agentes y miembros...",
@@ -174,13 +184,14 @@
       "addon_description": "Compra más ejecuciones para reanudar las ejecuciones de autopilot este mes, o espera a que se restablezca la asignación.",
       "contact_addon_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones, o espera a que se restablezca la asignación.",
       "contact_addon_or_upgrade_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan, o espera a que se restablezca la asignación.",
+      "trial_description": "Al suscribirte, la asignación de este mes vuelve a empezar y las ejecuciones de autopilot se reanudan de inmediato. O espera a que se restablezca la asignación.",
+      "contact_trial_description": "Pide a un propietario o administrador del espacio de trabajo que se suscriba; así la asignación de este mes vuelve a empezar. O espera a que se restablezca la asignación.",
       "addon_action": "Comprar más ejecuciones",
       "upgrade_business_action": "Mejorar a Business"
     },
     "toast_link_subissues_all_failed": "No se han podido vincular las subtareas",
     "toast_link_subissues_partial": "No se han podido vincular {{failed}} de {{total}} subtareas",
     "toast_link_labels_failed": "No se han podido adjuntar las etiquetas",
-    "toast_set_properties_failed": "No se han podido establecer {{count}} valores de propiedad personalizada",
     "unavailable_property_removed": "Se eliminó del borrador una propiedad personalizada no disponible. Revísalo antes de enviarlo de nuevo.",
     "switch_to_agent": "Cambiar a agente",
     "switch_to_agent_tooltip": "Cambiar a creación con agente: describe en una línea y deja que el agente la registre",
@@ -214,8 +225,9 @@
     },
     "agent": {
       "created_by": "Creado por",
-      "select_agent_aria": "Seleccionar agente",
       "pick_an_agent": "Elige un agente…",
+      "all_actors": "Todos los agentes y squads",
+      "frequent_actors_aria": "Usados con frecuencia",
       "no_agents": "No hay agentes ni squads disponibles.",
       "search_placeholder": "Buscar agentes y squads…",
       "agents_group": "Agentes",
@@ -241,7 +253,11 @@
       "error_unknown": "No se ha podido enviar. Inténtalo de nuevo.",
       "sub_issue_of": "Subtarea de {{identifier}}",
       "qoder_attachments_unsupported": "Qoder Cloud Agents no puede leer adjuntos. Quítalos o elige otro agente."
-    }
+    },
+    "submit_parked": "Crear y pausar",
+    "toast_created_parked": "Tarea creada (en pausa en {{status}})",
+    "toast_move_todo_and_start": "Mover a Por hacer e iniciar",
+    "toast_created_suppressed": "Tarea creada (sin iniciar)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

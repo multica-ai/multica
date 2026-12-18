@@ -2,7 +2,10 @@ package agentinvoke
 
 import (
 	"context"
+	"errors"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -19,12 +22,24 @@ func Allowed(ctx context.Context, q *db.Queries, agent db.Agent, actorType, acto
 
 	isWorkspaceMember := false
 	if effectiveUser != "" {
-		if m, err := member(ctx, q, effectiveUser, workspaceID); err == nil {
-			if projectaccess.IsGuestRole(m.Role) {
-				return false
-			}
-			isWorkspaceMember = true
+		m, err := member(ctx, q, effectiveUser, workspaceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The human behind the chain has left the workspace. Nothing
+			// they started may trigger new runs, including a server-side
+			// replay of comments their agent posted while they were a
+			// member, so the workspace-internal exception below must not
+			// stand in for them.
+			return false
 		}
+		if err != nil {
+			return false
+		}
+		// Guests never run agents (MUL-9420), not even one they owned
+		// before becoming a guest.
+		if projectaccess.IsGuestRole(m.Role) {
+			return false
+		}
+		isWorkspaceMember = true
 	}
 
 	// The agent owner may always invoke their own agent.
@@ -84,5 +99,11 @@ func member(ctx context.Context, q *db.Queries, userID, workspaceID string) (db.
 	if err != nil {
 		return db.Member{}, err
 	}
-	return q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user, WorkspaceID: workspace})
+	m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user, WorkspaceID: workspace})
+	if err != nil {
+		return m, err
+	}
+	// A machine credential authenticates as its owner; its role is capped at
+	// what the people behind it could do.
+	return middleware.CapMachineRole(ctx, q, m)
 }

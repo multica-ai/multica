@@ -10,7 +10,6 @@ import { useIssuePeekActions } from "../surface/peek-context";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   useSensor,
   useSensors,
   useDroppable,
@@ -26,6 +25,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Virtuoso } from "react-virtuoso";
 import { ChevronRight, EyeOff, GripVertical, MoreHorizontal, Pencil, Plus } from "@multica/ui/icons";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type {
   Issue,
   IssueAssigneeType,
@@ -37,9 +37,10 @@ import type {
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import { useViewBaseline } from "../surface/view-baseline-context";
 import { filterIssues, type IssueFilters } from "../utils/filter";
-import { getMoveAnchors } from "../utils/drag-utils";
+import { getMoveAnchors, insertIdByPosition, IssueCardPointerSensor } from "../utils/drag-utils";
 import type { SwimlaneGrouping } from "@multica/core/issues/stores/view-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -61,6 +62,7 @@ import { StatusHeading } from "./status-heading";
 import { InfiniteScrollSentinel } from "./infinite-scroll-sentinel";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { AppLink } from "../../navigation";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { VirtuosoSeed } from "../../common/virtuoso-seed";
@@ -663,6 +665,7 @@ function SwimLaneViewImpl({
 
   const activeFilters = useMemo(() => ({
     // Status is enforced by visible-column rendering, not by filterIssues
+    assigneeTypeFilter: activeFiltersProp?.assigneeTypeFilter,
     statusFilters: [],
     priorityFilters: activeFiltersProp?.priorityFilters ?? [],
     assigneeFilters: activeFiltersProp?.assigneeFilters ?? [],
@@ -1078,7 +1081,7 @@ function SwimLaneViewImpl({
   );
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(IssueCardPointerSensor, {
       activationConstraint: { distance: 5 },
     }),
   );
@@ -1111,6 +1114,7 @@ function SwimLaneViewImpl({
         const overCell = findCellIn(prev, cellSet, overId);
         if (!activeCell || !overCell) return prev;
         if (issueMapRef.current.get(activeId)?.status !== overCell.status && entryOf(overCell.status)?.archived_at) return prev;
+        if (sortBy !== "position") return prev;
         if (
           activeCell.laneKey === overCell.laneKey &&
           activeCell.status === overCell.status
@@ -1185,7 +1189,7 @@ function SwimLaneViewImpl({
         };
       });
     },
-    [cellSet, laneByKey, entryOf],
+    [cellSet, laneByKey, entryOf, sortBy],
   );
 
   const handleDragEnd = useCallback(
@@ -1280,12 +1284,44 @@ function SwimLaneViewImpl({
         return;
       }
 
-      let finalCells = cols;
-      // Handle reordering within the same target cell upon drop.
-      if (
+      const sameCell =
         activeCell.laneKey === overCell.laneKey &&
-        activeCell.status === overCell.status
-      ) {
+        activeCell.status === overCell.status;
+      let finalCells = cols;
+      if (sortBy !== "position") {
+        if (sameCell) {
+          reset();
+          if (activeId !== overId) {
+            toast.info(t(($) => $.board.manual_reorder_hint), {
+              id: "issue-manual-reorder-hint",
+            });
+          }
+          return;
+        }
+        // Only the lane or status changes, as on Board and List. The anchors
+        // come from the card's manual position, not the slot it was dropped in:
+        // neighbors on screen can have positions that run backwards, and the
+        // server rejects the whole move for those.
+        const without = (laneKey: string, status: string) =>
+          (cols[laneKey]?.[status] ?? []).filter((id) => id !== activeId);
+        const sourceIds = without(activeCell.laneKey, activeCell.status);
+        const targetIds = insertIdByPosition(
+          without(overCell.laneKey, overCell.status),
+          activeId,
+          issueMapRef.current.get(activeId)?.position ?? 0,
+          issueMapRef.current,
+        );
+        finalCells = {
+          ...cols,
+          [activeCell.laneKey]: { ...cols[activeCell.laneKey], [activeCell.status]: sourceIds },
+        };
+        finalCells[overCell.laneKey] = {
+          ...finalCells[overCell.laneKey],
+          [overCell.status]: targetIds,
+        };
+        setLocalCells(finalCells);
+      } else if (sameCell) {
+        // Handle reordering within the same target cell upon drop.
         const ids = cols[activeCell.laneKey]?.[activeCell.status];
         if (ids) {
           const oldIndex = ids.indexOf(activeId);
@@ -1311,8 +1347,10 @@ function SwimLaneViewImpl({
       }
 
       const finalIds = finalCells[finalOverCell.laneKey]?.[finalOverCell.status] ?? [];
-      const newPosition = computePosition(finalIds, activeId, issueMapRef.current);
       const currentIssue = issueMapRef.current.get(activeId);
+      const newPosition = sortBy === "position"
+        ? computePosition(finalIds, activeId, issueMapRef.current)
+        : (currentIssue?.position ?? 0);
       const targetLane = laneByKey.get(finalOverCell.laneKey);
       if (!targetLane) {
         reset();
@@ -1358,7 +1396,7 @@ function SwimLaneViewImpl({
         },
       );
     },
-    [cells, cellSet, laneByKey, laneGroups, onMoveIssue, swimlaneGrouping, viewStoreApi, entryOf],
+    [cells, cellSet, laneByKey, laneGroups, onMoveIssue, swimlaneGrouping, viewStoreApi, entryOf, sortBy, t],
   );
 
   // Grid template: one column per status, fixed width COLUMN_WIDTH, gap COLUMN_GAP.
@@ -1674,7 +1712,7 @@ function DraggableSwimLane({
   }, 0);
 
   return (
-    <div ref={setNodeRef} style={style} className={`flex flex-col transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${isDragging ? "opacity-50" : ""}`}>
+    <div ref={setNodeRef} style={style} className={`flex flex-col transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${isDragging ? "opacity-50" : ""}`}>
       {/* Non-interactive container — the inner collapse button and any
           ancillary links (e.g. open-parent) are independent controls so we
           don't nest an <a> inside a <button>. The drag listeners attach
@@ -1697,7 +1735,10 @@ function DraggableSwimLane({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:bg-accent/70"
         >
           <ChevronRight
-            className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${isCollapsed ? "" : "rotate-90"}`}
+            className={cn(
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+              !isCollapsed && "rotate-90",
+            )}
           />
           {lane.parentIssue && (
             <StatusIcon
@@ -1722,9 +1763,11 @@ function DraggableSwimLane({
               {lane.identifier}
             </span>
           )}
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {laneTotal}
-          </span>
+          <NumberFlow
+            value={laneTotal}
+            format={{ maximumFractionDigits: 0 }}
+            className="shrink-0 text-caption text-muted-foreground"
+          />
         </button>
         {lane.parentIssue && (
           <DeferredTooltip
@@ -1742,7 +1785,7 @@ function DraggableSwimLane({
         )}
       </div>
       {/* Cells row — each cell mirrors a BoardColumn body */}
-      {!isCollapsed && (
+      <PanelDisclosure open={!isCollapsed}>
         <div style={gridStyle}>
           {sortedStatuses.map((status) => {
             const cId = cellId(lane.key, status);
@@ -1770,7 +1813,7 @@ function DraggableSwimLane({
             );
           })}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }
@@ -1816,6 +1859,7 @@ function SwimLaneCell({
   // Never show the hover highlight on a readOnly cell — the guards will
   // reject the drop, so visual confirmation would be misleading.
   const { t } = useT("issues");
+  const sortBy = useViewStore((s) => s.sortBy);
   const { categoryOf, entryOf } = statusCatalog;
   const archived = !!entryOf(status)?.archived_at;
   const isOver = !readOnly && !archived && droppableIsOver;
@@ -1858,6 +1902,7 @@ function SwimLaneCell({
               project={
                 issue.project_id ? projectMap?.get(issue.project_id) : undefined
               }
+              disableSorting={sortBy !== "position"}
             />
           ))}
         </SortableContext>

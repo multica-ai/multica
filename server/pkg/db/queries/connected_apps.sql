@@ -50,18 +50,6 @@ WHERE id = $1 AND workspace_id = $2;
 UPDATE user_composio_connection SET last_used_at = now()
 WHERE id = $1 AND user_id = $2;
 
--- name: SetComposioConnectionStatusByAccount :exec
--- Webhook path: Composio names only the connected account. Applies to either
--- kind of row; revoked rows stay revoked.
-WITH personal AS (
-    UPDATE user_composio_connection
-    SET status = sqlc.arg('status')::text, updated_at = now()
-    WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked'
-)
-UPDATE workspace_composio_connection
-SET status = sqlc.arg('status')::text, updated_at = now()
-WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked';
-
 -- name: ListUserComposioConnectionsAnyStatus :many
 -- A member's personal accounts in one workspace for the app list: active and
 -- expired.
@@ -266,9 +254,9 @@ WHERE workspace_id = $1
 INSERT INTO app_tool_call (
     workspace_id, task_id, agent_id, issue_id, chat_session_id, triggered_by,
     account_scope, account_owner_user_id, toolkit_slug, tool_slug, action_class,
-    outcome, request_id, error
+    outcome, request_id, error, metered_period_start
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 );
 
 -- name: ListTeamAppToolCalls :many
@@ -368,11 +356,32 @@ WHERE workspace_id = $1 AND toolkit_slug = $2 AND approver_user_id = $3
 LIMIT 1;
 
 -- name: ArchiveAppRequestInbox :many
--- A withdrawn ask leaves the admins nothing to answer.
+-- A withdrawn or decided team account request leaves the admins nothing to
+-- answer. keep_recipient_id, when set, is the admin who decided it: their
+-- item stays where they acted on it.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND type = 'app_connect_requested' AND archived = false
   AND details->>'request_id' = sqlc.arg('request_id')::text
+  AND recipient_id IS DISTINCT FROM sqlc.narg('keep_recipient_id')::uuid
 RETURNING recipient_type, recipient_id;
+
+-- name: ListAppRequestInboxHolders :many
+-- The members holding an open notification for any of the requests.
+SELECT DISTINCT recipient_id FROM inbox_item
+WHERE workspace_id = $1 AND type = 'app_connect_requested' AND NOT archived
+  AND recipient_type = 'member'
+  AND details->>'request_id' = ANY(sqlc.arg('request_ids')::text[]);
+
+-- name: ListTeamConnectNotifiedRecipients :many
+-- Of recipient_ids, the members who already hold an open notification for a
+-- pending request for this app's team account, so are not told again.
+SELECT DISTINCT i.recipient_id FROM inbox_item i
+JOIN app_action_request r ON r.id = (i.details->>'request_id')::uuid
+WHERE i.workspace_id = $1 AND i.recipient_type = 'member'
+  AND i.recipient_id = ANY(sqlc.arg('recipient_ids')::uuid[])
+  AND i.type = 'app_connect_requested' AND NOT i.archived
+  AND r.workspace_id = $1 AND r.toolkit_slug = $2 AND r.kind = 'connect'
+  AND r.account_scope = 'team' AND r.status = 'pending';
 
 -- name: ListTeamAccountRequestSummaries :many
 -- One row per app with open requests for a team account: who is waiting and

@@ -244,6 +244,26 @@ describe("ApiClient schema fallback", () => {
       expect(res[0]?.labels?.[0]?.resource_type).toBe("skill");
     });
 
+    it("defaults visibility to the whole workspace when an older server omits it", async () => {
+      stubFetchJson([baseSkill]);
+      const [skill] = await new ApiClient("https://api.example.test").listSkills();
+      expect(skill).toMatchObject({ visibility: "workspace", visible_to: [] });
+    });
+
+    it("keeps a member list and reads malformed visibility fields as the defaults", async () => {
+      stubFetchJson([
+        { ...baseSkill, visibility: "members", visible_to: ["user-2"] },
+        { ...baseSkill, id: "skill-2", visibility: "team-only", visible_to: "user-2" },
+        { ...baseSkill, id: "skill-3", visibility: null, visible_to: null },
+      ]);
+      const skills = await new ApiClient("https://api.example.test").listSkills();
+      expect(skills.map((s) => [s.id, s.visibility, s.visible_to])).toEqual([
+        ["skill-1", "members", ["user-2"]],
+        ["skill-2", "workspace", []],
+        ["skill-3", "workspace", []],
+      ]);
+    });
+
     it("catches malformed labels to [] without dropping the skill", async () => {
       stubFetchJson([{ ...baseSkill, labels: [{ nope: true }] }]);
       const client = new ApiClient("https://api.example.test");
@@ -251,6 +271,46 @@ describe("ApiClient schema fallback", () => {
       expect(res).toHaveLength(1);
       expect(res[0]?.id).toBe("skill-1");
       expect(res[0]?.labels).toEqual([]);
+    });
+  });
+
+  describe("getSkill / updateSkill", () => {
+    const skill = {
+      id: "skill-1",
+      workspace_id: "ws-1",
+      name: "review-helper",
+      content: "# Review",
+      files: [],
+    };
+
+    it("defaults the fields older servers omit", async () => {
+      stubFetchJson(skill);
+      await expect(new ApiClient("https://api.example.test").getSkill("skill-1")).resolves.toMatchObject({
+        id: "skill-1",
+        visibility: "workspace",
+        visible_to: [],
+      });
+    });
+
+    it("sends the access change and reads the saved member list back", async () => {
+      stubFetchJson({ ...skill, visibility: "members", visible_to: ["user-2"] });
+      const saved = await new ApiClient("https://api.example.test").updateSkill("skill-1", {
+        visibility: "members",
+        visible_to: ["user-2"],
+      });
+      expect(saved).toMatchObject({ visibility: "members", visible_to: ["user-2"] });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+        method: "PUT",
+        body: JSON.stringify({ visibility: "members", visible_to: ["user-2"] }),
+      });
+    });
+
+    it("fails instead of inventing an id-less skill from a malformed response", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.getSkill("skill-1")).rejects.toThrow("malformed skill");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.updateSkill("skill-1", { name: "x" })).rejects.toThrow("malformed skill");
     });
   });
 
@@ -1623,6 +1683,7 @@ describe("workspace subscription contract", () => {
       checkPlanChange: false,
       // An older cloud sends no add-on action and no add-on summary.
       purchaseAutopilotRuns: false,
+      startTrial: false,
     });
     expect(summary?.autopilotAddon).toBeNull();
     expect(summary?.planChange).toBeNull();
@@ -1703,6 +1764,57 @@ describe("workspace subscription contract", () => {
     expect(malformed).not.toBeNull();
     expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
     expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads the start-trial action and starts the trial", async () => {
+    const base = {
+      entitlement,
+      billing_interval: null,
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: false,
+    };
+    const actions = { checkout: true, portal: false, purchase_seats: false };
+    const client = new ApiClient("https://api.example.test");
+
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: true } });
+    expect((await client.getWorkspaceSubscriptionSummary())?.availableActions.startTrial).toBe(true);
+    // An older cloud sends nothing, and a malformed value offers no trial.
+    for (const startTrial of [undefined, "yes"]) {
+      stubFetchJson({ ...base, available_actions: { ...actions, start_trial: startTrial } });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.availableActions.startTrial).toBe(false);
+    }
+
+    stubFetchJson({
+      ...base,
+      available_actions: { ...actions, start_trial: false },
+      trial: {
+        plan: "business",
+        state: "active",
+        started_at: "2026-12-02T00:00:00Z",
+        ends_at: "2026-12-16T00:00:00Z",
+      },
+    }, 201);
+    const started = await client.startWorkspaceTrial();
+    expect(started?.trial).toEqual({
+      plan: "business",
+      state: "active",
+      startedAt: "2026-12-02T00:00:00Z",
+      endsAt: "2026-12-16T00:00:00Z",
+    });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    stubFetchJson({ error: "this workspace cannot start a trial", code: "trial_unavailable" }, 409);
+    const err = await client.startWorkspaceTrial().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(409);
   });
 
   it("reads a plan change that still holds the subscription", async () => {
@@ -1979,6 +2091,45 @@ describe("workspace subscription contract", () => {
       const prices = await client.getWorkspaceSubscriptionPrices();
       expect(prices?.pro.month.unitAmount).toBe(1500);
       expect(prices?.autopilotAddon).toBeNull();
+    }
+  });
+
+  it("reads the launch discount on its own", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const discount = {
+      interval: "year",
+      percent_off: 20,
+      duration: "repeating",
+      duration_in_months: 6,
+      ends_at: "2031-01-01T00:00:00Z",
+    };
+    stubFetchJson({ pro: planPrices(1500, 14400), business: planPrices(3000, 28800), launch_discount: discount });
+    expect((await client.getWorkspaceSubscriptionPrices())?.launchDiscount).toEqual({
+      interval: "year",
+      percentOff: 20,
+      duration: "repeating",
+      durationInMonths: 6,
+      endsAt: "2031-01-01T00:00:00Z",
+    });
+
+    // None, an older cloud, or one the client cannot describe: no discount
+    // shown, plan prices kept.
+    for (const launchDiscount of [
+      null,
+      undefined,
+      { ...discount, percent_off: 0 },
+      { ...discount, interval: "month" },
+      { ...discount, ends_at: "soon" },
+      "20%",
+    ]) {
+      stubFetchJson({
+        pro: planPrices(1500, 14400),
+        business: planPrices(3000, 28800),
+        launch_discount: launchDiscount,
+      });
+      const prices = await client.getWorkspaceSubscriptionPrices();
+      expect(prices?.pro.year.unitAmount).toBe(14400);
+      expect(prices?.launchDiscount).toBeNull();
     }
   });
 

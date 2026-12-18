@@ -208,6 +208,7 @@ function SortableTabItem({
   }, [titleResolved, title, tab.id, tab.title, updateTab]);
 
   const isPresent = useIsPresent();
+  // The sortable node is the tab frame so its drag boundary is the entire strip.
   const {
     attributes,
     listeners,
@@ -267,6 +268,7 @@ function SortableTabItem({
   // as an unpinned tab. Pin/Unpin is reachable via the hover action button
   // below and the right-click menu.
   const showCloseButton = !tab.pinned && !isOnly;
+  const actionSlotKey = showCloseButton ? "with-close" : "pin-only";
   const [isEntering, setIsEntering] = useState(isNew && !shouldReduceMotion);
   const [showAddedHighlight, setShowAddedHighlight] = useState(isNew);
 
@@ -321,25 +323,45 @@ function SortableTabItem({
       )}
     >
       <ResourceLeadingVisual visual={visual} />
+      {/* Reserve right clearance before Pin/Close fade in, and hold it until
+          they fade out, so the title's own mask never overlaps the icons on
+          any transition frame or translucent/glass tab. Keying both the title
+          slot and action cluster on actionSlotKey keeps them in lockstep when
+          Close mounts or unmounts (sole tab -> 2 tabs while hovered, or
+          moving quickly from a sole tab to click New Tab mid-fade-out). */}
       <span
-        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left"
-        style={{
-          maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-          WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-        }}
+        key={actionSlotKey}
+        data-tab-title-slot
+        className={cn(
+          "min-w-0 flex-1 transition-[padding-right] duration-75 delay-75 ease-ui-out motion-reduce:transition-none",
+          "group-hover:duration-75 group-hover:delay-0 group-active:duration-75 group-active:delay-0",
+          showCloseButton
+            ? "group-hover:pr-7 group-active:pr-7"
+            : "group-hover:pr-3 group-active:pr-3",
+        )}
       >
-        {title}
+        <span
+          className="block w-full overflow-hidden whitespace-nowrap text-left"
+          style={{
+            maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+            WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+          }}
+        >
+          {title}
+        </span>
       </span>
       {/* group-active keeps Pin/Close shown while pressed. In macOS fullscreen on a
           secondary display, Electron sends an offset pointermove right after
           pointerdown (electron/electron#55100); that drops :hover, hides the
           button before mouseup, and the click lands on the tab instead. */}
       <span
+        key={`actions-${actionSlotKey}`}
+        data-tab-actions
         className={cn(
-          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5 rounded-r-lg pl-3 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:opacity-100 group-active:opacity-100",
-          isActive
-            ? "bg-gradient-to-l from-page-canvas via-page-canvas/95 to-transparent"
-            : "bg-gradient-to-l from-page-canvas/90 via-page-canvas/80 to-transparent",
+          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5",
+          "opacity-0 transition-opacity duration-[60ms] delay-0 ease-ui-in motion-reduce:transition-none",
+          "group-hover:opacity-100 group-hover:duration-100 group-hover:delay-75 group-hover:ease-ui-out",
+          "group-active:opacity-100 group-active:duration-100 group-active:delay-75 group-active:ease-ui-out",
         )}
       >
         <span
@@ -348,7 +370,7 @@ function SortableTabItem({
           role="button"
           aria-label={pinLabel}
           title={pinLabel}
-          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
         >
           {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
         </span>
@@ -358,7 +380,7 @@ function SortableTabItem({
             onPointerDown={stopDragOnAction}
             role="button"
             aria-label={closeLabel}
-            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
           >
             <X className="size-2.5" />
           </span>
@@ -369,6 +391,8 @@ function SortableTabItem({
 
   return (
     <motion.div
+      ref={setNodeRef}
+      style={style}
       inert={!isPresent}
       initial={false}
       exit={
@@ -393,124 +417,122 @@ function SortableTabItem({
         !isPresent && "pointer-events-none overflow-hidden",
       )}
     >
-      <div ref={setNodeRef} style={style} className="size-full">
-        <motion.div
-          className="group/tab relative size-full"
-          initial={isEntering ? { opacity: 0, x: 8 } : false}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: isEntering ? 0.18 : 0, ease: TAB_ENTRY_EASE }}
-          onAnimationComplete={() => setIsEntering(false)}
-        >
-          {/* Every tab is a pill on the title bar; the active one is made of
-              the content card's own material so it reads as the card's tab
-              without having to join it. */}
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,box-shadow,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-              isActive
-                ? "bg-page-canvas shadow-[var(--surface-shadow)] ring-1 ring-surface-border"
-                : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
-              isDragging && "opacity-60",
+      <motion.div
+        className="group/tab relative size-full"
+        initial={isEntering ? { opacity: 0, x: 8 } : false}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: isEntering ? 0.18 : 0, ease: TAB_ENTRY_EASE }}
+        onAnimationComplete={() => setIsEntering(false)}
+      >
+        {/* Every tab is a pill on the title bar; the active one is made of
+            the content card's own material so it reads as the card's tab
+            without having to join it. */}
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,box-shadow,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
+            isActive
+              ? "bg-page-canvas shadow-surface ring-1 ring-surface-border"
+              : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
+            isDragging && "opacity-60",
+          )}
+        />
+        <ContextMenu>
+          <TooltipHint label={tab.pinned ? tabName : undefined} side="bottom">
+            <ContextMenuTrigger render={tabButton} />
+          </TooltipHint>
+          <ContextMenuContent>
+            {issueWindowPath && (
+              <>
+                <ContextMenuItem onClick={handleOpenAsWindow}>
+                  <AppWindow />
+                  {openWindowLabel}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+              </>
             )}
-          />
-          <ContextMenu>
-            <TooltipHint label={tab.pinned ? tabName : undefined} side="bottom">
-              <ContextMenuTrigger render={tabButton} />
-            </TooltipHint>
-            <ContextMenuContent>
-              {issueWindowPath && (
+            <ContextMenuItem onClick={() => togglePin(tab.id)}>
+              {tab.pinned ? (
                 <>
-                  <ContextMenuItem onClick={handleOpenAsWindow}>
-                    <AppWindow />
-                    {openWindowLabel}
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
+                  <PinOff />
+                  {pinLabel}
+                </>
+              ) : (
+                <>
+                  <Pin />
+                  {pinLabel}
                 </>
               )}
-              <ContextMenuItem onClick={() => togglePin(tab.id)}>
-                {tab.pinned ? (
-                  <>
-                    <PinOff />
-                    {pinLabel}
-                  </>
-                ) : (
-                  <>
-                    <Pin />
-                    {pinLabel}
-                  </>
-                )}
-              </ContextMenuItem>
-              <ContextMenuItem onClick={handleCopyLink}>
-                <Link2 />
-                {t(($) => $.desktop.tab_bar.copy_link)}
-              </ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                variant="destructive"
-                disabled={tab.pinned || isOnly}
-                onClick={() => closeTab(tab.id)}
-              >
-                <X />
-                {closeLabel}
-              </ContextMenuItem>
-              <ContextMenuItem
-                variant="destructive"
-                disabled={!canCloseOthers}
-                onClick={() => closeOtherTabs(tab.id)}
-              >
-                <ListX />
-                {closeOthersLabel}
-              </ContextMenuItem>
-              <ContextMenuItem
-                variant="destructive"
-                disabled={!canCloseRight}
-                onClick={() => closeTabsToRight(tab.id)}
-              >
-                <ListEnd />
-                {t(($) => $.desktop.tab_bar.close_right)}
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
-          {showAddedHighlight &&
-            (shouldReduceMotion ? (
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-primary/10 opacity-40 ring-1 ring-inset ring-primary/20"
-              />
-            ) : (
-              <motion.span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-primary/10 ring-1 ring-inset ring-primary/20"
-                initial={{ opacity: 0.65 }}
-                animate={{ opacity: 0 }}
-                transition={{ duration: 0.42 }}
-                onAnimationComplete={() => setShowAddedHighlight(false)}
-              />
-            ))}
-          {attentionSequence > 0 &&
-            // Keyed so each background open of this tab replays the flash.
-            (shouldReduceMotion ? (
-              <span
-                key={attentionSequence}
-                aria-hidden
-                data-tab-attention
-                className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-brand/20 opacity-60 ring-2 ring-inset ring-brand/70"
-              />
-            ) : (
-              <motion.span
-                key={attentionSequence}
-                aria-hidden
-                data-tab-attention
-                className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-brand/20 ring-2 ring-inset ring-brand/70"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: [0, 1, 0, 1, 0] }}
-                transition={{ duration: 0.9, ease: "easeOut" }}
-                onAnimationComplete={() => clearTabAttention(attentionSequence)}
-              />
-            ))}
-        </motion.div>
-      </div>
+            </ContextMenuItem>
+            <ContextMenuItem onClick={handleCopyLink}>
+              <Link2 />
+              {t(($) => $.desktop.tab_bar.copy_link)}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              variant="destructive"
+              disabled={tab.pinned || isOnly}
+              onClick={() => closeTab(tab.id)}
+            >
+              <X />
+              {closeLabel}
+            </ContextMenuItem>
+            <ContextMenuItem
+              variant="destructive"
+              disabled={!canCloseOthers}
+              onClick={() => closeOtherTabs(tab.id)}
+            >
+              <ListX />
+              {closeOthersLabel}
+            </ContextMenuItem>
+            <ContextMenuItem
+              variant="destructive"
+              disabled={!canCloseRight}
+              onClick={() => closeTabsToRight(tab.id)}
+            >
+              <ListEnd />
+              {t(($) => $.desktop.tab_bar.close_right)}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+        {showAddedHighlight &&
+          (shouldReduceMotion ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-primary/10 opacity-40 ring-1 ring-inset ring-primary/20"
+            />
+          ) : (
+            <motion.span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-primary/10 ring-1 ring-inset ring-primary/20"
+              initial={{ opacity: 0.65 }}
+              animate={{ opacity: 0 }}
+              transition={{ duration: 0.42 }}
+              onAnimationComplete={() => setShowAddedHighlight(false)}
+            />
+          ))}
+        {attentionSequence > 0 &&
+          // Keyed so each background open of this tab replays the flash.
+          (shouldReduceMotion ? (
+            <span
+              key={attentionSequence}
+              aria-hidden
+              data-tab-attention
+              className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-brand/20 opacity-60 ring-2 ring-inset ring-brand/70"
+            />
+          ) : (
+            <motion.span
+              key={attentionSequence}
+              aria-hidden
+              data-tab-attention
+              className="pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg bg-brand/20 ring-2 ring-inset ring-brand/70"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: [0, 1, 0, 1, 0] }}
+              transition={{ duration: 0.9, ease: "easeOut" }}
+              onAnimationComplete={() => clearTabAttention(attentionSequence)}
+            />
+          ))}
+      </motion.div>
     </motion.div>
   );
 }

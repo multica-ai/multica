@@ -13,6 +13,7 @@ import {
   CircleDot,
   CircleEqual,
   ExternalLink,
+  Flag,
   FolderOpen,
   Hash,
   Link2,
@@ -50,6 +51,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { useStatusLabel } from "../utils/status-label";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { isImeComposing } from "@multica/core/utils";
 import { StatusIcon } from "../components/status-icon";
 import { PriorityIcon } from "../components/priority-icon";
 import { selectIssueTasks } from "../surface/activity";
@@ -63,6 +65,7 @@ import {
 } from "../../common/menu-primitives";
 import type { UseIssueActionsResult } from "./use-issue-actions";
 import { InboxRestoreMenuItem } from "./inbox-restore";
+import { IssueSnoozeMenuItem } from "./issue-snooze-menu";
 import { PluginHookMenuItems, PluginModalMenuItems } from "../../plugins";
 import { useLocale, useT } from "../../i18n";
 
@@ -144,6 +147,8 @@ export function IssueActionsMenuItems({
     removeParent,
     openAddChild,
     openMarkDuplicate,
+    openAddBlocker,
+    openAddBlocking,
     openDeleteConfirm,
   } = actions;
 
@@ -422,6 +427,7 @@ export function IssueActionsMenuItems({
         )}
         {isPinned ? t(($) => $.actions.unpin_from_sidebar) : t(($) => $.actions.pin_to_sidebar)}
       </P.Item>
+      <IssueSnoozeMenuItem issue={issue} primitives={P} onClose={onClose} />
       {onShowInSidebar && (
         <P.Item onClick={onShowInSidebar}>
           <LocateFixed className="h-3.5 w-3.5" />
@@ -473,7 +479,7 @@ export function IssueActionsMenuItems({
           {/* Relationship actions live under "Relations" — a semantically
               explicit label (unlike the old "More") so the first level tells
               you what the submenu does. Holds parent/sub-issue links today,
-              and will grow (blocks, duplicates, related) as we add more
+              blockers and duplicates, and will grow (related) as we add more
               relation types. */}
           <P.Sub>
             <P.SubTrigger>
@@ -494,6 +500,14 @@ export function IssueActionsMenuItems({
               <P.Item onClick={openAddChild}>
                 <ArrowDown className="h-3.5 w-3.5" />
                 {t(($) => $.actions.add_sub_issue)}
+              </P.Item>
+              <P.Item onClick={openAddBlocker}>
+                <Flag className="h-3.5 w-3.5" />
+                {t(($) => $.actions.add_blocker)}
+              </P.Item>
+              <P.Item onClick={openAddBlocking}>
+                <Flag className="h-3.5 w-3.5" />
+                {t(($) => $.actions.add_blocking)}
               </P.Item>
               {/* Marking a duplicate cancels the issue. (MUL-7420) */}
               {workflowAllowsStatus(workflow, "cancelled") && (
@@ -563,7 +577,7 @@ export function SubmenuPanel({ children }: { children: ReactNode }) {
         // search box while the user types in it.
         const el = ref.current;
         if (el && !el.style.minHeight) el.style.minHeight = `${el.offsetHeight}px`;
-        if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
+        if (isImeComposing(e) || (e.key !== "Escape" && e.key !== "Tab")) e.stopPropagation();
       }}
     >
       {children}
@@ -599,7 +613,7 @@ function QuickActionsSub({ issueId, primitives: P }: { issueId: string; primitiv
       </P.SubTrigger>
       <P.SubContent className="max-w-80">
         {quickActions.map((action) => (
-          <P.Item key={action.id} onClick={() => run(action)}>
+          <P.Item key={action.id} onClick={() => void run(action)}>
             <Zap className="h-3.5 w-3.5" />
             <span className="min-w-0 flex-1 truncate">{action.name}</span>
             {action.target_name && (

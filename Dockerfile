@@ -12,19 +12,29 @@ RUN cd server && go mod download
 # Copy server source
 COPY server/ ./server/
 
-# Build binaries
+# Build all binaries in one go invocation so shared packages compile once and in
+# parallel. The Go build cache lives in a BuildKit cache mount, so it persists
+# across builds on the same builder even though changes to server/ sources or the
+# VERSION build-arg invalidate this layer. Modules stay in the go mod download
+# layer above (no cache mount there): GHA layer caching in the release workflow
+# does not save cache mounts, so mounting the module cache would make CI
+# re-download every module on each run.
+#
+# One -ldflags for all binaries: -X is a no-op for binaries that don't declare
+# main.version / main.commit / main.date (only cmd/server and cmd/multica do).
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o bin/server ./cmd/server
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" -o bin/multica ./cmd/multica
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/maintenance ./cmd/maintenance
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_task_usage_hourly ./cmd/backfill_task_usage_hourly
-RUN cd server && CGO_ENABLED=0 go build -ldflags "-s -w" -o bin/backfill_codex_usage_cache ./cmd/backfill_codex_usage_cache
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    cd server && CGO_ENABLED=0 go build \
+      -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+      -o bin/ \
+      ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
+      ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
+      ./cmd/agent_secrets ./cmd/rekey_secrets
 
 # --- Runtime stage ---
-FROM alpine:3.21
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata
 
@@ -36,8 +46,13 @@ COPY --from=builder /src/server/bin/migrate .
 COPY --from=builder /src/server/bin/maintenance .
 COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
+COPY --from=builder /src/server/bin/agent_secrets .
+COPY --from=builder /src/server/bin/rekey_secrets .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
+# /app is the server root (/app/server is the server binary), so the ee
+# LICENSE sits at ee/LICENSE, as it does under server/ in the repository.
+COPY server/ee/LICENSE ./ee/LICENSE
 COPY docker/entrypoint.sh .
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 

@@ -41,9 +41,9 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	if len(expectedFolder) != 0 {
 		t.Fatalf("missing doc folder commands: %v", expectedFolder)
 	}
-	// Writing in doc discussions is human-only on the server.
-	if names := commandNames(docCommentCmd); len(names) != 1 || names[0] != "list" {
-		t.Fatalf("doc comment commands = %v, want only list", names)
+	// Agents reply in doc discussions; resolving and deleting stay with people.
+	if names := commandNames(docCommentCmd); len(names) != 2 || names[0] != "add" || names[1] != "list" {
+		t.Fatalf("doc comment commands = %v, want add and list", names)
 	}
 	if !docFolderUpdateCmd.HasAlias("rename") {
 		t.Fatal("doc folder update should accept rename as an alias")
@@ -58,6 +58,53 @@ func TestDocConflictErrorExplainsRecovery(t *testing.T) {
 	cause := errors.New("connection closed")
 	if !errors.Is(docWriteError("update doc", 3, cause), cause) {
 		t.Fatal("lost underlying error")
+	}
+}
+
+func TestDocMergeConflictErrorForbidsResendingTheBody(t *testing.T) {
+	err := docWriteError("update doc", 3, &cli.HTTPError{StatusCode: http.StatusConflict, Body: `{"code":"doc_merge_conflict"}`})
+	for _, want := range []string{"nothing was written", "redo your change", "Do not resend the same body"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("merge conflict error missing %q: %v", want, err)
+		}
+	}
+}
+
+// renderHelp renders cmd's --help the way the CLI prints it.
+func renderHelp(t *testing.T, cmd *cobra.Command) string {
+	t.Helper()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	defer cmd.SetOut(nil)
+	if err := cmd.Help(); err != nil {
+		t.Fatalf("render %s help: %v", cmd.CommandPath(), err)
+	}
+	return out.String()
+}
+
+func TestDocHelpRendersWriteRules(t *testing.T) {
+	tests := []struct {
+		cmd  *cobra.Command
+		want []string
+	}{
+		{docCreateCmd, []string{"knowledge base (SSOT)", "your issue comment, chat reply, doc discussion reply, or final output", "Only create a doc when the user or task instructions", "multica doc list"}},
+		{docUpdateCmd, []string{"--base-revision", "refused, with nothing written", "never resend the same body"}},
+		{docEditCmd, []string{"without --replace-all, appears more than once", "this or --old-file is required", "this or --new-file is required"}},
+		{docCommentListCmd, []string{"reserved for people", "multica doc comment add"}},
+		{docCommentAddCmd, []string{"--parent string", "reserved for people"}},
+		{docMoveCmd, []string{`--folder string`, `or "root" for the top level`}},
+		{docFolderCreateCmd, []string{`--parent string`, `or "root" for the top level`, "only create a new folder when the user or task instructions explicitly ask"}},
+		{docFolderMoveCmd, []string{`--parent string`, `or "root" for the top level`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd.CommandPath(), func(t *testing.T) {
+			help := renderHelp(t, tt.cmd)
+			for _, want := range tt.want {
+				if !strings.Contains(help, want) {
+					t.Fatalf("%s --help missing %q; rendered:\n%s", tt.cmd.CommandPath(), want, help)
+				}
+			}
+		})
 	}
 }
 
@@ -630,6 +677,22 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 		t.Fatalf("--include-resolved list = %v", ids)
 	}
 
+	setDocFlag(t, docCommentListCmd, "thread", "c-done")
+	out, err = captureStdout(t, func() error { return runDocCommentList(docCommentListCmd, []string{docID}) })
+	if err != nil {
+		t.Fatalf("list --thread: %v", err)
+	}
+	threads = nil
+	_ = json.Unmarshal([]byte(out), &threads)
+	if ids := commentIDs(threads); strings.Join(ids, ",") != "c-done,c-done-reply" {
+		t.Fatalf("--thread list = %v, want only that discussion even when resolved", ids)
+	}
+	setDocFlag(t, docCommentListCmd, "thread", "c-missing")
+	if _, err = captureStdout(t, func() error { return runDocCommentList(docCommentListCmd, []string{docID}) }); err == nil {
+		t.Fatal("--thread with an unknown discussion should fail")
+	}
+	setDocFlag(t, docCommentListCmd, "thread", "")
+
 	setDocFlag(t, docCommentListCmd, "output", "table")
 	out, err = captureStdout(t, func() error { return runDocCommentList(docCommentListCmd, []string{docID}) })
 	if err != nil {
@@ -642,10 +705,143 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 	}
 }
 
+func TestRunDocCommentAddRepliesInDiscussion(t *testing.T) {
+	const docID = "11111111-2222-3333-4444-555555555555"
+	var gotPath string
+	var gotBody map[string]any
+	setDocTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "c-new", "parent_id": "c-root", "content": "Done."})
+	})
+
+	setDocFlag(t, docCommentAddCmd, "content", "")
+	setDocFlag(t, docCommentAddCmd, "parent", "")
+	if _, err := captureStdout(t, func() error { return runDocCommentAdd(docCommentAddCmd, []string{docID}) }); err == nil ||
+		!strings.Contains(err.Error(), "--parent") {
+		t.Fatalf("a reply without --parent must fail, got %v", err)
+	}
+
+	setDocFlag(t, docCommentAddCmd, "parent", "c-root")
+	setDocFlag(t, docCommentAddCmd, "content", "Done.")
+	setDocFlag(t, docCommentAddCmd, "output", "json")
+	out, err := captureStdout(t, func() error { return runDocCommentAdd(docCommentAddCmd, []string{docID}) })
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if gotPath != "/api/docs/"+docID+"/comments" || gotBody["parent_id"] != "c-root" || gotBody["content"] != "Done." {
+		t.Fatalf("request = %s %v", gotPath, gotBody)
+	}
+	if !strings.Contains(out, "c-new") {
+		t.Fatalf("output missing the new comment: %s", out)
+	}
+}
+
 func commentIDs(comments []map[string]any) []string {
 	ids := make([]string, 0, len(comments))
 	for _, c := range comments {
 		ids = append(ids, strVal(c, "id"))
 	}
 	return ids
+}
+
+func TestDocScopeAndVisibilityFlags(t *testing.T) {
+	const docID = "11111111-2222-3333-4444-555555555555"
+	const folderID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	var gotMethod, gotPath string
+	var gotQuery url.Values
+	var gotBody map[string]any
+
+	setDocTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotQuery = r.Method, r.URL.Path, r.URL.Query()
+		gotBody = nil
+		if r.Body != nil && r.Method != http.MethodGet {
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/docs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"folders": []any{map[string]any{"id": folderID, "title": "Scratch", "visibility": "private", "updated_at": "2026-11-22T01:02:03Z"}},
+				"docs":    []any{map[string]any{"id": docID, "title": "Draft", "visibility": "private", "folder_id": folderID, "updated_at": "2026-11-22T01:02:03Z"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/docs/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"docs": []any{map[string]any{"id": docID, "title": "Draft", "visibility": "private", "updated_at": "2026-11-22T01:02:03Z"}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/docs":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": docID, "title": gotBody["title"], "visibility": gotBody["visibility"]})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/doc-folders":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": folderID, "title": gotBody["title"], "visibility": gotBody["visibility"]})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": docID, "title": "Draft", "visibility": gotBody["visibility"]})
+		}
+	})
+
+	// doc list --scope private
+	setDocFlag(t, docListCmd, "scope", "private")
+	setDocFlag(t, docListCmd, "output", "table")
+	out, err := captureStdout(t, func() error { return runDocList(docListCmd, nil) })
+	if err != nil {
+		t.Fatalf("doc list --scope private: %v", err)
+	}
+	if gotPath != "/api/docs" || gotQuery.Get("scope") != "private" || !strings.Contains(out, "private") {
+		t.Fatalf("doc list sent %s?%s, out=%q", gotPath, gotQuery.Encode(), out)
+	}
+
+	// doc search --scope all
+	setDocFlag(t, docSearchCmd, "scope", "all")
+	setDocFlag(t, docSearchCmd, "output", "table")
+	out, err = captureStdout(t, func() error { return runDocSearch(docSearchCmd, []string{"Draft"}) })
+	if err != nil {
+		t.Fatalf("doc search --scope all: %v", err)
+	}
+	if gotPath != "/api/docs/search" || gotQuery.Get("scope") != "all" || !strings.Contains(out, "private") {
+		t.Fatalf("doc search sent %s?%s, out=%q", gotPath, gotQuery.Encode(), out)
+	}
+
+	// doc create --visibility private
+	setDocFlag(t, docCreateCmd, "title", "My Scratchpad")
+	setDocFlag(t, docCreateCmd, "visibility", "private")
+	setDocFlag(t, docCreateCmd, "output", "json")
+	if _, err := captureStdout(t, func() error { return runDocCreate(docCreateCmd, nil) }); err != nil {
+		t.Fatalf("doc create --visibility private: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/docs" || gotBody["visibility"] != "private" {
+		t.Fatalf("doc create sent %s %s %v", gotMethod, gotPath, gotBody)
+	}
+
+	// doc move --folder root --visibility workspace
+	setDocFlag(t, docMoveCmd, "folder", "root")
+	setDocFlag(t, docMoveCmd, "visibility", "workspace")
+	if _, err := captureStdout(t, func() error { return runDocMove(docMoveCmd, []string{docID}) }); err != nil {
+		t.Fatalf("doc move --visibility workspace: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/docs/"+docID+"/move" || gotBody["visibility"] != "workspace" {
+		t.Fatalf("doc move sent %s %s %v", gotMethod, gotPath, gotBody)
+	}
+
+	// doc folder create --visibility private
+	setDocFlag(t, docFolderCreateCmd, "title", "Personal")
+	setDocFlag(t, docFolderCreateCmd, "visibility", "private")
+	if _, err := captureStdout(t, func() error { return runDocFolderCreate(docFolderCreateCmd, nil) }); err != nil {
+		t.Fatalf("doc folder create --visibility private: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/doc-folders" || gotBody["visibility"] != "private" {
+		t.Fatalf("doc folder create sent %s %s %v", gotMethod, gotPath, gotBody)
+	}
+
+	// doc folder move --parent root --visibility workspace
+	setDocFlag(t, docFolderMoveCmd, "parent", "root")
+	setDocFlag(t, docFolderMoveCmd, "visibility", "workspace")
+	if _, err := captureStdout(t, func() error { return runDocFolderMove(docFolderMoveCmd, []string{folderID}) }); err != nil {
+		t.Fatalf("doc folder move --visibility workspace: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/doc-folders/"+folderID+"/move" || gotBody["visibility"] != "workspace" {
+		t.Fatalf("doc folder move sent %s %s %v", gotMethod, gotPath, gotBody)
+	}
 }

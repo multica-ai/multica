@@ -76,7 +76,12 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import {
+  capturePaywallSeen,
   clearUpgradeInvitesFor,
+  guestLimitKeys,
+  guestLimitOptions,
+  isGuestLimitFull,
+  isGuestLimitReachedError,
   isMemberLimitFull,
   isMemberLimitReachedError,
   memberLimitKeys,
@@ -274,7 +279,7 @@ function MemberRow({
         </div>
         <div className="truncate text-caption text-muted-foreground">{member.email}</div>
       </div>
-      <span className="hidden w-32 shrink-0 text-caption tabular-nums text-muted-foreground md:block">
+      <span className="hidden w-32 shrink-0 text-caption tabular-nums text-muted-foreground @lg/members:block">
         {t(($) => $.members.joined, {
           date: new Date(member.created_at).toLocaleDateString(locale),
         })}
@@ -539,6 +544,7 @@ export function MembersTab() {
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     description: string;
+    note?: string;
     variant?: "destructive";
     actionLabel?: string;
     onConfirm: () => Promise<void>;
@@ -629,6 +635,24 @@ export function MembersTab() {
   const shareableProjects = useShareableProjects(wsId);
   const projectTitles = new Map(shareableProjects.map((project) => [project.id, project.title]));
   const guestCount = members.filter((m) => m.role === "guest").length;
+  // Business allows a flat number of guests, whatever its seat count
+  // (MUL-10513). Like the member limit, only an enforced limit is shown.
+  const guestLimit = useQuery({
+    ...guestLimitOptions(wsId),
+    enabled: canManageWorkspace && guestsEnabled,
+  }).data;
+  const enforcedGuestLimit =
+    guestLimit?.action === "enforce" && guestLimit.limit !== null
+      ? {
+          used: (guestLimit.guests ?? 0) + (guestLimit.pendingInvitations ?? 0),
+          limit: guestLimit.limit,
+        }
+      : null;
+  const guestSummary = enforcedGuestLimit
+    ? t(($) => $.members.guest_limit_usage, enforcedGuestLimit)
+    : guestCount > 0
+      ? t(($) => $.members.guest_count, { count: guestCount })
+      : null;
   // Workspaces that already have guests keep seeing them where adding guests
   // is not offered (Cloud before billing launches).
   const showGuestViews = guestsEnabled || guestCount > 0;
@@ -637,6 +661,59 @@ export function MembersTab() {
   const inviteFull = inviteLimited && inviteBlockedByMemberLimit;
   const inviteNeedsAttention = inviteLimited && subscriptionNeedsAttention;
   const inviteCanUpgrade = inviteLimited && canUpgradeForInvite;
+  // A guest takes a guest slot instead.
+  const inviteGuestFull = inviteRole === "guest" && isGuestLimitFull(guestLimit);
+  const memberLimitPaywallRef = useRef(false);
+  const guestLimitPaywallRef = useRef(false);
+  const hasEnforcedMemberLimit = enforcedMemberLimit !== null;
+  const hasEnforcedGuestLimit = enforcedGuestLimit !== null;
+  const humanMemberCount = members.filter((m) => m.role !== "guest").length;
+  useEffect(() => {
+    if (!inviteOpen) {
+      memberLimitPaywallRef.current = false;
+      guestLimitPaywallRef.current = false;
+      return;
+    }
+    if (inviteFull && hasEnforcedMemberLimit && !memberLimitPaywallRef.current) {
+      memberLimitPaywallRef.current = true;
+      capturePaywallSeen({
+        workspaceId: wsId,
+        gate: "members",
+        mode: "enforce",
+        state: "reached",
+        humanMembers: humanMemberCount,
+        triggerSource: "member_limit",
+      });
+    }
+    if (inviteGuestFull && hasEnforcedGuestLimit && !guestLimitPaywallRef.current) {
+      guestLimitPaywallRef.current = true;
+      capturePaywallSeen({
+        workspaceId: wsId,
+        gate: "guest_count",
+        mode: "enforce",
+        state: "reached",
+        humanMembers: humanMemberCount,
+        triggerSource: "guest_limit",
+      });
+    }
+  }, [
+    hasEnforcedGuestLimit,
+    hasEnforcedMemberLimit,
+    humanMemberCount,
+    inviteFull,
+    inviteGuestFull,
+    inviteOpen,
+    wsId,
+  ]);
+  const inviteUsage =
+    inviteRole === "guest" && enforcedGuestLimit
+      ? t(($) => $.members.guest_limit_usage, enforcedGuestLimit)
+      : enforcedMemberLimit
+        ? t(($) => $.members.member_limit_usage, {
+            used: enforcedMemberLimit.used,
+            limit: enforcedMemberLimit.limit,
+          })
+        : null;
   const guestInviteMissingProjects = inviteRole === "guest" && inviteProjects.length === 0;
   const needle = memberQuery.trim().toLocaleLowerCase();
   const peopleView = showGuestViews && (view === "seated" || view === "guests") ? view : "members";
@@ -799,8 +876,15 @@ export function MembersTab() {
       }
       setInviteOpen(false);
       void qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
+      if (role === "guest") void qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
       return true;
     } catch (e) {
+      if (isGuestLimitReachedError(e)) {
+        // The guest slots filled up after this dialog last read them.
+        await qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
+        toast.error(t(($) => $.members.toast_guest_limit_reached));
+        return false;
+      }
       if (isMemberLimitReachedError(e)) {
         // The limit filled up after this dialog last read it. Refetch so the
         // dialog switches to its full state and offers the upgrade.
@@ -1034,8 +1118,9 @@ export function MembersTab() {
         try {
           await api.revokeInvitation(workspace.id, invitation.id);
           qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
-          // A revoked invitation frees its member slot.
+          // A revoked invitation frees its member or guest slot.
           qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
+          qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
           toast.success(t(($) => $.members.toast_invitation_revoked));
         } catch (e) {
           toast.error(e instanceof Error ? e.message : t(($) => $.members.toast_invitation_revoke_failed));
@@ -1106,6 +1191,12 @@ export function MembersTab() {
       }
       setProjectsDialog(null);
     } catch (e) {
+      if (mode === "demote" && isGuestLimitReachedError(e)) {
+        // Making someone a guest takes a guest slot; none is left.
+        void qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
+        toast.error(t(($) => $.members.toast_guest_limit_reached));
+        return;
+      }
       refreshFeaturesOnLockedError(qc, wsId, e);
       toast.error(paidFeatureError(e, e instanceof Error ? e.message : t(($) => $.members.toast_role_failed)));
     }
@@ -1113,9 +1204,18 @@ export function MembersTab() {
 
   const handleRemoveMember = (member: MemberWithUser) => {
     if (!workspace) return;
+    // A paid seat is billed for the whole period; the renewal drops it.
+    const periodEnd = subscriptionSummary?.entitlement.currentPeriodEnd ?? null;
+    const seatNote =
+      seats && member.role !== "guest" && periodEnd
+        ? t(($) => $.members.remove_member_seat_note, {
+            date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(periodEnd)),
+          })
+        : undefined;
     setConfirmAction({
       title: t(($) => $.members.remove_member_title, { name: member.name }),
       description: t(($) => $.members.remove_member_description, { name: member.name, workspace: workspace.name }),
+      note: seatNote,
       variant: "destructive",
       actionLabel: t(($) => $.members.remove_member_confirm),
       onConfirm: async () => {
@@ -1240,15 +1340,18 @@ export function MembersTab() {
       {currentMember && !canManageWorkspace ? (
         <SettingsReadOnlyNotice wsId={wsId} />
       ) : null}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Breakpoints follow the content pane, not the viewport: the settings
+          nav takes a share of the window. The toolbar wraps instead of
+          squeezing the tabs and search into one row. */}
+      <section className="@container/members space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <SettingsViewTabs
             label={t(($) => $.page.tabs.members)}
             items={views}
             value={activeView}
             onChange={setView}
           />
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="ml-auto flex w-full min-w-0 flex-wrap items-center justify-end gap-3 @lg/members:w-auto">
             {enforcedMemberLimit && !seats ? (
               <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.members.member_limit_usage, {
@@ -1264,9 +1367,9 @@ export function MembersTab() {
                   purchased: seats.purchased,
                 })}
                 {" · "}
-                {guestCount > 0 ? (
+                {guestSummary ? (
                   <>
-                    {t(($) => $.members.guest_count, { count: guestCount })}
+                    {guestSummary}
                     {" · "}
                   </>
                 ) : null}
@@ -1281,13 +1384,13 @@ export function MembersTab() {
                   {t(($) => $.members.manage_seats)}
                 </AppLink>
               </span>
-            ) : guestCount > 0 ? (
-              <span className="shrink-0 text-caption text-muted-foreground">
-                {t(($) => $.members.guest_count, { count: guestCount })}
+            ) : guestSummary ? (
+              <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
+                {guestSummary}
               </span>
             ) : null}
             {isPeopleView ? (
-              <div className="relative w-full sm:w-56">
+              <div className="relative w-full @lg/members:w-56">
                 <Search
                   aria-hidden="true"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -1388,7 +1491,7 @@ export function MembersTab() {
               event.preventDefault();
               if (!inviteEmail.trim() || guestInviteMissingProjects || guestInviteLocked) return;
               if (inviteCanUpgrade) handleUpgradeAndInvite();
-              else if (!inviteFull) void handleInviteMember();
+              else if (!inviteFull && !inviteGuestFull) void handleInviteMember();
             }}
           >
             <div className="space-y-1.5">
@@ -1431,7 +1534,11 @@ export function MembersTab() {
                     <span className="min-w-0">
                       <span className="flex items-center gap-2 text-body font-medium">
                         {roleConfig[role].label}
-                        {role === "guest" ? (
+                        {role === "guest" && guestAccess.state === "unavailable" ? (
+                          <Badge variant="secondary">
+                            {t(($) => $.members.guest_paid_tag)}
+                          </Badge>
+                        ) : role === "guest" ? (
                           <Badge variant="secondary" className="bg-success/10 text-success">
                             {t(($) => $.members.guest_free_tag)}
                           </Badge>
@@ -1446,7 +1553,7 @@ export function MembersTab() {
               </div>
             </fieldset>
             {inviteRole === "guest" && guestAccess.state === "unavailable" ? (
-              <PaidFeatureNotice state="unavailable" />
+              <PaidFeatureNotice state="unavailable" feature="guests" workspaceId={wsId} />
             ) : inviteRole === "guest" ? (
               <GuestProjectsField
                 id="invite-guest-projects"
@@ -1462,7 +1569,16 @@ export function MembersTab() {
                   {t(($) => $.members.member_limit_full_title, { limit: enforcedMemberLimit.limit })}
                 </AlertTitle>
                 <AlertDescription>
-                  {!billingEnabled
+                  {/* Over the limit (a workspace that predates it, or a trial
+                      that ended), removing one member frees nothing: say how
+                      many slots are taken instead. */}
+                  {enforcedMemberLimit.used > enforcedMemberLimit.limit
+                    ? !billingEnabled
+                      ? t(($) => $.members.member_limit_over_description_no_upgrade, enforcedMemberLimit)
+                      : subscriptionNeedsAttention
+                        ? t(($) => $.members.member_limit_over_description_billing, enforcedMemberLimit)
+                        : t(($) => $.members.member_limit_over_description, enforcedMemberLimit)
+                    : !billingEnabled
                     ? t(($) => $.members.member_limit_full_description_no_upgrade)
                     : subscriptionNeedsAttention
                       ? t(($) => $.members.member_limit_full_description_billing)
@@ -1474,14 +1590,18 @@ export function MembersTab() {
                 </AlertDescription>
               </Alert>
             ) : null}
-            <DialogFooter className={enforcedMemberLimit ? "sm:items-center sm:justify-between" : undefined}>
-              {enforcedMemberLimit ? (
-                <span className="text-caption text-muted-foreground tabular-nums">
-                  {t(($) => $.members.member_limit_usage, {
-                    used: enforcedMemberLimit.used,
-                    limit: enforcedMemberLimit.limit,
-                  })}
-                </span>
+            {inviteGuestFull && enforcedGuestLimit ? (
+              <Alert>
+                <Users aria-hidden="true" />
+                <AlertTitle>{t(($) => $.members.guest_limit_full_title)}</AlertTitle>
+                <AlertDescription>
+                  {t(($) => $.members.guest_limit_full_description, { limit: enforcedGuestLimit.limit })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <DialogFooter className={inviteUsage ? "sm:items-center sm:justify-between" : undefined}>
+              {inviteUsage ? (
+                <span className="text-caption text-muted-foreground tabular-nums">{inviteUsage}</span>
               ) : null}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button
@@ -1519,6 +1639,7 @@ export function MembersTab() {
                       inviteLoading ||
                       !inviteEmail.trim() ||
                       inviteFull ||
+                      inviteGuestFull ||
                       guestInviteMissingProjects ||
                       guestInviteLocked
                     }
@@ -1694,7 +1815,7 @@ export function MembersTab() {
             inviteSeatPurchase?.phase === "waiting" ||
             inviteSeatPurchase?.phase === "inviting") && (
             <div className="flex items-center gap-2 text-body text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
               {inviteSeatPurchase.phase === "inviting"
                 ? inviteSeatPurchase.promote
                   ? t(($) => $.members.making_member)
@@ -1766,7 +1887,10 @@ export function MembersTab() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmAction?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmAction?.description}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {confirmAction?.description}
+              {confirmAction?.note ? <span className="mt-2 block">{confirmAction.note}</span> : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t(($) => $.members.confirm_cancel)}</AlertDialogCancel>

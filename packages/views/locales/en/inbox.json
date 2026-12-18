@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "Inbox",
-    "back": "Inbox"
+    "title": "Inbox"
   },
   "menu": {
     "mark_all_read": "Mark all as read",
@@ -43,7 +42,8 @@
     "unarchive": "Unarchive",
     "open_in_new_tab": "Open in new tab",
     "delete": "Delete",
-    "unsubscribe_archive": "Unsubscribe & archive"
+    "unsubscribe_archive": "Unsubscribe & archive",
+    "mark_done_archive": "Mark as done & archive"
   },
   "list": {
     "loading_selection": "Loading notification...",
@@ -67,10 +67,17 @@
   "detail": {
     "select_prompt": "Select a notification to view details",
     "restore": "Move back to Inbox",
+    "more_actions": "More notification actions",
     "original_input": "Original input",
     "retry_with_context": "Retry with context",
     "edit_advanced": "Open full form",
+    "quick_create_failed_title": "Couldn't create the issue",
+    "quick_create_failed_body": "The agent didn't create the issue this time. Your text is saved below, so you can submit it again.",
+    "technical_details": "Technical details",
+    "resubmit": "Submit again",
     "autopilot_quota_exceeded_body": "This workspace has reached its limit of {{limit}} autopilot runs for the current period. Further autopilot runs will not start until the allowance resets {{resetAt}}, or until the workspace upgrades or buys more runs.",
+    "app_tool_calls_quota_exceeded_body": "This workspace has used its {{limit}} app calls for this month. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
+    "app_tool_calls_quota_action": "Manage billing",
     "project_owner_joined_body": "{{name}} is a workspace owner and added themselves to this private project. They can now see its issues, comments, and attachments.",
     "open_project": "Open project",
     "open_app": "Open app",
@@ -83,7 +90,8 @@
     "autopilot_quota_portal_action": "Manage billing",
     "autopilot_quota_contact_upgrade": "Ask a workspace owner or admin to upgrade the plan.",
     "autopilot_quota_contact_addon": "Ask a workspace owner or admin to buy more runs.",
-    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan."
+    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan.",
+    "mark_done": "Done"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -110,12 +118,16 @@
     "children_done": "Sub-issues finished",
     "project_owner_joined": "Owner joined project",
     "autopilot_quota_exceeded": "Autopilot run limit reached",
+    "app_tool_calls_quota_exceeded": "App call limit reached",
     "app_action_requested": "Needs your confirmation",
+    "agent_question": "Waiting for your answer",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
     "app_action_result": "App action result",
     "doc_comment": "New comment on a doc",
-    "doc_mentioned": "Mentioned in a doc"
+    "doc_mentioned": "Mentioned in a doc",
+    "blockers_done": "Waiting tasks ended",
+    "issue_snoozed": "Snooze reminder"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -129,8 +141,8 @@
     "reacted_to_comment": "Reacted {{emoji}} to your comment",
     "commented": "Commented",
     "created_with_agent": "Created with agent: {{identifier}}",
-    "failed_with_detail": "Failed: {{detail}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
+    "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
     "children_done_stage": "Stage {{stage}}'s sub-issues finished"
   },
   "toasts": {
@@ -143,13 +155,17 @@
     "unsubscribed_archived": "Unsubscribed and archived",
     "unsubscribed_archived_subtree": "Unsubscribed from this issue and its sub-issues",
     "unsubscribed_hint": "Its updates won't reach your inbox. @mentions still will.",
-    "undo": "Undo"
+    "undo": "Undo",
+    "done_archived": "Marked {{label}} as done and archived",
+    "done_archived_undo_hint": "Undo restores status to {{status}} and returns it to Inbox",
+    "done_archived_partial_undo_hint": "Undo restores status to {{status}}"
   },
   "kept": {
     "archived": "Archived",
+    "undo_archive": "Undo archive",
+    "unsubscribed": "Unsubscribed",
     "leaves": "Leaves the Inbox when you move on",
     "filtered": "No longer matches your filters",
-    "notification_archived": "Notification archived",
     "changed_status": "Changed to {{status}}",
     "reassigned": "Reassigned to {{name}}",
     "unassigned": "Unassigned",
@@ -176,7 +192,12 @@
     "filters_load_failed": "Could not load filters",
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
-    "undo_unsubscribe_failed": "Failed to undo"
+    "undo_unsubscribe_failed": "Failed to undo",
+    "quick_create_recovery_failed": "Could not restore the original attachments. Try again.",
+    "done_archive_failed": "Failed to mark as done",
+    "undo_done_archive_failed": "Failed to undo",
+    "undo_done_conflict": "This issue changed elsewhere — refreshed to the latest state",
+    "done_archived_partial": "Marked {{label}} as done, but archiving failed"
   },
   "delete_dialog": {
     "title": "Delete notification?",
@@ -205,11 +226,11 @@
     "menu_title": "Snooze until...",
     "unsnooze": "Bring back now",
     "change_time": "Change time",
-    "hours_1": "1 hour",
-    "hours_3": "3 hours",
-    "days_1": "1 day",
-    "days_3": "3 days",
-    "weeks_1": "1 week",
+    "hours_1": "In 1 hour",
+    "hours_3": "In 3 hours",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "next_week": "Next week",
     "pick_time": "Pick a date and time...",
     "picker_title": "Pick a date and time",
     "picker_back": "Back",
@@ -229,7 +250,9 @@
     "failed": "Failed to snooze",
     "unsnooze_failed": "Failed to bring back",
     "view_empty": "Nothing snoozed",
-    "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back."
+    "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back.",
+    "cancel": "Cancel snooze",
+    "toast_cancelled": "Snooze cancelled"
   },
   "auto_archive_prompt": {
     "title": "Archive notifications once you've handled them",
@@ -251,13 +274,11 @@
     "just_archived_many_other": "Archived {{count}} notifications",
     "snoozed_summary_one": "{{count}} snoozed · returns {{time}}",
     "snoozed_summary_other": "{{count}} snoozed · next returns {{time}}",
-    "bar_snoozed_one": "{{count}} snoozed",
-    "bar_snoozed_other": "{{count}} snoozed",
-    "go_to_my_work": "Go to My work",
     "filtered_title": "All caught up for this filter",
     "filtered_remaining_one": "{{count}} other notification in your inbox",
     "filtered_remaining_other": "{{count}} other notifications in your inbox",
     "clear_and_continue": "Clear filters and continue",
-    "undo_item": "Undo {{label}}"
+    "undo_item": "Undo {{label}}",
+    "just_done_archived": "Marked {{label}} as done and archived"
   }
 }

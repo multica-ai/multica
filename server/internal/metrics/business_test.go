@@ -156,6 +156,8 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.ObserveChatClaimLastSessionQuery(0.01)
 	m.ObserveChatClaimRolloutMissingQuery(0.01)
 	m.RecordIssueMetadataMutation("set", "changed", 10*time.Millisecond)
+	m.RecordTaskMessageBatch("v0.16.0", 150, 1)
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 4)
 	m.RecordLLMUsage("issue", "local", "codex", "gpt-5.4", 1, 1, 1, 1, 0)
 	m.RecordLLMUsage("issue", "local", "custom-provider", "custom-model", 1, 0, 0, 0, 0)
 
@@ -185,6 +187,9 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	exerciseEvent(m, analytics.EventAutopilotRunFailed, map[string]any{"cadence": "manual", "trigger_kind": "manual"})
 	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{"kind": "general", "platform": "web"})
 	exerciseEvent(m, analytics.EventContactSalesSubmitted, map[string]any{"form_source": "page"})
+	exerciseEvent(m, analytics.EventTrialStarted, map[string]any{"trial_source": "new_workspace"})
+	exerciseEvent(m, analytics.EventCheckoutStarted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
+	exerciseEvent(m, analytics.EventCheckoutCompleted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
 
 	// Direct Record* helpers (no PostHog event source).
 	m.RecordAutopilotRunSkipped("manual", "throttled")
@@ -194,7 +199,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordGithubEventReceived("pull_request", "opened")
 	m.RecordGithubPRReview("approved")
 	m.ObserveGithubPRMergeSeconds(120)
-	m.RecordCloudRuntimeRequest("provision", "ok", 0.5)
+	m.RecordCloudRequest("provision", "ok", 0.5)
 	m.RecordDaemonWSMessageReceived("heartbeat")
 	m.RecordChatOutputLocalPath("file_url")
 	m.RecordEntitlementConfigError()
@@ -205,6 +210,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordAutopilotQuotaDecision("observe", "manual", "admitted")
 	m.RecordStorageQuotaSum("upload", "ok", 0.002)
 	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
+	m.RecordAPIRateLimitDecision("pat", "reject")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()
@@ -451,5 +457,122 @@ func TestBusinessMetricsUnpricedModelWithoutCostStaysAtZero(t *testing.T) {
 	if got := testutil.ToFloat64(m.llmCostUSD.WithLabelValues(
 		"grok", "grok-composer-2.5-fast", "input", "local", "issue")); got != 0 {
 		t.Fatalf("recorded cost = %v, want 0", got)
+	}
+}
+
+func TestBusinessMetricsIssuePullRequestListAndSnapshotRefresh(t *testing.T) {
+	m := NewBusinessMetrics()
+	m.RecordIssuePullRequestList(true)
+	m.RecordIssuePullRequestList(false)
+	m.RecordIssuePullRequestList(false)
+	m.RecordGitHubPRSnapshotViewRefresh()
+	m.RecordGitHubPRSnapshotRefresh("unchanged")
+	m.RecordGitHubPRSnapshotRefresh("unchanged")
+	m.RecordGitHubPRSnapshotRefresh("changed")
+	m.RecordGitHubPRSnapshotRefresh("not-a-result")
+
+	if got := testutil.ToFloat64(m.issuePullRequestList.WithLabelValues(IssuePullRequestListEmpty)); got != 1 {
+		t.Fatalf("empty list responses = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(m.issuePullRequestList.WithLabelValues(IssuePullRequestListNonEmpty)); got != 2 {
+		t.Fatalf("non-empty list responses = %v, want 2", got)
+	}
+	if got := testutil.ToFloat64(m.githubPRSnapshotViewRefresh); got != 1 {
+		t.Fatalf("view refreshes = %v, want 1", got)
+	}
+	want := map[string]float64{"changed": 1, "unchanged": 2, "head_mismatch": 0, "failed": 0}
+	for result, n := range want {
+		if got := testutil.ToFloat64(m.githubPRSnapshotRefresh.WithLabelValues(result)); got != n {
+			t.Fatalf("refresh %s = %v, want %v", result, got, n)
+		}
+	}
+	if got := testutil.CollectAndCount(m.githubPRSnapshotRefresh); got != len(want) {
+		t.Fatalf("refresh series = %d, want %d (unknown results must be dropped)", got, len(want))
+	}
+
+	var disabled *BusinessMetrics
+	disabled.RecordIssuePullRequestList(true)
+	disabled.RecordGitHubPRSnapshotViewRefresh()
+	disabled.RecordGitHubPRSnapshotRefresh("changed")
+}
+
+func TestDaemonVersionLabel(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                  "unknown",
+		"v0.16.3":           "0.16",
+		"0.12.0":            "0.12",
+		"v0.16.0-5-gabc123": "0.16",
+		"0.16.0-rc1":        "0.16",
+		"v1.2":              "1.2",
+		"1.99.0":            "1.99",
+		"2.0.0":             "other",
+		"0.100.0":           "other",
+		"v99.999":           "other",
+		"v0.016.0":          "0.16",
+		"dev":               "other",
+		"0.16abc":           "other",
+		"123.4.5":           "other",
+		"garbage 0.16.0":    "other",
+	} {
+		if got := daemonVersionLabel(raw); got != want {
+			t.Errorf("daemonVersionLabel(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestBusinessMetricsTaskMessageBatch(t *testing.T) {
+	m := NewBusinessMetrics()
+	m.RecordTaskMessageBatch("v0.16.2", 0, 1)
+	m.RecordTaskMessageBatch("0.16.0", 0, 3)
+	m.RecordTaskMessageBatch("", 0, 2)
+	m.RecordTaskMessageBatch("v0.17.0", 150, 1)
+	m.RecordTaskMessageBatch("v0.17.0", 2000, 4)
+
+	if got := testutil.CollectAndCount(m.taskMessageBatchRows); got != 4 {
+		t.Fatalf("batch rows series = %d, want 4 (0.16/unknown, unknown/unknown, 0.17/fast, 0.17/slow)", got)
+	}
+	var disabled *BusinessMetrics
+	disabled.RecordTaskMessageBatch("v0.16.2", 150, 1)
+}
+
+func TestBusinessMetricsDaemonHTTPHeartbeat(t *testing.T) {
+	m := NewBusinessMetrics()
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 12)
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 3)
+	m.RecordDaemonHTTPHeartbeat("ws_ack_stale", 1)
+	m.RecordDaemonHTTPHeartbeat("pending_work_hint", 1)
+	m.RecordDaemonHTTPHeartbeat("", 1)
+	m.RecordDaemonHTTPHeartbeat("spoofed-reason-123", 1)
+
+	if got := testutil.CollectAndCount(m.daemonHTTPHeartbeatRuntimes); got != 5 {
+		t.Fatalf("http heartbeat series = %d, want 5 (three reasons, unknown, other)", got)
+	}
+	for raw, want := range map[string]string{
+		"ws_disconnected":    "ws_disconnected",
+		"ws_ack_stale":       "ws_ack_stale",
+		"pending_work_hint":  "pending_work_hint",
+		"":                   "unknown",
+		"spoofed-reason-123": "other",
+	} {
+		if got := daemonHTTPHeartbeatReasonLabel(raw); got != want {
+			t.Errorf("daemonHTTPHeartbeatReasonLabel(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	var disabled *BusinessMetrics
+	disabled.RecordDaemonHTTPHeartbeat("ws_disconnected", 1)
+}
+
+func TestFlushTierLabel(t *testing.T) {
+	for ms, want := range map[int64]string{
+		-1:   "unknown",
+		0:    "unknown",
+		100:  "fast",
+		150:  "fast",
+		151:  "slow",
+		2000: "slow",
+	} {
+		if got := flushTierLabel(ms); got != want {
+			t.Errorf("flushTierLabel(%d) = %q, want %q", ms, got, want)
+		}
 	}
 }

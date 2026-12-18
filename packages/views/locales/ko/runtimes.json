@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "런타임",
-    "connect_remote": "머신 추가",
     "scope_mine": "내 것",
     "scope_all": "전체",
     "live": "실시간",
-    "live_tooltip": "실시간 업데이트 · 오프라인 감지는 최대 75초",
     "filter_all": "전체",
-    "filter_all_description": "이 보기의 모든 런타임",
     "empty": {
       "title": "아직 런타임이 없습니다",
       "hint": "데스크톱 앱은 이 컴퓨터를 자동 감지합니다. 다른 머신은 여기서 추가하세요."
@@ -15,9 +12,7 @@
     "no_matches": {
       "title": "일치하는 결과 없음",
       "with_query": "\"{{query}}\"와 일치하는 런타임이 없습니다{{filterSuffix}}.",
-      "with_query_filter_suffix": " (이 필터 기준)",
-      "no_query": "이 필터와 일치하는 런타임이 없습니다.",
-      "try_widening": " 범위를 넓히거나 필터를 지워보세요."
+      "with_query_filter_suffix": " (이 필터 기준)"
     },
     "bootstrapping": {
       "title": "로컬 런타임 시작 중...",
@@ -32,8 +27,7 @@
       "other_machine": "다른 머신 또는 서버",
       "other_machine_hint": "해당 머신에서 명령 두 개 실행",
       "cloud_services": "클라우드 서비스",
-      "qoder_manage_hint": "연결됨 · 연결 관리",
-      "cloud_runtime_hint": "Multica가 호스팅하는 클라우드 노드 생성"
+      "qoder_manage_hint": "연결됨 · 연결 관리"
     },
     "columns": {
       "name": "이름",
@@ -60,6 +54,7 @@
       "view_commands": "명령 보기",
       "owner_you": "나",
       "connect": "연결",
+      "runtime_settings": "런타임 설정",
       "not_connected": "연결 안 됨",
       "provided_by": "{{vendor}} 제공",
       "no_matches": "일치하는 머신 또는 클라우드 서비스가 없습니다"
@@ -85,30 +80,16 @@
       "online": "온라인",
       "issues": "문제"
     },
-    "section_local": "로컬",
-    "section_remote": "원격",
-    "section_cloud": "클라우드",
     "this_machine": "이 머신",
-    "local_badge": "로컬 · 이 기기",
-    "pending_custom_runtimes": "등록 대기 중인 사용자 지정 런타임",
     "daemon_title": "데몬",
-    "busy_count_other": "사용 중 {{count}}개",
-    "no_matches_title": "기기 없음",
-    "no_matches_hint": "현재 검색 또는 필터와 일치하는 기기가 없습니다.",
-    "select_machine": "기기를 선택해 런타임을 확인하세요.",
-    "select_runtime": "기본 제공 런타임은 자동으로 표시됩니다. 설정을 보거나 사용자 지정 명령을 추가하세요.",
     "no_runtimes_title": "등록된 런타임이 없습니다",
     "no_runtimes_hint": "이 기기의 데몬을 시작하거나 다시 연결하세요. 설치된 CLI 런타임이 자동으로 여기에 표시됩니다.",
     "not_found_title": "기기를 찾을 수 없음",
     "not_found_hint": "오프라인이거나 삭제되었거나 더 이상 접근할 수 없을 수 있습니다.",
     "metrics": {
       "runtimes": "런타임",
-      "runtimes_hint_other": "온라인 {{count}}개",
       "health": "상태",
-      "health_clear": "문제 없음",
-      "health_issues_other": "문제 {{count}}개",
       "workload": "작업량",
-      "workload_value_idle": "유휴",
       "workload_idle": "모두 유휴",
       "workload_hint": "실행 중 {{running}}개 · 대기 중 {{queued}}개",
       "cli": "CLI",
@@ -280,45 +261,6 @@
     "view_runtime": "런타임 보기",
     "create_agent": "에이전트 만들기"
   },
-  "cloud_runtime": {
-    "action": "클라우드 런타임",
-    "title": "클라우드 런타임",
-    "description": "클라우드 런타임을 만듭니다.",
-    "create_title": "새 노드",
-    "nodes_title": "클라우드 노드",
-    "refresh": "새로고침",
-    "nodes_empty": "클라우드 노드 없음",
-    "nodes_failed": "클라우드 런타임을 사용할 수 없습니다",
-    "nodes_failed_hint": "클라우드 노드를 불러올 수 없습니다. 다시 시도하세요.",
-    "node_fallback_name": "클라우드 노드",
-    "create": "노드 만들기",
-    "creating": "만드는 중...",
-    "cancel": "취소",
-    "toast_created": "클라우드 런타임 노드를 만들었습니다",
-    "toast_create_failed": "클라우드 런타임 노드를 만들지 못했습니다",
-    "delete": "노드 삭제",
-    "delete_confirm": "이 클라우드 노드를 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
-    "toast_deleted": "클라우드 노드를 삭제했습니다",
-    "toast_delete_failed": "클라우드 노드를 삭제하지 못했습니다",
-    "fields": {
-      "name": "이름",
-      "instance_type": "인스턴스 유형",
-      "region": "리전",
-      "disk_size": "디스크 크기(GiB)",
-      "image_id": "이미지 ID(AMI)",
-      "subnet_id": "Subnet ID",
-      "key_name": "SSH 키 페어",
-      "bootstrap_pat": "부트스트랩 토큰(PAT)"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "인스턴스 유형은 필수입니다",
-      "disk_size_invalid": "디스크 크기는 양의 정수여야 합니다"
-    }
-  },
   "update": {
     "cli_version_label": "CLI 버전:",
     "version_unknown": "알 수 없음",
@@ -370,13 +312,11 @@
     "col_cost": "비용 · 7일",
     "col_cli": "CLI",
     "cost_delta_flat": "변화 없음",
-    "cli_managed_badge": "데스크톱",
     "row_actions_aria": "행 작업",
     "edit_action": "사용자 지정 런타임 편집",
     "delete_action": "삭제",
     "delete_profile_action": "워크스페이스에서 삭제",
     "delete_permission_hint": "런타임 소유자와 워크스페이스 관리자만 이 런타임을 삭제할 수 있습니다",
-    "delete_admin_hint": "런타임 소유자와 워크스페이스 관리자만 런타임을 삭제할 수 있습니다.",
     "badge_builtin": "기본 제공",
     "badge_custom": "사용자 지정",
     "badge_registering": "등록 중",
@@ -675,10 +615,6 @@
       "remote": {
         "title": "다른 머신은 명령 두 개로",
         "description": "서버나 다른 컴퓨터에 CLI를 설치하고 multica setup을 실행하면 연결됩니다."
-      },
-      "cloud": {
-        "title": "클라우드 노드도 가능",
-        "description": "머신을 직접 관리하기 싫다면 Multica가 호스팅하는 클라우드 노드를 만드세요."
       }
     },
     "art": {

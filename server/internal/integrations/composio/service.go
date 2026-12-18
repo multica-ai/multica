@@ -60,6 +60,11 @@ const defaultStateTTL = 5 * time.Minute
 // connect/list requests does not hammer /auth_configs.
 const defaultAuthCacheTTL = 5 * time.Minute
 
+// toolkitCacheTTL bounds how long Composio's toolkit list is reused. Fetching
+// it pages through well over a thousand toolkits, which makes the Apps page
+// wait seconds for its catalog; the list itself changes rarely.
+const toolkitCacheTTL = 5 * time.Minute
+
 // maxAuthConfigPages / maxToolkitPages cap the paginated fetch-all loops so a
 // pathological or buggy upstream cursor cannot spin forever. At limit=1000 per
 // page these cover far more than any real project / catalog.
@@ -141,7 +146,13 @@ type Service struct {
 	// authCreateMu serializes creating auth configs so two concurrent
 	// connects for the same new app do not register two configs.
 	authCreateMu sync.Mutex
-	tools        toolCache
+	// toolkitCache holds Composio's unfiltered toolkit list. Filtering by
+	// the auth config map still runs on every read, so a newly created auth
+	// config shows without waiting for this cache.
+	toolkitCacheMu  sync.Mutex
+	toolkitCache    []sdk.Toolkit
+	toolkitCacheExp time.Time
+	tools           toolCache
 	// teamConnectGate decides whether a completed team handshake may write
 	// its account; see SetTeamConnectGate.
 	teamConnectGate TeamConnectGate
@@ -299,13 +310,14 @@ func toolkitLogoURL(slug, upstreamLogoURL string) string {
 // The composio_user_id sent to Composio is the Multica user id verbatim — the
 // invariant the rest of the integration relies on.
 func (s *Service) BeginConnect(ctx context.Context, userID pgtype.UUID, toolkitSlug string) (string, error) {
-	return s.BeginConnectReturning(ctx, userID, pgtype.UUID{}, toolkitSlug, "")
+	return s.BeginConnectReturning(ctx, userID, pgtype.UUID{}, toolkitSlug, "", false)
 }
 
 // BeginConnectReturning is BeginConnect for an account that belongs to
 // workspaceID, whose callback sends the browser back to returnTo, an app
-// path; an unsafe or empty path keeps the settings page.
-func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID pgtype.UUID, toolkitSlug, returnTo string) (string, error) {
+// path; an unsafe or empty path keeps the settings page. When desktop is true,
+// the callback redirects to the desktop handoff page instead of the web app.
+func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID pgtype.UUID, toolkitSlug, returnTo string, desktop bool) (string, error) {
 	if !SafeReturnPath(returnTo) {
 		returnTo = ""
 	}
@@ -327,6 +339,7 @@ func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID
 		ToolkitSlug:  slug,
 		AuthConfigID: authConfigID,
 		ReturnTo:     returnTo,
+		Desktop:      desktop,
 		Exp:          s.now().Add(s.stateTTL).Unix(),
 	}
 	if workspaceID.Valid {
@@ -365,7 +378,13 @@ func (s *Service) CompleteCallback(ctx context.Context, state, status, connected
 	if err != nil {
 		return CallbackResult{}, err
 	}
-	result := CallbackResult{ToolkitSlug: claims.ToolkitSlug, WorkspaceID: claims.WorkspaceID, ConnectedBy: claims.ConnectedBy, ReturnTo: claims.ReturnTo}
+	result := CallbackResult{
+		ToolkitSlug: claims.ToolkitSlug,
+		WorkspaceID: claims.WorkspaceID,
+		ConnectedBy: claims.ConnectedBy,
+		ReturnTo:    claims.ReturnTo,
+		Desktop:     claims.Desktop,
+	}
 	if claims.WorkspaceID == "" {
 		result.UserID, result.PersonalWorkspaceID = claims.UserID, claims.PersonalWorkspaceID
 	}
@@ -565,6 +584,25 @@ func (s *Service) CallbackRedirectFailure(result CallbackResult, reason string) 
 }
 
 func (s *Service) callbackRedirect(result CallbackResult, success bool, reason string) string {
+	if result.Desktop {
+		q := url.Values{}
+		if success {
+			q.Set("app_connected", result.ToolkitSlug)
+		} else {
+			if result.ToolkitSlug != "" {
+				q.Set("app_connect_error", result.ToolkitSlug)
+			} else {
+				q.Set("error", "composio_connect_failed")
+			}
+			if reason != "" {
+				q.Set("app_connect_error_reason", reason)
+			}
+		}
+		if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
+			q.Set("return_to", result.ReturnTo)
+		}
+		return s.frontendURL + "/apps/return?" + q.Encode()
+	}
 	if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
 		path, rawQuery, _ := strings.Cut(result.ReturnTo, "?")
 		q, err := url.ParseQuery(rawQuery)
@@ -635,9 +673,59 @@ func (s *Service) ListToolkits(ctx context.Context) ([]ToolkitView, error) {
 		return nil, fmt.Errorf("composio: resolve connectable toolkits: %w", err)
 	}
 	_, canCreateKeyConfigs := s.sdk.(customAuthCreator)
+	toolkits, err := s.allToolkits(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	out := []ToolkitView{}
 	seen := make(map[string]struct{})
+	for _, tk := range toolkits {
+		slug := strings.ToLower(strings.TrimSpace(tk.Slug))
+		if slug == "" {
+			continue
+		}
+		if _, dup := seen[slug]; dup {
+			continue
+		}
+		seen[slug] = struct{}{}
+		// Omit toolkits nobody can connect: no enabled auth config, no
+		// Composio-managed app, and no credential a member enters
+		// themselves.
+		existing, hasConfig := connectable[slug]
+		if !hasConfig && len(tk.ComposioManagedAuthSchemes) == 0 &&
+			(!canCreateKeyConfigs || userKeyScheme(tk) == "") {
+			continue
+		}
+		category := tk.PrimaryCategory()
+		out = append(out, ToolkitView{
+			Slug:       tk.Slug,
+			Name:       tk.Name,
+			LogoURL:    toolkitLogoURL(slug, tk.Logo()),
+			Category:   category.Name,
+			CategoryID: category.ID,
+			// Every surfaced toolkit is connectable by construction. The
+			// wire field is kept (see ComposioToolkitResponse) for backward
+			// compatibility with older desktop clients that branch on it.
+			Connectable:   true,
+			ConnectMethod: connectMethodFor(tk, existing),
+		})
+	}
+
+	return out, nil
+}
+
+// allToolkits returns Composio's toolkit list in usage order, from the cache
+// while it is fresh. Like authConfigMap it fetches under the lock and serves
+// a stale list when a refresh fails. The cached slice is replaced, never
+// mutated, so callers may read it freely.
+func (s *Service) allToolkits(ctx context.Context) ([]sdk.Toolkit, error) {
+	s.toolkitCacheMu.Lock()
+	defer s.toolkitCacheMu.Unlock()
+	if s.toolkitCache != nil && s.now().Before(s.toolkitCacheExp) {
+		return s.toolkitCache, nil
+	}
+	toolkits := []sdk.Toolkit{}
 	cursor := ""
 	for page := 0; page < maxToolkitPages; page++ {
 		resp, err := s.sdk.ListToolkits(ctx, sdk.ListToolkitsRequest{
@@ -646,46 +734,20 @@ func (s *Service) ListToolkits(ctx context.Context) ([]ToolkitView, error) {
 			SortBy: "usage",
 		})
 		if err != nil {
+			if s.toolkitCache != nil {
+				return s.toolkitCache, nil
+			}
 			return nil, fmt.Errorf("composio: list toolkits: %w", err)
 		}
-		for _, tk := range resp.Items {
-			slug := strings.ToLower(strings.TrimSpace(tk.Slug))
-			if slug == "" {
-				continue
-			}
-			if _, dup := seen[slug]; dup {
-				continue
-			}
-			seen[slug] = struct{}{}
-			// Omit toolkits nobody can connect: no enabled auth config, no
-			// Composio-managed app, and no credential a member enters
-			// themselves.
-			existing, hasConfig := connectable[slug]
-			if !hasConfig && len(tk.ComposioManagedAuthSchemes) == 0 &&
-				(!canCreateKeyConfigs || userKeyScheme(tk) == "") {
-				continue
-			}
-			category := tk.PrimaryCategory()
-			out = append(out, ToolkitView{
-				Slug:       tk.Slug,
-				Name:       tk.Name,
-				LogoURL:    toolkitLogoURL(slug, tk.Logo()),
-				Category:   category.Name,
-				CategoryID: category.ID,
-				// Every surfaced toolkit is connectable by construction. The
-				// wire field is kept (see ComposioToolkitResponse) for backward
-				// compatibility with older desktop clients that branch on it.
-				Connectable:   true,
-				ConnectMethod: connectMethodFor(tk, existing),
-			})
-		}
+		toolkits = append(toolkits, resp.Items...)
 		if resp.NextCursor == "" {
 			break
 		}
 		cursor = resp.NextCursor
 	}
-
-	return out, nil
+	s.toolkitCache = toolkits
+	s.toolkitCacheExp = s.now().Add(toolkitCacheTTL)
+	return toolkits, nil
 }
 
 // authConfigForToolkit returns the chosen auth_config_id for a toolkit slug, or

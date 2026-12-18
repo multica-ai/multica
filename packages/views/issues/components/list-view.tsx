@@ -5,11 +5,16 @@ import { useWorkspaceId } from "@multica/core/hooks";
 
 import { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { ChevronRight, Plus } from "@multica/ui/icons";
-import { Accordion } from "@base-ui/react/accordion";
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@multica/ui/components/ui/accordion";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   useDroppable,
   useSensor,
   useSensors,
@@ -20,6 +25,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { Virtuoso } from "react-virtuoso";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
@@ -39,6 +45,7 @@ import {
   insertIdByPosition,
   issueMatchesGroup,
   getMoveUpdates,
+  IssueCardPointerSensor,
 } from "../utils/drag-utils";
 import type { BoardColumnGroup } from "./board-column";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
@@ -103,10 +110,7 @@ function ListViewImpl({
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
 
-  const sortFieldKey = sortBy === "created_at" ? "created" : sortBy;
-  const sortLabel = sortBy !== "position"
-    ? t(($) => $.board.ordered_by, { field: t(($) => $.display[`sort_${sortFieldKey}` as keyof typeof $.display]) })
-    : null;
+  const disableSorting = sortBy !== "position";
 
   const expandedStatuses = useMemo(
     () =>
@@ -181,7 +185,7 @@ function ListViewImpl({
   );
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(IssueCardPointerSensor, {
       activationConstraint: { distance: 5 },
     })
   );
@@ -391,7 +395,7 @@ function ListViewImpl({
 
   const content = (
     <>
-      <Accordion.Root
+      <Accordion
         multiple
         className="space-y-1"
         value={expandedStatuses}
@@ -421,19 +425,19 @@ function ListViewImpl({
               onCreateIssue={onCreateIssue}
               dragEnabled={dragEnabled}
               isExpanded={isExpanded}
-              sortLabel={sortLabel}
+              disableSorting={disableSorting}
               scrollParent={scrollEl}
               rowHeight={rowHeight}
             />
           );
         })}
-      </Accordion.Root>
+      </Accordion>
     </>
   );
 
   if (!dragEnabled) {
     return (
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto p-2 pt-0">
+      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0">
         {content}
       </div>
     );
@@ -448,7 +452,7 @@ function ListViewImpl({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto p-2 pt-0">
+      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0">
         {content}
       </div>
 
@@ -475,7 +479,7 @@ function StatusAccordionItem({
   onCreateIssue,
   dragEnabled,
   isExpanded,
-  sortLabel,
+  disableSorting,
   scrollParent,
   rowHeight,
 }: {
@@ -489,7 +493,7 @@ function StatusAccordionItem({
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
   dragEnabled: boolean;
   isExpanded: boolean;
-  sortLabel: string | null;
+  disableSorting: boolean;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
 }) {
@@ -519,7 +523,6 @@ function StatusAccordionItem({
   });
   const isOver = droppableIsOver && !statusCatalog.entryOf(status)?.archived_at;
 
-  const disableSorting = !!sortLabel;
   const addIssueLabel = t(($) => $.list.add_issue_tooltip);
 
   // The infinite-scroll sentinel rides Virtuoso's Footer so it sits at the true
@@ -555,6 +558,7 @@ function StatusAccordionItem({
             ? projectMap?.get(issue.project_id)
             : undefined
         }
+        hideProjectSlot={!!projectId}
         disableSorting={disableSorting}
       />
     ) : (
@@ -567,6 +571,7 @@ function StatusAccordionItem({
             ? projectMap?.get(issue.project_id)
             : undefined
         }
+        hideProjectSlot={!!projectId}
       />
     );
 
@@ -603,65 +608,69 @@ function StatusAccordionItem({
     ) : null;
 
   return (
-    <Accordion.Item value={status} ref={dragEnabled ? setDroppableRef : undefined}>
-      <Accordion.Header
-        data-slot="issue-group-header"
-        data-mc="issue-group-header"
-        data-status={status}
-        className={`group/header sticky top-0 z-10 flex h-[var(--issue-group-header-height,2.5rem)] items-center rounded-issue-group-header bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
-          isOver && !isExpanded
-            ? "ring-2 ring-brand/25 bg-accent/15"
-            : ""
-        }`}
-      >
-        <div className="pl-3 flex items-center">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            ref={(el) => {
-              if (el) el.indeterminate = someSelected && !allSelected;
-            }}
-            onChange={() => {
-              if (allSelected) {
-                deselect(issueIds);
-              } else {
-                select(issueIds);
-              }
-            }}
-            className="cursor-pointer accent-primary"
-          />
-        </div>
-        <Accordion.Trigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
-          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded/trigger:rotate-90" />
-          <StatusHeading status={status} count={page.total} />
-        </Accordion.Trigger>
-        {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
-          <div className="pr-2">
-            {/* Lazy-mounted tooltip machinery — see DeferredTooltip. */}
-            <DeferredTooltip
-              content={addIssueLabel}
-              trigger={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground opacity-0 group-hover/header:opacity-100 transition-opacity"
-                  aria-label={addIssueLabel}
-                  onClick={() => {
-                    const defaults = {
-                      status: status,
-                      ...(projectId ? { project_id: projectId } : {}),
-                    };
-                    onCreateIssue(defaults);
-                  }}
-                >
-                  <Plus className="size-3.5" />
-                </Button>
-              }
+    <AccordionItem value={status} ref={dragEnabled ? setDroppableRef : undefined}>
+      {/* Opaque page-canvas backing behind the sticky header so themes with
+          transparent headers (Blueprint, Notion), translucent hover fills
+          (GitHub, Blueprint, Notion), or rounded corners never let scrolled
+          rows bleed through. */}
+      <div className="sticky top-0 z-10 bg-page-canvas">
+        <AccordionHeader
+          data-slot="issue-group-header"
+          data-mc="issue-group-header"
+          data-status={status}
+          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center rounded-issue-group-header bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
+            isOver && !isExpanded
+              ? "ring-2 ring-brand/25 bg-accent/15"
+              : ""
+          }`}
+        >
+          <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
+            <Checkbox
+              checked={allSelected}
+              indeterminate={someSelected && !allSelected}
+              aria-label={t(($) => $.table.select_all)}
+              onCheckedChange={() => {
+                if (allSelected) {
+                  deselect(issueIds);
+                } else {
+                  select(issueIds);
+                }
+              }}
+              className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
             />
           </div>
-        )}
-      </Accordion.Header>
-      <Accordion.Panel>
+          <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
+            <StatusHeading status={status} count={page.total} />
+          </AccordionTrigger>
+          {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
+            <div className="pr-2">
+              {/* Lazy-mounted tooltip machinery — see DeferredTooltip. */}
+              <DeferredTooltip
+                content={addIssueLabel}
+                trigger={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground opacity-0 group-hover/header:opacity-100 transition-opacity"
+                    aria-label={addIssueLabel}
+                    onClick={() => {
+                      const defaults = {
+                        status: status,
+                        ...(projectId ? { project_id: projectId } : {}),
+                      };
+                      onCreateIssue(defaults);
+                    }}
+                  >
+                    <Plus className="size-3.5" />
+                  </Button>
+                }
+              />
+            </div>
+          )}
+        </AccordionHeader>
+      </div>
+      <AccordionPanel animated={false}>
         {issues.length > 0 ? (
           dragEnabled ? (
             <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
@@ -685,8 +694,8 @@ function StatusAccordionItem({
             {t(($) => $.list.empty_status)}
           </p>
         )}
-      </Accordion.Panel>
-    </Accordion.Item>
+      </AccordionPanel>
+    </AccordionItem>
   );
 }
 

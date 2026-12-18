@@ -227,7 +227,7 @@ func (q *Queries) GetCommentDeliveryObligation(ctx context.Context, arg GetComme
 }
 
 const lockAgentForCommentDelivery = `-- name: LockAgentForCommentDelivery :one
-SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters FROM agent
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
 FOR KEY SHARE
 `
@@ -271,6 +271,10 @@ func (q *Queries) LockAgentForCommentDelivery(ctx context.Context, arg LockAgent
 		&i.DisabledRuntimeSkills,
 		&i.ServiceTier,
 		&i.ConversationStarters,
+		&i.CustomEnvSealed,
+		&i.CustomArgsSealed,
+		&i.McpConfigSealed,
+		&i.ToolDetailsVisibility,
 	)
 	return i, err
 }
@@ -337,7 +341,7 @@ func (q *Queries) LockCommentDeliveryOwners(ctx context.Context, arg LockComment
 }
 
 const lockCommentDeliverySource = `-- name: LockCommentDeliverySource :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids FROM comment
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id FROM comment
 WHERE id = $1 AND workspace_id = $2
 FOR SHARE
 `
@@ -371,6 +375,15 @@ func (q *Queries) LockCommentDeliverySource(ctx context.Context, arg LockComment
 		&i.RecoverySettledAt,
 		&i.DeletedAt,
 		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
 	)
 	return i, err
 }
@@ -461,7 +474,7 @@ WITH admission_agent AS MATERIALIZED (
 ), admission_source AS MATERIALIZED (
     -- Recheck the locked tuple after an owner/edit wait, before INSERT can
     -- wait on a withdrawn obligation and reuse its older statement snapshot.
-    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids FROM comment c
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
     WHERE c.id = $7

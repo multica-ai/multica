@@ -20,14 +20,13 @@ import { useCreatePin, useDeletePin } from "@multica/core/pins";
 import { useModalStore } from "@multica/core/modals";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useIssuesScope } from "@multica/core/issues/stores";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
-import { getIssueSurfaceViewStore, useIssuesScopeStore } from "@multica/core/issues/stores";
+import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
 import {
@@ -44,7 +43,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -82,7 +81,148 @@ import {
   useOfferArchiveOnComplete,
   useRestoreProjects,
 } from "./project-archive";
-import { PAGE_GUTTER } from "../../layout/page-header";
+import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
+import { OBJECT_PAGE_BODY } from "../../layout/object-page";
+
+export const PROJECT_DETAIL_LAYOUT_ID = "multica_project_detail_layout";
+
+const PROJECT_SIDEBAR_PROPERTY_ROWS = 7;
+const PROJECT_SIDEBAR_ACTIVITY_ROWS = 3;
+
+/**
+ * Loading frame for ProjectDetail: mirrors the 48px header, tab slots, reading
+ * column, and saved desktop right-sidebar state so data landing causes no
+ * horizontal or vertical layout jump.
+ */
+export function ProjectDetailSkeleton({
+  sidebar = true,
+  layoutId = PROJECT_DETAIL_LAYOUT_ID,
+}: {
+  sidebar?: boolean;
+  layoutId?: string;
+} = {}) {
+  const isMobileViewport = useMobileBreakpoint();
+  const { defaultLayout } = useDefaultLayout({ id: layoutId });
+  const sidebarOpen =
+    sidebar && isMobileViewport !== true && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+  const restoredSidebarPercent =
+    typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
+      ? defaultLayout.sidebar
+      : undefined;
+
+  return (
+    <div
+      data-mc="object-page"
+      data-type="project"
+      data-testid="project-detail-skeleton"
+      aria-busy="true"
+      className="flex min-h-0 flex-1"
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <PageHeader>
+          <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+            <div className="flex h-7 items-center gap-2 px-2">
+              <Skeleton className="size-4 shrink-0 rounded-sm" />
+              <Skeleton className="h-4 w-28" />
+            </div>
+            <div
+              data-testid="project-detail-skeleton-tabs"
+              className="flex shrink-0 items-center self-stretch"
+            >
+              <div className="flex h-full items-center px-2.5">
+                <Skeleton className="h-3.5 w-14" />
+              </div>
+              <div className="flex h-full items-center px-2.5">
+                <Skeleton className="h-3.5 w-14" />
+              </div>
+              <div className="flex h-full items-center px-2.5">
+                <Skeleton className="h-3.5 w-12" />
+              </div>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Skeleton className="size-7 rounded-md" />
+          </div>
+        </PageHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div className={OBJECT_PAGE_BODY}>
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-12 shrink-0 rounded-xl" />
+              <Skeleton className="h-7 w-56" />
+            </div>
+            <div className="space-y-2">
+              <div className="flex h-7 items-center">
+                <Skeleton className="h-4 w-24" />
+              </div>
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-5/6" />
+                <Skeleton className="h-4 w-2/3" />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="flex h-7 items-center">
+                <Skeleton className="h-4 w-24" />
+              </div>
+              <Skeleton className="h-14 w-full rounded-lg" />
+            </div>
+          </div>
+        </div>
+      </div>
+      {sidebarOpen && (
+        <div
+          data-testid="project-detail-skeleton-sidebar"
+          className={cn(
+            "hidden shrink-0 overflow-hidden border-l p-4 [scrollbar-gutter:stable] md:block",
+            restoredSidebarPercent === undefined
+              ? "w-80"
+              : "min-w-[260px] max-w-[420px]",
+          )}
+          style={
+            restoredSidebarPercent !== undefined
+              ? { width: `${restoredSidebarPercent}%` }
+              : undefined
+          }
+        >
+          <div className="space-y-5">
+            <div>
+              <div className="mb-2 flex items-center px-2 py-1">
+                <Skeleton className="h-3.5 w-20" />
+              </div>
+              <div className="space-y-0.5 pl-2">
+                {Array.from({ length: PROJECT_SIDEBAR_PROPERTY_ROWS }, (_, i) => (
+                  <div key={i} className="flex min-h-8 items-center gap-2">
+                    <Skeleton className="h-3 w-16 shrink-0" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center px-2 py-1">
+                <Skeleton className="h-3.5 w-16" />
+              </div>
+              <div className="space-y-2 pl-2">
+                <Skeleton className="h-6 w-28" />
+                <Skeleton className="h-2 w-full rounded-full" />
+              </div>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center px-2 py-1">
+                <Skeleton className="h-3.5 w-16" />
+              </div>
+              <div className="space-y-2.5 pl-2">
+                {Array.from({ length: PROJECT_SIDEBAR_ACTIVITY_ROWS }, (_, i) => (
+                  <Skeleton key={i} className="h-8 w-full" />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // ProjectDetail
 
@@ -117,10 +257,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       });
     }
   }, [project?.id, project?.title, project?.description, project?.icon, project?.status, recordRecentContext, wsId]);
-  const issueTab = useIssuesScope(`project:${projectId}`);
   const issueScope = useMemo(
-    () => ({ type: "project" as const, projectId, actorKind: issueTab }),
-    [projectId, issueTab],
+    () => ({ type: "project" as const, projectId }),
+    [projectId],
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
@@ -155,8 +294,18 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       },
     );
   };
-  const isMobile = useIsMobile();
+  const isMobileViewport = useMobileBreakpoint();
+  const breakpointReady = isMobileViewport !== undefined;
+  const isMobile = isMobileViewport === true;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  // An Overview title edit that has not been saved yet, lifted here so a
+  // layout switch that remounts the page body keeps it. Once the title is
+  // saved (or changed elsewhere) the project's own title is the source again.
+  const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
+  const projectTitle = project?.title;
+  useEffect(() => {
+    setTitleDraft(undefined);
+  }, [projectId, projectTitle]);
 
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
@@ -181,7 +330,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   // Sidebar panel
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "multica_project_detail_layout",
+    id: PROJECT_DETAIL_LAYOUT_ID,
   });
   const sidebarRef = usePanelRef();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
@@ -201,7 +350,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const sidebarOpen = !breakpointReady ? false : isMobile ? mobileSidebarOpen : desktopSidebarOpen;
   const [workflowSheetOpen, setWorkflowSheetOpen] = useState(false);
   // The flow panel is its own modal sheet; it can't stack over the mobile sidebar sheet.
   const openWorkflowSheet = useCallback(() => {
@@ -216,6 +365,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [isMobile]);
 
   const handleToggleSidebar = useCallback(() => {
+    if (!breakpointReady) return;
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -229,7 +379,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -259,10 +409,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // A breakdown row opens the Issues tab showing just that slice.
   const showFilteredIssues = useCallback(
     (filter: BreakdownFilter) => {
-      // Any slice lands on the All tab: Members or Agents would hide half of
-      // them, and each tab keeps its own filters.
-      useIssuesScopeStore.getState().setScope(`project:${projectId}`, "all");
-      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId, actorKind: "all" }));
+      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId }));
       store.getState().clearFilters();
       if (filter.kind === "assignee") {
         store.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
@@ -295,14 +442,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [project, deleteProject, router, wsPaths, t]);
 
   if (isLoading || deleted) {
-    return (
-      <div className="mx-auto w-full max-w-4xl px-8 py-10 space-y-4">
-        <Skeleton className="h-5 w-32" />
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-96" />
-        <Skeleton className="h-40 w-full mt-8" />
-      </div>
-    );
+    return <ProjectDetailSkeleton sidebar={!isMobile && desktopSidebarOpen} />;
   }
 
   if (!project) {
@@ -457,8 +597,86 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <ProjectTabs tab={tab} onTabChange={handleTabChange} issueCount={project.issue_count} />
   );
 
-  return (
-    <>
+  const detailContent = (
+    <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      {tab !== "issues" ? (
+        <>
+          <ProjectOverviewHeader
+            project={project}
+            tabs={projectTabs}
+            menu={projectMenu}
+            badge={archived ? <ArchivedProjectTag /> : undefined}
+            trailing={sidebarToggle}
+          />
+          {archived && (
+            <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+              <ArchivedProjectNotice project={project} readOnly={guest} />
+            </div>
+          )}
+          {tab === "overview" ? (
+            <ProjectOverviewBody
+              project={project}
+              onUpdate={handleUpdateField}
+              titleDraft={titleDraft}
+              onTitleDraftChange={setTitleDraft}
+              readOnly={guest}
+            />
+          ) : (
+            <ProjectActivityPage projectId={project.id} />
+          )}
+        </>
+      ) : (
+        <IssueSurface
+          scope={issueScope}
+          modes={["board", "list", "table", "swimlane", "gantt"]}
+          allowCreate={!archived}
+          renderHeader={({ controller }) => (
+            <>
+              <IssueViewHeader
+                controller={controller}
+                base={{ kind: "project", project }}
+                baseBadge={archived ? <ArchivedProjectTag /> : undefined}
+                hideCreate={archived}
+                afterTitle={projectTabs}
+                baseMenu={projectMenu}
+                trailing={sidebarToggle}
+              />
+              {archived && (
+                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+                  <ArchivedProjectNotice project={project} readOnly={guest} />
+                </div>
+              )}
+            </>
+          )}
+        />
+      )}
+    </div>
+  );
+
+  const mobileSidebar = (
+    <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+      <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
+        {sidebarContent}
+      </SheetContent>
+    </Sheet>
+  );
+
+  // Match IssueDetail: a narrow viewport gets a plain flex container and a
+  // Sheet sidebar. Keeping ResizablePanelGroup mounted (even with the handle
+  // hidden) still intercepts touch scrolling on mobile.
+  // Until the breakpoint is known, skip the desktop group so it cannot flash
+  // or rewrite the saved split at a narrow width. The first render must also
+  // match SSR, so we do not read window here.
+  const projectPage = !breakpointReady ? (
+    <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
+      {detailContent}
+    </div>
+  ) : isMobile ? (
+    <div data-mc="object-page" data-type="project" data-testid="project-mobile-page" className="flex min-h-0 min-w-0 flex-1">
+      {detailContent}
+      {mobileSidebar}
+    </div>
+  ) : (
     <ResizablePanelGroup
       data-mc="object-page"
       data-type="project"
@@ -468,81 +686,31 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       onLayoutChanged={onLayoutChanged}
     >
       <ResizablePanel id="content" minSize="50%">
-        <div ref={rightSidebarShortcutTargetRef} className="flex h-full flex-col">
-          {tab !== "issues" ? (
-            <>
-              <ProjectOverviewHeader
-                project={project}
-                tabs={projectTabs}
-                menu={projectMenu}
-                badge={archived ? <ArchivedProjectTag /> : undefined}
-                trailing={sidebarToggle}
-              />
-              {archived && (
-                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                  <ArchivedProjectNotice project={project} readOnly={guest} />
-                </div>
-              )}
-              {tab === "overview" ? (
-                <ProjectOverviewBody project={project} onUpdate={handleUpdateField} readOnly={guest} />
-              ) : (
-                <ProjectActivityPage projectId={project.id} />
-              )}
-            </>
-          ) : (
-            <IssueSurface
-              scope={issueScope}
-              modes={["board", "list", "table", "swimlane", "gantt"]}
-              allowCreate={!archived}
-              renderHeader={({ controller }) => (
-                <>
-                  <IssueViewHeader
-                    controller={controller}
-                    base={{ kind: "project", project }}
-                    baseBadge={archived ? <ArchivedProjectTag /> : undefined}
-                    hideCreate={archived}
-                    afterTitle={projectTabs}
-                    baseMenu={projectMenu}
-                    trailing={sidebarToggle}
-                  />
-                  {archived && (
-                    <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                      <ArchivedProjectNotice project={project} readOnly={guest} />
-                    </div>
-                  )}
-                </>
-              )}
-            />
-          )}
-          </div>
-        </ResizablePanel>
-        {!isMobile && <ResizableHandle />}
-        {!isMobile && (
-        <ResizablePanel
-          id="sidebar"
-          {...rightSidebarPanelMotionProps}
-          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-          defaultSize={desktopSidebarOpen ? 320 : 0}
-          minSize={260}
-          maxSize={420}
-          collapsible
-          groupResizeBehavior="preserve-pixel-size"
-          panelRef={sidebarRef}
-          onResize={handleDesktopSidebarResize}
-        >
-          <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
-            {sidebarContent}
-          </AnimatedRightSidebar>
-        </ResizablePanel>
-        )}
-        {isMobile && (
-          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-            <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
-              {sidebarContent}
-            </SheetContent>
-          </Sheet>
-        )}
-      </ResizablePanelGroup>
+        {detailContent}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel
+        id="sidebar"
+        {...rightSidebarPanelMotionProps}
+        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+        defaultSize={desktopSidebarOpen ? 320 : 0}
+        minSize={260}
+        maxSize={420}
+        collapsible
+        groupResizeBehavior="preserve-pixel-size"
+        panelRef={sidebarRef}
+        onResize={handleDesktopSidebarResize}
+      >
+        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+          {sidebarContent}
+        </AnimatedRightSidebar>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+
+  return (
+    <>
+    {projectPage}
 
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}

@@ -1,12 +1,12 @@
 ---
-title: Feishu Bot
-description: Connect an agent to Feishu and hand it work directly from a DM or a group chat.
+title: "Feishu Bot: @-mention agents to take on work"
+description: Multica's built-in Feishu integration. @-mention an AI coding agent in a Feishu group or DM it to hand off work, and create issues with /issue.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Connect a Multica agent as a Feishu Bot and team members can DM it in Feishu, @-mention it in a group, or use `/issue` to create issues. Conversations and run records are saved in the Multica workspace.
+The Feishu integration is built into Multica: you connect it by scanning a QR code, with no bot code to write. Connect a Multica agent as a Feishu Bot and team members can DM it in Feishu, @-mention it in a group, or use `/issue` to create issues. Conversations and run records are saved in the Multica workspace.
 
 Each Bot maps to exactly one agent. To use several agents in Feishu, connect a Bot for each of them.
 
@@ -19,7 +19,7 @@ The agent's owner and workspace owners and admins can start a connection:
 Open **Agents** and select the agent to connect to Feishu.
 </Step>
 <Step>
-Go to **Messaging**, click **Add messaging channel**, then choose **Feishu**.
+Go to **Messaging**, click **Add**, then choose **Feishu**.
 </Step>
 <Step>
 Scan the QR code with Feishu and confirm the authorization. The QR code works only once; if it expires, generate a new one.
@@ -59,9 +59,9 @@ This binding is how Multica knows which workspace member a message comes from. N
 
 Message the Bot directly. Consecutive messages stay in the same Multica conversation, and the agent's replies go back to that conversation.
 
-### Group chats
+### @-mention an agent in a Feishu group
 
-Add the Bot to the group first, then `@Bot` and describe what you need. The Bot only responds to messages that explicitly @-mention it, and each run includes the group's most recent messages as context.
+Add the Bot to the group first, then `@Bot` and describe what you need. The Bot only responds to messages that explicitly @-mention it, and each run includes the group's most recent messages as context. The agent runs on its [runtime](/daemon-runtimes) and replies in the original group or topic; for work you want to track on the board, create an issue with `/issue` as described below.
 
 In both direct messages and group chats, each run's prompt also lists the Feishu ids of the message it answers: `chat_id`, `chat_type`, `message_id`, the topic's `thread_id` when the message is in a topic, and `sender_open_id` (the sender's `open_id`). These are Feishu ids, not Multica ids, so an agent with its own Feishu access can look up the original message or conversation. The `open_id` is specific to the connected Bot's app. Ids Multica did not record are left out.
 
@@ -80,7 +80,11 @@ The first line becomes the title and the rest becomes the description. Sending `
 
 ## Images and files from the agent
 
-When file delivery is enabled, text and supported images attached to an agent’s reply appear together in one Feishu message. Images update that message as they finish uploading; files arrive separately in the same conversation. An image-only reply can use an image message. Supported images are limited to 10 MB; unsupported, larger, or explicitly rejected images are sent as files, up to 30 MB. This requires object storage and the application’s resource upload permission. If delivery fails or cannot be confirmed, the attachments remain available on the reply in Multica. Check the conversation before requesting a resend.
+When file delivery is enabled, the agent’s reply and supported images usually appear in one Feishu message. Images appear as they finish uploading. Files arrive separately in the same conversation.
+
+If a reply contains more than four tables, Multica displays all of them as text blocks and appends any images from those tables to the end of the card. If Feishu can’t create the card or rejects it for exceeding the size limit, Multica retries once as plain text. If that succeeds, images arrive separately.
+
+An image-only reply can use an image message. Supported images are limited to 10 MB; unsupported, larger, or explicitly rejected images are sent as files, up to 30 MB. This requires object storage and the application’s resource upload permission. If delivery fails or cannot be confirmed, the attachments remain available on the reply in Multica. Check the conversation before requesting a resend.
 
 ## Manage connections
 
@@ -102,9 +106,11 @@ Generate one like this:
 openssl rand -base64 32
 ```
 
-Restart the API server, then connect the Bot from the agent's **Messaging** section. Keep this key long-term: if it is rotated or lost, existing credentials can no longer be decrypted and the Bot must be reconnected.
+Restart the API server, then connect the Bot from the agent's **Messaging** section. Keep this key long-term: if it is lost or replaced directly, existing credentials can no longer be decrypted and the Bot must be reconnected. To rotate it without reconnecting, deploy the retiring key in `MULTICA_LARK_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
 
 `MULTICA_LARK_HTTP_BASE_URL` and `MULTICA_LARK_CALLBACK_BASE_URL` exist only for special deployments such as proxies and testing; leave them unset in normal operation.
+
+If the WebSocket handshake of the Bot's long connection must go through a specific HTTP proxy, set `MULTICA_LARK_WS_PROXY_URL` to that proxy's URL. This variable applies only to the WebSocket handshake; when it is unset, the handshake follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables. Fetching the long-connection endpoint, QR binding, and all other Feishu/Lark Open Platform HTTP requests always use those standard variables, so a server without direct internet access needs them set as well; see [Environment variables](/environment-variables#external-integrations).
 
 ## Troubleshooting
 

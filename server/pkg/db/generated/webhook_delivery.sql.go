@@ -240,6 +240,27 @@ func (q *Queries) CompleteClaimedWebhookDelivery(ctx context.Context, arg Comple
 	return i, err
 }
 
+const countWebhookDeliveriesByAutopilot = `-- name: CountWebhookDeliveriesByAutopilot :one
+SELECT count(*)
+FROM webhook_delivery d
+JOIN autopilot a ON a.id = d.autopilot_id
+WHERE d.autopilot_id = $1
+  AND a.workspace_id = $2
+`
+
+type CountWebhookDeliveriesByAutopilotParams struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Workspace-scoped the same way as ListWebhookDeliveriesByAutopilot.
+func (q *Queries) CountWebhookDeliveriesByAutopilot(ctx context.Context, arg CountWebhookDeliveriesByAutopilotParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWebhookDeliveriesByAutopilot, arg.AutopilotID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createWebhookDelivery = `-- name: CreateWebhookDelivery :one
 
 INSERT INTO webhook_delivery (
@@ -716,70 +737,6 @@ func (q *Queries) RetryClaimedWebhookDelivery(ctx context.Context, arg RetryClai
 		arg.LeaseToken,
 		arg.AvailableAt,
 		arg.Error,
-	)
-	var i WebhookDelivery
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.AutopilotID,
-		&i.TriggerID,
-		&i.Provider,
-		&i.Event,
-		&i.DedupeKey,
-		&i.DedupeSource,
-		&i.SignatureStatus,
-		&i.Status,
-		&i.AttemptCount,
-		&i.SelectedHeaders,
-		&i.ContentType,
-		&i.RawBody,
-		&i.ResponseStatus,
-		&i.ResponseBody,
-		&i.AutopilotRunID,
-		&i.ReplayedFromDeliveryID,
-		&i.Error,
-		&i.ReceivedAt,
-		&i.LastAttemptAt,
-		&i.CreatedAt,
-		&i.AvailableAt,
-		&i.LeaseToken,
-		&i.LeaseExpiresAt,
-		&i.DispatchAttempts,
-		&i.ReasonCode,
-		&i.ReplayIdempotencyKey,
-	)
-	return i, err
-}
-
-const updateWebhookDeliveryDispatched = `-- name: UpdateWebhookDeliveryDispatched :one
-UPDATE webhook_delivery
-SET status = $2,
-    autopilot_run_id = $3,
-    response_status = $4,
-    response_body = $5,
-    last_attempt_at = now()
-WHERE id = $1
-RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
-`
-
-type UpdateWebhookDeliveryDispatchedParams struct {
-	ID             pgtype.UUID `json:"id"`
-	Status         string      `json:"status"`
-	AutopilotRunID pgtype.UUID `json:"autopilot_run_id"`
-	ResponseStatus pgtype.Int4 `json:"response_status"`
-	ResponseBody   pgtype.Text `json:"response_body"`
-}
-
-// Finalises a delivery that successfully created (or skipped to) an
-// autopilot_run. response_status is the HTTP status we returned, recorded
-// alongside so the operator can correlate logs.
-func (q *Queries) UpdateWebhookDeliveryDispatched(ctx context.Context, arg UpdateWebhookDeliveryDispatchedParams) (WebhookDelivery, error) {
-	row := q.db.QueryRow(ctx, updateWebhookDeliveryDispatched,
-		arg.ID,
-		arg.Status,
-		arg.AutopilotRunID,
-		arg.ResponseStatus,
-		arg.ResponseBody,
 	)
 	var i WebhookDelivery
 	err := row.Scan(

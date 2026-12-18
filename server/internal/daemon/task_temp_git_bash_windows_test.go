@@ -27,7 +27,10 @@ func TestWindowsGitBashTaskTempLifecycle(t *testing.T) {
 	if bash == "" {
 		t.Skip("set MULTICA_TEST_GIT_BASH to explicitly select Git for Windows")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Only a ceiling on a hung Bash: a passing run takes about a second, but
+	// Git for Windows on a hosted runner has stalled past 20s in its first
+	// /tmp access. The CI step's -timeout=5m stays the outer bound.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	base := t.TempDir()
 	hostTemp := filepath.Join(base, "user-temp")
@@ -112,7 +115,7 @@ IFS= read -r release
 		if !ready {
 			cmd.Process.Kill()
 			cmd.Wait()
-			t.Fatalf("Git Bash did not become ready: %v, snapshot=%v", scanner.Err(), snapshot)
+			t.Fatalf("Git Bash did not become ready: %v (deadline: %v), snapshot=%v", scanner.Err(), ctx.Err(), snapshot)
 		}
 		pid, err := strconv.Atoi(snapshot["PID"])
 		if err != nil {

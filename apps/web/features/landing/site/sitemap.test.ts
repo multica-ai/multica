@@ -57,7 +57,12 @@ describe("site map", () => {
     for (const link of internalLinks(navLinks())) {
       expect(isLiveRoute(link.href), `${link.label} → ${link.href}`).toBe(true);
     }
-    expect(buildFooterGroups("/docs", nav).map((group) => group.title)).toEqual([nav.resources, nav.company, nav.trust]);
+    expect(buildFooterGroups("/docs", nav).map((group) => group.title)).toEqual([
+      nav.product,
+      nav.resources,
+      nav.company,
+      nav.trust,
+    ]);
   });
 
   it("drops a footer column once none of its pages are released", () => {
@@ -74,9 +79,15 @@ describe("site map", () => {
   });
 
   it("withholds the metadata of unreleased pages", () => {
-    const metadata = { title: "Pricing" };
-    expect(liveMetadata("/pricing", metadata)).toEqual({});
+    const metadata = { title: "Security" };
+    expect(liveMetadata("/security", metadata)).toEqual({});
+    expect(liveMetadata("/pricing", metadata)).toBe(metadata);
     expect(liveMetadata("/about", metadata)).toBe(metadata);
+  });
+
+  it("lists the released legal pages in the trust column", () => {
+    const trust = buildFooterGroups("/docs", nav).find((group) => group.title === nav.trust);
+    expect(trust?.links.map((link) => link.href)).toEqual(["/licensing", "/privacy", "/terms"]);
   });
 
   it.each(["/docs", "/docs/zh", "/docs/ja"])("links documentation to the %s docs", (docsHref) => {

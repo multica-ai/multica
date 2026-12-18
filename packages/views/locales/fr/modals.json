@@ -88,7 +88,19 @@
     "toast_failed": "Échec de l'action",
     "create_will_start": "{{name}} commencera à travailler juste après la création.",
     "create_will_start_squad": "Le chef de {{name}} l'examinera et commencera à répartir le travail juste après la création.",
-    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier."
+    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier.",
+    "title_assign_parked": "La tâche est dans {{status}}",
+    "assign_parked_single": "Assigner cette tâche à {{name}}. Les agents restent en pause tant qu’elle est dans {{status}}.",
+    "keep_parked": "Assigner dans {{status}}",
+    "move_todo_and_start": "Passer à Faire et démarrer",
+    "title_assign_batch_parked": "Les tâches sont dans un statut en attente",
+    "assign_batch_all_parked": "Les {{count}} tâches sélectionnées sont en attente. Assigner {{name}} ne les démarrera pas automatiquement.",
+    "keep_batch_parked": "Assigner sans démarrer",
+    "assign_batch_mixed": "Assigner {{count}} tâches à {{name}}. {{parkedCount}} sont en attente et ne démarreront pas automatiquement.",
+    "promote_batch_parked_checkbox": "Déplacer aussi ces {{parkedCount}} tâches vers À faire et démarrer",
+    "confirm_assign_and_move": "Assigner et passer à Faire",
+    "create_parked_status": "Assigné à {{name}}, mais {{status}} est en attente et ne démarrera pas automatiquement.",
+    "switch_to_todo": "Passer à Faire"
   },
   "create_squad": {
     "title": "Créer un squad",
@@ -104,8 +116,6 @@
     "members_optional": "(facultatif)",
     "members_hint": "Le chef peut déléguer des sous-tâches à ces membres.",
     "members_placeholder": "Ajouter des agents ou des membres de l'espace de travail",
-    "members_selected_count_one": "{{count}} sélectionné",
-    "members_selected_count_other": "{{count}} sélectionnés",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Retirer {{name}}",
     "picker_search_placeholder": "Rechercher des agents et des membres...",
@@ -199,13 +209,14 @@
       "addon_description": "Achetez des exécutions pour reprendre les exécutions d'autopilot ce mois-ci, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_or_upgrade_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait, ou attendez la réinitialisation de l'allocation.",
+      "trial_description": "S'abonner remet à zéro l'allocation de ce mois, et les exécutions d'autopilot reprennent aussitôt. Vous pouvez aussi attendre la réinitialisation de l'allocation.",
+      "contact_trial_description": "Demandez à un propriétaire ou administrateur de l'espace de travail de s'abonner : l'allocation de ce mois repartira de zéro. Vous pouvez aussi attendre sa réinitialisation.",
       "addon_action": "Acheter des exécutions",
       "upgrade_business_action": "Passer à Business"
     },
     "toast_link_subissues_all_failed": "Échec de la liaison des sous-tâches",
     "toast_link_subissues_partial": "Échec de la liaison de {{failed}} sous-tâches sur {{total}}",
     "toast_link_labels_failed": "Échec du rattachement des étiquettes",
-    "toast_set_properties_failed": "Impossible de définir {{count}} valeurs de propriétés personnalisées",
     "unavailable_property_removed": "Une propriété personnalisée qui n’est plus disponible a été retirée du brouillon. Vérifiez-le avant de le soumettre à nouveau.",
     "switch_to_agent": "Passer en mode agent",
     "switch_to_agent_tooltip": "Passer à la création avec un agent — décrivez en une ligne et laissez l'agent rédiger la tâche",
@@ -239,8 +250,9 @@
     },
     "agent": {
       "created_by": "Créé par",
-      "select_agent_aria": "Sélectionner un agent",
       "pick_an_agent": "Choisir un agent…",
+      "all_actors": "Tous les agents et squads",
+      "frequent_actors_aria": "Les plus utilisés",
       "no_agents": "Aucun agent ni squad disponible.",
       "search_placeholder": "Rechercher des agents et des squads…",
       "agents_group": "Agents",
@@ -266,7 +278,11 @@
       "error_daemon_version": "Le CLI du daemon de cet agent ({{current}}) est inférieur au minimum requis {{min}}. Mettez le daemon à jour pour utiliser la création avec un agent.",
       "error_unknown": "Échec de l'envoi. Réessayez.",
       "sub_issue_of": "Sous-tâche de {{identifier}}"
-    }
+    },
+    "submit_parked": "Créer en attente",
+    "toast_created_parked": "Tâche créée (en pause dans {{status}})",
+    "toast_move_todo_and_start": "Passer à Faire et démarrer",
+    "toast_created_suppressed": "Tâche créée (non démarrée)"
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

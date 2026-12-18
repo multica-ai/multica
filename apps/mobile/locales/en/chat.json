@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "Choose an agent",
-    "placeholder": "Search agents...",
     "empty": "No agents available.",
     "needs_runtime": "Needs runtime"
   },
@@ -113,6 +112,8 @@
     "runtime_reconnect_timeout": "Daemon did not reconnect in time",
     "runtime_recovery": "Daemon restarted",
     "timeout": "Run timed out",
+    "cleanup_unconfirmed": "Couldn't confirm the agent process stopped",
+    "cleanup_blocked": "Previous run may still be active. After confirming it stopped, retry a failed issue run for this agent on web or desktop if available.",
     "iteration_limit": "Hit the iteration limit",
     "agent_blocked": "Waiting on human input",
     "api_invalid_request": "Rejected by the model API",
@@ -127,6 +128,7 @@
     "agent_error_provider_capacity_or_rate_limit": "Rate limited by provider",
     "agent_error_provider_server_error": "Provider server error",
     "agent_error_provider_network": "Network error reaching provider",
+    "agent_error_provider_content_filter": "Blocked by provider content filter",
     "agent_error_process_failure": "Agent process crashed",
     "agent_error_empty_or_unparseable_output": "Agent returned no usable output",
     "agent_error_agent_timeout": "Agent timed out",

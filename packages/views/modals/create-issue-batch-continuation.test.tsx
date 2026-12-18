@@ -86,6 +86,7 @@ const { ApiError } = vi.hoisted(() => {
 
 vi.mock("../navigation/context", () => ({
   useNavigation: () => ({ push: vi.fn() }),
+  useOptionalNavigation: () => ({ push: vi.fn() }),
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -491,8 +492,7 @@ describe("assignee across create-mode switches", () => {
     renderUi(<CreateIssueDialog onClose={vi.fn()} initialMode="manual" />);
     await user.type(screen.getByPlaceholderText("Issue title"), "Review payment callback");
     await user.click(screen.getByRole("button", { name: /Switch to Agent/i }));
-    await user.click(await screen.findByRole("button", { name: /Created by/ }));
-    await user.click(await screen.findByRole("button", { name: /^Agent X$/ }));
+    await user.click(await screen.findByRole("button", { name: "Agent X", pressed: false }));
     await user.click(screen.getByRole("button", { name: /Switch to Manual/i }));
     expect(screen.getByTestId("assignee-picker")).toHaveAttribute("data-assignee-id", "agent-x");
     await user.click(screen.getByRole("button", { name: "Create issue" }));
@@ -507,7 +507,7 @@ describe("assignee across create-mode switches", () => {
     await user.click(screen.getByRole("button", { name: "Clear assignee" }));
     for (let i = 0; i < 2; i++) {
       await user.click(screen.getByRole("button", { name: /Switch to Agent/i }));
-      await screen.findByRole("button", { name: /Created by.*Default Agent/ });
+      await screen.findByRole("button", { name: "Default Agent", pressed: true });
       await user.click(screen.getByRole("button", { name: /Switch to Manual/i }));
       expect(screen.getByTestId("assignee-picker")).toHaveAttribute("data-assignee-id", "none");
     }
@@ -521,8 +521,7 @@ describe("assignee across create-mode switches", () => {
     const user = userEvent.setup();
     renderUi(<CreateIssueDialog onClose={vi.fn()} initialMode="manual" data={{ assignee_type: "member", assignee_id: "alice" }} />);
     await user.click(screen.getByRole("button", { name: /Switch to Agent/i }));
-    await user.click(await screen.findByRole("button", { name: /Created by/ }));
-    await user.click(await screen.findByRole("button", { name: /^Agent X$/ }));
+    await user.click(await screen.findByRole("button", { name: "Agent X", pressed: false }));
     await user.click(screen.getByRole("button", { name: /Switch to Manual/i }));
     expect(screen.getByTestId("assignee-picker")).toHaveAttribute("data-assignee-id", "alice");
   });

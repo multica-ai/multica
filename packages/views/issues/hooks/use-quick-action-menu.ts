@@ -12,6 +12,7 @@ import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
 import { issueDetailOptions, issueKeys } from "@multica/core/issues/queries";
 import { buildQuickActionBody, quickActionListOptions } from "@multica/core/quick-actions";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import type { Agent, AgentSkillSummary, AgentTask, Issue, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
 import {
   agentListOptions,
@@ -151,12 +152,32 @@ export function resolveIssueSlashSkills(
       !canAssignAgentToIssue(agent, { userId, role: memberRole }).allowed
     ) continue;
     for (const skill of agent.skills) {
-      if (skill.enabled === false || seenSkillIds.has(skill.id)) continue;
+      if (!isSlashPickableSkill(skill) || seenSkillIds.has(skill.id)) continue;
       seenSkillIds.add(skill.id);
       skills.push(skill);
     }
   }
   return skills;
+}
+
+/**
+ * The `/` skills for the targets a server trigger preview resolved: the same
+ * per-skill filter as the local inference in `resolveIssueSlashSkills`, so
+ * either path offers the same skills for one target.
+ */
+export function resolvePreviewSlashSkills(
+  previewAgents: readonly { id: string }[],
+  agents: readonly Agent[],
+): AgentSkillSummary[] {
+  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+  const seenSkillIds = new Set<string>();
+  return previewAgents.flatMap(({ id }) =>
+    (agentsById.get(id)?.skills ?? []).filter((skill) => {
+      if (!isSlashPickableSkill(skill) || seenSkillIds.has(skill.id)) return false;
+      seenSkillIds.add(skill.id);
+      return true;
+    }),
+  );
 }
 
 /**
@@ -246,17 +267,7 @@ export function useQuickActionMenu(
   const hasCurrentPreview = triggerPreview?.isCurrent && commentTriggerPreviewSignature(previewContent) !== "empty";
   const getSkills = useCallback((editor: Editor): AgentSkillSummary[] => {
     if (!hasIssueContext || targetMissing) return [];
-    if (hasCurrentPreview) {
-      const agentsById = new Map((agents ?? []).map((agent) => [agent.id, agent]));
-      const seenSkillIds = new Set<string>();
-      return (previewAgents ?? []).flatMap(({ id }) =>
-        (agentsById.get(id)?.skills ?? []).filter((skill) => {
-          if (skill.enabled === false || seenSkillIds.has(skill.id)) return false;
-          seenSkillIds.add(skill.id);
-          return true;
-        }),
-      );
-    }
+    if (hasCurrentPreview) return resolvePreviewSlashSkills(previewAgents ?? [], agents ?? []);
     const timeline = parentId && issueId
       ? queryClient.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))
       : undefined;

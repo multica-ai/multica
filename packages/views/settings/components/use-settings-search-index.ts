@@ -1,6 +1,10 @@
 "use client";
 
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
+import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
 import { useT } from "../../i18n";
 import type { SettingsSearchEntry } from "./settings-search";
 import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
@@ -35,6 +39,14 @@ export function useSettingsSearchIndex(
   pages: readonly SettingsSearchPage[],
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
+  const workspace = useCurrentWorkspace();
+  // Reads what the Notifications tab loaded; never fetches on its own.
+  const { data: notificationPreferences } = useQuery({
+    ...notificationPreferenceOptions(workspace?.id ?? ""),
+    enabled: false,
+  });
+  const commentsOn =
+    notificationPreferenceValue(notificationPreferences?.preferences ?? {}, "comments") !== "muted";
   return useMemo(() => {
     const visible = new Set(pages.map((page) => page.value));
     const rows: SettingsSearchIndexEntry[] = [
@@ -46,6 +58,18 @@ export function useSettingsSearchIndex(
         anchor: "about",
         title: t(($) => $.account.profile_description_label),
         description: t(($) => $.account.profile_description_hint),
+      },
+      {
+        tab: "profile",
+        anchor: "git-identity",
+        title: t(($) => $.account.git_identity.section_title),
+        description: t(($) => $.account.git_identity.section_description),
+      },
+      {
+        tab: "profile",
+        anchor: "delete-account",
+        title: t(($) => $.account.delete.title),
+        description: t(($) => $.account.delete.description),
       },
       { tab: "preferences", anchor: "language", title: t(($) => $.preferences.language.title) },
       {
@@ -116,6 +140,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: t(($) => $.appearance.density.title),
         description: t(($) => $.appearance.density.description),
@@ -151,6 +181,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "auto-fold-comments",
+        title: t(($) => $.preferences.auto_fold_comments.title),
+        description: t(($) => $.preferences.auto_fold_comments.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "chat",
         title: t(($) => $.chat.floating_label),
         description: t(($) => $.chat.floating_hint),
@@ -182,6 +218,13 @@ export function useSettingsSearchIndex(
         title: t(($) => $.notifications.groups[group].label),
         description: t(($) => $.notifications.groups[group].description),
       })),
+      // The row is hidden while comments are off; Comments is the closest spot.
+      {
+        tab: "notifications",
+        anchor: commentsOn ? "squad_handoffs" : "comments",
+        title: t(($) => $.notifications.groups.squad_handoffs.label),
+        description: t(($) => $.notifications.groups.squad_handoffs.description),
+      },
       {
         tab: "notifications",
         anchor: "others_issues",
@@ -335,6 +378,12 @@ export function useSettingsSearchIndex(
       { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
       {
         tab: "code",
+        anchor: "agent-git-identity",
+        title: t(($) => $.code.agent_git_identity.section_title),
+        description: t(($) => $.code.agent_git_identity.section_description),
+      },
+      {
+        tab: "code",
         anchor: "repositories",
         title: t(($) => $.repositories.section_title),
         description: t(($) => $.repositories.description),
@@ -376,6 +425,11 @@ export function useSettingsSearchIndex(
         title: t(($) => $.page.tabs.mcp),
         description: t(($) => $.mcp.description),
       },
+      {
+        tab: "multica-mcp",
+        title: t(($) => $.page.tabs.multica_mcp),
+        description: t(($) => $.multica_mcp.description),
+      },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the
     // page entry so each page is indexed once, with its description.
@@ -393,5 +447,5 @@ export function useSettingsSearchIndex(
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
     ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t]);
+  }, [pages, t, commentsOn]);
 }
