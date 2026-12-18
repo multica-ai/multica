@@ -148,6 +148,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+运行已持续至少 5 分钟且仍在进行时，如果 `issue run-messages` 完整查询返回空列表，CLI 会在 stderr 提示已运行的分钟数。增量查询（`--since` 为正数）或响应缺少有效的运行时长头（如旧版服务器）时不提示。提示只说明本次查询未看到消息。只读副本可能有延迟，不能据此判断运行卡住，CLI 也不会自动重试。
+
 把评论插话到仍在进行中的运行，而不是排队一个后续运行（仅限支持插话的运行；你的评论能启动哪个智能体，就能向它插话）：
 
 ```bash

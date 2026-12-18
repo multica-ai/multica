@@ -148,6 +148,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Se a execução estiver em andamento há pelo menos 5 minutos e a consulta completa de `issue run-messages` retornar uma lista vazia, a CLI mostra o tempo decorrido em minutos em stderr. Não há aviso em consultas incrementais (`--since` positivo) nem em respostas sem um cabeçalho de duração válido, como as de servidores antigos. O aviso indica apenas que nenhuma mensagem estava visível nessa resposta. A réplica de leitura pode estar atrasada. O aviso não indica travamento nem aciona uma nova tentativa.
+
 Adicione um comentário a uma execução ainda em andamento em vez de enfileirar uma nova execução de acompanhamento (apenas em execuções que aceitam mensagens adicionais; você pode direcionar um agente exatamente quando seu comentário poderia iniciá-lo):
 
 ```bash

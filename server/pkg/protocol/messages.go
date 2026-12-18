@@ -335,6 +335,9 @@ type ChatQuickActionsPayload struct {
 	Failed bool `json:"failed,omitempty"`
 }
 
+// RunElapsedSecondsHeader gives the age of a running task when a full message read is empty.
+const RunElapsedSecondsHeader = "X-Multica-Run-Elapsed-Seconds"
+
 // TaskMessagePayload represents a single agent execution message (tool call, text, etc.)
 type TaskMessagePayload struct {
 	// CallID is an opaque tool-call identity scoped to one backend execution.

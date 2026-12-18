@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // resolveTextFlag picks between a `--<name>` inline value, a `--<name>-stdin`
@@ -3714,13 +3715,21 @@ func runIssueRunMessages(cmd *cobra.Command, args []string) error {
 	}
 
 	path := "/api/tasks/" + url.PathEscape(taskRef.ID) + "/messages"
-	if since, _ := cmd.Flags().GetInt("since"); since > 0 {
+	since, _ := cmd.Flags().GetInt("since")
+	if since > 0 {
 		path += fmt.Sprintf("?since=%d", since)
 	}
 
 	var messages []map[string]any
-	if err := client.GetJSON(ctx, path, &messages); err != nil {
+	respHeaders, err := client.GetJSONWithHeaders(ctx, path, &messages)
+	if err != nil {
 		return fmt.Errorf("list run messages: %w", err)
+	}
+	values := respHeaders.Values(protocol.RunElapsedSecondsHeader)
+	if since <= 0 && messages != nil && len(messages) == 0 && len(values) == 1 {
+		if seconds, err := strconv.ParseUint(values[0], 10, 64); err == nil && seconds >= 300 {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Run has been running for %d minutes. No messages are visible yet.\n", seconds/60)
+		}
 	}
 
 	output, _ := cmd.Flags().GetString("output")

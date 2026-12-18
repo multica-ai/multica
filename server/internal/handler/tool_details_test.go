@@ -42,6 +42,9 @@ func readTranscript(t *testing.T, taskID, userID string, headers map[string]stri
 	if rec.Code != http.StatusOK {
 		t.Fatalf("read transcript = %d %s", rec.Code, rec.Body.String())
 	}
+	if rec.Header().Values("X-Multica-Run-Elapsed-Seconds") != nil {
+		t.Error("elapsed returned with a nonempty transcript")
+	}
 	var msgs []protocol.TaskMessagePayload
 	if err := json.Unmarshal(rec.Body.Bytes(), &msgs); err != nil {
 		t.Fatal(err)

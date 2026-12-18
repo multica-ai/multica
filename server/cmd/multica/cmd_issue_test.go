@@ -2397,6 +2397,77 @@ func TestResolveTaskRunID(t *testing.T) {
 	}
 }
 
+func TestRunIssueRunMessagesElapsed(t *testing.T) {
+	const taskID = "abcd1234-0000-0000-0000-000000000000"
+	const emptyJSON = "[]\n"
+	const emptyTable = "SEQ  TYPE  TOOL  CONTENT\n"
+	const five = "Run has been running for 5 minutes. No messages are visible yet.\n"
+	for _, tc := range []struct {
+		name                 string
+		values               []string
+		since                int
+		output               string
+		status               int
+		body, stdout, stderr string
+		wantErr              bool
+	}{
+		{"old server", nil, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"below threshold", []string{"299"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"threshold", []string{"300"}, 0, "json", 200, "[]", emptyJSON, five, false},
+		{"whole minutes", []string{"359"}, -1, "table", 200, "[]", emptyTable, five, false},
+		{"next minute", []string{"360"}, 0, "json", 200, "[]", emptyJSON, "Run has been running for 6 minutes. No messages are visible yet.\n", false},
+		{"long run", []string{"1815"}, 0, "table", 200, "[]", emptyTable, "Run has been running for 30 minutes. No messages are visible yet.\n", false},
+		{"incremental", []string{"600"}, 10, "table", 200, "[]", emptyTable, "", false},
+		{"nonempty", []string{"600"}, 0, "json", 200, "[{}]", "[\n  {}\n]\n", "", false},
+		{"null", []string{"600"}, 0, "json", 200, "null", "null\n", "", false},
+		{"duplicate", []string{"600", "600"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"combined", []string{"600, 600"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"negative", []string{"-600"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"positive sign", []string{"+600"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"fraction", []string{"600.5"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"whitespace", []string{"6 00"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"empty", []string{""}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"invalid", []string{"600x"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"overflow", []string{"18446744073709551616"}, 0, "json", 200, "[]", emptyJSON, "", false},
+		{"hidden", []string{"600"}, 0, "json", 404, "{}", "", "", true},
+		{"server error", []string{"600"}, 0, "json", 500, "{}", "", "", true},
+		{"decode error", []string{"600"}, 0, "json", 200, "[", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				want := "/api/tasks/" + taskID + "/messages"
+				if tc.since > 0 {
+					want += "?since=" + strconv.Itoa(tc.since)
+				}
+				if r.URL.RequestURI() != want {
+					t.Errorf("request = %s, want %s", r.URL.RequestURI(), want)
+				}
+				for _, v := range tc.values {
+					w.Header().Add("X-Multica-Run-Elapsed-Seconds", v)
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			var stderr strings.Builder
+			cmd := &cobra.Command{Use: "run-messages"}
+			cmd.SetErr(&stderr)
+			cmd.Flags().Int("since", tc.since, "")
+			cmd.Flags().String("output", tc.output, "")
+			out, err := captureStdout(t, func() error {
+				return runIssueRunMessages(cmd, []string{taskID})
+			})
+			if (err != nil) != tc.wantErr || out != tc.stdout || stderr.String() != tc.stderr {
+				t.Errorf("err = %v, stdout = %q, stderr = %q, want error=%t, %q, %q", err, out, stderr.String(), tc.wantErr, tc.stdout, tc.stderr)
+			}
+		})
+	}
+}
+
 func TestRunIssueRunMessagesResolvesShortTaskPrefix(t *testing.T) {
 	issueID := "1881a167-4bb6-4602-944b-f40ce4192fe6"
 	taskID := "abcd1234-0000-0000-0000-000000000000"

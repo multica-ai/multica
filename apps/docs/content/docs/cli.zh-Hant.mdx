@@ -148,6 +148,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+執行已持續至少 5 分鐘且仍在進行時，如果 `issue run-messages` 完整查詢傳回空清單，CLI 會在 stderr 提示已執行的分鐘數。增量查詢（`--since` 為正數）或回應缺少有效的執行時間標頭（例如舊版伺服器）時不會提示。提示只表示本次查詢未看到訊息。唯讀複本可能有延遲，無法據此判斷執行停滯，CLI 也不會自動重試。
+
 把評論插話到仍在進行中的執行，而不是排隊一個後續執行（僅限支援插話的執行；你的評論能啟動哪個 AI 代理，就能向它插話）：
 
 ```bash

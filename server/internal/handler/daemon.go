@@ -7707,7 +7707,8 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		messages []db.TaskMessage
 		queryErr error
 	)
-	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
+	query := r.URL.Query()
+	if sinceStr := query.Get("since"); sinceStr != "" {
 		sinceSeq, parseErr := strconv.Atoi(sinceStr)
 		if parseErr != nil {
 			writeError(w, http.StatusBadRequest, "invalid since parameter")
@@ -7744,6 +7745,13 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		resp[i] = audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
 	}
 
+	// A replica can lag. Report the run's age only, without inferring inactivity.
+	if err == nil && !query.Has("since") && len(resp) == 0 && task.Status == "running" &&
+		task.StartedAt.Valid && !task.StartedAt.Time.IsZero() {
+		if elapsed := time.Since(task.StartedAt.Time); elapsed > 0 {
+			w.Header().Set(protocol.RunElapsedSecondsHeader, strconv.FormatInt(int64(elapsed/time.Second), 10))
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

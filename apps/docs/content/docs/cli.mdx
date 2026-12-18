@@ -148,6 +148,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+When a full `issue run-messages` request returns an empty list for a run that has been active for at least 5 minutes, the CLI prints the elapsed minutes to stderr. Incremental reads (positive `--since`) and responses without a valid elapsed-time header, including those from older servers, skip this notice. It only means no messages were visible in this response. A read replica may lag, so the notice doesn’t imply a stall or trigger a retry.
+
 Add a comment to a run that is still working, instead of queueing a follow-up run (only runs that accept additional messages; you can steer an agent exactly when your comment could start it):
 
 ```bash

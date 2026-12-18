@@ -148,6 +148,8 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Si une exécution est en cours depuis au moins 5 minutes et que la requête complète `issue run-messages` renvoie une liste vide, la CLI affiche le temps écoulé en minutes sur stderr. Cet avis est absent des lectures incrémentales (`--since` positif) et des réponses sans en-tête de durée valide, notamment celles des anciens serveurs. Il indique seulement qu’aucun message n’est visible dans cette réponse. Un réplica de lecture peut avoir du retard. L’avis ne signale donc pas un blocage et ne déclenche aucune nouvelle tentative.
+
 Ajouter un commentaire à une exécution encore en cours, au lieu de mettre une exécution de suivi en file d'attente (uniquement les exécutions qui acceptent des messages supplémentaires, et seulement pour un agent que votre commentaire pourrait démarrer) :
 
 ```bash
