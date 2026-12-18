@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -467,6 +468,8 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 	client := &http.Client{}
 	checkoutURL := fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort)
 	var body []byte
+	started := time.Now()
+	sawBusy := false
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, checkoutURL, bytes.NewReader(data))
 		if err != nil {
@@ -476,6 +479,11 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		req.Header.Set("Authorization", "Bearer "+taskToken)
 		resp, err := client.Do(req)
 		if err != nil {
+			// The daemon holds a retried request while it waits for the
+			// repository lock, so a busy wait usually ends here, mid-request.
+			if sawBusy && ctx.Err() != nil {
+				return repoCheckoutBusyError(ctx, time.Since(started))
+			}
 			return fmt.Errorf("connect to daemon: %w", err)
 		}
 		body, err = io.ReadAll(resp.Body)
@@ -487,12 +495,13 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("close daemon checkout response: %w", closeErr)
 		}
 		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Multica-Retryable") == "repo-busy" {
+			sawBusy = true
 			delay := repoCheckoutRetryDelay(resp.Header.Get("Retry-After"), time.Now())
 			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return fmt.Errorf("connect to daemon: %w", context.Cause(ctx))
+				return repoCheckoutBusyError(ctx, time.Since(started))
 			case <-timer.C:
 				continue
 			}
@@ -593,6 +602,17 @@ func repoCheckoutFetchWarning(result repoCheckoutResult) string {
 	return "\nWarning: fetching the remote failed, so this checkout comes from the cached copy and may be behind the remote. " +
 		"Compare its commit with the remote before relying on it.\n" +
 		"Fetch error: " + result.FetchError
+}
+
+// repoCheckoutBusyError explains why checkout stopped after the daemon reported
+// the repository busy. Running out of time means another checkout held the
+// repository too long, not that the daemon is unreachable; any other ending is
+// the caller's cancellation.
+func repoCheckoutBusyError(ctx context.Context, waited time.Duration) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return context.Cause(ctx)
+	}
+	return fmt.Errorf("repository checkout timed out after %s: the repository was busy with another checkout; retry after that checkout finishes", waited.Round(time.Second))
 }
 
 func repoCheckoutRetryDelay(value string, now time.Time) time.Duration {

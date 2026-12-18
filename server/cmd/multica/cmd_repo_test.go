@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -524,5 +528,89 @@ func TestRepoCheckoutSparseNotice(t *testing.T) {
 	}, nil, true)
 	if !strings.Contains(keptNoSparse, "--no-sparse was not applied") {
 		t.Fatalf("missing kept --no-sparse notice:\n%s", keptNoSparse)
+	}
+}
+
+func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
+	tests := []struct {
+		name string
+		// handle answers the n-th (1-based) checkout request; cancel ends the
+		// caller's context.
+		handle   func(w http.ResponseWriter, r *http.Request, n int32, cancel context.CancelFunc)
+		wantBusy bool
+	}{
+		{
+			// The daemon holds a busy request while it waits for the repository
+			// lock, so the deadline usually expires mid-request.
+			name: "deadline during retry request",
+			handle: func(w http.ResponseWriter, r *http.Request, n int32, _ context.CancelFunc) {
+				if n == 1 {
+					w.Header().Set("X-Multica-Retryable", "repo-busy")
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "repository busy", http.StatusServiceUnavailable)
+					return
+				}
+				// Drain the body so the server notices the client hanging up.
+				io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+			},
+			wantBusy: true,
+		},
+		{
+			name: "deadline during Retry-After wait",
+			handle: func(w http.ResponseWriter, r *http.Request, _ int32, _ context.CancelFunc) {
+				w.Header().Set("X-Multica-Retryable", "repo-busy")
+				w.Header().Set("Retry-After", "10")
+				http.Error(w, "repository busy", http.StatusServiceUnavailable)
+			},
+			wantBusy: true,
+		},
+		{
+			name: "caller cancels during retry request",
+			handle: func(w http.ResponseWriter, r *http.Request, n int32, cancel context.CancelFunc) {
+				if n == 1 {
+					w.Header().Set("X-Multica-Retryable", "repo-busy")
+					w.Header().Set("Retry-After", "0")
+					http.Error(w, "repository busy", http.StatusServiceUnavailable)
+					return
+				}
+				cancel()
+				io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tt.handle(w, r, attempts.Add(1), cancel)
+			}))
+			defer srv.Close()
+
+			t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_AGENT_NAME", "Test Agent")
+			t.Setenv("MULTICA_TASK_ID", "task-1")
+			t.Setenv("MULTICA_TOKEN", "mat_repo_checkout_test")
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(ctx)
+			err := runRepoCheckout(cmd, []string{"https://github.com/org/repo.git"})
+			if err == nil {
+				t.Fatal("runRepoCheckout unexpectedly succeeded")
+			}
+			if strings.Contains(err.Error(), "connect to daemon") {
+				t.Fatalf("error = %q, must not blame the daemon connection", err)
+			}
+			if got := strings.Contains(err.Error(), "busy with another checkout"); got != tt.wantBusy {
+				t.Fatalf("error = %q, busy message = %v, want %v", err, got, tt.wantBusy)
+			}
+			if !tt.wantBusy && !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %q, want the caller's cancellation", err)
+			}
+		})
 	}
 }
