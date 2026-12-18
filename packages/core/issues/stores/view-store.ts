@@ -385,6 +385,8 @@ export interface IssueViewState {
    * (MUL-6243)
    */
   hiddenStatuses: IssueStatus[];
+  /** Board status columns show an info icon with the status description. */
+  showColumnDescriptions: boolean;
   ganttZoom: GanttZoom;
   ganttShowCompleted: boolean;
   /** Active swimlane grouping dimension. */
@@ -451,6 +453,7 @@ export interface IssueViewState {
   toggleCardProperty: (key: keyof CardProperties) => void;
   toggleCardPropertyId: (propertyId: string) => void;
   toggleShowSubIssues: () => void;
+  toggleShowColumnDescriptions: () => void;
   toggleListCollapsed: (status: IssueStatus) => void;
   setSwimlaneGrouping: (grouping: SwimlaneGrouping) => void;
   /** Update the lane order for the currently active swimlane grouping. */
@@ -497,6 +500,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   showSubIssues: true,
   listCollapsedStatuses: [],
   hiddenStatuses: [...DEFAULT_HIDDEN_STATUSES],
+  showColumnDescriptions: false,
   ganttZoom: "week",
   ganttShowCompleted: false,
   swimlaneGrouping: "assignee",
@@ -752,6 +756,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
     })),
   toggleShowSubIssues: () =>
     set((state) => ({ showSubIssues: !state.showSubIssues })),
+  toggleShowColumnDescriptions: () =>
+    set((state) => ({ showColumnDescriptions: !state.showColumnDescriptions })),
   toggleListCollapsed: (status) =>
     set((state) => ({
       listCollapsedStatuses: state.listCollapsedStatuses.includes(status)
@@ -855,6 +861,7 @@ export const viewStorePersistOptions = (name: string) => ({
     showSubIssues: state.showSubIssues,
     listCollapsedStatuses: state.listCollapsedStatuses,
     hiddenStatuses: state.hiddenStatuses,
+    showColumnDescriptions: state.showColumnDescriptions,
     ganttZoom: state.ganttZoom,
     ganttShowCompleted: state.ganttShowCompleted,
     swimlaneGrouping: state.swimlaneGrouping,

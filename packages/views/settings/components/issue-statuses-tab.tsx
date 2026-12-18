@@ -38,6 +38,7 @@ import { derivePRMergeStatus } from "@multica/core/github";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { issueStatusArchiveConflictCount, createIssueStatusListStore } from "@multica/core/issue-statuses";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
+import { isAdminWrittenStatusDescription } from "../../issues/utils/status-description";
 import { IssueSurfaceWithStore } from "../../issues/surface/issue-surface";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import {
@@ -143,25 +144,6 @@ interface StatusDraft {
 
 /** Built-ins whose note says what moving an issue there does; the rest only restate the name. */
 const BEHAVIOR_STATUSES = new Set<string>(["backlog", "todo", "in_review"]);
-
-/**
- * The English descriptions the server seeds on built-ins (migration 339 and
- * the workspace seed queries; new workspaces get the auto-start backlog text).
- * A built-in still holding one shows the localized note instead; any other
- * text was written by an admin.
- */
-const SEEDED_BUILT_IN_DESCRIPTIONS: Record<string, readonly string[]> = {
-  backlog: [
-    "Parked. Assigning an issue here never starts an agent run.",
-    "Unstarted. Assigning an agent or squad here starts work right away.",
-  ],
-  todo: ["Queued for work. Moving an issue here starts the assigned agent."],
-  in_progress: ["Actively being worked on."],
-  in_review: ["Work delivered, waiting on human review. Finalizes the autopilot run."],
-  done: ["Completed."],
-  blocked: ["Stalled on an external dependency."],
-  cancelled: ["Decided not to do."],
-};
 
 const EMPTY_DRAFT: StatusDraft = {
   name: "",
@@ -455,7 +437,7 @@ function CategorySection({
                   entry={entry}
                   mergeBadgeHref={entry.key === mergeTarget && !entry.archived_at ? mergeSettingsHref : null}
                   label={entry.is_system ? labelOf(entry.key) : entry.name}
-                  description={!entry.is_system || (entry.description && !SEEDED_BUILT_IN_DESCRIPTIONS[entry.key]?.includes(entry.description))
+                  description={!entry.is_system || isAdminWrittenStatusDescription(entry)
                     ? entry.description
                     : workflowUsage && !BEHAVIOR_STATUSES.has(entry.key)
                       ? ""
