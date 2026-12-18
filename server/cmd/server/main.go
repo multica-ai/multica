@@ -75,6 +75,39 @@ func newClaimRedisClient(base *redis.UniversalOptions, suffix string) redis.Univ
 	return newNamedRedisClient(&opts, suffix)
 }
 
+// cacheRedisTimeout bounds each phase of a request-path cache round trip —
+// dial, write, read, and the wait for a pooled connection — for callers that
+// set no tighter deadline of their own. It matches the 250ms the claim caches
+// already give each of their calls.
+const cacheRedisTimeout = 250 * time.Millisecond
+
+// newCacheRedisClient is the client for the request-path caches: the PAT,
+// daemon-token, membership and account-state checks every authenticated
+// request makes; the empty-claim, reclaim-check and task-supplement gates on
+// the daemon claim paths; the transcript watch on task message reports; and
+// the runtime model catalog. Each treats a failed call as a miss and falls
+// back (to PostgreSQL, the daemon, or the safe default), so a slow Redis
+// should cost a request a cache miss, not the multi-second socket timeouts,
+// dial retries and command retries the store client inherits from go-redis.
+//
+// It honours caller deadlines (see newClaimRedisClient): the claim caches
+// already bound every call to 250ms, which the store client ignored. A caller
+// that allows more (the supplement gate and transcript watch give writes 1s)
+// is still capped at cacheRedisTimeout. Commands are not retried: retrying a
+// timeout only doubles the wait, and the invalidations that matter most (PAT,
+// membership, account state) already follow a failed SET with a DEL of their
+// own.
+func newCacheRedisClient(base *redis.UniversalOptions) redis.UniversalClient {
+	opts := *base
+	opts.DialTimeout = cacheRedisTimeout
+	opts.DialerRetries = 1
+	opts.ReadTimeout = cacheRedisTimeout
+	opts.WriteTimeout = cacheRedisTimeout
+	opts.PoolTimeout = cacheRedisTimeout
+	opts.MaxRetries = -1
+	return newClaimRedisClient(&opts, "cache")
+}
+
 func redisClientName(existing, suffix string) string {
 	if suffix == "" {
 		return existing
@@ -460,6 +493,7 @@ func main() {
 	var broadcaster realtime.Broadcaster = hub
 	var storeRedis redis.UniversalClient
 	var storeRedisPoolSize int
+	var cacheRedis redis.UniversalClient
 	var apiRateLimitRedis redis.UniversalClient
 	var channelLeaseRedis redis.UniversalClient
 	var relayWriteRedis redis.UniversalClient
@@ -500,6 +534,7 @@ func main() {
 		closeRedisClient("realtime-write", relayWriteRedis)
 		closeRedisClient("channel-lease", channelLeaseRedis)
 		closeRedisClient("store", storeRedis)
+		closeRedisClient("cache", cacheRedis)
 		closeRedisClient("api-ratelimit", apiRateLimitRedis)
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
@@ -517,6 +552,8 @@ func main() {
 		} else {
 			storeRedis = newNamedRedisClient(opts, "store")
 			storeRedisPoolSize = opts.PoolSize
+			// Request-path caches fail fast to PostgreSQL on a slow Redis.
+			cacheRedis = newCacheRedisClient(opts)
 			// Every authenticated request passes the API rate limiter, which
 			// admits a request rather than wait on a slow Redis.
 			apiRateLimitRedis = newClaimRedisClient(opts, "api-ratelimit")
@@ -710,7 +747,7 @@ func main() {
 
 	// Every credential check refuses a deleted account (MUL-10578). Set
 	// before the router starts serving, like the access allowlist above.
-	auth.SetAccountStates(auth.NewAccountStates(storeRedis, accountDeletedLookup(queries)))
+	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountDeletedLookup(queries)))
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
@@ -729,6 +766,7 @@ func main() {
 		LLMMaxRetries:       llmMaxRetries,
 		LLMDisableThinking:  llmDisableThinking,
 		APIRateLimitRedis:   apiRateLimitRedis,
+		CacheRedis:          cacheRedis,
 	})
 	// member_delegation_day exists only for self-host telemetry; DO_NOT_TRACK
 	// stops writing it as well as sending the snapshot.
