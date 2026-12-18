@@ -1130,6 +1130,97 @@ function BillingPlansArt() {
   );
 }
 
+/* ── Agent questions: a question card an agent posted on an issue ──── */
+
+function QuestionOptionArt({ selected, children }: { selected?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("flex h-6 items-center gap-2.5 rounded-md px-2", selected && "bg-brand/7 dark:bg-brand/12")}>
+      <span
+        className={cn(
+          "grid size-4 shrink-0 place-items-center rounded-full border",
+          selected ? "border-brand bg-brand" : "border-input bg-background",
+        )}
+      >
+        {selected && <span className="size-1.5 rounded-full bg-brand-foreground" />}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function AgentQuestionArt() {
+  const { t } = useT("issues");
+  return (
+    <Surface className="top-5 left-6 w-[21.5rem]">
+      <div className="px-2 pt-2.5 pb-1.5">
+        <div className="px-1">
+          <TextLine words={[52, 36, 44]} />
+        </div>
+        <div className="mt-1 space-y-0.5">
+          <QuestionOptionArt selected>
+            <span className="h-1.5 w-20 shrink-0 rounded-full bg-foreground/55" />
+            <span className="truncate rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground">
+              {t(($) => $.comment.question.recommended)}
+            </span>
+          </QuestionOptionArt>
+          <QuestionOptionArt>
+            <span className="truncate text-label">{t(($) => $.comment.question.other)}</span>
+          </QuestionOptionArt>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 border-t border-surface-border px-3 py-1.5">
+        <CommentAvatarArt agent name={SAMPLE.agent} />
+        <span className="line-clamp-2 min-w-0 text-caption text-muted-foreground">
+          {t(($) => $.comment.question.continues, { name: SAMPLE.agent })}
+        </span>
+        <span className="ml-auto inline-flex h-6 shrink-0 items-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.comment.question.submit)}
+        </span>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── $ skills: the skill picker over a comment being typed ─────────── */
+
+const SKILL_SAMPLE = { query: "co", enabled: "code-review", workspace: "copywriting" };
+
+function SkillPickerRowArt({ name, active }: { name: string; active?: boolean }) {
+  return (
+    <div className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-caption", active && "bg-accent")}>
+      <Sparkles className="size-3.5 shrink-0 text-info" />
+      <span className="truncate font-mono font-medium">${name}</span>
+    </div>
+  );
+}
+
+function SkillTriggerArt() {
+  const { t } = useT("editor");
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[22rem]">
+        <div className="flex items-center px-3.5 pt-3 pb-24">
+          <TextLine words={[36, 24]} />
+          <span className="flex h-5 items-center px-[3px] font-mono text-label text-info">
+            ${SKILL_SAMPLE.query}
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </span>
+        </div>
+      </Surface>
+      <Menu className="top-12 left-[5rem] w-[18rem]">
+        <div className="px-2 py-0.5 text-micro font-medium text-muted-foreground">
+          {t(($) => $.skill_picker.group_enabled)}
+        </div>
+        <SkillPickerRowArt name={SKILL_SAMPLE.enabled} active />
+        <div className="px-2 py-0.5 text-micro font-medium text-muted-foreground">
+          {t(($) => $.skill_picker.group_workspace)}
+        </div>
+        <SkillPickerRowArt name={SKILL_SAMPLE.workspace} />
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1150,3 +1241,5 @@ export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEdit
 export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };
 export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: WorkflowRoutingArt };
 export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };
+export const AGENT_QUESTIONS_HERO: WhatsNewHero = { ground: "orange", Art: AgentQuestionArt };
+export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTriggerArt };
