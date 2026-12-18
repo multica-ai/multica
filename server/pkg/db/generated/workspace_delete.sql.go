@@ -114,6 +114,10 @@ deleted_notification_preferences AS (
     DELETE FROM notification_preference
     WHERE notification_preference.workspace_id = $1
 ),
+deleted_user_runtime_preferences AS (
+    DELETE FROM user_runtime_preference
+    WHERE user_runtime_preference.workspace_id = $1
+),
 deleted_pins AS (
     DELETE FROM pinned_item WHERE pinned_item.workspace_id = $1
 ),

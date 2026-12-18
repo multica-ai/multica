@@ -120,7 +120,7 @@ func TestCommentDeliveryObligationConcurrentDrainAndClaim(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				status, _ := second.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee}, commentDeliverySourceForTest(t, parseUUID(commentID)))
+				status, _, _ := second.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee}, commentDeliverySourceForTest(t, parseUUID(commentID)))
 				if status != DispatchDeferred {
 					t.Errorf("competing producer status=%s, want deferred", status)
 				}
