@@ -102,6 +102,7 @@ import { LabelPicker } from "./pickers/label-picker";
 import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { IssueActionsDropdown, IssueSnoozeBar, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
+import { runConfirmIntent } from "../actions/run-confirm-gate";
 import {
   captureSingleIssueUndoSnapshot,
   pushSingleIssueUndo,
@@ -568,11 +569,12 @@ const RESOLVE_ANCHOR_TTL_MS = 5000;
 
 // SubIssueRow — sub-issue list item with inline status & assignee editing
 
-const SubIssueRow = memo(function SubIssueRow({
+export const SubIssueRow = memo(function SubIssueRow({
   child,
   childProgress,
   rowProps,
   customProperties,
+  guest = false,
 }: {
   child: Issue;
   /** The sub-issue's OWN children progress (it can itself be a parent). */
@@ -581,6 +583,8 @@ const SubIssueRow = memo(function SubIssueRow({
   rowProps: SubIssueRowProperties;
   /** Workspace custom properties the user opted into showing on rows. */
   customProperties: IssueProperty[];
+  /** Guests see read-only status, due date, and assignee with no checkbox or pickers. */
+  guest?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -588,8 +592,9 @@ const SubIssueRow = memo(function SubIssueRow({
   const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
   const updateIssue = useUpdateIssue();
+  const openModal = useModalStore((s) => s.open);
   const { selectedIds, toggle: toggleSelected } = useIssueSurfaceSelection();
-  const selected = selectedIds.has(child.id);
+  const selected = !guest && selectedIds.has(child.id);
   const childStatusCatalog = useIssueStatuses(wsId);
   // Category, not key: a custom status in the done/cancelled categories is
   // finished work and has to strike through like any other. (MUL-6243)
@@ -600,7 +605,18 @@ const SubIssueRow = memo(function SubIssueRow({
   );
 
   const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
+      if (guest) return;
+      if (!options?.skipRunConfirm) {
+        const intent = runConfirmIntent(child, updates, { entryOf: childStatusCatalog.entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", intent);
+          return;
+        }
+      }
       const undoSnapshot = captureSingleIssueUndoSnapshot(
         qc,
         wsId,
@@ -654,8 +670,49 @@ const SubIssueRow = memo(function SubIssueRow({
             ),
         );
     },
-    [child, qc, wsId, updateIssue, t],
+    [guest, child, childStatusCatalog.entryOf, openModal, qc, wsId, updateIssue, t],
   );
+
+  const statusIcon = (
+    <StatusIcon
+      status={child.status}
+      category={childStatusCatalog.categoryOf(child.status)}
+      color={childStatusCatalog.colorOf(child.status)}
+      icon={childStatusCatalog.iconOf(child.status)}
+      className="h-[15px] w-[15px] shrink-0"
+    />
+  );
+
+  const dueDateDisplay =
+    rowProps.dueDate && child.due_date ? (
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1 text-caption tabular-nums",
+          !isDone && isPastDateOnly(child.due_date)
+            ? "text-destructive"
+            : "text-muted-foreground",
+        )}
+      >
+        <CalendarDays className="size-3" />
+        {shortDate(child.due_date, locale)}
+      </span>
+    ) : null;
+
+  const assigneeDisplay =
+    child.assignee_type && child.assignee_id ? (
+      <ActorAvatar
+        actorType={child.assignee_type}
+        actorId={child.assignee_id}
+        size="sm"
+        profileLink={false}
+        className="shrink-0"
+      />
+    ) : (
+      <span
+        aria-hidden
+        className="h-5 w-5 rounded-full border border-dashed border-muted-foreground/30 shrink-0"
+      />
+    );
 
   // AppLink wraps only the title/identifier area. Pickers and checkbox are
   // siblings, so their clicks never navigate — no stopPropagation acrobatics
@@ -672,48 +729,49 @@ const SubIssueRow = memo(function SubIssueRow({
       >
         {/* Priority yields on row hover or checkbox keyboard focus.
             Opacity (not display) keeps the checkbox keyboard-tabbable. */}
-        <div className="group/selection relative flex h-4 w-4 shrink-0 items-center justify-center">
-          {rowProps.priority && (
-            <PriorityIcon
-              priority={child.priority}
-              className={cn(
-                "transition-opacity",
-                selected
-                  ? "opacity-0"
-                  : "group-hover/row:opacity-0 group-has-[:focus-visible]/selection:opacity-0",
-              )}
-            />
-          )}
-          <Checkbox
-            checked={selected}
-            onCheckedChange={() => toggleSelected(child.id)}
-            aria-label={t(($) => $.detail.select_sub_issue_aria, {
-              identifier: child.identifier,
-            })}
-            className={cn(
-              "absolute inset-0 cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30",
-              selected
-                ? "opacity-100"
-                : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+        {(!guest || rowProps.priority) && (
+          <div className="group/selection relative flex h-4 w-4 shrink-0 items-center justify-center">
+            {rowProps.priority && (
+              <PriorityIcon
+                priority={child.priority}
+                className={cn(
+                  "transition-opacity",
+                  !guest &&
+                    (selected
+                      ? "opacity-0"
+                      : "group-hover/row:opacity-0 group-has-[:focus-visible]/selection:opacity-0"),
+                )}
+              />
             )}
+            {!guest && (
+              <Checkbox
+                checked={selected}
+                onCheckedChange={() => toggleSelected(child.id)}
+                aria-label={t(($) => $.detail.select_sub_issue_aria, {
+                  identifier: child.identifier,
+                })}
+                className={cn(
+                  "absolute inset-0 cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30",
+                  selected
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+                )}
+              />
+            )}
+          </div>
+        )}
+        {guest ? (
+          statusIcon
+        ) : (
+          <StatusPicker
+            status={child.status}
+            onUpdate={handleUpdate}
+            projectId={child.project_id}
+            issue={child}
+            align="start"
+            trigger={statusIcon}
           />
-        </div>
-        <StatusPicker
-          status={child.status}
-          onUpdate={handleUpdate}
-          projectId={child.project_id}
-          issue={child}
-          align="start"
-          trigger={
-            <StatusIcon
-              status={child.status}
-              category={childStatusCatalog.categoryOf(child.status)}
-              color={childStatusCatalog.colorOf(child.status)}
-              icon={childStatusCatalog.iconOf(child.status)}
-              className="h-[15px] w-[15px] shrink-0"
-            />
-          }
-        />
+        )}
         <AppLink
           href={paths.issueDetail(issueRouteRef(child))}
           className="flex min-w-0 flex-1 items-center gap-2.5"
@@ -776,47 +834,29 @@ const SubIssueRow = memo(function SubIssueRow({
           </span>
         </AppLink>
         {rowProps.dueDate && child.due_date && (
-          <DueDatePicker
-            dueDate={child.due_date}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={
-              <span
-                className={cn(
-                  "flex shrink-0 items-center gap-1 text-caption tabular-nums",
-                  !isDone && isPastDateOnly(child.due_date)
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-                )}
-              >
-                <CalendarDays className="size-3" />
-                {shortDate(child.due_date, locale)}
-              </span>
-            }
-          />
+          guest ? (
+            dueDateDisplay
+          ) : (
+            <DueDatePicker
+              dueDate={child.due_date}
+              onUpdate={handleUpdate}
+              align="end"
+              trigger={dueDateDisplay}
+            />
+          )
         )}
         {rowProps.assignee && (
-          <AssigneePicker
-            assigneeType={child.assignee_type}
-            assigneeId={child.assignee_id}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={
-              child.assignee_type && child.assignee_id ? (
-                <ActorAvatar
-                  actorType={child.assignee_type}
-                  actorId={child.assignee_id}
-                  size="sm"
-                  className="shrink-0"
-                />
-              ) : (
-                <span
-                  aria-hidden
-                  className="h-5 w-5 rounded-full border border-dashed border-muted-foreground/30 shrink-0"
-                />
-              )
-            }
-          />
+          guest ? (
+            assigneeDisplay
+          ) : (
+            <AssigneePicker
+              assigneeType={child.assignee_type}
+              assigneeId={child.assignee_id}
+              onUpdate={handleUpdate}
+              align="end"
+              trigger={assigneeDisplay}
+            />
+          )
         )}
       </div>
     </IssueActionsContextMenu>
@@ -4640,11 +4680,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
                 {/* Inline batch toolbar — appears next to the rows when
                     selections exist, instead of as a far-away fixed bar. */}
-                <BatchActionToolbar
-                  issues={childIssues}
-                  placement="inline"
-                  clearSelectionOnApply
-                />
+                {!guest && (
+                  <BatchActionToolbar
+                    issues={childIssues}
+                    placement="inline"
+                    clearSelectionOnApply
+                  />
+                )}
 
                 {/* List */}
                 <IssueSidebarCollapsible open={!subIssuesCollapsed}>
@@ -4680,6 +4722,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                                 childProgress={subIssueProgress?.get(child.id)}
                                 rowProps={subIssueRowProps}
                                 customProperties={subIssueCustomProps}
+                                guest={guest}
                               />
                             ))}
                             {items.length > firstScreen && (
