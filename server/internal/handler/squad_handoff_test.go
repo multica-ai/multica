@@ -443,6 +443,21 @@ func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
 			t.Fatal("the accepted comment must be retriggered for the leader only")
 		}
 	})
+
+	t.Run("durable obligation replay", func(t *testing.T) {
+		f, _, commentID, _ := setup(t)
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE comment_id = $1`, commentID)
+		if dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id = $1 AND agent_id = $2`, commentID, f.leaderID) != 1 {
+			t.Fatal("the fallback hand-off was not retained for the leader")
+		}
+		dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at = '-infinity', lease_until = '-infinity' WHERE comment_id = $1`, commentID)
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the retained hand-off must be replayed to the leader only")
+		}
+	})
 }
 
 // Suppressing the only runnable mention is the author's choice: no outcome,
