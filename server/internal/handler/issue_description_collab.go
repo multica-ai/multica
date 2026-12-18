@@ -137,20 +137,30 @@ func (h *Handler) writeIssueForCaller(w http.ResponseWriter, r *http.Request, is
 // for agents: people read the description from the live session itself, and
 // a slow service must not hold up every issue page.
 func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) db.Issue {
-	client := h.issueCollab(r.Context())
-	if client == nil {
+	if h.issueCollab(r.Context()) == nil {
 		return issue
 	}
 	if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType != "agent" {
 		return issue
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	return h.flushIssueDescriptionForAgent(r.Context(), issue)
+}
+
+// flushIssueDescriptionForAgent is flushIssueDescriptionCollab for a caller
+// that already knows the reader is an agent: the daemon claim, rendering a
+// run's first-turn issue (MUL-11514).
+func (h *Handler) flushIssueDescriptionForAgent(parent context.Context, issue db.Issue) db.Issue {
+	client := h.issueCollab(parent)
+	if client == nil {
+		return issue
+	}
+	ctx, cancel := context.WithTimeout(parent, docCollabFlushTimeout)
 	defer cancel()
 	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
 		slog.Warn("issue description collab flush failed", "issue_id", uuidToString(issue.ID), "error", err)
 		return issue
 	}
-	fresh, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	fresh, err := h.Queries.GetIssueInWorkspace(parent, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
 		return issue
 	}
