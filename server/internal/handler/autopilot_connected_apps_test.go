@@ -693,15 +693,17 @@ func TestAutopilotRunOnly_GatewayInitializeMatchesNonResumableBehavior(t *testin
 }
 
 func TestConnectedAppsInboxTitle_IsolatesPrivateProjectAutopilotFromOutsideAdmin(t *testing.T) {
-	f := newAutopilotAppsFixture(t)
-	pp := newPrivateProjectFixture(t)
 	ctx := context.Background()
+	// Create pp and publicRT BEFORE newAutopilotAppsFixture so LIFO t.Cleanup
+	// deletes the agent before the runtime and user rows it references.
+	pp := newPrivateProjectFixture(t)
+	publicRT := dbfx.Runtime(t, pp.marker+"-rt", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+	f := newAutopilotAppsFixture(t)
 
 	// Hand the agent to pp.insider (a non-admin member of the private project) on a
 	// dedicated public runtime so readiness passes and a team connect request fans
 	// out to all workspace admins — including pp.outsideAdmin (not in the private
 	// project) and testUserID (member of the private project).
-	publicRT := dbfx.Runtime(t, pp.marker+"-rt", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
 	f.runtimeID = publicRT
 	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1, runtime_id = $2 WHERE id = $3`, pp.insider, publicRT, f.agentID); err != nil {
 		t.Fatalf("set agent owner/runtime: %v", err)
@@ -803,16 +805,15 @@ func TestConnectedAppsInboxTitle_IsolatesPrivateProjectAutopilotFromOutsideAdmin
 }
 
 func TestConnectedAppsInboxTitle_RevokingPrivateProjectAccessHidesTitleAcrossInboxViews(t *testing.T) {
-	f := newAutopilotAppsFixture(t)
-	pp := newPrivateProjectFixture(t)
 	ctx := context.Background()
-
-	// Create a workspace admin who starts inside the private project, receives the
-	// team connection request, and is later removed from the private project.
+	// Create pp, revokedAdmin, and publicRT BEFORE newAutopilotAppsFixture so LIFO
+	// t.Cleanup deletes the agent before the runtime and user rows it references.
+	pp := newPrivateProjectFixture(t)
 	revokedAdmin := createWorkspaceAdmin(t, pp.marker+"-revoked-admin@multica.test")
 	addProjectMemberRow(t, pp.projectID, revokedAdmin)
-
 	publicRT := dbfx.Runtime(t, pp.marker+"-rev-rt", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+	f := newAutopilotAppsFixture(t)
+
 	f.runtimeID = publicRT
 	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1, runtime_id = $2 WHERE id = $3`, pp.insider, publicRT, f.agentID); err != nil {
 		t.Fatalf("set agent owner/runtime: %v", err)
@@ -931,9 +932,11 @@ func TestConnectedAppsInboxTitle_RevokingPrivateProjectAccessHidesTitleAcrossInb
 }
 
 func TestConnectedAppsInboxTitle_NeverLeaksPrivateDocTriggerSummary(t *testing.T) {
-	f := newAutopilotAppsFixture(t)
-	pp := newPrivateProjectFixture(t)
 	ctx := context.Background()
+	// Create pp BEFORE newAutopilotAppsFixture so LIFO t.Cleanup deletes the agent
+	// before pp.insider (which agent.owner_id is updated to).
+	pp := newPrivateProjectFixture(t)
+	f := newAutopilotAppsFixture(t)
 
 	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1 WHERE id = $2`, pp.insider, f.agentID); err != nil {
 		t.Fatalf("set agent owner to insider: %v", err)
