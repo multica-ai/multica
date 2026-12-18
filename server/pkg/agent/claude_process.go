@@ -276,9 +276,8 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 
 	args := buildClaudeArgs(opts, b.cfg.Logger)
 
-	// If the caller provided an MCP config, write it to a temp file and pass
-	// --mcp-config <path> so the agent uses a controlled set of MCP servers
-	// instead of inheriting from the outer Claude Code session.
+	// Both managed configs and additive Apps overlays need --mcp-config.
+	// buildClaudeArgs decides whether the file is the only source.
 	var mcpConfigPath string
 	if hasManagedMcpConfig(opts.McpConfig) {
 		path, err := writeMcpConfigToTemp(opts.McpConfig)

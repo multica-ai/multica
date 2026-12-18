@@ -54,7 +54,7 @@ Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cli
 | **Agent** | Une exécution est créée pour cet agent. |
 | **Squad** | Le chef du squad la reçoit et décide qui la traite. |
 
-Lorsqu'elle est assignée à un agent ou à un squad, la tâche est immédiatement mise en file d'attente, sauf si elle se trouve dans un statut en attente (comme `backlog` lorsque le démarrage automatique est désactivé, ou un statut personnalisé en attente) ou dans un statut terminal (catégorie `done` / `closed`) ; si le runtime est hors ligne, l'exécution attend dans la file. Les agents et les squads archivés ne peuvent pas être assignés.
+Lorsqu'elle est assignée à un agent ou à un squad, la tâche est immédiatement mise en file d'attente, sauf si elle a encore des [bloqueurs](#relations), si le démarrage automatique est désactivé ou si le statut est terminal (catégorie `done` ou `closed`). Si le runtime est hors ligne, l'exécution attend dans la file. Les agents et les squads archivés ne peuvent pas être assignés.
 
 L'assignation ne contourne pas l'**Accès** d'un agent ; lors d'une assignation à un squad, c'est l'Accès du chef qui est vérifié. Voir [Assigner des tâches aux agents](/assigning-issues).
 
@@ -79,7 +79,7 @@ La catégorie sert seulement à situer la tâche dans son cycle de vie. Les tabl
 
 | Statut | Signification |
 |---|---|
-| `backlog` (À planifier) | Travail non démarré. Configurable par espace de travail dans **Paramètres → Statuts des tâches** : démarrage automatique par défaut pour les nouveaux espaces, ou mise en attente des agents jusqu'à sortie du statut. |
+| `backlog` (À planifier) | Travail non démarré. Configurable par espace de travail dans **Paramètres → Workflows → Bibliothèque d’états** : démarrage automatique par défaut pour les nouveaux espaces, ou mise en attente des agents jusqu'à sortie du statut. |
 | `todo` (À faire) | Cadrée et en attente de démarrage. |
 | `in_progress` (En cours) | En cours de traitement. |
 | `in_review` (En relecture) | Un résultat attend une relecture. |
@@ -109,7 +109,7 @@ Deux changements sont effectués par le système :
 
 Un `owner` ou un `admin` peut ajouter et gérer des statuts comme **Revue de code**, **QA** ou **À corriger** dans la bibliothèque de statuts sous **Paramètres → Workflows**.
 
-À la création, choisissez sa catégorie : **Non démarré**, **Démarrage**, **Terminé** ou **Fermée**. Elle ne peut plus être changée ensuite. Un statut personnalisé ne reprend pas automatiquement les comportements particuliers d’un statut intégré, mais les administrateurs peuvent désactiver **Démarrer automatiquement les agents** sur tout statut personnalisé non terminal pour le mettre en attente.
+À la création, choisissez sa catégorie : **Non démarré**, **Démarrage**, **Terminé** ou **Fermée**. Elle ne peut plus être changée ensuite. Un statut personnalisé ne reprend pas automatiquement les comportements particuliers d’un statut intégré, mais les administrateurs peuvent désactiver **Démarrer les agents automatiquement** sur tout statut personnalisé non terminal pour le mettre en attente.
 
 - Les statuts intégrés ne peuvent être ni renommés, ni recolorés, ni archivés.
 - Les statuts personnalisés affichent le nom saisi. Modifier leur nom ou leur couleur les met à jour partout où ils sont utilisés.
@@ -191,7 +191,7 @@ Les étiquettes indiquent si elles sont présentes sur toutes les tâches sélec
 Si certaines tâches refusent une modification, les autres sont quand même mises à jour. Le résultat indique les tâches ignorées et pourquoi, avec une action pour ne sélectionner que celles-ci afin de les corriger et de réessayer.
 
 - Si la sélection couvre plusieurs projets, le menu des statuts ne propose que ceux que tous les workflows concernés autorisent. Une tâche qui n'accepte pas la modification garde sa valeur, les autres sont mises à jour.
-- Un changement de statut groupé s'applique directement. Les tâches assignées à un agent qui quittent un statut en attente démarrent normalement une exécution.
+- Un changement de statut groupé s'applique directement. Passer d'un statut en attente à un statut à démarrage automatique comme `todo` lance les agents ou squads assignés dès que les bloqueurs sont levés.
 - Une assignation groupée à un agent ou à un squad ouvre la boîte de confirmation et permet de déplacer les tâches en attente vers À faire pour les démarrer ou de les laisser en attente.
 
 Les modifications réversibles sur une tâche (statut, responsable, priorité, projet), les déplacements par glisser-déposer dans les listes et tableaux ainsi que les modifications groupées d'attributs affichent une notification **Annuler** pendant 8 secondes. Hors champ de saisie et fenêtre, appuyer sur `⌘Z` (`Ctrl+Z` sous Windows et Linux) ou `Z` annule aussi le dernier changement sans lancer d'agent.

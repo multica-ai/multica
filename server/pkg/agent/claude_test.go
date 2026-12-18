@@ -518,6 +518,22 @@ func TestBuildClaudeArgsUsesStrictMCPForManagedConfig(t *testing.T) {
 	}
 }
 
+func TestClaudeAppsOverlayPreservesInheritance(t *testing.T) {
+	t.Parallel()
+
+	// A managed server and an overlay can produce identical config files.
+	managed := ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"example":{"command":"example"}}}`)}
+	overlay := managed
+	overlay.ClaudeMcpOverlayOnly = true
+	if slices.Contains(buildClaudeArgs(overlay, slog.Default()), "--strict-mcp-config") {
+		t.Fatal("Apps alone should leave native MCP sources enabled")
+	}
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	if b.warmFingerprint("claude", overlay) == b.warmFingerprint("claude", managed) {
+		t.Fatal("managed and inheriting runs must not reuse the same Claude process")
+	}
+}
+
 // Claude Code reads the per-task CLAUDE.md the daemon writes into the workdir,
 // so the daemon never populates SystemPrompt for it (see
 // providerNeedsInlineSystemPrompt). Forwarding it as --append-system-prompt

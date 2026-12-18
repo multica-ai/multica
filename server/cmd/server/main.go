@@ -797,6 +797,7 @@ func main() {
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
+	go runCommentDeliveryObligationSweeper(sweepCtx, h)
 	// Seven-day runtime retention does not share the 30-second liveness tick:
 	// its bounded transactions run independently once per hour, so a slow GC
 	// round cannot delay offline detection or task recovery.

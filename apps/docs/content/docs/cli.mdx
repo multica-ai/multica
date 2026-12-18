@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # View and search
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "login failure"
 
 # Create and update
@@ -539,9 +540,9 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `issue` | `list` | List issues | `--status`, `--include-closed` (also list cancelled issues, which are hidden by default), `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate` (create even when an open issue with the same title exists) |
-| | `update <id>` | Update issue fields | Same fields as `create`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--no-start`, `--duplicate-of` |
+| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | JSON only. `--fields` (comma-separated keys), `--compact` (omit nulls and empty arrays or objects), `--resolve-properties` (rows with property, option and member names beside the stored ids) |
+| | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--no-start` (skip the run on creation only. Clearing blockers later can still start it), `--allow-duplicate` (create even when an open issue with the same title exists) |
+| | `update <id>` | Update issue fields | Same fields as `create` except `--allow-duplicate` and `--property`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--duplicate-of` |
 | | `edit-description <id>` | Replace exact text in an issue's description without rewriting the whole body | `--old` / `--old-file` (required), `--new` / `--new-file` (required), `--replace-all` |
 | | `batch update <id>...` | Apply one change to several issues | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | Permanently delete one or more issues | `--yes` skips confirmation; accepts issue keys or full UUIDs; `--dry-run` |
@@ -629,7 +630,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `daemon` | `start` | Start the local daemon | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` means no limit), `--max-concurrent-tasks`, `--no-auto-update`; each has a matching `MULTICA_*` environment variable |
-| | `stop` / `status` / `restart` | Stop, check status, restart (`restart` takes the same flags as `start`) | |
+| | `stop` / `status` / `restart` | Stop, check status, restart (`restart` takes the same flags as `start`) | `stop --force` waits for graceful shutdown before forcing exit |
 | | `logs` | View daemon logs | `--follow`, `--lines` |
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |

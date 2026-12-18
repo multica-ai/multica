@@ -106,7 +106,7 @@ func buildParentIssueBlock(task Task) string {
 	if p.Identifier != "" {
 		name = p.Identifier
 	}
-	getCmd := "`multica issue get " + p.ID + " --output json`"
+	getCmd := "`multica issue get " + p.ID + " --compact --output json`"
 	scanCmd := "`multica issue comment list " + p.ID + " --roots-only --summary --compact --output json`"
 	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
 		return "[Parent issue]\n" + name + " \"" + p.Title + "\" (" + p.Status + ")\n" +
@@ -160,6 +160,7 @@ type promptOpts struct {
 	omitChatMessage             bool
 	chatSkillRefs               []SlashSkillRef
 	triggerCommentStripped      bool
+	memberAsksInCommand         bool
 	worktreeReplayConflicts     []string
 	worktreeBranch              string
 	worktreeBase                string
@@ -375,7 +376,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		// Same opening read as the assignment path: workflow step 2 owns the
 		// catch-up rule and the thread expansion; this line only hands over the
 		// two commands that carry this issue's real id (MUL-10559, MUL-10759).
-		fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
+		fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
 			fmt.Fprintf(&b, "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it; members manage it on the issue.\n")
@@ -419,7 +420,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 	// Workflow step 2 owns the catch-up rule, the thread expansion and the flag
 	// mechanics (MUL-6984, MUL-5372); this line only hands over the two
 	// commands that carry this issue's real id (MUL-10559).
-	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
+	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
 	return b.String()
 }
 
@@ -668,6 +669,16 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 			}
 			fmt.Fprintf(&b, "Fetch each id you still need directly: `multica issue comment list %s --thread <comment-id> --tail 30 --compact --output json`. `--thread` accepts a reply id, not just a thread root, so you do not need to know which thread the comment lives in. If it is older than those 30 replies, page back with the `Next reply cursor` values (`--before` / `--before-id`) until it appears. Do not finish this turn until every id above is accounted for.\n\n",
 				task.IssueID)
+		}
+		// Claude's native skill split: member comments above are labels and
+		// their text rides once in the trailing slash command. Say where the
+		// text went, that it is the current version, and where each answer goes.
+		if opts.memberAsksInCommand {
+			b.WriteString(memberAsksInCommandNote)
+			if editedSinceResume || hasEditedCoalesced {
+				b.WriteString(" " + memberAsksInCommandEditedNote)
+			}
+			b.WriteString("\n\n")
 		}
 	}
 	// Explicitly selected skills ride the same claim-scoped refs as chat: the
@@ -1178,6 +1189,13 @@ func buildEditedTriggerNote(task Task, includeGuidance bool) string {
 	b.WriteString("\n\n")
 	return b.String()
 }
+
+// memberAsksInCommandNote explains the labels Claude's native skill split
+// leaves in place of member comments (see issueRuntimePrompt).
+const memberAsksInCommandNote = "Member comments shown above as `[see command]` or `[ask N]` are not empty: each one's full text is in the arguments of the slash command at the end of this input, under the same label (`[see command]` means the whole argument text). Act on that text, and answer each one in the thread of the comment where its label appears."
+
+// memberAsksInCommandEditedNote ties the edit rules to the labelled text.
+const memberAsksInCommandEditedNote = "For an edited comment shown as a label, that argument text is its current version: the edit rule above applies to it, not to the label."
 
 // editedCommentGuidance is the shared instruction for any edited comment a
 // resumed session receives, trigger or folded-in (MUL-8218).
