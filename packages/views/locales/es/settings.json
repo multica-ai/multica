@@ -199,7 +199,11 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
-    "region_title": "Idioma y región"
+    "region_title": "Idioma y región",
+    "auto_fold_agent_handoffs": {
+      "title": "Contraer pases internos del equipo",
+      "hint": "Contrae los pases intermedios entre agentes en la cronología. El primer comentario, las menciones a personas, preguntas, ejecuciones activas o fallidas y la respuesta final permanecen desplegados."
+    }
   },
   "appearance": {
     "reset": "Restablecer valores predeterminados",

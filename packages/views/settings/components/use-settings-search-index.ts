@@ -181,6 +181,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "auto-fold-agent-handoffs",
+        title: t(($) => $.preferences.auto_fold_agent_handoffs.title),
+        description: t(($) => $.preferences.auto_fold_agent_handoffs.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "auto-fold-comments",
         title: t(($) => $.preferences.auto_fold_comments.title),
         description: t(($) => $.preferences.auto_fold_comments.hint),

@@ -962,6 +962,26 @@
       "tooltip_title": "Publié via un client MCP externe",
       "tooltip_client": "Client : {{client}}",
       "tooltip_view_log": "Voir le journal MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 relais interne · {{from}} a confié à {{to}}",
+      "single_leader": "1 relais interne · {{from}} a renvoyé à {{to}}",
+      "single_to": "1 relais interne · {{from}} a passé à {{to}}",
+      "single_generic": "1 relais interne · {{from}}",
+      "group_rounds_one": "{{count}} relais interne · {{first}} ⇄ {{second}} ({{rounds}} tours)",
+      "group_rounds_other": "{{count}} relais internes · {{first}} ⇄ {{second}} ({{rounds}} tours)",
+      "group_pair_one": "{{count}} relais interne · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} relais internes · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} relais interne",
+      "group_generic_other": "{{count}} relais internes",
+      "collapse_bar": "Réduire · {{summary}}",
+      "show_all_one": "Afficher le processus ({{count}})",
+      "show_all_other": "Afficher le processus ({{count}})",
+      "show_remaining_one": "Afficher le reste ({{count}})",
+      "show_remaining_other": "Afficher le reste ({{count}})",
+      "hide_all": "Replier le processus",
+      "minimap_folded_one": "{{count}} relais interne (replié)",
+      "minimap_folded_other": "{{count}} relais internes (repliés)"
     }
   },
   "reply": {

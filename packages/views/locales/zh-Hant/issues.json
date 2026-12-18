@@ -934,6 +934,20 @@
       "tooltip_title": "透過外部 MCP 寫入",
       "tooltip_client": "用戶端：{{client}}",
       "tooltip_view_log": "檢視對應 MCP 日誌"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 則內部交接 · {{from}} 指派給 {{to}}",
+      "single_leader": "1 則內部交接 · {{from}} 交回 {{to}}",
+      "single_to": "1 則內部交接 · {{from}} 交給 {{to}}",
+      "single_generic": "1 則內部交接 · {{from}}",
+      "group_rounds_other": "{{count}} 則內部交接 · {{first}} ⇄ {{second}}（{{rounds}} 輪互審）",
+      "group_pair_other": "{{count}} 則內部交接 · {{first}}、{{second}}",
+      "group_generic_other": "{{count}} 則小隊內部交接",
+      "collapse_bar": "收合 · {{summary}}",
+      "show_all_other": "展開全部過程 ({{count}})",
+      "show_remaining_other": "展開剩餘過程 ({{count}})",
+      "hide_all": "折疊過程",
+      "minimap_folded_other": "{{count}} 則內部交接（已折疊）"
     }
   },
   "reply": {
