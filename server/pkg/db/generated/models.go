@@ -1468,7 +1468,7 @@ type IssueStatus struct {
 	CreatedAt            pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 	Icon                 string             `json:"icon"`
-	ParksAgent           bool               `json:"parks_agent"`
+	ParksAgent           pgtype.Bool        `json:"parks_agent"`
 	ParksAgentDisabledAt pgtype.Timestamptz `json:"parks_agent_disabled_at"`
 }
 
