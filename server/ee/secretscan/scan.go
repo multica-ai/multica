@@ -76,9 +76,10 @@ func Mount(r chi.Router, h *handler.Handler) {
 type inboxStripper func(ctx context.Context, issueID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string) (bool, error)
 
 type Service struct {
-	h          *handler.Handler
-	q          *scandb.Queries
-	cleanInbox inboxStripper
+	h            *handler.Handler
+	q            *scandb.Queries
+	cleanInbox   inboxStripper
+	beforeSettle func(commentID pgtype.UUID) // test hook invoked between inbox cleanup and settlement
 }
 
 func New(h *handler.Handler) *Service {
@@ -118,21 +119,33 @@ func findingsOf(salt []byte, ms []redact.Match) []finding {
 }
 
 func findInWrite(write handler.CommentWrite) []redact.Match {
-	ms := redact.FindBounded(write.Content, maxScanBytes)
+	var ms []redact.Match
 	collect := func(text string) {
 		if sub := redact.FindBounded(text, maxScanBytes); len(sub) > 0 {
 			ms = append(ms, sub...)
 		}
 	}
-	agentquestion.VisitPayloadTexts(write.Question, collect)
-	agentquestion.VisitAnswerTexts(write.QuestionAnswer, collect)
+	switch {
+	case len(write.Question) > 0:
+		agentquestion.VisitPayloadTexts(write.Question, collect)
+		if len(ms) == 0 {
+			ms = append(ms, redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)...)
+		}
+	case len(write.QuestionAnswer) > 0:
+		agentquestion.VisitAnswerRenderedTexts(write.QuestionContext, write.QuestionAnswer, collect)
+		if len(write.QuestionContext) == 0 {
+			ms = append(ms, redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)...)
+		}
+	default:
+		ms = redact.FindBounded(write.Content, maxScanBytes)
+	}
 	return ms
 }
 
 func stripByFingerprints(salt []byte, fps map[string]bool) func(text string, maxRunes int) string {
 	return func(text string, maxRunes int) string {
 		var hits []redact.Match
-		for _, m := range redact.FindBounded(text, maxScanBytes) {
+		for _, m := range redact.FindBoundedMarkdownEscaped(text, maxScanBytes) {
 			if fps[fingerprint(salt, m)] {
 				hits = append(hits, m)
 			}
@@ -170,11 +183,28 @@ func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, writ
 			maxRunes = fieldlimit.CommentContentMaxChars
 		}
 		rewrite := func(text string, limit int) string {
-			return redact.ReplaceFitting(text, redact.FindBounded(text, maxScanBytes), limit)
+			return redact.ReplaceFitting(text, redact.FindBoundedMarkdownEscaped(text, maxScanBytes), limit)
 		}
-		write.Content = rewrite(write.Content, maxRunes)
-		write.Question, _ = agentquestion.RewritePayload(write.Question, rewrite)
-		write.QuestionAnswer, _ = agentquestion.RewriteAnswerPayload(write.QuestionAnswer, rewrite)
+		switch {
+		case len(write.Question) > 0:
+			content, nextQ, _, ok := agentquestion.RewriteQuestionComment(write.Content, write.Question, rewrite, maxRunes)
+			if ok {
+				write.Content = content
+				write.Question = nextQ
+			} else {
+				write.Content = rewrite(write.Content, maxRunes)
+			}
+		case len(write.QuestionAnswer) > 0:
+			content, nextA, _, renderedOK := agentquestion.RewriteAnswerComment(write.Content, write.QuestionContext, write.QuestionAnswer, rewrite, maxRunes)
+			write.QuestionAnswer = nextA
+			if renderedOK {
+				write.Content = content
+			} else {
+				write.Content = rewrite(write.Content, maxRunes)
+			}
+		default:
+			write.Content = rewrite(write.Content, maxRunes)
+		}
 		status = StatusRedacted
 		if edit {
 			fps := make(map[string]bool, len(found))
@@ -220,18 +250,49 @@ func (s *Service) record(ctx context.Context, c db.Comment, found []finding, sta
 	}
 	if edit {
 		keep := make([]string, len(found))
+		keepSet := make(map[string]bool, len(found))
 		for i, f := range found {
 			keep[i] = f.fingerprint
+			keepSet[f.fingerprint] = true
 		}
-		n, err := s.q.ResolveMissingFindings(ctx, scandb.ResolveMissingFindingsParams{
-			CommentID:       c.ID,
-			Keep:            keep,
-			CommentRevision: c.Revision,
-		})
+		canResolve := true
+		openFps, err := s.q.ListOpenCommentFingerprints(ctx, c.ID)
 		if err != nil {
-			slog.Warn("secret scan: resolve findings", "comment_id", util.UUIDToString(c.ID), "error", err)
+			slog.Warn("secret scan: list open comment fingerprints", "comment_id", util.UUIDToString(c.ID), "error", err)
+			canResolve = false
+		} else {
+			missing := make(map[string]bool)
+			for _, fp := range openFps {
+				if !keepSet[fp] {
+					missing[fp] = true
+				}
+			}
+			if len(missing) > 0 {
+				// Before closing open findings no longer present in the comment,
+				// scrub any remaining notification copies in inbox_item. If
+				// cleanup fails (e.g. after an earlier manual redact failed to
+				// clean inbox), keep those findings open so they stay retryable.
+				setting, err := s.q.EnsureSetting(ctx, c.WorkspaceID)
+				if err != nil {
+					slog.Warn("secret scan: load setting before resolve", "comment_id", util.UUIDToString(c.ID), "error", err)
+					canResolve = false
+				} else if _, err := s.cleanInbox(ctx, c.IssueID, c.ID, stripByFingerprints(setting.Salt, missing)); err != nil {
+					slog.Warn("secret scan: clean inbox copies before resolve", "comment_id", util.UUIDToString(c.ID), "error", err)
+					canResolve = false
+				}
+			}
 		}
-		changed = changed || n > 0
+		if canResolve {
+			n, err := s.q.ResolveMissingFindings(ctx, scandb.ResolveMissingFindingsParams{
+				CommentID:       c.ID,
+				Keep:            keep,
+				CommentRevision: c.Revision,
+			})
+			if err != nil {
+				slog.Warn("secret scan: resolve findings", "comment_id", util.UUIDToString(c.ID), "error", err)
+			}
+			changed = changed || n > 0
+		}
 	}
 	if changed {
 		s.publishIssue(util.UUIDToString(c.WorkspaceID), c.IssueID, "system", "")

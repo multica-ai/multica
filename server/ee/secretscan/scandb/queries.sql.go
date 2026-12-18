@@ -54,6 +54,26 @@ func (q *Queries) CountFindings(ctx context.Context, arg CountFindingsParams) ([
 	return items, nil
 }
 
+const countOpenFindingsByIDs = `-- name: CountOpenFindingsByIDs :one
+SELECT count(*)::bigint
+FROM secret_finding
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+  AND status = 'open'
+`
+
+type CountOpenFindingsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) CountOpenFindingsByIDs(ctx context.Context, arg CountOpenFindingsByIDsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenFindingsByIDs, arg.WorkspaceID, arg.Ids)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteCommentFindings = `-- name: DeleteCommentFindings :exec
 DELETE FROM secret_finding WHERE comment_id = ANY($1::uuid[])
 `
@@ -70,6 +90,59 @@ DELETE FROM secret_finding WHERE issue_id = $1
 func (q *Queries) DeleteIssueFindings(ctx context.Context, issueID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteIssueFindings, issueID)
 	return err
+}
+
+const dismissFindings = `-- name: DismissFindings :many
+UPDATE secret_finding f SET
+    status = 'dismissed',
+    resolved_by_type = $1,
+    resolved_by_id = $2,
+    resolved_at = now(),
+    updated_at = now()
+FROM comment c
+WHERE f.workspace_id = $3
+  AND f.id = ANY($4::uuid[])
+  AND f.status = 'open'
+  AND c.id = f.comment_id
+  AND c.deleted_at IS NULL
+RETURNING f.id, f.issue_id
+`
+
+type DismissFindingsParams struct {
+	ResolvedByType pgtype.Text   `json:"resolved_by_type"`
+	ResolvedByID   pgtype.UUID   `json:"resolved_by_id"`
+	WorkspaceID    pgtype.UUID   `json:"workspace_id"`
+	Ids            []pgtype.UUID `json:"ids"`
+}
+
+type DismissFindingsRow struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) DismissFindings(ctx context.Context, arg DismissFindingsParams) ([]DismissFindingsRow, error) {
+	rows, err := q.db.Query(ctx, dismissFindings,
+		arg.ResolvedByType,
+		arg.ResolvedByID,
+		arg.WorkspaceID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DismissFindingsRow{}
+	for rows.Next() {
+		var i DismissFindingsRow
+		if err := rows.Scan(&i.ID, &i.IssueID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const ensureSetting = `-- name: EnsureSetting :one
@@ -393,6 +466,32 @@ func (q *Queries) ListIssueRedactions(ctx context.Context, arg ListIssueRedactio
 	return items, nil
 }
 
+const listOpenCommentFingerprints = `-- name: ListOpenCommentFingerprints :many
+SELECT fingerprint
+FROM secret_finding
+WHERE comment_id = $1 AND status = 'open'
+`
+
+func (q *Queries) ListOpenCommentFingerprints(ctx context.Context, commentID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listOpenCommentFingerprints, commentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var fingerprint string
+		if err := rows.Scan(&fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, fingerprint)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenIssueFindings = `-- name: ListOpenIssueFindings :many
 SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.comment_revision, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at
 FROM secret_finding f
@@ -575,50 +674,61 @@ func (q *Queries) SetMode(ctx context.Context, arg SetModeParams) (SecretScanSet
 	return i, err
 }
 
-const settleFindings = `-- name: SettleFindings :many
+const settleCommentFindings = `-- name: SettleCommentFindings :many
 UPDATE secret_finding f SET
     status = $1,
     resolved_by_type = $2,
     resolved_by_id = $3,
     resolved_at = now(),
-    comment_revision = GREATEST(f.comment_revision, $4::bigint),
+    comment_revision = $4::bigint,
     updated_at = now()
+FROM comment c
 WHERE f.workspace_id = $5
-  AND f.id = ANY($6::uuid[])
+  AND f.comment_id = $6
+  AND f.id = ANY($7::uuid[])
   AND f.status = 'open'
+  AND c.id = f.comment_id
+  AND c.deleted_at IS NULL
+  AND c.revision = $4::bigint
+  AND f.comment_revision <= $4::bigint
 RETURNING f.id, f.issue_id
 `
 
-type SettleFindingsParams struct {
-	Status          string        `json:"status"`
-	ResolvedByType  pgtype.Text   `json:"resolved_by_type"`
-	ResolvedByID    pgtype.UUID   `json:"resolved_by_id"`
-	CommentRevision int64         `json:"comment_revision"`
-	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
-	Ids             []pgtype.UUID `json:"ids"`
+type SettleCommentFindingsParams struct {
+	Status           string        `json:"status"`
+	ResolvedByType   pgtype.Text   `json:"resolved_by_type"`
+	ResolvedByID     pgtype.UUID   `json:"resolved_by_id"`
+	ExpectedRevision int64         `json:"expected_revision"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	CommentID        pgtype.UUID   `json:"comment_id"`
+	Ids              []pgtype.UUID `json:"ids"`
 }
 
-type SettleFindingsRow struct {
+type SettleCommentFindingsRow struct {
 	ID      pgtype.UUID `json:"id"`
 	IssueID pgtype.UUID `json:"issue_id"`
 }
 
-func (q *Queries) SettleFindings(ctx context.Context, arg SettleFindingsParams) ([]SettleFindingsRow, error) {
-	rows, err := q.db.Query(ctx, settleFindings,
+// Atomically settles open findings for one comment only if the comment has not
+// moved past expected_revision and no finding belongs to a newer revision.
+// Prevents a stale manual redact from closing findings from a concurrent edit.
+func (q *Queries) SettleCommentFindings(ctx context.Context, arg SettleCommentFindingsParams) ([]SettleCommentFindingsRow, error) {
+	rows, err := q.db.Query(ctx, settleCommentFindings,
 		arg.Status,
 		arg.ResolvedByType,
 		arg.ResolvedByID,
-		arg.CommentRevision,
+		arg.ExpectedRevision,
 		arg.WorkspaceID,
+		arg.CommentID,
 		arg.Ids,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SettleFindingsRow{}
+	items := []SettleCommentFindingsRow{}
 	for rows.Next() {
-		var i SettleFindingsRow
+		var i SettleCommentFindingsRow
 		if err := rows.Scan(&i.ID, &i.IssueID); err != nil {
 			return nil, err
 		}

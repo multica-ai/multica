@@ -243,6 +243,74 @@ func FindBounded(s string, maxBytes int) []Match {
 	return Find(s)
 }
 
+// FindBoundedMarkdownEscaped finds secrets in s as FindBounded does, and when s
+// contains Markdown backslash escapes (such as ghp\_... produced by inline
+// Markdown escaping), also matches the unescaped view and maps spans back to
+// byte offsets in s so Replace/ReplaceFitting scrub the escaped original.
+func FindBoundedMarkdownEscaped(s string, maxBytes int) []Match {
+	out := FindBounded(s, maxBytes)
+	if !strings.ContainsRune(s, '\\') {
+		return out
+	}
+	scan := s
+	if maxBytes > 0 && len(scan) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(scan[cut]) {
+			cut--
+		}
+		scan = scan[:cut]
+	}
+	unescaped, origStart, origEnd := unescapeMarkdownInline(scan)
+	if unescaped == scan {
+		return out
+	}
+	for _, m := range Find(unescaped) {
+		if m.Start < 0 || m.End <= m.Start || m.End > len(origEnd) {
+			continue
+		}
+		start, end := origStart[m.Start], origEnd[m.End-1]
+		if overlaps(out, start, end) {
+			continue
+		}
+		m.Start = start
+		m.End = end
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	return out
+}
+
+func isMarkdownEscapable(b byte) bool {
+	switch b {
+	case '\\', '`', '*', '_', '[', ']', '<', '>', '#', '|', '~':
+		return true
+	}
+	return false
+}
+
+// unescapeMarkdownInline removes Markdown inline backslashes and records the
+// exact original byte span [origStart[i], origEnd[i]) for each byte i in the
+// returned unescaped string.
+func unescapeMarkdownInline(s string) (string, []int, []int) {
+	var b strings.Builder
+	b.Grow(len(s))
+	origStart := make([]int, 0, len(s))
+	origEnd := make([]int, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isMarkdownEscapable(s[i+1]) {
+			b.WriteByte(s[i+1])
+			origStart = append(origStart, i)
+			origEnd = append(origEnd, i+2)
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+		origStart = append(origStart, i)
+		origEnd = append(origEnd, i+1)
+	}
+	return b.String(), origStart, origEnd
+}
+
 func (p secretPattern) mayMatch(s string) bool {
 	if len(p.literals) > 0 {
 		for _, lit := range p.literals {
@@ -310,6 +378,9 @@ func overlaps(ms []Match, start, end int) bool {
 func isRedactedPlaceholder(v string) bool {
 	if v == "" {
 		return true
+	}
+	if strings.ContainsRune(v, '\\') {
+		v, _, _ = unescapeMarkdownInline(v)
 	}
 	if v == "[REDACTED]" || v == "[***]" || (strings.HasPrefix(v, "[REDACTED") && strings.HasSuffix(v, "]")) {
 		return true

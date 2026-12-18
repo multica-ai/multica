@@ -451,7 +451,7 @@ func (s *Service) Dismiss(w http.ResponseWriter, r *http.Request) {
 	for i, f := range targets {
 		ids[i] = f.ID
 	}
-	settled, err := s.settle(r, c, ids, StatusDismissed, actorType, actorID, 0)
+	settled, err := s.dismiss(r, c, ids, actorType, actorID)
 	if err != nil {
 		slog.Warn("secret scan: dismiss", append(logger.RequestAttrs(r), "error", err)...)
 		handler.WriteError(w, http.StatusInternalServerError, "failed to dismiss findings")
@@ -527,28 +527,70 @@ func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 		if !commentChanged && !inboxChanged {
 			status = StatusResolved
 		}
-		n, err := s.settle(r, c, g.ids, status, actorType, actorID, comment.Revision)
+		if s.beforeSettle != nil {
+			s.beforeSettle(commentID)
+		}
+		n, err := s.settleComment(r, c, commentID, g.ids, status, actorType, actorID, comment.Revision)
 		if err != nil {
 			slog.Warn("secret scan: settle findings", append(logger.RequestAttrs(r), "error", err)...)
 			handler.WriteError(w, http.StatusInternalServerError, "failed to redact")
 			return
+		}
+		if n < len(g.ids) {
+			remainingOpen, err := s.q.CountOpenFindingsByIDs(r.Context(), scandb.CountOpenFindingsByIDsParams{
+				WorkspaceID: c.workspace,
+				Ids:         g.ids,
+			})
+			if err != nil {
+				slog.Warn("secret scan: verify settled findings", append(logger.RequestAttrs(r), "error", err)...)
+				handler.WriteError(w, http.StatusInternalServerError, "failed to redact")
+				return
+			}
+			if remainingOpen > 0 {
+				handler.WriteError(w, http.StatusConflict, "the comment changed; reload and try again")
+				return
+			}
 		}
 		settled += n
 	}
 	handler.WriteJSON(w, http.StatusOK, map[string]any{"settled": settled})
 }
 
-func (s *Service) settle(r *http.Request, c caller, ids []pgtype.UUID, status, actorType, actorID string, commentRevision int64) (int, error) {
+func (s *Service) dismiss(r *http.Request, c caller, ids []pgtype.UUID, actorType, actorID string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	rows, err := s.q.SettleFindings(r.Context(), scandb.SettleFindingsParams{
-		Status:          status,
-		ResolvedByType:  util.StrToText(actorType),
-		ResolvedByID:    parseOptionalUUID(actorID),
-		CommentRevision: commentRevision,
-		WorkspaceID:     c.workspace,
-		Ids:             ids,
+	rows, err := s.q.DismissFindings(r.Context(), scandb.DismissFindingsParams{
+		ResolvedByType: util.StrToText(actorType),
+		ResolvedByID:   parseOptionalUUID(actorID),
+		WorkspaceID:    c.workspace,
+		Ids:            ids,
+	})
+	if err != nil {
+		return 0, err
+	}
+	issues := map[pgtype.UUID]bool{}
+	for _, row := range rows {
+		if !issues[row.IssueID] {
+			issues[row.IssueID] = true
+			s.publishIssue(c.workspaceID, row.IssueID, actorType, actorID)
+		}
+	}
+	return len(rows), nil
+}
+
+func (s *Service) settleComment(r *http.Request, c caller, commentID pgtype.UUID, ids []pgtype.UUID, status, actorType, actorID string, expectedRevision int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	rows, err := s.q.SettleCommentFindings(r.Context(), scandb.SettleCommentFindingsParams{
+		Status:           status,
+		ResolvedByType:   util.StrToText(actorType),
+		ResolvedByID:     parseOptionalUUID(actorID),
+		ExpectedRevision: expectedRevision,
+		WorkspaceID:      c.workspace,
+		CommentID:        commentID,
+		Ids:              ids,
 	})
 	if err != nil {
 		return 0, err

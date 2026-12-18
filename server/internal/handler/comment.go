@@ -4168,10 +4168,46 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 		return db.Comment{}, false, pgx.ErrNoRows
 	}
 	maxRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
-	content := rewrite(existing.Content, maxRunes)
-	questionJSON, questionChanged := agentquestion.RewritePayload(existing.Question, rewrite)
-	answerJSON, answerChanged := agentquestion.RewriteAnswerPayload(existing.QuestionAnswer, rewrite)
-	if content == existing.Content && !questionChanged && !answerChanged {
+	content := existing.Content
+	questionJSON := existing.Question
+	answerJSON := existing.QuestionAnswer
+	changed := false
+	switch {
+	case len(existing.Question) > 0:
+		var ok bool
+		content, questionJSON, changed, ok = agentquestion.RewriteQuestionComment(existing.Content, existing.Question, rewrite, maxRunes)
+		if !ok {
+			content = rewrite(existing.Content, maxRunes)
+			changed = content != existing.Content
+		}
+	case len(existing.QuestionAnswer) > 0:
+		var parentQuestion []byte
+		parentID := existing.ParentID
+		if !parentID.Valid {
+			var ap agentquestion.AnswerPayload
+			if json.Unmarshal(existing.QuestionAnswer, &ap) == nil && ap.QuestionCommentID != "" {
+				parentID = parseUUID(ap.QuestionCommentID)
+			}
+		}
+		if parentID.Valid {
+			if parent, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+				ID:          parentID,
+				WorkspaceID: workspaceID,
+			}); getErr == nil && !parent.DeletedAt.Valid {
+				parentQuestion = parent.Question
+			}
+		}
+		var renderedOK bool
+		content, answerJSON, changed, renderedOK = agentquestion.RewriteAnswerComment(existing.Content, parentQuestion, existing.QuestionAnswer, rewrite, maxRunes)
+		if !renderedOK {
+			content = rewrite(existing.Content, maxRunes)
+			changed = changed || content != existing.Content
+		}
+	default:
+		content = rewrite(existing.Content, maxRunes)
+		changed = content != existing.Content
+	}
+	if !changed {
 		return existing, false, nil
 	}
 	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.RewriteCommentRow, error) {

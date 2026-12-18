@@ -281,6 +281,11 @@ function SettingsContent() {
   const featureAccess = usePaidFeatureAccess(wsId, "secret_scanning", {
     hasExistingConfig: totalFindings > 0 || mode === "redact",
   });
+  // Only hide the findings section on a locked workspace after the list query
+  // has succeeded and confirmed there are zero historical findings. A failed
+  // load must surface the error state and Retry button instead of treating
+  // missing counts as zero.
+  const showFindings = featureAccess.state !== "unavailable" || listQuery.isError || listQuery.isPending;
   return (
     <SettingsTab title={t("settings_label")} description={t("page_description")} scope="workspace">
       {isAdmin ? (
@@ -310,7 +315,7 @@ function SettingsContent() {
               </div>
             ) : null}
           </SettingsSection>
-          {featureAccess.state !== "unavailable" ? (
+          {showFindings ? (
             <FindingsSection
               wsId={wsId}
               status={status}

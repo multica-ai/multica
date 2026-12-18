@@ -125,18 +125,54 @@ FROM secret_finding f
 JOIN issue i ON i.id = f.issue_id
 WHERE f.workspace_id = $1 AND f.id = ANY(sqlc.arg(ids)::uuid[]);
 
--- name: SettleFindings :many
+-- name: ListOpenCommentFingerprints :many
+SELECT fingerprint
+FROM secret_finding
+WHERE comment_id = $1 AND status = 'open';
+
+-- name: DismissFindings :many
+UPDATE secret_finding f SET
+    status = 'dismissed',
+    resolved_by_type = sqlc.arg(resolved_by_type),
+    resolved_by_id = sqlc.arg(resolved_by_id),
+    resolved_at = now(),
+    updated_at = now()
+FROM comment c
+WHERE f.workspace_id = sqlc.arg(workspace_id)
+  AND f.id = ANY(sqlc.arg(ids)::uuid[])
+  AND f.status = 'open'
+  AND c.id = f.comment_id
+  AND c.deleted_at IS NULL
+RETURNING f.id, f.issue_id;
+
+-- name: SettleCommentFindings :many
+-- Atomically settles open findings for one comment only if the comment has not
+-- moved past expected_revision and no finding belongs to a newer revision.
+-- Prevents a stale manual redact from closing findings from a concurrent edit.
 UPDATE secret_finding f SET
     status = sqlc.arg(status),
     resolved_by_type = sqlc.arg(resolved_by_type),
     resolved_by_id = sqlc.arg(resolved_by_id),
     resolved_at = now(),
-    comment_revision = GREATEST(f.comment_revision, sqlc.arg(comment_revision)::bigint),
+    comment_revision = sqlc.arg(expected_revision)::bigint,
     updated_at = now()
+FROM comment c
 WHERE f.workspace_id = sqlc.arg(workspace_id)
+  AND f.comment_id = sqlc.arg(comment_id)
   AND f.id = ANY(sqlc.arg(ids)::uuid[])
   AND f.status = 'open'
+  AND c.id = f.comment_id
+  AND c.deleted_at IS NULL
+  AND c.revision = sqlc.arg(expected_revision)::bigint
+  AND f.comment_revision <= sqlc.arg(expected_revision)::bigint
 RETURNING f.id, f.issue_id;
+
+-- name: CountOpenFindingsByIDs :one
+SELECT count(*)::bigint
+FROM secret_finding
+WHERE workspace_id = $1
+  AND id = ANY(sqlc.arg(ids)::uuid[])
+  AND status = 'open';
 
 -- name: DeleteCommentFindings :exec
 DELETE FROM secret_finding WHERE comment_id = ANY(sqlc.arg(comment_ids)::uuid[]);

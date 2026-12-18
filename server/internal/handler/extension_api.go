@@ -81,6 +81,10 @@ type CommentWrite struct {
 	Content        string
 	Question       []byte
 	QuestionAnswer []byte
+	// QuestionContext carries the parent question's JSON payload when writing
+	// an answer comment so scanning and auto-redaction inspect quoted titles
+	// and option labels and re-render Content cleanly. Never stored on the row.
+	QuestionContext []byte
 	// MaxRunes bounds the rewritten Content length (0 uses the default
 	// CommentContentMaxChars limit).
 	MaxRunes int

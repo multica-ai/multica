@@ -126,6 +126,28 @@ func TestReplaceFittingKeepsMaxRunesWithoutTruncatingBody(t *testing.T) {
 	}
 }
 
+func TestFindBoundedMarkdownEscapedMatchesEscapedSecrets(t *testing.T) {
+	t.Parallel()
+	tok := asm("ghp_", "7Hq2LmZx9VbR4tKp1sWcY8nDf3GjU6aE0oQi")
+	escaped := "- Other: use " + strings.ReplaceAll(tok, "_", `\_`)
+	ms := FindBoundedMarkdownEscaped(escaped, 0)
+	if len(ms) != 1 || ms[0].Rule != RuleGitHubToken || ms[0].Value != tok {
+		t.Fatalf("FindBoundedMarkdownEscaped = %+v, want single match for %q", ms, tok)
+	}
+	redacted := ReplaceFitting(escaped, ms, 0)
+	if strings.Contains(redacted, "7Hq2LmZx") || !strings.Contains(redacted, "[REDACTED GITHUB TOKEN]") {
+		t.Fatalf("redacted = %q", redacted)
+	}
+	if again := FindBoundedMarkdownEscaped(redacted, 0); len(again) != 0 {
+		t.Fatalf("rescan = %+v, want empty", again)
+	}
+	// Escaped password placeholder stays idempotent.
+	escapedPlaceholder := `postgres://u:\[REDACTED PASSWORD\]@h`
+	if ms := FindBoundedMarkdownEscaped(escapedPlaceholder, 0); len(ms) != 0 {
+		t.Fatalf("escaped placeholder matched: %+v", ms)
+	}
+}
+
 func TestMask(t *testing.T) {
 	t.Parallel()
 	mask := func(input string) string {

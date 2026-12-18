@@ -179,9 +179,10 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	scannedAnswer, answerSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
-		Content:        content,
-		QuestionAnswer: answerJSON,
-		MaxRunes:       fieldlimit.CommentContentMaxChars,
+		Content:         content,
+		QuestionAnswer:  answerJSON,
+		QuestionContext: question.Question,
+		MaxRunes:        fieldlimit.CommentContentMaxChars,
 	}, false)
 
 	answerID := dbid.NewV7()

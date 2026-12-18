@@ -256,6 +256,31 @@ it("shows an error and retry action instead of empty state when findings fail to
   expect(await screen.findByText("ghp_••••••••0oQi")).toBeInTheDocument();
 });
 
+it("shows findings load error and retry button on a downgraded notify workspace instead of hiding them", async () => {
+  member.role = "admin";
+  featureState.state = "locked";
+  let failedOnce = false;
+  request.mockImplementation(async (path: string) => {
+    if (path === "/api/secret-scan/settings") return { mode: "notify" };
+    if (path === "/api/secret-scan/findings?status=open") {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new Error("network down");
+      }
+      return { findings: [finding()], counts: { open: 1, redacted: 0, dismissed: 0 }, next_cursor: null };
+    }
+    return undefined;
+  });
+
+  wrap(<settings.Content />);
+  expect(await screen.findByText("Could not load secret scanning data.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("ghp_••••••••0oQi")).toBeInTheDocument();
+  expect(
+    await screen.findByText(/New comment scanning \(including automatic redaction\) is paused/),
+  ).toBeInTheDocument();
+});
+
 it("loads additional fingerprint pages via Load more", async () => {
   member.role = "admin";
   request.mockImplementation(async (path: string) => {
