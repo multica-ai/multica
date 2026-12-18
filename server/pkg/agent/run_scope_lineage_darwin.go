@@ -35,6 +35,8 @@ type lineageTracker struct {
 	mu sync.Mutex
 	// procs holds every live process being followed, by PID.
 	procs map[int]lineageEntry
+	// flushers wait for the next listing; see flushRunScopeLineage.
+	flushers []chan struct{}
 
 	// Owned by run.
 	known  map[int]bool // every PID in the last listing
@@ -55,6 +57,12 @@ const lineageBatch = 5 * time.Millisecond
 // lineageForget is how old a listing can be before its PIDs are read again.
 const lineageForget = time.Second
 
+// lineageFlush identifies the EVFILT_USER event that asks for a listing now.
+const lineageFlush = 1
+
+// lineageFlushWait bounds a flush, in case the tracker has stopped.
+const lineageFlushWait = time.Second
+
 var runScopeLineage lineageTracker
 
 func (l *lineageTracker) init() error {
@@ -64,6 +72,11 @@ func (l *lineageTracker) init() error {
 			return
 		}
 		unix.CloseOnExec(l.kq)
+		flush := unix.Kevent_t{Ident: lineageFlush, Filter: unix.EVFILT_USER, Flags: unix.EV_ADD | unix.EV_CLEAR}
+		if _, l.err = unix.Kevent(l.kq, []unix.Kevent_t{flush}, nil, nil); l.err != nil {
+			_ = unix.Close(l.kq)
+			return
+		}
 		l.procs = make(map[int]lineageEntry)
 		go l.run()
 	})
@@ -84,14 +97,42 @@ func trackRunScopeLineage(s *runScope) {
 	if err != nil || info.start != s.leader.Start {
 		return
 	}
-	runScopeLineage.follow(s, info)
+	if _, watched := runScopeLineage.follow(s, info); !watched {
+		runScopeLineage.forget(info.pid)
+	}
 	// Anything the leader forked before it was watched.
 	if children, err := listLineagePIDs(procPPIDOnly, s.leader.PID); err == nil {
 		for _, pid := range children {
 			if child, err := readLineageInfo(pid); err == nil && child.ppid == info.pid && child.start >= info.start {
-				runScopeLineage.follow(s, child)
+				if _, watched := runScopeLineage.follow(s, child); !watched {
+					runScopeLineage.forget(child.pid)
+				}
 			}
 		}
+	}
+}
+
+// flushRunScopeLineage waits until the tracker has listed what the processes
+// it follows have started so far. A stop calls it before its first scan: the
+// shell of a command that detached a job and returned just before the run
+// ended has usually exited by then, and only a listing links the job to the
+// run.
+func flushRunScopeLineage() {
+	l := &runScopeLineage
+	if l.init() != nil {
+		return
+	}
+	done := make(chan struct{})
+	l.mu.Lock()
+	l.flushers = append(l.flushers, done)
+	l.mu.Unlock()
+	trigger := unix.Kevent_t{Ident: lineageFlush, Filter: unix.EVFILT_USER, Fflags: unix.NOTE_TRIGGER}
+	if _, err := unix.Kevent(l.kq, []unix.Kevent_t{trigger}, nil, nil); err != nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(lineageFlushWait):
 	}
 }
 
@@ -126,19 +167,42 @@ func (l *lineageTracker) run() {
 		}
 		list := n == 0 && l.relist
 		exited = exited[:0]
-		for _, ev := range events[:n] {
-			pid := int(ev.Ident)
-			if ev.Fflags&unix.NOTE_FORK != 0 {
-				list = true
-			}
-			if ev.Fflags&unix.NOTE_EXIT != 0 {
-				exited = append(exited, pid)
+		var flushed []chan struct{}
+		note := func(events []unix.Kevent_t) {
+			for _, ev := range events {
+				if ev.Filter == unix.EVFILT_USER {
+					l.mu.Lock()
+					flushed = append(flushed, l.flushers...)
+					l.flushers = nil
+					l.mu.Unlock()
+					continue
+				}
+				if ev.Fflags&unix.NOTE_FORK != 0 {
+					list = true
+				}
+				if ev.Fflags&unix.NOTE_EXIT != 0 {
+					exited = append(exited, int(ev.Ident))
+				}
 			}
 		}
-		if list {
+		note(events[:n])
+		if flushed != nil {
+			// What the followed processes did before the flush was asked
+			// for is queued by now: take all of it, and list at once.
+			for {
+				m, err := unix.Kevent(l.kq, nil, events, &unix.Timespec{})
+				if err != nil || m == 0 {
+					break
+				}
+				note(events[:m])
+			}
+			list = true
+		} else if list {
 			if wait := lineageBatch - time.Since(l.listed); wait > 0 {
 				time.Sleep(wait)
 			}
+		}
+		if list {
 			// A process followed just now may have forked before it was
 			// watched; the next listing catches its children.
 			l.relist = l.adoptNew()
@@ -146,6 +210,9 @@ func (l *lineageTracker) run() {
 		}
 		for _, pid := range exited {
 			l.forget(pid)
+		}
+		for _, done := range flushed {
+			close(done)
 		}
 	}
 }
@@ -181,6 +248,7 @@ func (l *lineageTracker) adoptNew() bool {
 	l.known = next
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].start < fresh[j].start })
 	followed := false
+	var gone []int
 	for _, info := range fresh {
 		l.mu.Lock()
 		parent, ok := l.procs[info.ppid]
@@ -190,20 +258,31 @@ func (l *lineageTracker) adoptNew() bool {
 			parent, ok = l.procs[info.pgid]
 		}
 		l.mu.Unlock()
-		if ok && info.start >= parent.start && l.follow(parent.scope, info) {
-			followed = true
+		if !ok || info.start < parent.start {
+			continue
 		}
+		added, watched := l.follow(parent.scope, info)
+		followed = followed || added
+		if !watched {
+			gone = append(gone, info.pid)
+		}
+	}
+	// Only now: a process that exited, still a zombie in this listing, links
+	// the processes listed after it.
+	for _, pid := range gone {
+		l.forget(pid)
 	}
 	return followed
 }
 
 // follow records info as one of s's processes and watches it. It reports
-// whether the process was new.
-func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) bool {
+// whether the process was new, and whether it is watched: one that already
+// exited cannot be, and is the caller's to forget.
+func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) (added, watched bool) {
 	l.mu.Lock()
 	if e, ok := l.procs[info.pid]; ok && e.start == info.start {
 		l.mu.Unlock()
-		return false
+		return false, true
 	}
 	l.procs[info.pid] = lineageEntry{start: info.start, scope: s}
 	l.mu.Unlock()
@@ -213,11 +292,8 @@ func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) bool {
 		Flags:  unix.EV_ADD | unix.EV_CLEAR,
 		Fflags: unix.NOTE_FORK | unix.NOTE_EXIT,
 	}
-	if _, err := unix.Kevent(l.kq, []unix.Kevent_t{watch}, nil, nil); err != nil {
-		// Already exited: its children, if any, were reparented with it.
-		l.forget(info.pid)
-	}
-	return true
+	_, err := unix.Kevent(l.kq, []unix.Kevent_t{watch}, nil, nil)
+	return true, err == nil
 }
 
 // forget drops a process once it is gone. The PID may already name a newer

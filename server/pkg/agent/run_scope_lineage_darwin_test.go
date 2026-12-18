@@ -20,40 +20,59 @@ import (
 // reproduction, run the way Claude Code's Bash tool runs every command: in a
 // session of its own. The lineage tracker saw the shell lead that session.
 //
-// The shell exits as soon as it has detached the job. While another run keeps
-// the tracker busy, that used to happen before the tracker looked at the
-// shell's fork.
+// The run ends as soon as the shell has detached the job, while the tracker
+// may still be waiting to list what was forked; another run keeps it busy in
+// the second pass. In the zombie case the shell is not reaped until later, so
+// it can no longer be watched when the tracker lists it, but it still links
+// the job to the run.
 func TestWaitOwnedProcessTreeStopsDetachedSystemBinaries(t *testing.T) {
 	t.Parallel()
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	busy := NewCommand("/bin/sh", nil).exec(context.Background(), "-c", `while :; do /usr/bin/true; done`)
-	if err := startOwnedProcessTree(busy, logger); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		signalProcessGroup(busy, syscall.SIGKILL)
-		_ = waitOwnedProcessTree(busy)
-	}()
-	for i := range 3 {
-		cmd, pidFile := startRunScopeFixture(t, context.Background(), `/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec "/bin/sh", "-c", shift' '
+	detach := `/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec "/bin/sh", "-c", shift' '
 (sleep 99994 | tail -n 5) &
 echo $! >> "$SCOPE_PID_FILE"
 /bin/sh -c "while :; do sleep 1; done" </dev/null >/dev/null 2>&1 &
 echo $! >> "$SCOPE_PID_FILE"
 exit 144
-' </dev/null >/dev/null 2>&1 &
-sleep 0.5
+' </dev/null >/dev/null 2>&1
 exit 0
-`)
-		if err := waitOwnedProcessTree(cmd); err != nil {
-			t.Fatalf("run %d: err = %v", i, err)
+`
+	zombie := `/usr/bin/perl -e 'use POSIX (); if (fork) { select undef, undef, undef, 0.3; exit 0 } POSIX::setsid(); exec "/bin/sh", "-c", shift' '
+(sleep 99994 | tail -n 5) &
+echo $! >> "$SCOPE_PID_FILE"
+exit 144
+' </dev/null >/dev/null 2>&1
+exit 0
+`
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, busy := range []bool{false, true} {
+		if busy {
+			other := NewCommand("/bin/sh", nil).exec(context.Background(), "-c", `while :; do /usr/bin/true; done`)
+			if err := startOwnedProcessTree(other, logger); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				signalProcessGroup(other, syscall.SIGKILL)
+				_ = waitOwnedProcessTree(other)
+			}()
 		}
-		pids := readRunScopePIDs(t, pidFile)
-		if len(pids) != 2 {
-			t.Fatalf("run %d: pids = %v, want the pipeline's subshell and the loop", i, pids)
+		for _, c := range []struct {
+			name   string
+			script string
+			pids   int
+		}{{"detach", detach, 2}, {"zombie", zombie, 1}} {
+			for i := range 5 {
+				cmd, pidFile := startRunScopeFixture(t, context.Background(), c.script)
+				if err := waitOwnedProcessTree(cmd); err != nil {
+					t.Fatalf("%s busy=%v run %d: err = %v", c.name, busy, i, err)
+				}
+				pids := readRunScopePIDs(t, pidFile)
+				if len(pids) != c.pids {
+					t.Fatalf("%s busy=%v run %d: pids = %v, want %d", c.name, busy, i, pids, c.pids)
+				}
+				waitRunScopeProcessesGone(t, pids, time.Second)
+			}
 		}
-		waitRunScopeProcessesGone(t, pids, time.Second)
 	}
 }
 

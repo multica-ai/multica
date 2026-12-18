@@ -8,3 +8,5 @@ package agent
 func trackRunScopeLineage(*runScope) {}
 
 func runScopeLineageOf(int, uint64) *runScope { return nil }
+
+func flushRunScopeLineage() {}

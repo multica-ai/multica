@@ -362,6 +362,9 @@ func (s *runScope) stop(gentle, orphans bool) []runScopeProcess {
 	termed := make(map[ProcessIdentity]bool)
 	groupTermed := false
 	reported := false
+	if s.cmd != nil && s.token != "" {
+		flushRunScopeLineage()
+	}
 	for {
 		targets, err := s.scan(orphans)
 		if err != nil {
