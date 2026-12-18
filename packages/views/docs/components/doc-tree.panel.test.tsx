@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { docKeys, useDocSidebarStore } from "@multica/core/docs";
+import { setCurrentWorkspace } from "@multica/core/platform";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { DocTree } from "./doc-tree";
 import enDocs from "../../locales/en/docs.json";
@@ -310,7 +311,7 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       title: "",
       folderId: null,
       visibility: "workspace",
-    }),
+    }, { workspaceId: "ws" }),
   );
 
   fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
@@ -334,7 +335,7 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       title: "",
       folderId: null,
       visibility: "private",
-    }),
+    }, { workspaceId: "ws" }),
   );
 
   fireEvent.click(screen.getByRole("button", { name: "New in Only me" }));
@@ -349,4 +350,26 @@ it("omits the header New button and exposes New doc / New folder menus on each s
       visibility: "private",
     }),
   );
+});
+
+it("imports a selected file into its private folder and opens the created doc", async () => {
+  setCurrentWorkspace("garden", "ws");
+  try {
+    qc.setQueryData(docKeys.tree("ws"), {
+      folders: [folder("private", "Garden", null, { visibility: "private" })], docs: [],
+    });
+    apiMock.createDoc.mockResolvedValue({ ...doc("new", "Seed notes", "private"), workspaceId: "ws" });
+    renderTree();
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Garden" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: enDocs.actions.import_markdown }));
+    const file = new File(["# Seeds"], "Seed notes.md");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new TextEncoder().encode("# Seeds").buffer });
+    fireEvent.change(screen.getByLabelText(enDocs.actions.import_markdown), { target: { files: [file] } });
+    await waitFor(() => expect(navMock.push).toHaveBeenCalledWith("/docs/new"));
+    expect(apiMock.createDoc).toHaveBeenCalledWith({
+      title: "Seed notes", content: "# Seeds", folderId: "private", visibility: "private",
+    }, { workspaceId: "ws" });
+  } finally {
+    setCurrentWorkspace(null, null);
+  }
 });

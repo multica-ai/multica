@@ -5,7 +5,10 @@
   "actions": {
     "new": "Nouveau",
     "new_doc": "Nouveau document",
+    "import_markdown": "Importer un fichier Markdown…",
     "new_folder": "Nouveau dossier",
+    "export_markdown": "Exporter en Markdown",
+    "export_folder": "Exporter le dossier en ZIP",
     "rename": "Renommer",
     "move": "Déplacer vers...",
     "delete": "Supprimer",
@@ -16,6 +19,9 @@
     "open_folder": "Ouvrir le dossier"
   },
   "errors": {
+    "archive_size": "Ce dossier est trop volumineux. Exportez les sous-dossiers séparément.",
+    "export": "Impossible d’exporter cet élément. Rouvrez-le et réessayez.",
+    "markdown_file": "Choisissez un fichier Markdown encodé en UTF-8 (.md ou .markdown).",
     "move": "Impossible de déplacer l'élément",
     "delete": "Impossible de supprimer l'élément",
     "save": "Impossible d'enregistrer les modifications"

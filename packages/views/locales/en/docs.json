@@ -5,7 +5,10 @@
   "actions": {
     "new": "New",
     "new_doc": "New doc",
+    "import_markdown": "Import Markdown…",
     "new_folder": "New folder",
+    "export_markdown": "Export Markdown",
+    "export_folder": "Export folder as ZIP",
     "rename": "Rename",
     "move": "Move to...",
     "delete": "Delete",
@@ -16,6 +19,9 @@
     "open_folder": "Open folder"
   },
   "errors": {
+    "archive_size": "This folder is too large to export. Export smaller folders separately.",
+    "export": "Could not export the selected item. Open it again and retry.",
+    "markdown_file": "Choose a UTF-8 Markdown file (.md or .markdown).",
     "move": "Couldn't move item",
     "delete": "Couldn't delete item",
     "save": "Couldn't save changes"

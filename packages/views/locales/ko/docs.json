@@ -5,7 +5,10 @@
   "actions": {
     "new": "새로 만들기",
     "new_doc": "새 문서",
+    "import_markdown": "Markdown 가져오기…",
     "new_folder": "새 폴더",
+    "export_markdown": "Markdown 내보내기",
+    "export_folder": "폴더를 ZIP으로 내보내기",
     "rename": "이름 변경",
     "move": "이동...",
     "delete": "삭제",
@@ -16,6 +19,9 @@
     "open_folder": "폴더 열기"
   },
   "errors": {
+    "archive_size": "폴더가 너무 큽니다. 하위 폴더를 개별적으로 내보내세요.",
+    "export": "선택한 항목을 내보낼 수 없습니다. 다시 열고 시도하세요.",
+    "markdown_file": "UTF-8 Markdown 파일(.md 또는 .markdown)을 선택하세요.",
     "move": "항목을 이동할 수 없습니다",
     "delete": "항목을 삭제할 수 없습니다",
     "save": "변경 사항을 저장할 수 없습니다"

@@ -5,7 +5,10 @@
   "actions": {
     "new": "新增",
     "new_doc": "新增文件",
+    "import_markdown": "匯入 Markdown…",
     "new_folder": "新增資料夾",
+    "export_markdown": "匯出 Markdown",
+    "export_folder": "將資料夾匯出為 ZIP",
     "rename": "重新命名",
     "move": "移動到...",
     "delete": "刪除",
@@ -16,6 +19,9 @@
     "open_folder": "開啟資料夾頁"
   },
   "errors": {
+    "archive_size": "資料夾太大，無法匯出。請分別匯出較小的資料夾。",
+    "export": "無法匯出所選內容。請重新開啟後再試。",
+    "markdown_file": "請選擇 UTF-8 編碼的 Markdown 檔案（.md 或 .markdown）。",
     "move": "無法移動項目",
     "delete": "無法刪除項目",
     "save": "無法儲存變更"
