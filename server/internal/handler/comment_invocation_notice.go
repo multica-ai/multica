@@ -26,7 +26,10 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 		// successful on the saved comment, so both need a receipt. Runtime
 		// refusals are excluded: noteBlockedRuntimeTargets already leaves their
 		// own, more specific notice.
-		if outcome.Status == DispatchBlocked &&
+		// An implicit route (Source set) is not a mention: the author named no
+		// one, the composer already warned, and a receipt on every such reply
+		// would fill the thread.
+		if outcome.Status == DispatchBlocked && outcome.Source == "" &&
 			(outcome.ReasonCode == ReasonInvocationNotAllowed || outcome.ReasonCode == ReasonTargetUnavailable) {
 			denied = append(denied, outcome)
 		}

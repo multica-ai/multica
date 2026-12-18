@@ -7,7 +7,8 @@ import type { AgentRunState, RecipientAction } from "@multica/core/issues/run-st
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { mentionLabelsByTarget } from "@multica/core/issues/comment-trigger-outcomes";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { AVATAR_SIZE_PX } from "@multica/ui/lib/avatar-size";
 import {
@@ -28,7 +29,8 @@ import { cn } from "@multica/ui/lib/utils";
 import { AgentStatusDot } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { useEditorOverlayOwner } from "../../editor/overlay-owner";
-import { blockedReasonLabel, blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { blockedOutcomeReasonLabel, blockedOutcomeShortReasonLabel, implicitRefusalLabel, isImplicitRefusal } from "../blocked-trigger-copy";
+import { AppLink } from "../../navigation";
 import type { RecipientEntry } from "../hooks/use-recipient-actions";
 
 // Each recipient's chip says what Send will do to it, and its menu offers only
@@ -46,8 +48,10 @@ const MAX_STACK_HEADS = 4;
 interface CommentTriggerChipsProps {
   recipients: RecipientEntry[];
   // Explicit @agent / @squad mentions that will NOT trigger if posted as-is
-  // (MUL-4525 §2). Each renders as a named warning chip so the user sees WHICH
-  // target won't run and why, not a silent no-op after sending.
+  // (MUL-4525 §2), plus the assignee or replied-to agent when the author may
+  // not use it (named by the server). Each renders as a named warning chip so
+  // the user sees WHICH target won't run and why, not a silent no-op after
+  // sending.
   blocked?: CommentTriggerOutcome[];
   /** Whether the draft contains the structured @all member broadcast. */
   hasAllMembersMention?: boolean;
@@ -179,7 +183,7 @@ export function CommentTriggerChips({
         <BlockedTriggerChip
           key={`${outcome.target_type}:${outcome.target_id}`}
           outcome={outcome}
-          label={blockedLabels.get(`${outcome.target_type}:${outcome.target_id}`)}
+          label={outcome.name || blockedLabels.get(`${outcome.target_type}:${outcome.target_id}`) || implicitRefusalLabel(outcome, t)}
           t={t}
         />
       ))}
@@ -200,8 +204,8 @@ function BlockedTriggerChip({
   label?: string;
   t: IssuesT;
 }) {
-  const shortReason = blockedShortReasonLabel(outcome.reason_code, t);
-  return (
+  const shortReason = blockedOutcomeShortReasonLabel(outcome, t);
+  const chip = (
     <Tooltip>
       <TooltipTrigger
         render={
@@ -227,9 +231,34 @@ function BlockedTriggerChip({
         }
       />
       <TooltipContent side="top" className="max-w-72 text-caption">
-        {blockedReasonLabel(outcome.reason_code, t)}
+        {blockedOutcomeReasonLabel(outcome, t)}
       </TooltipContent>
     </Tooltip>
+  );
+  if (!isImplicitRefusal(outcome)) return chip;
+  return (
+    <>
+      {chip}
+      <CreateOwnAgentLink t={t} />
+    </>
+  );
+}
+
+// The author can't use the agent this comment would reach, so offer the way
+// out: an agent of their own. Only for members who can create one; a guest,
+// or a member list still loading, gets the warning alone.
+function CreateOwnAgentLink({ t }: { t: IssuesT }) {
+  const ws = useCurrentWorkspace();
+  const paths = useWorkspacePaths();
+  const { role } = useCurrentMember(ws?.id ?? "");
+  if (!role || role === "guest") return null;
+  return (
+    <AppLink
+      href={paths.newAgent()}
+      className="inline-flex h-6 shrink-0 items-center rounded-md px-1.5 text-micro font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+    >
+      {t(($) => $.comment.trigger_blocked_create_own_agent)}
+    </AppLink>
   );
 }
 
