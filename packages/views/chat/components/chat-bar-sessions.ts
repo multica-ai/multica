@@ -74,3 +74,18 @@ export function selectChatBarSessions({
   }
   return { visible: items.slice(0, limit), overflow: items.slice(limit) };
 }
+
+/**
+ * Every chat with a chip, in the bar's order with the overflow after it, for
+ * stepping from one to the next. Unlike the bar itself it never pulls the open
+ * chat forward, so each step lands where the order says.
+ */
+export function chatBarOrder(
+  input: Omit<Parameters<typeof selectChatBarSessions>[0], "maxVisible">,
+): ChatSession[] {
+  const { visible, overflow } = selectChatBarSessions({
+    ...input,
+    maxVisible: Number.POSITIVE_INFINITY,
+  });
+  return [...visible, ...overflow].map((item) => item.session);
+}

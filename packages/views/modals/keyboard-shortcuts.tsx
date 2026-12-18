@@ -18,7 +18,7 @@ import { AppLink, useNavigation } from "../navigation";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { isShortcutActionAvailable } from "../layout/global-shortcuts";
 
-type GroupId = "inbox" | "issue" | "navigation" | "general" | "list" | "editor";
+type GroupId = "inbox" | "issue" | "chat" | "navigation" | "general" | "list" | "editor";
 type FixedRowId =
   | "list_move"
   | "list_columns"
@@ -73,6 +73,10 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       action("copyIssueLink"),
       action("copyIssueId"),
     ],
+  },
+  {
+    id: "chat",
+    rows: [action("previousChat"), action("nextChat")],
   },
   {
     id: "navigation",
@@ -132,6 +136,7 @@ function useCurrentGroups(): ReadonlySet<GroupId> {
   return useMemo(() => {
     const under = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
     if (under(p.inbox())) return new Set<GroupId>(["inbox", "issue"]);
+    if (under(p.chat())) return new Set<GroupId>(["chat"]);
     if (pathname.startsWith(`${p.issues()}/`)) return new Set<GroupId>(["issue"]);
     if (pathname === p.issues() || under(p.myIssues()) || under(p.views()) || pathname.startsWith(`${p.projects()}/`)) {
       return new Set<GroupId>(["list", "issue"]);
