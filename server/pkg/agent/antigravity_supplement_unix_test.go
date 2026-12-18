@@ -82,24 +82,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-steer","statu
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	var envLines []string
-	for len(envLines) < 2 {
-		data, _ := os.ReadFile(filepath.Join(cwd, "hook-env.txt"))
-		envLines = strings.Fields(string(data))
-		if time.Now().After(deadline) {
-			t.Fatal("agy did not receive the hook environment")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	getenv := func(name string) string {
-		switch name {
-		case antigravityHookURLEnv:
-			return envLines[0]
-		case antigravityHookTokenEnv:
-			return envLines[1]
-		}
-		return ""
-	}
+	getenv := testAntigravityHookEnv(t, cwd)
 	if _, err := os.Stat(filepath.Join(cwd, ".agents", "hooks.json")); err != nil {
 		t.Fatalf("hooks.json missing during the run: %v", err)
 	}
@@ -156,6 +139,96 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-steer","statu
 	}
 	if session.SupplementReady() {
 		t.Fatal("ready after the terminal result")
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents", "hooks.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("hooks.json after the run: %v, want removed", err)
+	}
+}
+
+// testAntigravityHookEnv waits until the fake agy in cwd has recorded the
+// hook relay's environment, then returns its getenv.
+func testAntigravityHookEnv(t *testing.T, cwd string) func(string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var envLines []string
+	for len(envLines) < 2 {
+		data, _ := os.ReadFile(filepath.Join(cwd, "hook-env.txt"))
+		envLines = strings.Fields(string(data))
+		if time.Now().After(deadline) {
+			t.Fatal("agy did not receive the hook environment")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func(name string) string {
+		switch name {
+		case antigravityHookURLEnv:
+			return envLines[0]
+		case antigravityHookTokenEnv:
+			return envLines[1]
+		}
+		return ""
+	}
+}
+
+// A turn that ends on a whitespace-only reply continues in the same agy
+// process: agy runs the managed Stop hook, the relay answers from the run's
+// transcript, agy injects a system_message step, and the hooks file is gone after the run.
+func TestAntigravityExecuteContinuesBlankReplyThroughStopHook(t *testing.T) {
+	t.Parallel()
+	cwd, appDataDir := t.TempDir(), t.TempDir()
+	seedAntigravityTranscript(t, appDataDir, "conv-blank", []string{
+		antigravityUserInputRecord(t, 0, "goal"),
+		`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"\n"}`,
+	})
+	script := `#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf 'I0630 1 common.go:156] CLI app data directory: %s\n' '` + appDataDir + `' >> "$log"
+printf '%s\n' "$MULTICA_ANTIGRAVITY_HOOK_URL" "$MULTICA_ANTIGRAVITY_HOOK_TOKEN" > hook-env.txt
+printf '%s\n' '{"event":"init","conversation_id":"conv-blank","init":{}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":0,"state":"DONE","step_type":"user_input"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}'
+while [ ! -f continued ]; do sleep 0.02; done
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":2,"state":"DONE","step_type":"system_message"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"Here is the answer."}}'
+printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-blank","status":"SUCCESS","response":"\nHere is the answer."}}'
+`
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(script))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(antigravity): %v", err)
+	}
+	session, err := backend.Execute(t.Context(), "goal", ExecOptions{
+		Cwd: cwd, Timeout: 30 * time.Second, EnableTaskSupplement: true, ExpectTextReply: true,
+		SupplementHookCommand: testAntigravityHookCommand,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var reply map[string]any
+	for message := range session.Messages {
+		// agy has streamed the blank reply and now stops the turn.
+		if reply == nil && message.Type == MessageText {
+			if strings.TrimSpace(message.Content) != "" {
+				t.Fatalf("first streamed text = %q, want the whitespace-only reply", message.Content)
+			}
+			reply = relayAntigravityHook(t, testAntigravityHookEnv(t, cwd), stopEvent("conversationId", "conv-blank"))
+			if err := os.WriteFile(filepath.Join(cwd, "continued"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if reply["decision"] != "continue" {
+		t.Fatalf("Stop hook replied %#v, want the turn continued", reply)
+	}
+	if result := <-session.Result; result.Status != "completed" || strings.TrimSpace(result.Output) != "Here is the answer." {
+		t.Fatalf("result = status %q, output %q, error %q", result.Status, result.Output, result.Error)
 	}
 	if _, err := os.Stat(filepath.Join(cwd, ".agents", "hooks.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("hooks.json after the run: %v, want removed", err)

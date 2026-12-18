@@ -538,7 +538,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	var supplements *antigravitySupplementSession
 	var supplementErr error
 	if opts.EnableTaskSupplement {
-		supplements, supplementErr = startAntigravitySupplementSession(runCtx, opts.Cwd, opts.SupplementHookCommand, b.cfg.Logger)
+		supplements, supplementErr = startAntigravitySupplementSession(runCtx, opts.Cwd, opts.SupplementHookCommand, b.cfg.Logger, logPath, opts.ExpectTextReply)
 		if supplementErr != nil {
 			b.cfg.Logger.Warn("agy additional messages unavailable for this run", "error", supplementErr)
 			supplements = nil
