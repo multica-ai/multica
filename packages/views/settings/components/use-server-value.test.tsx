@@ -66,4 +66,28 @@ describe("useServerValue", () => {
 
     expect(result.current.value).toBe("C");
   });
+
+  it.each([true, false])(
+    "keeps the original value through refreshes until settlement (accepted=%s)",
+    (accepted) => {
+      const { result, rerender } = renderServerValue("A");
+      let save!: ReturnType<typeof result.current.begin>;
+      act(() => {
+        save = result.current.begin("B");
+      });
+      rerender({ cached: "B" });
+      rerender({ cached: "C" });
+      rerender({ cached: "D" });
+      expect(result.current.value).toBe("A");
+
+      act(() => {
+        if (accepted) save.succeed();
+        else save.fail();
+      });
+      expect(result.current.value).toBe(accepted ? "B" : "D");
+      expect(result.current.saving).toBe(false);
+      rerender({ cached: "E" });
+      expect(result.current.value).toBe("E");
+    },
+  );
 });

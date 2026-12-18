@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface ServerSave {
   succeed: () => void;
@@ -8,7 +8,7 @@ interface ServerSave {
 }
 
 interface ServerValue<T> {
-  /** What the server holds, as far as this form knows. */
+  /** The saved value to compare drafts and queued edits against. */
   value: T;
   /** Whether a save started with `begin` is still in flight. */
   saving: boolean;
@@ -16,39 +16,55 @@ interface ServerValue<T> {
   begin: (sent: T) => ServerSave;
 }
 
+interface Snapshot<T> {
+  value: T;
+  cached: T;
+  refreshPending: boolean;
+}
+
 /**
- * The value the server holds for a field this form saves. The cached value
- * also shows the form's own optimistic writes, which the server may still
- * reject. Those are skipped here: only a successful save, or a change made
- * elsewhere (a rollback included), moves this value. A failed save leaves the
- * value it would have replaced.
+ * Keep the comparison value stable while a save is in flight. If the user
+ * undoes that edit, the queue must send the undo only if the save succeeds.
+ * The cache may meanwhile show our optimistic write or another editor's work.
  */
 export function useServerValue<T>(
   cached: T,
   isEqual: (left: T, right: T) => boolean,
 ): ServerValue<T> {
-  const [state, setState] = useState({ value: cached, cached });
-  const [saving, setSaving] = useState(false);
-  const sendingRef = useRef<{ value: T } | null>(null);
+  const [state, setState] = useState<Snapshot<T>>({
+    value: cached,
+    cached,
+    refreshPending: false,
+  });
+  const [sending, setSending] = useState<{ sent: T } | null>(null);
 
   let value = state.value;
   if (!isEqual(cached, state.cached)) {
-    const sending = sendingRef.current;
-    if (!sending || !isEqual(cached, sending.value)) value = cached;
-    setState({ value, cached });
+    if (!sending) value = cached;
+    setState({
+      value,
+      cached,
+      refreshPending: !!sending && !isEqual(cached, sending.sent),
+    });
   }
 
+  // On failure, let useEditedValue clear an undo against the pre-save value
+  // before exposing the latest refresh. Never promote our optimistic write.
+  useEffect(() => {
+    if (sending || !state.refreshPending) return;
+    setState({ value: state.cached, cached: state.cached, refreshPending: false });
+  }, [sending, state]);
+
   const begin = useCallback((sent: T): ServerSave => {
-    const sending = { value: sent };
-    sendingRef.current = sending;
-    setSaving(true);
-    const settle = (succeeded: boolean) => {
-      if (sendingRef.current === sending) sendingRef.current = null;
-      setSaving(false);
-      if (succeeded) setState((current) => ({ ...current, value: sent }));
+    setSending({ sent });
+    return {
+      succeed: () => {
+        setState((current) => ({ ...current, value: sent, refreshPending: false }));
+        setSending(null);
+      },
+      fail: () => setSending(null),
     };
-    return { succeed: () => settle(true), fail: () => settle(false) };
   }, []);
 
-  return { value, saving, begin };
+  return { value, saving: sending !== null, begin };
 }

@@ -615,4 +615,55 @@ describe("AgentDetailInspector leaving General", () => {
     await waitFor(() => expect(cache).toHaveTextContent(/^Lambda$/));
     expect(name).toHaveValue("LambdaX");
   });
+
+  it.each([
+    { accepted: true, closeFirst: true, undo: true },
+    { accepted: false, closeFirst: true, undo: true },
+    { accepted: false, closeFirst: false, undo: true },
+    { accepted: false, closeFirst: false, undo: false },
+  ])(
+    "handles a refresh during a starter save (accepted=$accepted, closeFirst=$closeFirst, undo=$undo)",
+    async ({ accepted, closeFirst, undo }) => {
+      const user = userEvent.setup();
+      let finish = () => {};
+      const { update, rerender } = renderSettings();
+      update.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        if (!accepted) throw new Error("Rejected");
+      });
+      await startStarter(user, { complete: true });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
+      if (undo) {
+        await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
+      } else {
+        await user.type(screen.getByLabelText("Suggestion 1 prompt"), " again");
+      }
+
+      // Someone else's list arrives after the last edit, before the request settles.
+      rerender({ agent: makeAgent("agent-1", [{ label: "Theirs", prompt: "New" }]) });
+      if (!closeFirst) {
+        await act(async () => finish());
+        if (undo) {
+          expect(await screen.findAllByText("Theirs")).not.toHaveLength(0);
+        } else {
+          expect(screen.getByLabelText("Suggestion 1 prompt")).toHaveValue("Check it again");
+        }
+      }
+      await user.keyboard("{Escape}");
+      await generalClosed();
+      if (closeFirst) await act(async () => finish());
+
+      const writes = update.mock.calls.map(([, data]) => data);
+      if (!undo) {
+        expect(writes).toEqual([reviewStarter, {
+          conversation_starters: [{ label: "Review", prompt: "Check it again" }],
+        }]);
+      } else {
+        expect(writes).toEqual(
+          accepted ? [reviewStarter, { conversation_starters: [] }] : [reviewStarter],
+        );
+      }
+    },
+  );
 });
