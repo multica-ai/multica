@@ -21,6 +21,7 @@
     "empty": "No notifications match your filters",
     "section_notification": "Notification",
     "section_issue": "Issue",
+    "sort_by_priority": "Sort by priority",
     "type": "Type",
     "received": "Received",
     "type_mention": "Mentions",

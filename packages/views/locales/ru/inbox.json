@@ -25,6 +25,7 @@
     "notification_count_many": "{{count}} уведомлений",
     "section_notification": "Уведомление",
     "section_issue": "Задача",
+    "sort_by_priority": "Сортировать по приоритету",
     "type": "Тип",
     "received": "Получено",
     "type_mention": "Упоминания",

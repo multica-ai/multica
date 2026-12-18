@@ -19,6 +19,7 @@
     "empty": "沒有符合篩選條件的通知",
     "section_notification": "通知",
     "section_issue": "任務",
+    "sort_by_priority": "依優先級排序",
     "type": "通知類型",
     "received": "收到時間",
     "type_mention": "提及我",

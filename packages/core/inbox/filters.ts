@@ -6,7 +6,7 @@ import {
   type DueDateFilter,
 } from "../issues/stores/filter-tree";
 import type { InboxItem, InboxItemType, IssuePriority, IssueStatus } from "../types";
-import { groupInboxRows, sortInboxNewestFirst, withCommentAnchor } from "./group";
+import { groupInboxRows, sortInboxByPriority, sortInboxNewestFirst, withCommentAnchor } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 
 /**
@@ -422,6 +422,11 @@ export interface InboxFilterContext {
   readonly pinnedAgentKey?: string | null;
   /** Clock for the received and due-date dimensions. */
   readonly now?: Date;
+  /**
+   * Order the rows by priority instead of newest first. Same-priority rows
+   * keep the newest-first order; no-priority rows go last.
+   */
+  readonly sortByPriority?: boolean;
 }
 
 type RowTest = (item: InboxItem) => boolean;
@@ -563,6 +568,7 @@ export function filterInboxItems(
     activeIssueIds = EMPTY_ISSUE_IDS,
     pinnedUnreadKey = null,
     pinnedAgentKey = null,
+    sortByPriority = false,
     now = new Date(),
   }: InboxFilterContext = {},
 ): InboxItem[] {
@@ -583,7 +589,7 @@ export function filterInboxItems(
       (pinnedAgentKey != null && key === pinnedAgentKey);
     if (matchesUnread && matchesAgent) out.push(withCommentAnchor(row, group));
   }
-  return sortInboxNewestFirst(out);
+  return sortByPriority ? sortInboxByPriority(out) : sortInboxNewestFirst(out);
 }
 
 export interface InboxFacetCounts {

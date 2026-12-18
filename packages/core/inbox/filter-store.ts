@@ -22,6 +22,9 @@ export * from "./filters";
 
 interface InboxFilterState {
   filtersByWorkspace: Record<string, InboxFilters>;
+  /** Workspaces whose Inbox is ordered by priority instead of newest first. */
+  sortByPriorityByWorkspace: Record<string, boolean>;
+  toggleSortByPriority: (wsId: string) => void;
   toggleFilterValue: (wsId: string, dimension: InboxListDimension, value: string) => void;
   setFilterNegated: (wsId: string, dimension: InboxListDimension, negated: boolean) => void;
   toggleStatusFilter: (wsId: string, status: IssueStatus) => void;
@@ -67,6 +70,14 @@ export const useInboxFilterStore = create<InboxFilterState>()(
   persist(
     (set) => ({
       filtersByWorkspace: {},
+      sortByPriorityByWorkspace: {},
+      toggleSortByPriority: (wsId) =>
+        set((state) => ({
+          sortByPriorityByWorkspace: {
+            ...state.sortByPriorityByWorkspace,
+            [wsId]: !state.sortByPriorityByWorkspace[wsId],
+          },
+        })),
       toggleFilterValue: (wsId, dimension, value) =>
         set((state) => update(state, wsId, (current) => toggleListValue(current, dimension, value))),
       setFilterNegated: (wsId, dimension, negated) =>
@@ -134,7 +145,10 @@ export const useInboxFilterStore = create<InboxFilterState>()(
       name: "multica_inbox_filters",
       version: 1,
       storage: createJSONStorage(() => defaultStorage),
-      partialize: (state) => ({ filtersByWorkspace: state.filtersByWorkspace }),
+      partialize: (state) => ({
+        filtersByWorkspace: state.filtersByWorkspace,
+        sortByPriorityByWorkspace: state.sortByPriorityByWorkspace,
+      }),
       merge: (persisted, current) => {
         const stored = (persisted as { filtersByWorkspace?: unknown } | undefined)?.filtersByWorkspace;
         const filtersByWorkspace: Record<string, InboxFilters> = {};
@@ -144,7 +158,15 @@ export const useInboxFilterStore = create<InboxFilterState>()(
             if (!isEmptyInboxFilters(filters)) filtersByWorkspace[wsId] = filters;
           }
         }
-        return { ...current, filtersByWorkspace };
+        const storedSort = (persisted as { sortByPriorityByWorkspace?: unknown } | undefined)
+          ?.sortByPriorityByWorkspace;
+        const sortByPriorityByWorkspace: Record<string, boolean> = {};
+        if (storedSort && typeof storedSort === "object") {
+          for (const [wsId, raw] of Object.entries(storedSort)) {
+            if (raw === true) sortByPriorityByWorkspace[wsId] = true;
+          }
+        }
+        return { ...current, filtersByWorkspace, sortByPriorityByWorkspace };
       },
     },
   ),
@@ -156,4 +178,9 @@ export function useInboxFilters(wsId: string): InboxFilters {
     useInboxFilterStore((state) => state.filtersByWorkspace[wsId]) ??
     EMPTY_INBOX_FILTERS
   );
+}
+
+/** Whether this workspace's Inbox is ordered by priority instead of newest first. */
+export function useInboxPrioritySort(wsId: string): boolean {
+  return useInboxFilterStore((state) => state.sortByPriorityByWorkspace[wsId] === true);
 }

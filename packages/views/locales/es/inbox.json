@@ -21,6 +21,7 @@
     "empty": "Ninguna notificación coincide con tus filtros",
     "section_notification": "Notificación",
     "section_issue": "Tarea",
+    "sort_by_priority": "Ordenar por prioridad",
     "type": "Tipo",
     "received": "Recibido",
     "type_mention": "Menciones",
