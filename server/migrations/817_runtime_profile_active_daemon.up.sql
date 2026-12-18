@@ -1,0 +1,25 @@
+-- persist which daemon is a
+-- runtime profile's registered active bridge, and refuse heartbeats and
+-- claims from superseded instances.
+--
+-- The single-active-bridge fence (M1 creation fence + M2 registration fence)
+-- is enforced only at registration time. A registered bridge stale-swept to
+-- offline does not block takeover, but nothing stopped the displaced
+-- bridge's own heartbeat from flipping its agent_runtime row back online,
+-- and an online row claims again — double-claiming the profile's runs
+-- alongside the new bridge. Recording the registered active bridge on the
+-- profile row (under the registration lock) gives the heartbeat and claim
+-- paths an authoritative binding to gate against:
+--
+--   * the heartbeat's offline → online transition refuses to flip a row
+--     whose profile is registered to a different daemon (the batched
+--     scheduler's receipt reconciliation uses the same gate);
+--   * claim and stale-dispatch reclaim only touch runtimes whose profile
+--     binding is unset or matches the instance's own daemon.
+--
+-- Nullable: a profile that has never been registered has no bridge, so the
+-- gates stay open until the first registration persists one. The next
+-- registration supersedes any previous binding (and forces the displaced
+-- daemon's online instances offline in the same registration transaction);
+-- the binding is not cleared on deregistration.
+ALTER TABLE runtime_profile ADD COLUMN active_daemon_id TEXT;
