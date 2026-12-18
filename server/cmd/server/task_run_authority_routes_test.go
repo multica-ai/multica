@@ -292,6 +292,7 @@ func TestEveryAccountRouteRefusesRunsTheOwnerDidNotStart(t *testing.T) {
 
 	selfRoutes := map[string]bool{
 		"PUT /api/workspaces/{id}/pin":           true,
+		"PUT /api/workspaces/order":              true,
 		"PUT /api/issue-view-preferences":        true,
 		"GET /api/issue-view-preferences":        true,
 		"POST /api/issue-views/":                 true,
