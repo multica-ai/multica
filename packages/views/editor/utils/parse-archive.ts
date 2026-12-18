@@ -64,23 +64,6 @@ export function normalizeArchivePath(rawPath: string): string | null {
   return clean.join("/");
 }
 
-/**
- * `ditto` and `zip` on macOS write UTF-8 entry names without setting the ZIP
- * UTF-8 flag, and fflate returns the names of unflagged entries with one
- * character per byte. Names that are not valid UTF-8 stay as they are.
- */
-function decodeZipEntryName(name: string): string {
-  // eslint-disable-next-line no-control-regex
-  if (!/^[\x00-\xff]*[\x80-\xff][\x00-\xff]*$/.test(name)) return name;
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(
-      Uint8Array.from(name, (ch) => ch.charCodeAt(0)),
-    );
-  } catch {
-    return name;
-  }
-}
-
 function parseOctal(bytes: Uint8Array, offset: number, length: number): number {
   let raw = "";
   for (let i = offset; i < offset + length; i++) {
@@ -279,15 +262,26 @@ export async function parseArchive(
   }
 
   // ZIP: index metadata without inflating payloads.
-  const { unzipSync } = await import("fflate");
+  const { strFromU8, unzipSync } = await import("fflate");
+  // `ditto` and `zip` on macOS write UTF-8 entry names without setting the ZIP
+  // UTF-8 flag. fflate passes only unflagged names here; names that are not
+  // valid UTF-8 keep fflate's default Latin-1 reading.
+  const decodeZipEntryName = (name: Uint8Array): string => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(name);
+    } catch {
+      return strFromU8(name, true);
+    }
+  };
   const entries: ArchiveEntry[] = [];
   let truncated = false;
   let totalBytes = 0;
 
   unzipSync(bytes, {
+    filenameDecoder: decodeZipEntryName,
     filter(file) {
       if (file.name.endsWith("/")) return false;
-      const normalized = normalizeArchivePath(decodeZipEntryName(file.name));
+      const normalized = normalizeArchivePath(file.name);
       if (!normalized) return false;
       if (entries.length >= MAX_ARCHIVE_ENTRIES) {
         truncated = true;
@@ -304,6 +298,7 @@ export async function parseArchive(
             throw new PreviewBudgetExceededError("Entry exceeds safe decompression limit");
           }
           const extracted = unzipSync(bytes, {
+            filenameDecoder: decodeZipEntryName,
             filter: (candidate) => candidate.name === rawName,
           });
           const content = extracted[rawName];

@@ -99,6 +99,16 @@ describe("parseArchive", () => {
     }
   });
 
+  it("leaves names the ZIP flags as UTF-8 as they are", async () => {
+    const parsed = await parseArchive(
+      toArrayBuffer(zipSync({ "é.txt": strToU8("one"), "Ã©.txt": strToU8("two") })),
+      "zip",
+    );
+    expect(parsed.entries.map((e) => e.path)).toEqual(["é.txt", "Ã©.txt"]);
+    const contents = await Promise.all(parsed.entries.map((e) => e.readBytes()));
+    expect(contents.map((c) => new TextDecoder().decode(c))).toEqual(["one", "two"]);
+  });
+
   it("keeps an unflagged entry name that is not UTF-8", async () => {
     const zipped = zipSync({ "caf~.md": strToU8("body") });
     const latin1 = zipped.map((byte) => (byte === "~".charCodeAt(0) ? 0xe9 : byte));
