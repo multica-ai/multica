@@ -2324,6 +2324,86 @@ func TestClaimTask_QuickCreateInjectsProjectDescription(t *testing.T) {
 	}
 }
 
+// TestClaimTask_QuickCreateStripsExecutionContextAndKeepsSquadOwnership pins
+// MUL-11485 on the server claim boundary: quick-create tasks routed through a
+// squad preserve SquadID/SquadName so `--assignee-picker` still assigns the
+// new issue to the squad, while stripping execution-time instructions (both
+// the agent's own persona and Squad Operating Protocol), skills, connected
+// apps, and MCP config.
+func TestClaimTask_QuickCreateStripsExecutionContextAndKeepsSquadOwnership(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	agentID, runtimeID, daemonID := createRuntimeGuardAgent(t, ctx)
+	dbfx.Exec(t, `
+		UPDATE agent
+		SET instructions = 'Principal engineer execution persona.',
+		    mcp_config = '{"mcpServers":{"gh":{"command":"gh"}}}'::jsonb
+		WHERE id = $1
+	`, agentID)
+	squadID := dbfx.Squad(t, "QuickCreate Neutral Squad", agentID, testutil.Cols{
+		"instructions": "Always run 4-phase workflow and delegate by @mention.",
+	})
+
+	connectedApps := `[{"provider":"multica","server_name":"multica_apps","toolkit_slug":"feishu","toolkit_name":"Feishu"}]`
+	quickContext, _ := json.Marshal(map[string]any{
+		"type":         "quick_create",
+		"prompt":       "check why staging deploy failed",
+		"requester_id": testUserID,
+		"workspace_id": testWorkspaceID,
+		"squad_id":     squadID,
+	})
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, context, runtime_connected_apps)
+		VALUES ($1, $2, 'queued', 2, $3, $4::jsonb)
+	`, agentID, runtimeID, quickContext, connectedApps)
+
+	w := httptest.NewRecorder()
+	req := newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("runtimeId", runtimeID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	testHandler.ClaimTaskByRuntime(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ClaimTaskByRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var claimed struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&claimed); err != nil {
+		t.Fatalf("decode claim response: %v", err)
+	}
+	task := claimed.Task
+	if task == nil {
+		t.Fatal("expected claimed task, got nil")
+	}
+	_ = daemonID
+	if task.SquadID != squadID {
+		t.Fatalf("quick-create squad_id = %q, want %q", task.SquadID, squadID)
+	}
+	if task.SquadName != "QuickCreate Neutral Squad" {
+		t.Fatalf("quick-create squad_name = %q, want %q", task.SquadName, "QuickCreate Neutral Squad")
+	}
+	if task.Agent == nil {
+		t.Fatal("quick-create task.Agent is nil")
+	}
+	if task.Agent.Instructions != "" {
+		t.Errorf("quick-create leaked agent/squad instructions: %q", task.Agent.Instructions)
+	}
+	if len(task.Agent.Skills) != 0 || len(task.Agent.SkillRefs) != 0 {
+		t.Errorf("quick-create leaked skills: skills=%d skill_refs=%d", len(task.Agent.Skills), len(task.Agent.SkillRefs))
+	}
+	if len(task.ConnectedApps) != 0 {
+		t.Errorf("quick-create leaked connected_apps: %+v", task.ConnectedApps)
+	}
+	if len(task.Agent.McpConfig) != 0 {
+		t.Errorf("quick-create leaked mcp_config: %s", string(task.Agent.McpConfig))
+	}
+}
+
 // When the issue's project has no github_repo resources, the claim handler
 // must fall back to workspace repos (the pre-override behavior).
 func TestClaimTask_ProjectWithoutRepos_FallsBackToWorkspaceRepos(t *testing.T) {

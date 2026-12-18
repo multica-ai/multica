@@ -49,14 +49,14 @@ func prepareQuickCreate(t *claimedTask, r *run) *run {
 	r.QuickCreate = qc
 
 	var p strings.Builder
-	p.WriteString("A Multica user wants a new issue created from the input below. Do not change code and do not open pull requests. Draft the issue and reply with ONLY a JSON object, no other text:\n")
+	p.WriteString("A Multica user wants a new issue created from the input below. Do not fetch external URLs, PRs, or issues, do not inspect repositories, do not change code, and do not open pull requests. Draft the issue and reply with ONLY a JSON object, no other text:\n")
 	p.WriteString(`{"title": "...", "description": "...", "priority": "urgent|high|medium|low"}` + "\n\n")
-	p.WriteString("- title: a concise but semantically rich summary.\n")
-	p.WriteString("- description: Markdown. Faithfully restate what the user wants, preserving names, identifiers, paths, code and links verbatim. Drop routing wrappers such as \"create an issue\" or \"assign to X\". Never invent requirements or echo the title.\n")
+	p.WriteString("- title: a concise, semantically rich summary derived strictly from the input below.\n")
+	p.WriteString("- description: Markdown. Preserve the user's original input verbatim by default — including names, identifiers, paths, code, and links. Only strip unmistakable creation/routing wrappers (such as \"create an issue\" or \"assign to X\"). Do not rewrite, summarize, add a background/context section, invent requirements, or echo the title.\n")
 	if qc.Priority != "" {
 		p.WriteString("- priority: omit; the user already chose it.\n")
 	} else {
-		p.WriteString("- priority: only when the input states an urgency (P0/P1 map to urgent/high); otherwise omit.\n")
+		p.WriteString("- priority: only when the input explicitly states urgency for THIS new issue (e.g. \"urgent\", \"ASAP\", \"P0 priority\"); do not infer from historical or topical mentions (e.g. \"postmortem of yesterday's P0\"). Otherwise omit.\n")
 	}
 	if len(t.QuickCreateSourceContext) > 0 {
 		fmt.Fprintf(&p, "\nNew sub-issue instruction:\n%s\n", t.QuickCreatePrompt)

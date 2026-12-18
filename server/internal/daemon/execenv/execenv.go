@@ -662,6 +662,11 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		}()
 	}
 
+	if classifyTask(params.Task) == kindQuickCreate {
+		params.Task.AgentSkills = nil
+		params.Task.ProjectResources = nil
+	}
+
 	preparedSkillNames, err := writeContextFilesTracked(workDir, params.Provider, params.Task, manifest, env.SkillDirectories)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: write context files: %w", err)
