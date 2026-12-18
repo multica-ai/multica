@@ -57,6 +57,8 @@ The daemon runs in the background by default. Common commands:
 | `multica daemon stop` | Stop the daemon |
 | `multica daemon start --foreground` | Run in the current terminal, for debugging |
 
+If the daemon stops responding, `multica daemon stop --force` waits for a graceful shutdown before forcing it to exit. On macOS and Linux, after a forced exit the CLI tries to stop the agent process groups recorded for that daemon and reports an error if it cannot confirm cleanup. After a crash, the daemon checks for leftover groups on startup before recovering runs.
+
 To place run workspaces on another disk, persist a root for the current profile with `multica config set workspaces_root <path>`, or pass `--workspaces-root <path>` to `daemon start` or `daemon restart`. The flag overrides `MULTICA_WORKSPACES_ROOT`, which overrides the profile config. Existing run directories are not moved when the root changes.
 
 On startup, the daemon detects supported AI coding tools on `PATH` and registers runtimes for the workspaces you are allowed to connect. If a tool was just installed or signed in, restart the daemon to detect it.
