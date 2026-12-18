@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -2782,8 +2783,6 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
 	needs := allIssueDetailReadNeeds()
 	if len(fields) > 0 {
 		needs = issueDetailReadNeeds{
@@ -2794,68 +2793,14 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 			Attachments:   slices.Contains(fields, "attachments"),
 		}
 	}
-	detail := h.readIssueDetail(r.Context(), issue, needs)
-	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
-	if detailLabels == nil {
-		detailLabels = []LabelResponse{}
-	}
-	resp.Labels = &detailLabels
-
-	if writeQueryCancellation(w, r, detail.dependentsErr) {
-		return
-	}
-	if detail.dependentsErr != nil {
-		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
-	} else {
-		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
-		resp.Blocking = &blocking
-	}
-
-	if writeQueryCancellation(w, r, detail.reactionsErr) {
-		return
-	}
-	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
-		for i, rx := range detail.reactions {
-			resp.Reactions[i] = issueReactionToResponse(rx)
-		}
-	}
-
-	if writeQueryCancellation(w, r, detail.attachmentsErr) {
-		return
-	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, mode)
-		}
-	}
-
-	if needs.SourceContext {
-		var sourceContext *sourceContextDetailResponse
-		err := detail.sourceContextErr
-		if err == nil {
-			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
-		}
-		if err == nil {
-			resp.SourceContext = sourceContext
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			if writeQueryCancellation(w, r, err) {
-				return
-			}
-			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-			// The frozen context is part of the issue's execution contract, not an
-			// optional decoration. Returning a successful detail response without it
-			// would let agents run with silently incomplete instructions.
-			writeError(w, http.StatusInternalServerError, "failed to load issue source context")
+	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
 			return
 		}
+		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
+		return
 	}
-
-	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
 	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
@@ -2878,6 +2823,84 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// errIssueSourceContext is issueDetailResponse failing to load the issue's
+// source context, without which the detail is not answered.
+var errIssueSourceContext = errors.New("load issue source context")
+
+// issueDetailResponse renders GetIssue's response body, before the opt-in
+// pinned comments and any field projection, for an issue already authorized
+// for a reader whose hidden projects are hidden. r supplies the context, the
+// log attributes and the blocker viewer (withBlockerViewer). It fails only on
+// a read the client abandoned, which writeQueryCancellation recognizes, or on
+// errIssueSourceContext; any other optional read that fails leaves its field
+// out. The daemon claim renders a run's first-turn issue through it too
+// (MUL-11514), so an agent reads the same record either way.
+func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
+	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
+	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue, needs)
+	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
+	if detailLabels == nil {
+		detailLabels = []LabelResponse{}
+	}
+	resp.Labels = &detailLabels
+
+	if isQueryCancellation(r, detail.dependentsErr) {
+		return IssueResponse{}, detail.dependentsErr
+	}
+	if detail.dependentsErr != nil {
+		// Leave the key out rather than claim nothing waits on this issue.
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
+	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
+		resp.Blocking = &blocking
+	}
+
+	if isQueryCancellation(r, detail.reactionsErr) {
+		return IssueResponse{}, detail.reactionsErr
+	}
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
+			resp.Reactions[i] = issueReactionToResponse(rx)
+		}
+	}
+
+	if isQueryCancellation(r, detail.attachmentsErr) {
+		return IssueResponse{}, detail.attachmentsErr
+	}
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
+			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+		}
+	}
+
+	if needs.SourceContext {
+		var sourceContext *sourceContextDetailResponse
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+		}
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if isQueryCancellation(r, err) {
+				return IssueResponse{}, err
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			return IssueResponse{}, errIssueSourceContext
+		}
+	}
+
+	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+	return resp, nil
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
@@ -5157,6 +5180,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	var cancelledAppRequests []db.AppActionRequest
+	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
 		if err = qtx.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID); err != nil {
 			return issueDeleteResult{}, err
@@ -5185,6 +5210,21 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		for _, duplicate := range cleared {
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
+		}
+		// An app request outlives the run that made it, but not its issue:
+		// approving it later would run the call for work that is gone.
+		withdrawn, err := qtx.CancelPendingAppActionRequestsForIssue(ctx, db.CancelPendingAppActionRequestsForIssueParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue app requests: %w", err)
+		}
+		cancelledAppRequests = append(cancelledAppRequests, withdrawn...)
+		if h.ConnectedApps != nil {
+			// Issue deletion also removes the inbox rows used to identify recipients.
+			if err := teamNoticeHolders.Capture(ctx, qtx, withdrawn); err != nil {
+				return issueDeleteResult{}, fmt.Errorf("capture team request notification holders: %w", err)
+			}
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
 		if err != nil {
@@ -5234,6 +5274,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
+	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
 	}
 	return result, nil
 }

@@ -117,6 +117,11 @@ const (
 	// PendingWorkKindGithubStar requests for hardcoded multica-ai/multica
 	// 1-click GitHub star probe/write via the user's local gh CLI.
 	DaemonCapabilityGithubStarV1 = "github-star-v1"
+	// DaemonCapabilityFirstTurnIssueV1 advertises that the daemon renders the
+	// claim's first_turn_issue into the prompt in place of the opening issue
+	// read and comment scan (MUL-11514). The server only reads and renders the
+	// issue for daemons that say so; an older one would drop it unread.
+	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

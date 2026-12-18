@@ -1037,15 +1037,15 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 	}{
 		"assignment": {
 			task: Task{IssueID: "issue-1"},
-			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
 		},
 		"comment": {
 			task: Task{IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
-			want: "Read the issue with `multica issue get issue-1 --output json` in the same turn as any comment reads below (workflow step 2).",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` in the same turn as any comment reads below (workflow step 2).",
 		},
 		"wakeup": {
 			task: Task{IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
-			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
 		},
 	}
 	for name, tc := range cases {
@@ -2337,7 +2337,7 @@ func TestBuildPromptIssueChangedNamesFieldsAndReads(t *testing.T) {
 	for _, want := range []string{
 		"Since your last run the issue changed: description, status",
 		"status: todo; assignee: member user-3",
-		"Read it: `multica issue get " + issueID + " --output json`",
+		"Read it: `multica issue get " + issueID + " --compact --output json`",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt missing %q, got:\n%s", want, out)
@@ -2375,7 +2375,7 @@ func TestBuildPromptIssueStateFallsBackToTheRead(t *testing.T) {
 			task.IssueStatus = "todo"
 			mutate(&task)
 			out := BuildPrompt(task, "claude")
-			if !strings.Contains(out, "Read the issue with `multica issue get "+issueID+" --output json` in the same turn as any comment reads below (workflow step 2).") {
+			if !strings.Contains(out, "Read the issue with `multica issue get "+issueID+" --compact --output json` in the same turn as any comment reads below (workflow step 2).") {
 				t.Errorf("expected the unconditional issue read, got:\n%s", out)
 			}
 			if strings.Contains(out, "The issue is unchanged") {
@@ -2427,12 +2427,12 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 
 	header := "[Parent issue]\nThis issue is a sub-issue of MUL-9 \"Merge PRs from Multica\" (status: in_progress)."
 	readCmds := []string{
-		"`multica issue get parent-uuid --output json`",
+		"`multica issue get parent-uuid --compact --output json`",
 		"`multica issue comment list parent-uuid --roots-only --summary --compact --output json`",
 	}
 	full := []string{
 		"this issue's description is only the part handed to you",
-		"Read the parent in the same turn as the reads above: `multica issue get parent-uuid --output json`, `multica issue comment list parent-uuid --roots-only --summary --compact --output json`, and `multica issue children parent-uuid --output json`",
+		"Read the parent in the same turn as the reads above: `multica issue get parent-uuid --compact --output json`, `multica issue comment list parent-uuid --roots-only --summary --compact --output json`, and `multica issue children parent-uuid --output json`",
 		"Then expand the parent threads that shaped this sub-issue.",
 		"If they conflict, ask on this issue instead of picking one.",
 	}

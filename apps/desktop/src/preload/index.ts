@@ -621,6 +621,8 @@ const updaterAPI = {
     ipcRenderer.on("updater:prompt-state", handler);
     return () => ipcRenderer.removeListener("updater:prompt-state", handler);
   },
+  markPromptShown: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:mark-prompt-shown", version),
   dismissPrompt: (version: string): Promise<void> =>
     ipcRenderer.invoke("updater:dismiss-prompt", version),
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => {

@@ -17,7 +17,6 @@ import {
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
-import { PageWidthMenuControl } from "../../common/page-width-menu-control";
 import { DOC_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -567,9 +566,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               >
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56">
-                <PageWidthMenuControl />
-                <DropdownMenuSeparator />
+              <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={copyLink}>
                   <LinkIcon />
                   {t(($) => $.actions.copy_link)}

@@ -107,7 +107,16 @@ func newGitCommand(args ...string) *exec.Cmd {
 // context holds (see withRemoteAuthFor). The context does not bound the
 // process; callers run it through processtree with their own deadline.
 func newGitCommandContext(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.Command("git", args...)
+	cmdArgs := args
+	if noLazyFetchFromContext(ctx) {
+		// Pass --no-lazy-fetch explicitly in addition to GIT_NO_LAZY_FETCH=1 so
+		// older Git binaries that ignore the env var fail closed on the unknown
+		// option and fall back to a normal fetch rather than lazy-fetching.
+		cmdArgs = make([]string, 0, len(args)+1)
+		cmdArgs = append(cmdArgs, "--no-lazy-fetch")
+		cmdArgs = append(cmdArgs, args...)
+	}
+	cmd := exec.Command("git", cmdArgs...)
 	// A daemon can outlive the checkout it was launched from. Run Git from the
 	// filesystem root instead of inheriting a cwd that may have been deleted.
 	cmd.Dir = filepath.VolumeName(os.TempDir()) + string(os.PathSeparator)
@@ -214,10 +223,9 @@ type Cache struct {
 // transport deadline expires.
 var ErrRepoBusy = errors.New("repository is busy")
 
-// ErrCheckoutPathTaken means the checkout's target path already holds a
-// Multica checkout of a different repository with the same directory name.
-// CreateWorktree reports it before touching that checkout.
-var ErrCheckoutPathTaken = errors.New("checkout path holds another repository")
+// ErrCheckoutPathTaken means an existing file, directory, or checkout of a
+// different repository occupies the target path.
+var ErrCheckoutPathTaken = errors.New("checkout path is already in use")
 
 // Activity is the path-free repository coordination state exposed through the
 // daemon health endpoint. It is diagnostic only.
@@ -1006,6 +1014,11 @@ type WorktreeResult struct {
 	// the checkout was based on what the cache already held, so it may be
 	// behind the remote. It carries the redacted git error for the caller.
 	FetchError string `json:"fetch_error,omitempty"`
+	// RefreshSkipped is set when the requested ref was a full commit ID the
+	// cache already held, so the cache was not fetched from the remote. The
+	// checkout is exactly that commit, but its remote-tracking refs (origin/*)
+	// are as of the cache's last fetch.
+	RefreshSkipped bool `json:"refresh_skipped,omitempty"`
 	// SparsePaths lists the active cone-mode sparse-checkout directories when
 	// the resulting checkout is sparse. Omitted for full checkouts.
 	SparsePaths []string `json:"sparse_paths,omitempty"`
@@ -1079,12 +1092,26 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// and `checkout` — so all of them carry the remote credentials, if any.
 	ctx = withRemoteAuthForCache(ctx, barePath)
 
+	// Derive directory name from repo URL early so we know whether an existing
+	// checkout will be inspected against remote-tracking refs. Reused checkouts
+	// must keep refreshing origin so unpushed-commit checks and kept-checkout
+	// fetch semantics stay accurate; only fresh (or --fresh) checkouts may skip
+	// the refresh for a locally cached full commit ID.
+	dirName := repoNameFromURL(params.RepoURL)
+	worktreePath := filepath.Join(params.WorkDir, dirName)
+	hasExistingCheckout := isGitWorktree(worktreePath) || isIsolatedCheckoutContext(ctx, worktreePath)
+
 	// Fetch latest from origin. This also migrates the bare cache's refspec
 	// to the modern remote-tracking layout on first run, so subsequent fetches
 	// never collide with the refs/heads/agent/* branches that worktree creation
 	// locks in this same bare repo.
+	//
+	// A full commit ID the cache already holds is the one request the fetch
+	// cannot change, so a fresh checkout skips the fetch and does not hold the
+	// lock across a network round trip (MUL-11508).
 	var fetchErr string
-	if err := gitFetchContext(ctx, barePath); err != nil {
+	refreshSkipped, err := refreshForCheckoutContext(ctx, barePath, params.Ref, !hasExistingCheckout || params.Fresh)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1129,10 +1156,6 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// Build branch name: agent/{sanitized-name}/{task-id}
 	branchName := fmt.Sprintf("agent/%s/%s", sanitizeName(params.AgentName), taskKey(params.TaskID))
 
-	// Derive directory name from repo URL.
-	dirName := repoNameFromURL(params.RepoURL)
-	worktreePath := filepath.Join(params.WorkDir, dirName)
-
 	if reason := orphanedWorktreeReason(worktreePath); reason != "" {
 		movedTo, err := moveAside(worktreePath)
 		if err != nil {
@@ -1150,7 +1173,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// branch below rewrites what it finds there — origin, reset, clean — so
 	// another repository's checkout must be refused before any of them runs.
 	if other := otherRepoCheckout(ctx, barePath, worktreePath); other != "" {
-		return nil, fmt.Errorf("%w: %s already holds %s, not %s; run the checkout from a different directory",
+		return nil, fmt.Errorf("%w: %s already holds %s, not %s",
 			ErrCheckoutPathTaken, worktreePath, other, redact.Text(params.RepoURL))
 	}
 
@@ -1202,6 +1225,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		result.FetchError = fetchErr
+		result.RefreshSkipped = refreshSkipped
 		c.logCheckoutReady("repo checkout: isolated checkout ready", params.RepoURL, baseRef, result)
 		return result, nil
 	}
@@ -1233,6 +1257,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		result.FetchError = fetchErr
+		result.RefreshSkipped = refreshSkipped
 		c.logCheckoutReady("repo checkout: existing worktree updated", params.RepoURL, baseRef, result)
 		return result, nil
 	}
@@ -1272,10 +1297,11 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	)
 
 	return &WorktreeResult{
-		Path:        worktreePath,
-		BranchName:  actualBranch,
-		FetchError:  fetchErr,
-		SparsePaths: sparsePaths,
+		Path:           worktreePath,
+		BranchName:     actualBranch,
+		FetchError:     fetchErr,
+		RefreshSkipped: refreshSkipped,
+		SparsePaths:    sparsePaths,
 	}, nil
 }
 
@@ -1429,8 +1455,8 @@ func (c *Cache) createOrUpdateIsolatedCheckoutWithSparseContext(ctx context.Cont
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(checkoutPath); err == nil {
-		return nil, fmt.Errorf("checkout path already exists and is not a Multica isolated checkout: %s", checkoutPath)
+	if _, err := os.Lstat(checkoutPath); err == nil {
+		return nil, fmt.Errorf("%w: %s is not a Multica isolated checkout", ErrCheckoutPathTaken, checkoutPath)
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("stat checkout path: %w", err)
 	}
@@ -1787,6 +1813,41 @@ func checkoutNewBranchContext(ctx context.Context, repoPath, branchName, baseRef
 	return branchName, nil
 }
 
+// fullObjectID matches a full SHA-1 or SHA-256 object name.
+var fullObjectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// refreshForCheckoutContext fetches the cache before a checkout of ref, unless
+// allowSkip is set and ref is a full commit ID (with its root tree) the cache
+// already holds locally (MUL-11508); skipped reports that.
+//
+// Probing runs with --no-lazy-fetch and GIT_NO_LAZY_FETCH=1 so partial clones
+// never lazily fetch a bare, treeless commit on cache miss, and older Git
+// binaries that do not support --no-lazy-fetch fail closed and fall back to a
+// normal fetch. Reused checkouts (allowSkip=false), missing objects,
+// abbreviated IDs, branches/tags (including a branch or tag spelled like the
+// commit ID), and caches still on the legacy refspec all keep fetching.
+func refreshForCheckoutContext(ctx context.Context, barePath, ref string, allowSkip bool) (skipped bool, err error) {
+	ref = strings.TrimSpace(ref)
+	if allowSkip && fullObjectID.MatchString(ref) {
+		noLazyCtx := withNoLazyFetch(ctx)
+		resolved, resolveErr := resolveBaseRefContext(noLazyCtx, barePath, ref)
+		spec, specErr := readFetchRefspecContext(noLazyCtx, barePath)
+		if resolveErr == nil && resolved == ref && specErr == nil &&
+			(spec == modernFetchRefspec || spec == strings.TrimPrefix(modernFetchRefspec, "+")) {
+			// Compare the canonical full object ID (40 hex for SHA-1, 64 hex for
+			// SHA-256) against ref so a 40-hex prefix in a SHA-256 repository is
+			// recognized as an abbreviation and still fetches.
+			oidOut, oidErr := runGitOutputContext(noLazyCtx, "-C", barePath, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+			if oidErr == nil && strings.TrimSpace(string(oidOut)) == ref {
+				if treeTyp, err := runGitOutputContext(noLazyCtx, "-C", barePath, "cat-file", "-t", ref+"^{tree}"); err == nil && strings.TrimSpace(string(treeTyp)) == "tree" {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, gitFetchContext(ctx, barePath)
+}
+
 func resolveBaseRefContext(ctx context.Context, barePath, requestedRef string) (string, error) {
 	ref := strings.TrimSpace(requestedRef)
 	if ref == "" {
@@ -1825,8 +1886,8 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 	// misclassified as a branch collision, causing the retry to leak branches
 	// into the bare repo. Fail cleanly here instead. The caller is expected
 	// to route reused workdirs through updateExistingWorktreeContext via isGitWorktree.
-	if _, err := os.Stat(worktreePath); err == nil {
-		return "", fmt.Errorf("worktree path already exists and is not a valid git worktree: %s", worktreePath)
+	if _, err := os.Lstat(worktreePath); err == nil {
+		return "", fmt.Errorf("%w: %s is not a valid git worktree", ErrCheckoutPathTaken, worktreePath)
 	}
 
 	// Enable per-worktree config on the shared bare cache before sparse-checkout

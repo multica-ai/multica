@@ -643,10 +643,10 @@
   },
   "rate_limits": {
     "title": "Limits",
-    "caption": "Reported by the CLI while tasks run",
+    "caption": "Collected from the CLI on runs and periodic checks",
     "updated": "Updated {{ago}}",
     "empty_title": "No limit data yet",
-    "empty_hint": "Recorded the next time this runtime runs a task. API-key accounts have no plan limits.",
+    "empty_hint": "Recorded automatically when this runtime reports plan limits. API-key accounts have no plan limits.",
     "window_session": "Session",
     "window_session_hours": "{{hours}}-hour session",
     "window_weekly": "Weekly",
@@ -672,6 +672,21 @@
     "credits_none": "None",
     "duration_minutes": "{{minutes}}m",
     "duration_hours": "{{hours}}h {{minutes}}m",
-    "duration_days": "{{days}}d {{hours}}h"
+    "duration_days": "{{days}}d {{hours}}h",
+    "window_monthly": "Monthly",
+    "short_monthly": "Month",
+    "remaining": "{{pct}}% left",
+    "remaining_short": "{{pct}}% left",
+    "reset_short": "Reset",
+    "bar_trigger": "Quota",
+    "bar_aria": "Runtime remaining quota",
+    "bar_provider_remaining": "{{provider}} {{pct}}% left",
+    "bar_provider_limited": "{{provider}} limit",
+    "tab_my_online": "My online",
+    "tab_others": "Others",
+    "group_my_offline": "My offline runtimes",
+    "group_shared": "Shared with workspace",
+    "empty_my_online": "No online personal runtimes",
+    "manage_runtimes": "Manage runtimes"
   }
 }

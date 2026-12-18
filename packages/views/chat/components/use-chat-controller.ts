@@ -28,6 +28,7 @@ import {
   chatKeys,
   isTaskMessageTaskId,
   sortChatSessions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import { parseChatControlCommand } from "@multica/core/markdown";
@@ -254,6 +255,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
       : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
+  usePendingChatTurnPolling(wsId, activeSessionId ?? "", isActive ? pendingTaskId : null);
   // A Stop pressed while a send still waits for its server task id. The intent
   // belongs to that one send: it acts on it once accepted, and a send that
   // fails or is replaced simply drops it, so it can never cancel a later send.

@@ -4505,6 +4505,109 @@ describe("IssueDetail (shared)", () => {
       await waitFor(() => expect(scroller.scrollTop).toBe(284));
     });
 
+    it("hands the outline from the right-edge rail to the header popover below 576px (including 575.64px) and supports direct jump-to-bottom", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([]);
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [subIssue({ id: "child-1", title: "Child destination" })],
+      });
+
+      // Fractional 575.64px rounds to integer clientWidth 576, yet CSS `@xl`
+      // (36rem = 576px) is still inactive; the rail must stay off until >= 576.00.
+      let inlineSize = 575.64;
+      let roundedClientWidth = 576;
+      const callbacks = new Set<ResizeObserverCallback>();
+      const OriginalResizeObserver = globalThis.ResizeObserver;
+      class MockResizeObserver {
+        cb: ResizeObserverCallback;
+        constructor(cb: ResizeObserverCallback) {
+          this.cb = cb;
+        }
+        observe(target: Element) {
+          callbacks.add(this.cb);
+          if (target.hasAttribute("data-tab-scroll-root")) {
+            this.cb(
+              [
+                {
+                  target,
+                  contentBoxSize: [{ inlineSize, blockSize: 800 }],
+                  contentRect: { width: inlineSize, height: 800 },
+                } as unknown as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            );
+          }
+        }
+        unobserve() {}
+        disconnect() {
+          callbacks.delete(this.cb);
+        }
+      }
+      globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+      const clientWidthSpy = vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return this.hasAttribute("data-tab-scroll-root") ? roundedClientWidth : 0;
+        });
+
+      try {
+        const { container } = renderIssueDetail();
+        await findInlineChild("Child destination");
+
+        // At 575.64px (even though integer clientWidth is 576): rail stays off, header trigger mounts.
+        expect(container.querySelector("[data-thread-minimap]")).toBeNull();
+        const headerBtn = container.querySelector<HTMLButtonElement>("[data-thread-outline-trigger]");
+        expect(headerBtn).toBeTruthy();
+
+        // Near bottom (148px remaining): Jump to bottom in header outline jumps directly to scroll end.
+        const scroller = container.querySelector<HTMLDivElement>("[data-tab-scroll-root]")!;
+        let scrollTop = 1052;
+        Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 800 });
+        Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 2000 });
+        Object.defineProperty(scroller, "scrollTop", {
+          configurable: true,
+          get: () => scrollTop,
+          set: (v: number) => {
+            scrollTop = v;
+          },
+        });
+        fireEvent.scroll(scroller);
+
+        fireEvent.click(headerBtn!);
+        const nav = await screen.findByRole("navigation", { name: "Quick navigation" });
+        expect(within(nav).getByRole("button", { name: "Sub-issues" })).toBeInTheDocument();
+
+        const jumpBottomBtn = await screen.findByRole("button", { name: "Jump to bottom" });
+        expect(jumpBottomBtn).toBeEnabled();
+        fireEvent.click(jumpBottomBtn);
+        expect(scrollTop).toBe(1200);
+
+        // At exact 576.00px: rail returns, header button unmounts.
+        inlineSize = 576;
+        roundedClientWidth = 576;
+        act(() => {
+          callbacks.forEach((cb) =>
+            cb(
+              [
+                {
+                  target: scroller,
+                  contentBoxSize: [{ inlineSize, blockSize: 800 }],
+                  contentRect: { width: inlineSize, height: 800 },
+                } as unknown as ResizeObserverEntry,
+              ],
+              {} as ResizeObserver,
+            ),
+          );
+        });
+        await waitFor(() => {
+          expect(container.querySelector("[data-thread-minimap]")).toBeTruthy();
+        });
+        expect(container.querySelector("[data-thread-outline-trigger]")).toBeNull();
+      } finally {
+        clientWidthSpy.mockRestore();
+        globalThis.ResizeObserver = OriginalResizeObserver;
+      }
+    });
+
     it("renders priority, labels, due date and nested progress on rows", async () => {
       mockApiObj.listChildIssues.mockResolvedValue({
         issues: [

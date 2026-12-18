@@ -143,6 +143,7 @@ import type {
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
   ChatPinnedAgent,
@@ -441,6 +442,7 @@ import {
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
+  WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
   SearchIssuesResponseSchema,
@@ -3409,6 +3411,16 @@ export class ApiClient {
       RuntimeRateLimitsResponseSchema,
       { rate_limits: null },
       { endpoint: "GET /api/runtimes/:id/rate-limits" },
+    );
+  }
+
+  async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {
+    const raw = await this.fetch<unknown>("/api/runtimes/rate-limits");
+    return parseWithFallback<WorkspaceRuntimeRateLimitsResponse>(
+      raw,
+      WorkspaceRuntimeRateLimitsResponseSchema,
+      { rate_limits: {} },
+      { endpoint: "GET /api/runtimes/rate-limits" },
     );
   }
 

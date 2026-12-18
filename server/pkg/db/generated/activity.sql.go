@@ -17,15 +17,18 @@ WHERE issue_id = $1
   AND action = 'squad_handoff'
   AND details->>'kind' = 'member'
   AND created_at > $2
+  AND details->>'comment_id' IS DISTINCT FROM $3::text
 `
 
 type CountSquadMemberHandoffsSinceParams struct {
-	IssueID pgtype.UUID        `json:"issue_id"`
-	Since   pgtype.Timestamptz `json:"since"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ExcludeCommentID pgtype.Text        `json:"exclude_comment_id"`
 }
 
+// exclude_comment_id leaves out a replayed comment's own records.
 func (q *Queries) CountSquadMemberHandoffsSince(ctx context.Context, arg CountSquadMemberHandoffsSinceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since)
+	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since, arg.ExcludeCommentID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

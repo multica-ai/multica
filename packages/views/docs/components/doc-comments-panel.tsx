@@ -92,14 +92,18 @@ function Composer({
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
   const submit = () => {
-    const content = ref.current?.getMarkdown().trim() ?? "";
+    const submitted = ref.current?.getMarkdown() ?? "";
+    const content = submitted.trim();
     if (!content || pending) return;
     setPending(true);
     onSubmit(content).then(
       () => {
-        ref.current?.clearContent();
-        onDraftChange?.("");
-        setEmpty(true);
+        // The editor stays writable while the request is in flight.
+        if (ref.current?.getMarkdown() === submitted) {
+          ref.current.clearContent();
+          onDraftChange?.("");
+          setEmpty(true);
+        }
         setPending(false);
       },
       (err: unknown) => {

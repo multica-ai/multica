@@ -316,6 +316,12 @@ type RouterOptions struct {
 	// context deadlines (ContextTimeoutEnabled) so a slow Redis admits
 	// requests instead of delaying them. Nil falls back to the store client.
 	APIRateLimitRedis redis.UniversalClient
+	// CacheRedis backs the request-path caches (PAT, daemon token,
+	// membership, empty claim, reclaim check, task supplement gate, task
+	// transcript watch, model catalog). It must honor context deadlines and
+	// fail fast (newCacheRedisClient) so a slow Redis becomes a cache miss
+	// rather than a stalled request. Nil falls back to the store client.
+	CacheRedis redis.UniversalClient
 }
 
 func buildChannelSupervisor(
@@ -609,12 +615,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Report interval for transcripts nobody is reading (MUL-11279). Setting it
 	// to the daemon default (150ms) turns the slow tier off without a release.
 	h.TaskMessageSlowFlushInterval = envDuration("MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL", handler.DefaultTaskMessageSlowFlushInterval)
+	cacheRedis := opts.CacheRedis
+	if cacheRedis == nil {
+		cacheRedis = rdb
+	}
+	if cacheRedis != nil {
+		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
+		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
+		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
+	}
 	if rdb != nil {
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
-		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
-		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
-		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
 		h.GithubStarRelayStore = handler.NewRedisGithubStarRelayStore(rdb)
@@ -1620,23 +1632,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Auth caches: PAT cache is shared between the regular Auth middleware,
 	// the DaemonAuth fallback (mul_) path, and the revoke handler
 	// (invalidate). DaemonTokenCache backs the DaemonAuth mdt_ path. Both
-	// constructors return nil when rdb is nil — every consumer handles that
-	// as "no cache, always hit DB".
-	patCache := auth.NewPATCache(rdb)
-	daemonTokenCache := auth.NewDaemonTokenCache(rdb)
+	// constructors return nil when cacheRedis is nil — every consumer handles
+	// that as "no cache, always hit DB".
+	patCache := auth.NewPATCache(cacheRedis)
+	daemonTokenCache := auth.NewDaemonTokenCache(cacheRedis)
 	h.PATCache = patCache
 	h.DaemonTokenCache = daemonTokenCache
-	h.MembershipCache = auth.NewMembershipCache(rdb)
+	h.MembershipCache = auth.NewMembershipCache(cacheRedis)
 
 	// Empty-claim cache: lets the daemon poll path skip a Postgres
 	// scan when a recent check confirmed the runtime had no queued
-	// task. Returns nil when rdb is nil — TaskService treats that
+	// task. Returns nil when cacheRedis is nil — TaskService treats that
 	// as "no cache, always hit DB" (existing behavior).
-	h.TaskService.EmptyClaim = service.NewEmptyClaimCache(rdb)
+	h.TaskService.EmptyClaim = service.NewEmptyClaimCache(cacheRedis)
 	// Stale-dispatch reclaim has a separate schedule because an empty queued
 	// verdict cannot represent a claim response lost after commit. Missing or
 	// failed Redis state keeps the historical PostgreSQL fallback.
-	h.TaskService.ReclaimCheck = service.NewReclaimCheckCache(rdb)
+	h.TaskService.ReclaimCheck = service.NewReclaimCheckCache(cacheRedis)
 
 	// Wire WS heartbeat after stores are finalized so the WS path uses the
 	// same (possibly Redis-backed) stores as the HTTP path.
@@ -1879,6 +1891,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/runtimes/{runtimeId}/tasks/pending", h.ListPendingTasksByRuntime)
 		r.Post("/runtimes/{runtimeId}/update/{updateId}/result", h.ReportUpdateResult)
 		r.Post("/runtimes/{runtimeId}/cli-tools", h.ReportDaemonCLITools)
+		r.Post("/runtimes/{runtimeId}/rate-limits", h.ReportRuntimeRateLimits)
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
@@ -2935,6 +2948,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Runtimes
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
+				r.Get("/rate-limits", h.ListRuntimeRateLimits)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
 					r.Get("/usage", h.GetRuntimeUsage)
