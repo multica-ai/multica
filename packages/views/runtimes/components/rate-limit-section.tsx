@@ -110,6 +110,14 @@ function useRateLimitText() {
         return t(($) => $.rate_limits.window_weekly_opus);
       case "weekly_sonnet":
         return t(($) => $.rate_limits.window_weekly_sonnet);
+      case "session_gemini":
+        return t(($) => $.rate_limits.window_session_gemini);
+      case "weekly_gemini":
+        return t(($) => $.rate_limits.window_weekly_gemini);
+      case "session_third_party":
+        return t(($) => $.rate_limits.window_session_third_party);
+      case "weekly_third_party":
+        return t(($) => $.rate_limits.window_weekly_third_party);
       default:
         return t(($) => $.rate_limits.window_generic);
     }
@@ -125,6 +133,12 @@ function useRateLimitText() {
         return t(($) => $.rate_limits.short_weekly_opus);
       case "weekly_sonnet":
         return t(($) => $.rate_limits.short_weekly_sonnet);
+      case "session_gemini":
+      case "weekly_gemini":
+        return t(($) => $.rate_limits.short_gemini);
+      case "session_third_party":
+      case "weekly_third_party":
+        return t(($) => $.rate_limits.short_third_party);
       default:
         return t(($) => $.rate_limits.short_generic);
     }

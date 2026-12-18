@@ -1184,6 +1184,11 @@ export type RuntimeRateLimitWindowKind =
   | "weekly"
   | "weekly_opus"
   | "weekly_sonnet"
+  // Antigravity meters Gemini and third-party models as separate pools.
+  | "session_gemini"
+  | "weekly_gemini"
+  | "session_third_party"
+  | "weekly_third_party"
   | "other";
 
 export type RuntimeRateLimitStatus = "allowed" | "warning" | "rejected" | "";

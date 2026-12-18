@@ -154,6 +154,48 @@ describe("RateLimitSection", () => {
   });
 });
 
+const ANTIGRAVITY: AgentRuntime = { ...RUNTIME, name: "Antigravity", provider: "antigravity" };
+
+const ANTIGRAVITY_SNAPSHOT: RuntimeRateLimitsResponse = {
+  rate_limits: {
+    plan_type: "",
+    status: "",
+    windows: [
+      { kind: "session_gemini", used_percent: 2, window_minutes: 300, resets_at: "2026-11-16T14:00:00Z", status: "" },
+      { kind: "weekly_gemini", used_percent: 22, window_minutes: 10080, resets_at: "2026-11-19T09:00:00Z", status: "" },
+      // agy did not say how much is left: unknown, not 0%.
+      { kind: "session_third_party", window_minutes: 300, status: "" },
+      { kind: "weekly_third_party", used_percent: 0, window_minutes: 10080, status: "" },
+    ],
+    observed_at: "2026-11-16T11:44:00Z",
+  },
+};
+
+describe("Antigravity pools", () => {
+  it("shows a row per pool and window, and leaves an unknown share unknown", async () => {
+    getRuntimeRateLimits.mockResolvedValue(ANTIGRAVITY_SNAPSHOT);
+    render(<RateLimitSection runtime={ANTIGRAVITY} />, { wrapper: Wrapper });
+
+    for (const label of [
+      "Session · Gemini",
+      "Weekly · Gemini",
+      "Session · Non-Gemini",
+      "Weekly · Non-Gemini",
+    ]) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText("22% used")).toBeInTheDocument();
+    expect(screen.getAllByText("0% used")).toHaveLength(1);
+    expect(screen.getByText("—")).toBeInTheDocument();
+  });
+
+  it("summarizes the fullest pool in the runtime list", async () => {
+    getRuntimeRateLimits.mockResolvedValue(ANTIGRAVITY_SNAPSHOT);
+    render(<RateLimitCell runtime={ANTIGRAVITY} enabled />, { wrapper: Wrapper });
+    expect(await screen.findByText("22%")).toBeInTheDocument();
+  });
+});
+
 describe("RateLimitCell", () => {
   it("summarizes the window closest to its limit", async () => {
     getRuntimeRateLimits.mockResolvedValue({
