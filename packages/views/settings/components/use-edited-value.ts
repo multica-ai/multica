@@ -8,12 +8,6 @@ interface EditedValue<T> {
   edit: (value: T) => void;
   /** The save of `value` succeeded. */
   markSaved: (value: T) => void;
-  /**
-   * The save of `sent` failed, and the saved value rolls back to `before`. An
-   * edit undone back to `before` while that save was in flight is what the
-   * server has, so it ends once the saved value is no longer `sent`.
-   */
-  markFailed: (sent: T, before: T) => void;
 }
 
 interface EditedValueOptions<T> {
@@ -25,12 +19,13 @@ interface EditedValueOptions<T> {
    */
   matchesSaved?: (value: T, saved: T) => boolean;
   /**
-   * Whether a save of this field is in flight. When given, typing the field
-   * back to the saved value while nothing is saving ends the edit, as if it
-   * had been saved. While a save is in flight it stays an edit: that save may
-   * land, and the value still has to be queued after it. This is decided only
-   * when the user edits: after a failed save the saved value can still be the
-   * optimistic one until the rollback arrives.
+   * Whether a save of this field is in flight. When given, an edit that
+   * matches the saved value while nothing is saving ends too, as if it had
+   * been saved: the user typed it back, or a save failed after they did. The
+   * saved value must then be what the server holds, without this form's own
+   * optimistic writes (see `useServerValue`). While a save is in flight it
+   * stays an edit: that save may land, and the value still has to be queued
+   * after it.
    */
   saving?: boolean;
 }
@@ -41,8 +36,6 @@ interface Draft<T> {
   saved: boolean;
   /** Matches the saved value; kept only so the typed text stays as typed. */
   inSync: boolean;
-  /** The optimistic value of a failed save, still shown until its rollback. */
-  failed?: { value: T };
 }
 
 function sameValue<T>(left: T, right: T) {
@@ -74,28 +67,16 @@ export function useEditedValue<T = string>(
       if (!matchesSaved(draft.value, savedValue)) setDraft(null);
       return;
     }
-    if (!draft.saved) return;
-    if (draft.failed && isEqual(savedValue, draft.failed.value)) return;
+    if (!draft.saved && saving !== false) return;
     if (isEqual(draft.value, savedValue)) setDraft(null);
     else if (matchesSaved(draft.value, savedValue)) {
       setDraft({ value: draft.value, saved: true, inSync: true });
-    } else if (draft.failed) {
-      // The saved value moved past the rollback: follow it.
-      setDraft(null);
     }
-  }, [draft, isEqual, matchesSaved, savedValue]);
+  }, [draft, isEqual, matchesSaved, savedValue, saving]);
 
   const edit = useCallback(
-    (value: T) => {
-      const idle = saving === false;
-      if (idle && isEqual(value, savedValue)) {
-        setDraft(null);
-        return;
-      }
-      const inSync = idle && matchesSaved(value, savedValue);
-      setDraft({ value, saved: false, inSync });
-    },
-    [isEqual, matchesSaved, savedValue, saving],
+    (value: T) => setDraft({ value, saved: false, inSync: false }),
+    [],
   );
   const markSaved = useCallback(
     (value: T) => {
@@ -107,22 +88,11 @@ export function useEditedValue<T = string>(
     },
     [matchesSaved],
   );
-  const markFailed = useCallback(
-    (sent: T, before: T) => {
-      setDraft((current) =>
-        current && !current.saved && matchesSaved(current.value, before)
-          ? { ...current, saved: true, failed: { value: sent } }
-          : current,
-      );
-    },
-    [matchesSaved],
-  );
 
   return {
     value: draft ? draft.value : savedValue,
     edited: draft !== null && !draft.inSync,
     edit,
     markSaved,
-    markFailed,
   };
 }

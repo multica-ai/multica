@@ -543,4 +543,76 @@ describe("AgentDetailInspector leaving General", () => {
 
     expect(update.mock.calls.map(([, data]) => data)).toEqual([reviewStarter]);
   });
+
+  it.each([true, false])(
+    "handles a queued undo when Escape precedes the first response (accepted=%s)",
+    async (accepted) => {
+      const user = userEvent.setup();
+      let finish = () => {};
+      const { update, rerender } = renderSettings();
+      update.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        if (!accepted) throw new Error("Rejected");
+      });
+      await startStarter(user, { complete: true });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
+      await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
+      await user.keyboard("{Escape}");
+      await generalClosed();
+      // The inspector no longer observes the rollback or any later cache updates.
+      if (!accepted) rerender({ agent: makeAgent("agent-1") });
+      await act(async () => finish());
+      expect(update.mock.calls.map(([, data]) => data)).toEqual(
+        accepted ? [reviewStarter, { conversation_starters: [] }] : [reviewStarter],
+      );
+    },
+  );
+
+  it("keeps the final name when two queued writes fail", async () => {
+    const { QueryClient, useQuery } = await vi.importActual<
+      typeof import("@tanstack/react-query")
+    >("@tanstack/react-query");
+    const qc = new QueryClient();
+    const key = ["agents"];
+    const initial = makeAgent("agent-1");
+    qc.setQueryData(key, [initial]);
+    const fail: Array<() => void> = [];
+    const update = vi.fn<Update>(async (_, data) => {
+      const previous = qc.getQueryData<Agent[]>(key)!;
+      qc.setQueryData(key, [{ ...initial, ...data }]);
+      await new Promise<void>((resolve) => { fail.push(resolve); });
+      qc.setQueryData(key, previous);
+      throw new Error("Rejected");
+    });
+    function Page() {
+      const { data } = useQuery<Agent[]>({
+        queryKey: key, queryFn: async () => [initial], staleTime: Infinity,
+      }, qc);
+      return (
+        <>
+          <output data-testid="cache">{data![0]!.name}</output>
+          <Harness agent={data![0]!} onUpdate={update} />
+        </>
+      );
+    }
+    renderWithI18n(<Page />);
+    const user = userEvent.setup();
+    const name = screen.getByLabelText("Name");
+    const cache = screen.getByTestId("cache");
+    await user.type(name, "X");
+    await user.tab();
+    await waitFor(() => expect(cache).toHaveTextContent(/^LambdaX$/));
+    await user.type(name, "Y");
+    // Keep focus on the name. The 650ms debounce queues the second save.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
+    expect(update).toHaveBeenCalledTimes(1);
+    await act(async () => fail[0]!());
+    await waitFor(() => expect(cache).toHaveTextContent(/^LambdaXY$/));
+    await user.type(name, "{Backspace}");
+    expect(name).toHaveValue("LambdaX");
+    await act(async () => fail[1]!());
+    await waitFor(() => expect(cache).toHaveTextContent(/^Lambda$/));
+    expect(name).toHaveValue("LambdaX");
+  });
 });

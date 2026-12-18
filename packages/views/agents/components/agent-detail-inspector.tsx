@@ -31,6 +31,7 @@ import {
 } from "../../settings/components/settings-layout";
 import { useAutoSave } from "../../settings/components/use-auto-save";
 import { useEditedValue } from "../../settings/components/use-edited-value";
+import { useServerValue } from "../../settings/components/use-server-value";
 import { useT } from "../../i18n";
 import { CharCounter } from "./char-counter";
 import { ConversationStartersEditor } from "./conversation-starters-editor";
@@ -68,6 +69,10 @@ function nameMatchesSaved(value: string, saved: string) {
   return value.trim() === saved;
 }
 
+function sameString(left: string, right: string) {
+  return left === right;
+}
+
 function startersEqual(
   left: AgentConversationStarter[],
   right: AgentConversationStarter[],
@@ -88,20 +93,6 @@ function startersMatchSaved(
         item.prompt.trim() === right[index]!.prompt.trim(),
     )
   );
-}
-
-/** Whether a save started through `track` is still in flight. */
-function useSavesInFlight() {
-  const [count, setCount] = useState(0);
-  const track = useCallback(async (save: () => Promise<void>) => {
-    setCount((current) => current + 1);
-    try {
-      await save();
-    } finally {
-      setCount((current) => current - 1);
-    }
-  }, []);
-  return { saving: count > 0, track };
 }
 
 function combinedSaveStatus(
@@ -154,25 +145,30 @@ export function AgentDetailInspector({
     [currentUserId, update, workspaceId],
   );
 
-  const profileSaves = useSavesInFlight();
-  const startersSaves = useSavesInFlight();
-  const nameField = useEditedValue(agent.name, agent.id, {
-    matchesSaved: nameMatchesSaved,
-    saving: profileSaves.saving,
-  });
-  const descriptionField = useEditedValue(agent.description ?? "", agent.id, {
-    saving: profileSaves.saving,
-  });
-  const name = nameField.value;
-  const description = descriptionField.value;
-  const savedStarters = useMemo(
+  // Compared with what the server holds rather than the cache, which also
+  // shows this form's optimistic writes until they land or roll back.
+  const serverName = useServerValue(agent.name, sameString);
+  const serverDescription = useServerValue(agent.description ?? "", sameString);
+  const cachedStarters = useMemo(
     () => agent.conversation_starters ?? [],
     [agent.conversation_starters],
   );
+  const serverStarters = useServerValue(cachedStarters, startersMatchSaved);
+  const savedStarters = serverStarters.value;
+
+  const nameField = useEditedValue(serverName.value, agent.id, {
+    matchesSaved: nameMatchesSaved,
+    saving: serverName.saving,
+  });
+  const descriptionField = useEditedValue(serverDescription.value, agent.id, {
+    saving: serverDescription.saving,
+  });
+  const name = nameField.value;
+  const description = descriptionField.value;
   const startersField = useEditedValue(savedStarters, agent.id, {
     isEqual: startersEqual,
     matchesSaved: startersMatchSaved,
-    saving: startersSaves.saving,
+    saving: serverStarters.saving,
   });
   const starters = startersField.value;
 
@@ -181,11 +177,8 @@ export function AgentDetailInspector({
     [description, name],
   );
   const savedProfile = useMemo(
-    () => ({
-      name: agent.name,
-      description: agent.description ?? "",
-    }),
-    [agent.description, agent.name],
+    () => ({ name: serverName.value, description: serverDescription.value }),
+    [serverDescription.value, serverName.value],
   );
   const saveProfile = useCallback(
     async (next: ProfileDraft) => {
@@ -194,21 +187,23 @@ export function AgentDetailInspector({
       if (nameField.edited) changes.name = next.name;
       if (descriptionField.edited) changes.description = next.description;
       if (Object.keys(changes).length === 0) return;
+      const saves = [
+        changes.name !== undefined ? serverName.begin(changes.name) : null,
+        changes.description !== undefined
+          ? serverDescription.begin(changes.description)
+          : null,
+      ];
       try {
-        await profileSaves.track(() => saveEdit(changes));
+        await saveEdit(changes);
       } catch (error) {
-        if (changes.name !== undefined) {
-          nameField.markFailed(changes.name, savedProfile.name);
-        }
-        if (changes.description !== undefined) {
-          descriptionField.markFailed(changes.description, savedProfile.description);
-        }
+        for (const save of saves) save?.fail();
         throw error;
       }
+      for (const save of saves) save?.succeed();
       nameField.markSaved(next.name);
       descriptionField.markSaved(next.description);
     },
-    [descriptionField, nameField, profileSaves, saveEdit, savedProfile],
+    [descriptionField, nameField, saveEdit, serverDescription, serverName],
   );
   const profileAutoSave = useAutoSave({
     value: profileDraft,
@@ -237,15 +232,17 @@ export function AgentDetailInspector({
   );
   const saveStarters = useCallback(
     async (next: AgentConversationStarter[]) => {
+      const save = serverStarters.begin(next);
       try {
-        await startersSaves.track(() => saveEdit({ conversation_starters: next }));
+        await saveEdit({ conversation_starters: next });
       } catch (error) {
-        startersField.markFailed(next, savedStarters);
+        save.fail();
         throw error;
       }
+      save.succeed();
       startersField.markSaved(next);
     },
-    [saveEdit, savedStarters, startersField, startersSaves],
+    [saveEdit, serverStarters, startersField],
   );
   const startersAutoSave = useAutoSave({
     value: starters,
@@ -258,8 +255,7 @@ export function AgentDetailInspector({
   // Closing settings, switching sections, going back and leaving the page all
   // unmount this form, so leaving sends the edits still waiting on the
   // debounce. Only the user's own edits can be sent: an untouched or undone
-  // field follows the cache, so it equals what is saved and the flush has
-  // nothing to write.
+  // field follows what is saved, so the flush has nothing to write.
   const flushProfile = profileAutoSave.flush;
   const flushStarters = startersAutoSave.flush;
   useEffect(
