@@ -1003,7 +1003,7 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold a child for parent review before promotion (`--no-start` only suppresses the current write, not later stage/blocker unblocks); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
 		}
 	}
-	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {
+	if where, ok := platformReference(briefSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
 	b.WriteString("\n\n")
@@ -1051,7 +1051,7 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 // its task-local skills need descriptions and file-loading instructions when
 // the runtime does not discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
-	skills := modelVisibleSkills(ctx.AgentSkills)
+	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
 		return
 	}
@@ -1283,7 +1283,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
 		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention, or edit the comment in place only when it provably reached no other agent")
-		if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "mentions.md"); ok {
+		if where, ok := platformReference(briefSkills(ctx.AgentSkills), "mentions.md"); ok {
 			b.WriteString(" (" + where + " says how to tell)")
 		}
 		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")

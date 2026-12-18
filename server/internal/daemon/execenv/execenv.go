@@ -291,6 +291,9 @@ type SkillContextForEnv struct {
 	Description string
 	Content     string
 	Files       []SkillFileContextForEnv
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection: installed on disk, but left out of the runtime brief.
+	Ephemeral bool
 }
 
 // SkillFileContextForEnv represents a supporting file within a skill.
