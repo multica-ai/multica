@@ -21,7 +21,7 @@ func TestContextMediaCollisionPreservesBindingDB(t *testing.T) {
 		t.Skip("explicit disposable DATABASE_URL required")
 	}
 	pool := channelScopeTestDB(t)
-	for _, source := range []string{"quoted-post", "quoted-forward", "partial-failure"} {
+	for _, source := range []string{"quoted-post", "quoted-forward", "partial-failure", "adjacent-screenshot"} {
 		for _, issue := range []bool{false, true} {
 			name := source + "/chat"
 			if issue {
@@ -75,6 +75,15 @@ func TestContextMediaCollisionPreservesBindingDB(t *testing.T) {
 					in.ParentID = "forward-owner"
 					fake.byID[in.ParentID] = []LarkMessage{{MessageID: in.ParentID, MessageType: "merge_forward", SenderID: "bob", SenderType: "user"}, media}
 				}
+				if source == "adjacent-screenshot" {
+					report := textMsg("report", "bob", "Login failed", "1200")
+					image := budgetImage("screenshot")
+					image.SenderID = "bob"
+					image.CreateTime = "1500"
+					in.ParentID = report.MessageID
+					fake.byID[in.ParentID] = []LarkMessage{report}
+					fake.byChat[in.ChatID] = append(fake.byChat[in.ChatID], report, image)
+				}
 				enricher := NewInboundEnricher(fake, InboundEnricherConfig{RecentContextSize: 5})
 				out := enricher.Enrich(t.Context(), in, InstallationCredentials{})
 				session := engine.NewChatSession(q, pool, channel.TypeFeishu, engine.SessionTitles{})
@@ -124,6 +133,12 @@ func TestContextMediaCollisionPreservesBindingDB(t *testing.T) {
 				bound := strings.TrimSuffix(ref.InlinePlaceholder, "unavailable]") + id + "]"
 				if !strings.Contains(content, "[Alice]: "+literal) || strings.Count(content, bound) != ref.InlineCount || strings.Contains(content, ref.InlinePlaceholder) {
 					t.Fatalf("attachment replaced original text or lost its source position: %s", content)
+				}
+				if source == "adjacent-screenshot" {
+					if !strings.Contains(content, "[Bob]: "+bound) || !strings.Contains(content, "Login failed") {
+						t.Fatalf("screenshot lost its author or report: %s", content)
+					}
+					return
 				}
 				if !strings.Contains(content, `sender="Bob"`) || !strings.Contains(content, "[Image 1: unavailable] "+bound) {
 					t.Fatalf("rich-text literal or source attribution changed: %s", content)
