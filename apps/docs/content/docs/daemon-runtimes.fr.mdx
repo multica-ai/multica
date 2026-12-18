@@ -97,6 +97,7 @@ La commande enregistrée est `multica daemon start --foreground` pour ce profil,
 - Sous Windows, le daemon hérite de l'environnement de l'utilisateur qui ouvre la session ; ajoutez les répertoires des CLI d'agents à votre `PATH` utilisateur Windows afin que le daemon les trouve à la connexion. Sous macOS et Linux, la session ne reçoit que le `PATH` capturé dans votre shell au moment de `enable` (et actualisé lorsque Multica réécrit l'entrée) ; les autres variables exportées (clés d'API, `HTTPS_PROXY`, etc.) ne suivent pas. Enregistrez les réglages du daemon avec `multica config set` et placez les autres variables dans votre environnement utilisateur.
 - Une unité utilisateur systemd démarre à l'ouverture de session. Pour démarrer au boot sans ouvrir de session, exécutez `loginctl enable-linger <utilisateur>` comme l'indique la sortie de `enable`.
 - `multica daemon stop` arrête le daemon en cours mais conserve l'enregistrement.
+- Sous macOS, et sous Linux avec une unité utilisateur systemd, l'entrée enregistrée relance le daemon après une mise à jour de la CLI et après un arrêt inattendu du daemon. Un LaunchAgent enregistré par une ancienne CLI ne le fait qu'à partir de votre prochaine ouverture de session.
 - Si un fichier que Multica n'a pas créé occupe déjà cet emplacement (votre propre unité systemd, par exemple), `enable` et `disable` refusent de le modifier.
 - Un daemon lancé par Desktop est géré par Desktop ; `daemon start` n'affiche pas d'indication et ne met pas à jour d'enregistrement pour lui.
 
