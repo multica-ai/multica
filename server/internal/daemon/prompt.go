@@ -88,7 +88,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
-	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(buildParentIssueBlockWithOptions(task, opts.assignmentOpening != ""))
 	return b.String()
 }
 
@@ -98,6 +98,10 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 // from, is not a read. A session may predate the parent block or have lost
 // context, so both forms include the commands (MUL-8441, MUL-10028).
 func buildParentIssueBlock(task Task) string {
+	return buildParentIssueBlockWithOptions(task, false)
+}
+
+func buildParentIssueBlockWithOptions(task Task, openingPreloaded bool) string {
 	p := task.ParentIssue
 	if p == nil || p.ID == "" || task.IssueID == "" || task.ChatSessionID != "" {
 		return ""
@@ -118,7 +122,11 @@ func buildParentIssueBlock(task Task) string {
 	b.WriteString("[Parent issue]\n")
 	fmt.Fprintf(&b, "This issue is a sub-issue of %s \"%s\" (status: %s).", name, p.Title, p.Status)
 	b.WriteString(" The discussion that produced this sub-issue — decisions, trade-offs, mockups — lives on the parent; this issue's description is only the part handed to you.\n")
-	fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	if openingPreloaded {
+		fmt.Fprintf(&b, "Read the parent in your first turn: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	} else {
+		fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	}
 	b.WriteString("This issue's description defines your scope; the parent is context. If they conflict, ask on this issue instead of picking one.\n\n")
 	return b.String()
 }
@@ -355,7 +363,7 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		apply(&opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
-	if task.PriorSessionID == "" && task.WakeupID == "" && task.TriggerCommentID == "" && (task.ChatSessionID != "" || opts.assignmentOpening != "") && !opts.sharedLocalDirectory && opts.worktreeBranch == "" {
+	if isFreshOpeningGuidanceEligible(task, opts) {
 		if len(task.Repos) > 0 {
 			body += "\nFor repository work, use the listed checkout command directly with --ref for a requested revision. Check the returned path and revision before reading it. Batch independent source searches in the first available turn.\n"
 		}
@@ -373,6 +381,19 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		body += blocks
 	}
 	return body
+}
+
+func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
+	if task.PriorSessionID != "" || task.PriorSessionResumeUnavailable || task.WakeupID != "" || task.TriggerCommentID != "" {
+		return false
+	}
+	if opts.sharedLocalDirectory || opts.worktreeBranch != "" {
+		return false
+	}
+	if task.ChatSessionID != "" {
+		return true
+	}
+	return task.IssueID != "" && task.DocID == "" && task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
 }
 
 func buildPromptBody(task Task, provider string) string {
@@ -430,7 +451,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		b.WriteString("\n")
 	}
 	if opts.assignmentOpening != "" {
-		b.WriteString("Workflow steps 1 and 2 completed at launch. The full issue record is quoted below and the complete root comment scan was empty. Use this data directly. Refresh if new activity arrives. Follow the normal status, work and delivery rules.\n")
+		b.WriteString("Workflow steps 1 and 2 are already complete. The full issue record is quoted below and the root comment scan was empty. Do NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n")
 		b.WriteString("> " + opts.assignmentOpening + "\n")
 		return b.String()
 	}

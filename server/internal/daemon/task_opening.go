@@ -19,10 +19,11 @@ const openingLimit = 16 << 10
 // comment turns have separate delta, thread expansion and receipt rules.
 func canPreloadAssignment(t Task) bool {
 	return t.IssueID != "" && t.WorkspaceID != "" && t.AgentID != "" && t.ID != "" &&
-		t.PriorSessionID == "" && t.PriorWorkDir == "" && t.WakeupID == "" &&
-		t.TriggerCommentID == "" && t.ChatSessionID == "" && t.AutopilotRunID == "" &&
-		t.DocID == "" && t.QuickCreatePrompt == "" && !t.IssueStateDeltaKnown &&
-		!t.NewCommentsDeltaKnown && len(t.CoalescedCommentIDs) == 0 && t.NewCommentCount == 0
+		t.PriorSessionID == "" && !t.PriorSessionResumeUnavailable && t.PriorWorkDir == "" &&
+		t.WakeupID == "" && t.TriggerCommentID == "" && t.ChatSessionID == "" &&
+		t.AutopilotRunID == "" && t.DocID == "" && t.QuickCreatePrompt == "" &&
+		!t.IssueStateDeltaKnown && !t.NewCommentsDeltaKnown &&
+		len(t.CoalescedCommentIDs) == 0 && t.NewCommentCount == 0
 }
 
 // Use the agent's task identity, never the daemon's owner token. No redirects,
@@ -50,7 +51,10 @@ func (c *Client) assignmentOpening(ctx context.Context, t Task) string {
 			return nil
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Multica-Next-Before") != "" || resp.Header.Get("X-Multica-Next-Before-Id") != "" {
+		if resp.StatusCode != http.StatusOK ||
+			resp.Header.Get("X-Multica-Next-Before") != "" ||
+			resp.Header.Get("X-Multica-Next-Before-Id") != "" ||
+			resp.Header.Get("X-Comments-Truncated") != "" {
 			return nil
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, openingLimit+1))
@@ -62,7 +66,6 @@ func (c *Client) assignmentOpening(ctx context.Context, t Task) string {
 	roots := make(chan []byte, 1)
 	go func() { roots <- read("/comments?roots_only=true&summary=true") }()
 	data := read("?include=pinned_comments")
-	var threads []json.RawMessage
 	var issue struct {
 		ID        string            `json:"id"`
 		Workspace string            `json:"workspace_id"`
@@ -70,9 +73,14 @@ func (c *Client) assignmentOpening(ctx context.Context, t Task) string {
 		Status    string            `json:"status"`
 		Pins      []json.RawMessage `json:"pinned_comments"`
 	}
-	if json.Unmarshal(<-roots, &threads) != nil || threads == nil || len(threads) != 0 ||
-		json.Unmarshal(data, &issue) != nil || issue.ID != t.IssueID || issue.Workspace != t.WorkspaceID ||
+	if json.Unmarshal(data, &issue) != nil || issue.ID != t.IssueID || issue.Workspace != t.WorkspaceID ||
 		issue.Title == "" || issue.Status == "" || issue.Pins == nil || len(issue.Pins) != 0 {
+		cancel()
+		<-roots
+		return ""
+	}
+	var threads []json.RawMessage
+	if json.Unmarshal(<-roots, &threads) != nil || threads == nil || len(threads) != 0 {
 		return ""
 	}
 	var compact bytes.Buffer
@@ -85,7 +93,7 @@ func (c *Client) assignmentOpening(ctx context.Context, t Task) string {
 // The CLI only accepts files inside the workdir. Use an exclusive random
 // name and only advertise the draft after both the write and close succeed.
 func stageQuickCreateRequest(dir string, t Task) string {
-	if dir == "" || t.QuickCreatePrompt == "" || t.ParentIssueID != "" || len(t.QuickCreateSourceContext) > 0 ||
+	if dir == "" || strings.TrimSpace(t.QuickCreatePrompt) == "" || t.ParentIssueID != "" || len(t.QuickCreateSourceContext) > 0 ||
 		strings.Contains(t.QuickCreatePrompt, "mention://") {
 		return ""
 	}

@@ -50,8 +50,10 @@ export function compareRuns(before, after) {
     if (!b) throw new Error(`Missing pair ${key}`);
     const { caseId, runtime, channel } = a;
     const group = JSON.stringify([runtime, channel]);
-    if (!groups.has(group)) groups.set(group, []);
-    if (a.checks.delivered && b.checks.delivered) groups.get(group).push([a.seconds, b.seconds]);
+    if (!groups.has(group)) groups.set(group, { totalCount: 0, pairs: [] });
+    const entry = groups.get(group);
+    entry.totalCount += 1;
+    if (a.checks.delivered && b.checks.delivered) entry.pairs.push([a.seconds, b.seconds]);
     const checks = Object.keys(a.checks);
     if (checks.length !== Object.keys(b.checks).length ||
         checks.some((name) => !Object.hasOwn(b.checks, name))) {
@@ -63,10 +65,10 @@ export function compareRuns(before, after) {
       }
     }
   }
-  const timings = Array.from(groups, ([key, pairs]) => {
+  const timings = Array.from(groups, ([key, { totalCount, pairs }]) => {
     const [runtime, channel] = JSON.parse(key);
     return {
-      runtime, channel, count: pairs.length,
+      runtime, channel, count: pairs.length, totalCount,
       baselineMedianSeconds: median(pairs.map(([a]) => a)),
       candidateMedianSeconds: median(pairs.map(([, b]) => b)),
       pairedMedianDeltaSeconds: median(pairs.map(([a, b]) => b - a)),
@@ -77,8 +79,13 @@ export function compareRuns(before, after) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-  const report = compareRuns(read(process.argv[2]), read(process.argv[3]));
-  console.log(JSON.stringify(report, null, 2));
-  if (report.regressions.length) process.exitCode = 1;
+  if (!process.argv[2] || !process.argv[3]) {
+    console.error("Usage: node scripts/compare-agent-runs.mjs <baseline.json> <candidate.json>");
+    process.exitCode = 2;
+  } else {
+    const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+    const report = compareRuns(read(process.argv[2]), read(process.argv[3]));
+    console.log(JSON.stringify(report, null, 2));
+    if (report.regressions.length) process.exitCode = 1;
+  }
 }

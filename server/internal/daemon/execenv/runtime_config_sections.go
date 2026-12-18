@@ -865,7 +865,7 @@ func writeWorkflowAutopilot(b *strings.Builder) {
 func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("**Every issue turn runs the same workflow.** The per-turn user message carries what triggered this run — an assignment handoff, or a triggering comment with its id and your `--parent` value — plus this issue's real id and ready-to-run context-read commands; assemble other calls from `## Available Commands`.\n\n")
 
-	b.WriteString("When the platform supplies the full issue and empty thread scan at launch, use them as the results of steps 1 and 2. When status changes are required and permitted, group the initial change with the first work command, and the final change after successful comment delivery. Stop on failure.\n")
+	b.WriteString("When the platform supplies the full issue and empty thread scan at launch, treat steps 1 and 2 as already done — do not re-run issue get or comment list for this issue unless new activity arrives. When status changes are required and permitted, group the initial change with the first work command, and the final change after successful comment delivery. Stop on failure.\n")
 	b.WriteString("1. Read the issue (`multica issue get`) to understand the context.\n")
 	b.WriteString("   Its `pinned_comments` hold what people marked as the issue's current conclusions and decisions; read them before the rest of the history.\n")
 	b.WriteString("   The per-turn message may report that the server compared the issue against your last run; when it says the issue is unchanged, that report is this step's answer and you continue from your resumed context. Only that explicit report waives the read — a message that says nothing about the issue record has not compared it.\n")

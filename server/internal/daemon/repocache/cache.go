@@ -1078,12 +1078,21 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// and `checkout` — so all of them carry the remote credentials, if any.
 	ctx = withRemoteAuthForCache(ctx, barePath)
 
+	// Derive directory name from repo URL early so we know whether an existing
+	// checkout will be inspected against remote-tracking refs. Reused checkouts
+	// must keep refreshing origin so unpushed-commit checks and kept-checkout
+	// fetch semantics stay accurate; only fresh (or --fresh) checkouts may skip
+	// the refresh for a locally cached full commit ID.
+	dirName := repoNameFromURL(params.RepoURL)
+	worktreePath := filepath.Join(params.WorkDir, dirName)
+	hasExistingCheckout := isGitWorktree(worktreePath) || isIsolatedCheckoutContext(ctx, worktreePath)
+
 	// Fetch latest from origin. This also migrates the bare cache's refspec
 	// to the modern remote-tracking layout on first run, so subsequent fetches
 	// never collide with the refs/heads/agent/* branches that worktree creation
 	// locks in this same bare repo.
 	var fetchErr string
-	if err := refreshForCheckout(ctx, barePath, params.Ref); err != nil {
+	if err := refreshForCheckout(ctx, barePath, params.Ref, !hasExistingCheckout || params.Fresh); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1127,10 +1136,6 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 
 	// Build branch name: agent/{sanitized-name}/{task-id}
 	branchName := fmt.Sprintf("agent/%s/%s", sanitizeName(params.AgentName), taskKey(params.TaskID))
-
-	// Derive directory name from repo URL.
-	dirName := repoNameFromURL(params.RepoURL)
-	worktreePath := filepath.Join(params.WorkDir, dirName)
 
 	if reason := orphanedWorktreeReason(worktreePath); reason != "" {
 		movedTo, err := moveAside(worktreePath)
@@ -1788,14 +1793,21 @@ func checkoutNewBranchContext(ctx context.Context, repoPath, branchName, baseRef
 
 var fullCommitID = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
-// A locally present, immutable commit needs no remote refresh. Preserve the
-// normal fetch for missing objects, abbreviated IDs and named refs, including
-// a branch or tag that shadows a hex ID in resolveBaseRefContext.
-func refreshForCheckout(ctx context.Context, barePath, ref string) error {
-	if fullCommitID.MatchString(ref) {
-		if resolved, err := resolveBaseRefContext(ctx, barePath, ref); err == nil && resolved == ref {
-			if typ, err := runGitOutputContext(ctx, "-C", barePath, "cat-file", "-t", ref); err == nil && strings.TrimSpace(string(typ)) == "commit" {
-				return nil
+// A locally present, immutable commit (with its root tree also present locally)
+// needs no remote refresh for a fresh checkout. Disable promisor lazy fetching
+// during the local probe so partial clones never fetch a bare, treeless commit
+// on cache miss or pay an extra network round trip before falling back to
+// gitFetchContext. Preserve the normal fetch for reused checkouts, missing
+// objects, abbreviated IDs, and named refs (including a branch or tag that
+// shadows a hex ID in resolveBaseRefContext).
+func refreshForCheckout(ctx context.Context, barePath, ref string, allowSkip bool) error {
+	if allowSkip && fullCommitID.MatchString(ref) {
+		noLazyCtx := withNoLazyFetch(ctx)
+		if resolved, err := resolveBaseRefContext(noLazyCtx, barePath, ref); err == nil && resolved == ref {
+			if typ, err := runGitOutputContext(noLazyCtx, "-C", barePath, "cat-file", "-t", ref); err == nil && strings.TrimSpace(string(typ)) == "commit" {
+				if treeTyp, err := runGitOutputContext(noLazyCtx, "-C", barePath, "cat-file", "-t", ref+"^{tree}"); err == nil && strings.TrimSpace(string(treeTyp)) == "tree" {
+					return nil
+				}
 			}
 		}
 	}
