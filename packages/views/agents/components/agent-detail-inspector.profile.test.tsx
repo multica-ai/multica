@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import type { Agent } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest, signOutForTest } from "../../test/session";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -64,10 +65,12 @@ const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 describe("AgentDetailInspector profile", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    signInForTest();
   });
 
   afterEach(() => {
     cleanup();
+    signOutForTest();
     vi.useRealTimers();
   });
 
