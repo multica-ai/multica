@@ -28,7 +28,7 @@ func TestAntigravityMcpServersTranslatesForAgy(t *testing.T) {
 		"nothing":{"env":{"A":"b"}},
 		"not-an-object":"oops"
 	}}`)
-	servers, dropped, err := antigravityMcpServers(raw)
+	servers, dropped, err := antigravityMcpServers(raw, noAntigravityMcpEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,79 @@ func TestAntigravityMcpServersTranslatesForAgy(t *testing.T) {
 	}
 	if wantDropped := []string{"legacy-sse", "not-an-object", "nothing"}; !slices.Equal(dropped, wantDropped) {
 		t.Fatalf("dropped = %v, want %v", dropped, wantDropped)
+	}
+}
+
+func noAntigravityMcpEnv(string) (string, bool) { return "", false }
+
+// agy expands no environment references in mcp_config.json (verified on agy
+// 1.6.0: headers, url, args and env all reach the server literally), so the
+// translation resolves them the way Claude Code reads the same config.
+func TestAntigravityMcpServersResolvesEnvReferences(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"MCP_TOKEN": "s3cr3t",
+		"MCP_HOST":  "mcp.example.test",
+		"BIN":       "/opt/bin/server",
+		"EMPTY":     "",
+	}
+	lookup := func(name string) (string, bool) {
+		value, ok := env[name]
+		return value, ok
+	}
+	raw := json.RawMessage(`{"mcpServers":{
+		"remote":{"type":"http","url":"https://${MCP_HOST}/mcp","headers":{
+			"Cookie":"${MCP_TOKEN}",
+			"Authorization":"Bearer ${MCP_TOKEN}",
+			"X-Bare":"$MCP_TOKEN",
+			"X-Unset":"${NOT_SET}",
+			"X-Default":"${NOT_SET:-fallback}",
+			"X-Empty":"${EMPTY:-fallback}",
+			"X-Static":"plain",
+			"X-Number":7
+		}},
+		"codex-style":{"url":"https://example.test/mcp",
+			"headers":{"cookie":"${MCP_TOKEN}","X-Keep":"k"},
+			"env_http_headers":{"Cookie":"MCP_TOKEN","X-Missing":"NOT_SET","X-Blank":"EMPTY"}},
+		"codex-unset":{"url":"https://example.test/mcp",
+			"headers":{"Cookie":"static"},
+			"env_http_headers":{"Cookie":"NOT_SET"}},
+		"env-only":{"url":"https://example.test/mcp","env_http_headers":{"Cookie":"MCP_TOKEN"}},
+		"local":{"command":"${BIN}","args":["--token","${MCP_TOKEN}"],"env":{"TOKEN":"${MCP_TOKEN}","N":1}}
+	}}`)
+	servers, dropped, err := antigravityMcpServers(raw, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dropped) != 0 {
+		t.Fatalf("dropped = %v", dropped)
+	}
+	want := map[string]any{
+		"remote": map[string]any{"url": "https://mcp.example.test/mcp", "headers": map[string]any{
+			"Cookie":        "s3cr3t",
+			"Authorization": "Bearer s3cr3t",
+			"X-Bare":        "$MCP_TOKEN",
+			"X-Unset":       "${NOT_SET}",
+			"X-Default":     "fallback",
+			"X-Empty":       "",
+			"X-Static":      "plain",
+			"X-Number":      float64(7),
+		}},
+		"codex-style": map[string]any{"url": "https://example.test/mcp", "headers": map[string]any{
+			"Cookie": "s3cr3t",
+			"X-Keep": "k",
+		}},
+		"codex-unset": map[string]any{"url": "https://example.test/mcp", "headers": map[string]any{"Cookie": "static"}},
+		"env-only":    map[string]any{"url": "https://example.test/mcp", "headers": map[string]any{"Cookie": "s3cr3t"}},
+		"local": map[string]any{
+			"command": "/opt/bin/server",
+			"args":    []string{"--token", "s3cr3t"},
+			"env":     map[string]any{"TOKEN": "s3cr3t", "N": float64(1)},
+		},
+	}
+	if !reflect.DeepEqual(servers, want) {
+		t.Fatalf("servers = %#v\nwant %#v", servers, want)
 	}
 }
 
@@ -282,6 +355,43 @@ func TestAntigravityBackendDeliversManagedMcp(t *testing.T) {
 	prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
 	if !strings.HasPrefix(string(prompt), "do the task") || !strings.Contains(string(prompt), "could not load these MCP servers in this run: `legacy`") {
 		t.Fatalf("prompt = %q", prompt)
+	}
+}
+
+// The managed file resolves references from the environment agy itself gets:
+// the daemon's, with the agent's custom_env (Config.Env) on top.
+func TestAntigravityBackendResolvesMcpEnvFromRunEnv(t *testing.T) {
+	redirectAntigravityHome(t)
+	t.Setenv("AGY_MCP_TEST_DAEMON_VAR", "from-daemon")
+	t.Setenv("AGY_MCP_TEST_TOKEN", "overridden")
+	result, out := runFakeAntigravityMcp(t,
+		Config{BuiltinRuntime: true, CLIVersion: "1.5.31", Env: map[string]string{"AGY_MCP_TEST_TOKEN": "from-custom-env"}},
+		ExecOptions{Cwd: t.TempDir(), McpConfig: json.RawMessage(`{"mcpServers":{
+			"ship":{"type":"http","url":"http://127.0.0.1:9/mcp",
+				"headers":{"Cookie":"${AGY_MCP_TEST_TOKEN}","X-Daemon":"${AGY_MCP_TEST_DAEMON_VAR}"},
+				"env_http_headers":{"Authorization":"AGY_MCP_TEST_TOKEN"}}
+		}}`)},
+	)
+	if result.Status != "completed" {
+		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+	}
+	delivered, err := os.ReadFile(filepath.Join(out, "mcp_config.json"))
+	if err != nil {
+		t.Fatalf("agy got no mcp_config.json: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(delivered, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"mcpServers": map[string]any{
+		"ship": map[string]any{"url": "http://127.0.0.1:9/mcp", "headers": map[string]any{
+			"Cookie":        "from-custom-env",
+			"X-Daemon":      "from-daemon",
+			"Authorization": "from-custom-env",
+		}},
+	}}
+	if !reflect.DeepEqual(doc, want) {
+		t.Fatalf("delivered = %s", delivered)
 	}
 }
 

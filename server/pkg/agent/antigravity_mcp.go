@@ -24,6 +24,12 @@ import (
 // their entry starts, with its own command and credentials, and the managed
 // one is skipped without a word. A run whose managed set clashes with either
 // file therefore fails before agy starts.
+//
+// agy expands no environment references in the file either: `${VAR}` in a
+// header, URL, argument or env value reaches the server literally (verified on
+// agy 1.6.0). The managed set is written in the shape Claude Code reads, where
+// those references are expanded, so the translation resolves them from the
+// environment agy itself gets: the daemon's, with the agent's custom_env on top.
 
 const (
 	antigravityMcpDirPrefix = "multica-agy-mcp-"
@@ -62,9 +68,17 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 	if !hasManagedMcpConfig(opts.McpConfig) {
 		return "", "", nil
 	}
-	servers, dropped, err := antigravityMcpServers(opts.McpConfig)
+	env := antigravityMcpEnv(b.cfg.Env)
+	lookup := func(name string) (string, bool) {
+		value, ok := env[name]
+		return value, ok
+	}
+	servers, dropped, err := antigravityMcpServers(opts.McpConfig, lookup)
 	if err != nil {
 		return "", "", err
+	}
+	if unresolved := antigravityMcpUnresolvedRefs(servers); len(unresolved) > 0 {
+		b.cfg.Logger.Warn("agy MCP config references unset environment variables; left literal", "variables", unresolved)
 	}
 	if len(dropped) > 0 {
 		notice = mcpServersUnavailableNotice(dropped)
@@ -86,12 +100,13 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 }
 
 // antigravityMcpServers translates the managed set into what agy reads:
-// command/args/env for stdio and url/headers for Streamable HTTP. agy ignores
+// command/args/env for stdio and url/headers for Streamable HTTP, with
+// environment references resolved through lookup. agy ignores
 // `type`, starts a server marked `disabled: true` (it only hides the tools) and
 // ignores `enabled: false`, so disabled entries are left out here. An SSE
 // entry, which agy would dial as Streamable HTTP, and an entry with neither a
 // command nor a URL are returned in dropped.
-func antigravityMcpServers(raw json.RawMessage) (map[string]any, []string, error) {
+func antigravityMcpServers(raw json.RawMessage, lookup func(string) (string, bool)) (map[string]any, []string, error) {
 	var doc struct {
 		McpServers map[string]json.RawMessage `json:"mcpServers"`
 	}
@@ -112,7 +127,7 @@ func antigravityMcpServers(raw json.RawMessage) (map[string]any, []string, error
 		if disabled, ok := entry["disabled"].(bool); ok && disabled {
 			continue
 		}
-		server, ok := antigravityMcpServer(entry)
+		server, ok := antigravityMcpServer(entry, lookup)
 		if !ok {
 			dropped = append(dropped, name)
 			continue
@@ -123,10 +138,16 @@ func antigravityMcpServers(raw json.RawMessage) (map[string]any, []string, error
 	return servers, dropped, nil
 }
 
-func antigravityMcpServer(entry map[string]any) (map[string]any, bool) {
+func antigravityMcpServer(entry map[string]any, lookup func(string) (string, bool)) (map[string]any, bool) {
 	if _, ok := entry["command"]; ok {
 		command, err := openCodeCommand(entry)
-		if err != nil || len(command) == 0 || strings.TrimSpace(command[0]) == "" {
+		if err != nil || len(command) == 0 {
+			return nil, false
+		}
+		for i := range command {
+			command[i] = expandAntigravityMcpEnv(command[i], lookup)
+		}
+		if strings.TrimSpace(command[0]) == "" {
 			return nil, false
 		}
 		server := map[string]any{"command": command[0]}
@@ -134,7 +155,7 @@ func antigravityMcpServer(entry map[string]any) (map[string]any, bool) {
 			server["args"] = command[1:]
 		}
 		if env, ok := entry["env"].(map[string]any); ok {
-			server["env"] = env
+			server["env"] = expandAntigravityMcpEnvValues(env, lookup)
 		}
 		return server, true
 	}
@@ -143,11 +164,135 @@ func antigravityMcpServer(entry map[string]any) (map[string]any, bool) {
 	if strings.TrimSpace(url) == "" || strings.EqualFold(strings.TrimSpace(kind), "sse") {
 		return nil, false
 	}
-	server := map[string]any{"url": url}
-	if headers, ok := entry["headers"].(map[string]any); ok {
+	server := map[string]any{"url": expandAntigravityMcpEnv(url, lookup)}
+	headers, _ := entry["headers"].(map[string]any)
+	if headers != nil {
+		headers = expandAntigravityMcpEnvValues(headers, lookup)
+	}
+	headers = applyAntigravityEnvHTTPHeaders(headers, entry["env_http_headers"], lookup)
+	if headers != nil {
 		server["headers"] = headers
 	}
 	return server, true
+}
+
+// antigravityMcpEnvRefRe matches `${VAR}` and `${VAR:-default}`, the forms
+// Claude Code expands in MCP config. A bare `$VAR` is not a reference, so a
+// credential that happens to contain `$` is never rewritten.
+var antigravityMcpEnvRefRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
+
+// expandAntigravityMcpEnv resolves the references in one value. An unset
+// variable takes its default when it has one and otherwise stays literal, as
+// in Claude Code, so a missing credential shows up as the placeholder rather
+// than as an empty value.
+func expandAntigravityMcpEnv(value string, lookup func(string) (string, bool)) string {
+	if lookup == nil || !strings.Contains(value, "${") {
+		return value
+	}
+	return antigravityMcpEnvRefRe.ReplaceAllStringFunc(value, func(ref string) string {
+		match := antigravityMcpEnvRefRe.FindStringSubmatch(ref)
+		if resolved, ok := lookup(match[1]); ok {
+			return resolved
+		}
+		if strings.Contains(ref, ":-") {
+			return match[2]
+		}
+		return ref
+	})
+}
+
+// expandAntigravityMcpEnvValues returns a copy of values with every string
+// expanded; other JSON values are kept as they are.
+func expandAntigravityMcpEnvValues(values map[string]any, lookup func(string) (string, bool)) map[string]any {
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		if s, ok := value.(string); ok {
+			out[key] = expandAntigravityMcpEnv(s, lookup)
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// applyAntigravityEnvHTTPHeaders adds the headers an `env_http_headers` map
+// ({"<Header>": "<ENV_VAR>"}, the field Codex reads for the same purpose)
+// asks for. As in Codex, a header whose variable is unset or blank is skipped,
+// and a set one replaces a static header of the same name, compared without
+// regard to case since HTTP header names are case-insensitive.
+func applyAntigravityEnvHTTPHeaders(headers map[string]any, raw any, lookup func(string) (string, bool)) map[string]any {
+	mapping, ok := raw.(map[string]any)
+	if !ok || lookup == nil {
+		return headers
+	}
+	names := make([]string, 0, len(mapping))
+	for name := range mapping {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		variable, ok := mapping[name].(string)
+		if !ok || strings.TrimSpace(name) == "" {
+			continue
+		}
+		value, ok := lookup(variable)
+		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		if headers == nil {
+			headers = map[string]any{}
+		}
+		for existing := range headers {
+			if strings.EqualFold(existing, name) {
+				delete(headers, existing)
+			}
+		}
+		headers[name] = value
+	}
+	return headers
+}
+
+// antigravityMcpEnv is the environment agy runs with, as a map.
+func antigravityMcpEnv(extra map[string]string) map[string]string {
+	env := make(map[string]string)
+	for _, entry := range buildEnv(extra) {
+		name, value, ok := strings.Cut(entry, "=")
+		if ok && name != "" {
+			env[name] = value
+		}
+	}
+	return env
+}
+
+// antigravityMcpUnresolvedRefs names the variables still referenced in the
+// translated set, so the run log says why a server may reject the request.
+// Only names are returned; values never reach the log.
+func antigravityMcpUnresolvedRefs(servers map[string]any) []string {
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			for _, match := range antigravityMcpEnvRefRe.FindAllStringSubmatch(v, -1) {
+				seen[match[1]] = true
+			}
+		case []string:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range v {
+				walk(item)
+			}
+		}
+	}
+	walk(servers)
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func antigravityGlobalMcpConfigPath() string {
@@ -208,7 +353,8 @@ func readAntigravityMcpNames(path string) map[string]bool {
 }
 
 // writeAntigravityMcpDir writes <temp>/multica-agy-mcp-*/.agents/mcp_config.json.
-// The file holds credentials in the clear (agy does not expand ${VAR}), so the
+// The file holds credentials in the clear (references are resolved before it
+// is written, since agy does not expand ${VAR}), so the
 // directory is private to the daemon user and removeAntigravityMcpDir deletes
 // it when the run ends.
 func writeAntigravityMcpDir(servers map[string]any) (string, error) {
