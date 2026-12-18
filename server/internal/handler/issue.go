@@ -4018,6 +4018,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("create issue failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+		if errors.Is(err, service.ErrContinuationReviewArm) {
+			writeError(w, http.StatusInternalServerError, service.ErrContinuationReviewArm.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create issue")
 		return
 	}
@@ -4778,6 +4782,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		slog.Warn("update issue failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id, "workspace_id", workspaceID)...)
+		if errors.Is(err, service.ErrContinuationReviewArm) {
+			writeError(w, http.StatusInternalServerError, service.ErrContinuationReviewArm.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to update issue")
 		return
 	}

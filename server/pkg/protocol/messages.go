@@ -222,6 +222,7 @@ type WorkspacesChangedPayload struct{}
 // heartbeat, which claims whatever is queued) — so an unknown value from a
 // newer server stays safe on an older daemon.
 const (
+	PendingWorkKindRestart          = "restart"
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
@@ -575,8 +576,9 @@ type ChatSessionUpdatedPayload struct {
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RuntimeID           string `json:"runtime_id"`
-	SupportsBatchImport bool   `json:"supports_batch_import,omitempty"`
+	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeID           string           `json:"runtime_id"`
+	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -595,6 +597,7 @@ type DaemonHeartbeatRequestPayload struct {
 // and re-registers; without it the dead UUID would keep heartbeating until the
 // daemon process restarts.
 type DaemonHeartbeatAckPayload struct {
+	PendingRestart          *PendingRestart                         `json:"pending_restart,omitempty"`
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`
 	ServerCapabilities      []string                                `json:"server_capabilities,omitempty"`
@@ -646,10 +649,11 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	RuntimeIDs           []string `json:"runtime_ids"`
-	Reason               string   `json:"reason,omitempty"`
-	SupportsBatchImport  bool     `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool     `json:"supports_queued_update,omitempty"`
+	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string         `json:"runtime_ids"`
+	Reason               string           `json:"reason,omitempty"`
+	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

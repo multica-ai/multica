@@ -50,6 +50,9 @@ import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
+import { composerFocusFor } from "./composer-focus";
+import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
+import { usePreviewDock } from "../../editor/preview-dock";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
@@ -1304,7 +1307,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       setMobileSidebarOpen(false);
     }
   }, [isMobile]);
-  const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const imageReply = useImageReply();
+  const dock = usePreviewDock(desktopSidebarOpen, { compact: isMobile });
+  const previewing = !isPeek && !isMobile && dock.active;
+  const sidebarOpen = isMobile ? mobileSidebarOpen : previewing ? !dock.collapsed : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   // An empty section the reader picked from the add row, shown until its form closes.
@@ -3267,7 +3273,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setAutoOpenCustomProp(null);
   }, [autoOpenCustomProp]);
 
+  const toggleDock = dock.toggle;
   const handleToggleSidebar = useCallback(() => {
+    if (previewing) {
+      toggleDock();
+      return;
+    }
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -3281,7 +3292,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, isMobile, sidebarRef, previewing, toggleDock]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -3939,7 +3950,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && (previewing || !sidebarOpen);
   const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
   const showDesktopOutline = !isMobile && !isPeek && !landingChromeHeld;
   const minimapDescription = {
@@ -4145,6 +4156,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 label={t(($) => $.detail.sidebar_tooltip)}
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
+                aria-expanded={sidebarOpen}
                 variant={sidebarOpen ? "secondary" : "ghost"}
                 className={sidebarOpen ? "" : "text-muted-foreground"}
                 onClick={handleToggleSidebar}
@@ -4975,6 +4987,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
           <div
             ref={composerRef}
+            data-issue-composer=""
             data-sticky-composer={stickyComposer || undefined}
             data-comment-images={commentImageLayout}
             className={cn(
@@ -4994,19 +5007,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
             )}
             {(desktopPage || !landingChromeHeld) && (
-              <CommentInput
-                key={id}
-                issueId={id}
-                onSubmit={submitComment}
-                optimistic
-                onOptimisticSend={() => {
-                  const latest = usePendingCommentsStore.getState().byIssue[id]?.at(-1);
-                  if (latest) scrollToTimelineBottom(latest.clientId);
-                }}
-                annotationComposer={descriptionAnnotations.composer}
-                onAccepted={handleOptimisticCommentAccepted}
-                onEditAnnotation={(annotationId) => descriptionAnnotations.editAnnotation(annotationId, true)}
-              />
+              <ReplyComposer reply={isPeek ? null : imageReply}>
+                <CommentInput
+                  key={id}
+                  issueId={id}
+                  onSubmit={submitComment}
+                  optimistic
+                  onOptimisticSend={() => {
+                    imageReply.dismiss.current?.();
+                    const latest = usePendingCommentsStore.getState().byIssue[id]?.at(-1);
+                    if (latest) scrollToTimelineBottom(latest.clientId);
+                  }}
+                  annotationComposer={descriptionAnnotations.composer}
+                  onAccepted={handleOptimisticCommentAccepted}
+                  onEditAnnotation={(annotationId) => descriptionAnnotations.editAnnotation(annotationId, true)}
+                />
+              </ReplyComposer>
             )}
           </div>
         </div>
@@ -5043,34 +5059,44 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // open into one sequence. The versions provider lets each comment's file
   // cards mark a re-uploaded file `v2`.
   const withPreview = (layout: ReactNode) => (
-    <PreviewSequenceProvider
-      items={previewSequence}
-      describeItem={describeDeliverable}
-      onOpenOverview={openOverviewFromViewer}
-      onOpened={deliverableLink.onViewerOpened}
-      onClosed={deliverableLink.onViewerClosed}
-    >
-      <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
-      {openDeliverable && (
-        <OpenDeliverableOnLoad
-          name={openDeliverable}
+    <ImageReplyContext value={isPeek ? null : {
+      ...imageReply,
+      issue: issue.identifier,
+      focus: () => composerFocusFor(id)?.(),
+    }}>
+      <PreviewSequenceProvider
+        items={previewSequence}
+        scope={issueId}
+        editableBlockId={DESCRIPTION_BLOCK_ID}
+        fullscreen={overview.open || !!openDeliverable}
+        dock={isPeek ? undefined : dock}
+        describeItem={describeDeliverable}
+        onOpenOverview={openOverviewFromViewer}
+        onOpened={deliverableLink.onViewerOpened}
+        onClosed={deliverableLink.onViewerClosed}
+      >
+        <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        {openDeliverable && (
+          <OpenDeliverableOnLoad
+            name={openDeliverable}
+            files={deliverableFiles}
+            read={deliverableLinkRead}
+            onOpenedInViewer={deliverableLink.onOpenedInViewer}
+            onDone={onDeliverableLinkDoneStable}
+          />
+        )}
+        <DeliverablesOverview
+          open={overview.open}
+          onClose={closeOverview}
+          returnKey={overview.returnKey}
+          identifier={issue.identifier}
           files={deliverableFiles}
-          read={deliverableLinkRead}
-          onOpenedInViewer={deliverableLink.onOpenedInViewer}
-          onDone={onDeliverableLinkDoneStable}
+          commentById={commentById}
+          onLocate={locateOrigin}
+          onCopyLink={copyDeliverableLink}
         />
-      )}
-      <DeliverablesOverview
-        open={overview.open}
-        onClose={closeOverview}
-        returnKey={overview.returnKey}
-        identifier={issue.identifier}
-        files={deliverableFiles}
-        commentById={commentById}
-        onLocate={locateOrigin}
-        onCopyLink={copyDeliverableLink}
-      />
-    </PreviewSequenceProvider>
+      </PreviewSequenceProvider>
+    </ImageReplyContext>
   );
 
   // The peek has no room for the properties sidebar: its core properties are
@@ -5081,7 +5107,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   if (isMobile) {
     return withPreview(
-      <div className="flex flex-1 min-h-0">
+      <div ref={dock.hostRef} className="flex flex-1 min-h-0">
         {detailContent}
         <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
           <SheetContent
@@ -5098,31 +5124,56 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   return withPreview(
-    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-      <ResizablePanel id="content" minSize="50%">
-        {detailContent}
-      </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel
-        id="sidebar"
-        {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
-        minSize={260}
-        maxSize={420}
-        collapsible
-        groupResizeBehavior="preserve-pixel-size"
-        panelRef={sidebarRef}
-        onResize={handleDesktopSidebarResize}
+    <div ref={dock.hostRef} className="group/preview relative flex min-h-0 min-w-0 flex-1">
+      {/* A preview borrows the existing column. Keep the properties scroller
+          mounted and its saved layout untouched, even when originally collapsed. */}
+      <ResizablePanelGroup
+        orientation="horizontal"
+        className={cn(
+          "flex-1 min-h-0",
+          previewing && [
+            "[&>[data-right-sidebar-panel]]:flex-[0_0_var(--preview-width)]!",
+            "[&>[data-right-sidebar-panel]]:transition-[flex-basis,flex-grow] [&>[data-right-sidebar-panel]]:duration-200 [&>[data-right-sidebar-panel]]:ease-ui-out",
+            "motion-reduce:[&>[data-right-sidebar-panel]]:transition-none group-data-[preview-resizing]/preview:[&>[data-right-sidebar-panel]]:transition-none",
+          ],
+        )}
+        style={previewing ? { "--preview-width": dock.collapsed ? "0px" : dock.width } as React.CSSProperties : undefined}
+        disabled={previewing}
+        defaultLayout={defaultLayout}
+        onLayoutChanged={previewing ? undefined : onLayoutChanged}
       >
-        {/* Sections inset their own bodies and rows, so the panel itself only
-            needs a narrow gutter. pt-2.5 centres the first 28px section
-            header on the 48px page header beside it. */}
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
-          {sidebarContent}
-        </AnimatedRightSidebar>
-      </ResizablePanel>
-    </ResizablePanelGroup>,
+        {/* While docked the CSS split enforces its own content minimum. A
+            transiently narrow host must not clamp the saved sidebar width. */}
+        <ResizablePanel id="content" minSize={previewing ? 0 : "50%"}>
+          {detailContent}
+        </ResizablePanel>
+        <ResizableHandle className={previewing ? "invisible" : undefined} />
+        <ResizablePanel
+          id="sidebar"
+          {...rightSidebarPanelMotionProps}
+          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+          defaultSize={desktopSidebarOpen ? 320 : 0}
+          minSize={260}
+          maxSize={420}
+          collapsible
+          groupResizeBehavior="preserve-pixel-size"
+          panelRef={sidebarRef}
+          onResize={previewing ? undefined : handleDesktopSidebarResize}
+        >
+          {/* Sections inset their own bodies and rows, so the panel itself only
+              needs a narrow gutter. pt-2.5 centres the first 28px section
+              header on the 48px page header beside it. */}
+          <AnimatedRightSidebar
+            open={desktopSidebarVisualOpen}
+            motionEnabled={desktopSidebarMotionEnabled}
+            className={previewing ? "invisible" : undefined}
+            contentClassName="px-2 pt-2.5 pb-4"
+          >
+            {sidebarContent}
+          </AnimatedRightSidebar>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>,
   );
 }
 

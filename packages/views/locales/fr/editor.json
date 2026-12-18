@@ -58,6 +58,14 @@
     "zoom_actual": "Taille réelle"
   },
   "attachment": {
+    "properties_and_files": "Propriétés et livrables",
+    "back_to": "Retour à {{name}}",
+    "write_reply": "Répondre",
+    "hide_reply": "Masquer la réponse",
+    "comment_on": "Commenter {{name}}",
+    "message_to": "Écrire à {{name}}",
+    "back_to_split": "Revenir à la vue scindée",
+    "resize_preview": "Redimensionner l’aperçu",
     "download_failed": "Impossible d'obtenir un lien de téléchargement. Réessayez dans un instant.",
     "preparing_download": "Préparation du fichier…",
     "download_ready": "{{filename}} est prêt",

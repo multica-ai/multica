@@ -17,6 +17,9 @@ import (
 	"github.com/multica-ai/multica/server/pkg/eventcontract"
 )
 
+// ErrContinuationReviewArm identifies an issue write rolled back because its review pair could not be armed.
+var ErrContinuationReviewArm = errors.New("failed to arm continuation review")
+
 // A card whose assignee is an agent is watched by a pair of rules the server
 // writes itself: 'forward' wakes the reviewer when the assignee's run ends,
 // 'mirror' wakes the assignee when the reviewer comments. Only the pair closes

@@ -123,6 +123,7 @@ export interface EditorExtensionsOptions {
    */
   placeholder?: string | (() => string);
   queryClient?: import("@tanstack/react-query").QueryClient;
+  onEscapeRef?: RefObject<(() => void) | null> | null;
   onSubmitRef?: RefObject<(() => void) | undefined>;
   onEnterRef?: RefObject<(() => void) | undefined>;
   onUploadFileRef?: RefObject<
@@ -320,7 +321,7 @@ export function createEditorExtensions(
       fn();
       return true;
     }, () => options.onEnterRef?.current),
-    createBlurShortcutExtension(),
+    createBlurShortcutExtension(options.onEscapeRef),
     createFileUploadExtension(options.onUploadFileRef!, options.pasteAsFileThresholdRef),
     ...(options.collaboration
       ? [

@@ -98,9 +98,10 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	restartInstance func() *protocol.RestartInstance
+	baseURL         string
+	token           string
+	client          *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -984,6 +985,13 @@ type (
 // HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
 type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
 
+func (c *Client) heartbeatInstance() *protocol.RestartInstance {
+	if c.restartInstance == nil {
+		return nil
+	}
+	return c.restartInstance()
+}
+
 // SendHeartbeat sends the single-runtime HTTP heartbeat. reason
 // (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
 // the field ignores it.
@@ -992,6 +1000,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
+	}
+	if inst := c.heartbeatInstance(); inst != nil {
+		body["restart_instance"] = inst
 	}
 	if reason != "" {
 		body["reason"] = reason
@@ -1015,6 +1026,7 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		Reason:               reason,
 		SupportsBatchImport:  true,

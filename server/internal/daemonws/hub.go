@@ -68,7 +68,9 @@ type PersonalAccessToken struct {
 // authenticated runtime. Ownership is immutable after the WebSocket upgrade;
 // only the last DB write and status advance as heartbeats are processed.
 type RuntimeLease struct {
-	mu sync.Mutex
+	// MachineKey is derived from the authorized row at connect, never from a frame.
+	MachineKey string
+	mu         sync.Mutex
 
 	workspaceID     string
 	status          string

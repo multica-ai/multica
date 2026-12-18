@@ -620,7 +620,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	// — the same partial wiring publishIssueCreated skips its bus for — arms nothing.
 	if s.TaskService != nil {
 		if _, err := (&IssueWakeupService{Tasks: s.TaskService}).ArmContinuationReview(ctx, qtx, ContinuationReviewArmInput{Issue: issue}); err != nil {
-			return IssueCreateResult{}, fmt.Errorf("arm continuation review: %w", err)
+			return IssueCreateResult{}, fmt.Errorf("%w: %w", ErrContinuationReviewArm, err)
 		}
 	}
 
