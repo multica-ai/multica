@@ -17,8 +17,8 @@ import (
 )
 
 // Runs are serialized per issue and agent, so a wakeup never runs alongside
-// another run of its agent; it runs after it. Two cases would make that later
-// run a repeat, and a firing that hits either one starts no run of its own:
+// another run of its agent; it runs after it. Four cases would make that later
+// run a repeat, and a firing that hits one of them starts no run of its own:
 //
 //   - acknowledged: every input came from the agent itself, so it already
 //     knows. An issue, comment, reaction or attachment event the agent
@@ -35,10 +35,17 @@ import (
 //     like one that started a run (takenReceipts). If the run ends without
 //     starting, or goes to an older daemon, the rule has its inputs back and
 //     starts its own run.
+//   - duplicate: the fact already reached a run of this agent on this card,
+//     whichever rule received it (answeredWakeupFactKeys).
+//   - review_settled: the fact is this agent's own review round ending on a
+//     card that is still In Review, so the card waits on that review rather
+//     than on another round of it (reviewRoundAlreadyDelivered).
 const (
-	wakeupOutcomeMerged       = "merged"
-	wakeupOutcomeAcknowledged = "acknowledged"
-	maxJoinedWakeupNote       = 12000
+	wakeupOutcomeMerged        = "merged"
+	wakeupOutcomeAcknowledged  = "acknowledged"
+	wakeupOutcomeDuplicate     = "duplicate"
+	wakeupOutcomeReviewSettled = "review_settled"
+	maxJoinedWakeupNote        = 12000
 )
 
 // receiptActor reads who produced an event receipt. Coalesced receipts keep
@@ -133,6 +140,90 @@ func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs p
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// answeredWakeupFactKeys returns which facts of this firing a run of this agent
+// on this card already covers. Two rules that watch the same fact each receive
+// it, so a firing whose facts are all covered is a replay of a run that exists.
+// The answer is per fact, not per firing: a batch can mix a covered fact with a
+// fresh one, and only the covered inputs may be dropped.
+func answeredWakeupFactKeys(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts []db.IssueWakeupReceipt) (map[string]bool, error) {
+	keys := make([]string, 0, len(receipts))
+	seen := map[string]bool{}
+	for _, r := range receipts {
+		for _, key := range wakeupReceiptFactKeys(r) {
+			if !seen[key] {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListAnsweredWakeupEventKeys(ctx, db.ListAnsweredWakeupEventKeysParams{IssueID: w.IssueID, AgentID: w.AgentID, EventKeys: keys})
+	if err != nil {
+		return nil, err
+	}
+	answered := make(map[string]bool, len(rows))
+	for _, key := range rows {
+		answered[key] = true
+	}
+	return answered, nil
+}
+
+// wakeupReceiptFactKeys is every fact one pending input stands for. The capture
+// trigger keeps the first fact's key on the row for duplicate suppression while
+// its payload carries the latest fact it coalesced behind it, so a single input
+// can hold both an answered fact and a fresh one.
+func wakeupReceiptFactKeys(r db.IssueWakeupReceipt) []string {
+	var payload struct {
+		EventID string `json:"event_id"`
+	}
+	_ = json.Unmarshal(r.Payload, &payload)
+	keys := []string{r.EventKey}
+	if payload.EventID != "" && payload.EventID != r.EventKey {
+		keys = append(keys, payload.EventID)
+	}
+	return keys
+}
+
+// armedByItsOwnRun reports whether a rule was created by a run of the agent it
+// wakes. That is the self-re-arming shape: each generation mints a rule the
+// loop detector has never seen, so it needs the same protection as an event
+// rule even though its input is a time rather than a fact.
+func armedByItsOwnRun(ctx context.Context, q *db.Queries, w db.IssueWakeup) (bool, error) {
+	if !w.SourceTaskID.Valid {
+		return false, nil
+	}
+	source, err := q.GetAgentTask(ctx, w.SourceTaskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return source.AgentID == w.AgentID, nil
+}
+
+// reviewRoundAlreadyDelivered reports whether a run-ending input is the target
+// agent closing the review round it just delivered. A card that is still In
+// Review is waiting on that review, not on another round of it, so the end of
+// the reviewer's own run starts no further run of the same agent on the same
+// card. The two shapes review still needs stay actionable: a run of another
+// agent ending is the handoff the review is waiting for, and a round that
+// failed or was cancelled delivered nothing. A receipt that coalesced several
+// run endings names only the latest one, so it is never read as this agent's
+// own closed round.
+func reviewRoundAlreadyDelivered(ctx context.Context, q *db.Queries, w db.IssueWakeup, issue db.Issue, r db.IssueWakeupReceipt) bool {
+	if r.EventType != "task.completed" {
+		return false
+	}
+	if issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) != issuestatus.InReview {
+		return false
+	}
+	actorType, actorID, single := receiptActor(r)
+	return single && actorType == "agent" && actorID == util.UUIDToString(w.AgentID)
 }
 
 // childDoneRunAs is who a child_done run for this agent runs as: whoever

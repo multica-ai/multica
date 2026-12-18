@@ -16,10 +16,15 @@ import (
 // Runaway protection. A rule that starts this many runs within an hour, or
 // whose trigger chain leads back to itself, is paused with a visible reason.
 const (
-	wakeupHourlyRunLimit     = 12
-	wakeupDefaultMaxFires    = 20
-	wakeupChainLimit         = 32
-	wakeupLoopRepeats        = 2
+	wakeupHourlyRunLimit  = 12
+	wakeupDefaultMaxFires = 20
+	wakeupChainLimit      = 32
+	wakeupLoopRepeats     = 2
+	// Distinct rules of one card that all wake the same agent. Two is the
+	// normal shape (the round plus that agent's own follow-up); the third is a
+	// generation of a chain that mints a new rule each time, which the
+	// per-rule repeat count can never see.
+	wakeupSelfRearmRuleLimit = 3
 	wakeupActivityCreated    = "wakeup_created"
 	wakeupActivityEnabled    = "wakeup_enabled"
 	wakeupActivityDisabled   = "wakeup_disabled"
@@ -136,7 +141,9 @@ func (s *IssueWakeupService) publishWakeupActivities(activities ...wakeupActivit
 // chain that already passes through w wakeupLoopRepeats times means rules are
 // waking each other without a person in between; a member's own action
 // carries no source run and so starts a fresh chain. Allowing a repeat keeps a
-// short review loop between two agents working.
+// short review loop between two agents working. The same runaway shows up as a
+// chain of distinct rules when each generation mints a new rule for the same
+// card and agent, so that shape is counted by distinct rules instead.
 func wakeupChain(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts []db.IssueWakeupReceipt) ([]string, bool, error) {
 	var ids []pgtype.UUID
 	seen := map[string]bool{}
@@ -157,6 +164,13 @@ func wakeupChain(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts 
 		}
 	}
 	self := util.UUIDToString(w.ID)
+	// A rule armed by a run inherits that run's chain even when its own input
+	// names no run: a timed rule's receipt carries a planned instant, not the
+	// run that asked for the timer, and that is how a self-re-arming chain
+	// hides from this detector.
+	if len(ids) == 0 && w.SourceTaskID.Valid {
+		ids = append(ids, w.SourceTaskID)
+	}
 	count := func(chain []string) int {
 		n := 0
 		for _, id := range chain {
@@ -185,6 +199,36 @@ func wakeupChain(ctx context.Context, q *db.Queries, w db.IssueWakeup, receipts 
 	}
 	if count(upstream) >= wakeupLoopRepeats {
 		return upstream, true, nil
+	}
+	// A chain that reaches w through several distinct rules that all wake the
+	// same agent on the same card is a self-re-arming pile: each generation
+	// mints a rule this detector has never seen, so counting w's own id never
+	// trips it. A round between two agents keeps this count at two.
+	if len(upstream) > 0 {
+		chainIDs := make([]pgtype.UUID, 0, len(upstream)+1)
+		seenRule := map[string]bool{}
+		for _, id := range append(append([]string{}, upstream...), self) {
+			if seenRule[id] {
+				continue
+			}
+			seenRule[id] = true
+			if u, err := util.ParseUUID(id); err == nil {
+				chainIDs = append(chainIDs, u)
+			}
+		}
+		owners, err := q.ListWakeupChainRuleAgents(ctx, chainIDs)
+		if err != nil {
+			return nil, false, err
+		}
+		samePair := 0
+		for _, owner := range owners {
+			if owner.AgentID == w.AgentID {
+				samePair++
+			}
+		}
+		if samePair >= wakeupSelfRearmRuleLimit {
+			return upstream, true, nil
+		}
 	}
 	chain := append(append([]string{}, upstream...), self)
 	if len(chain) > wakeupChainLimit {
