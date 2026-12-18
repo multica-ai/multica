@@ -5,6 +5,7 @@ package redact
 import (
 	"encoding/base64"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,7 +17,12 @@ type secretPattern struct {
 }
 
 // Patterns are checked in order; first match wins per position.
-var patterns = []secretPattern{
+var patterns = slices.Concat(shapePatterns, namedValuePatterns)
+
+// shapePatterns recognise a credential by its own shape (a known prefix, a
+// JWT, a PEM block, a URL with a password in it), so they rarely touch
+// ordinary text.
+var shapePatterns = []secretPattern{
 	// AWS access key IDs (always start with AKIA)
 	{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "[REDACTED AWS KEY]"},
 
@@ -70,14 +76,51 @@ var patterns = []secretPattern{
 	// JWT tokens (three base64url segments)
 	{regexp.MustCompile(`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), "[REDACTED JWT]"},
 
+	// Connection strings with embedded passwords
+	{regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:[^@\s]+@`), "[REDACTED CONNECTION STRING]@"},
+}
+
+// namedValuePatterns mask whatever follows a secret-sounding name or
+// "Bearer". That is right for logs and command output, but in prose or code it
+// also hits `token := r.Header.Get("X-Token")`, `password: string` or "send a
+// Bearer token", so Comment skips them.
+var namedValuePatterns = []secretPattern{
 	// Generic "Bearer <token>" in output
 	{regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`), "Bearer [REDACTED]"},
 
-	// Connection strings with embedded passwords
-	{regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:[^@\s]+@`), "[REDACTED CONNECTION STRING]@"},
-
 	// Generic key=value patterns for common secret env var names
 	{regexp.MustCompile(`(?i)(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*\S+`), "[REDACTED CREDENTIAL]"},
+
+	// Passwords the rule above misses: passwd, a quoted key ("password": "..."),
+	// a full-width colon, and the Chinese labels 密码 / 口令. The value stops at
+	// a quote, a space or a non-ASCII character, so the label and any sentence
+	// around it stay readable. PWD is left out on purpose: shells export the
+	// working directory under that name.
+	{regexp.MustCompile(`(?i)((?:\b(?:passwd|password)|密码|口令)["']?[ \t]*[:=：][ \t]*["']?)[!#-&(-_a-~]+`), "${1}[REDACTED]"},
+}
+
+// Markdown escapes "_" and "-" inside words, so an agent comment can carry
+// mul\_<hex> or ghp\_<...>, which no pattern above matches, or a JWT whose
+// signature has an escaped "_", which the JWT rule masks only up to the
+// backslash, leaving the rest of the credential in place. A run containing
+// such escapes is unescaped and scanned; if the plain run holds a secret,
+// the whole escaped run is replaced.
+var (
+	markdownEscapes = strings.NewReplacer(`\_`, "_", `\-`, "-")
+	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+)?(?:[a-z0-9._~+/=-]|\\[_-])+`)
+)
+
+func redactEscapedRuns(s string, depth int, rules []secretPattern) string {
+	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {
+		return s
+	}
+	return escapedRun.ReplaceAllStringFunc(s, func(run string) string {
+		plain := markdownEscapes.Replace(run)
+		if plain != run && redactText(plain, depth, rules) != plain {
+			return "[REDACTED CREDENTIAL]"
+		}
+		return run
+	})
 }
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
@@ -171,18 +214,28 @@ func redactValue(v any, depth int) any {
 // running the agent. Transcript visibility is an authorization concern and is
 // handled at that layer, not by string replacement here.
 func Text(s string) string {
-	return redactText(s, 0)
+	return redactText(s, 0, patterns)
 }
 
-func redactText(s string, depth int) string {
-	for _, p := range patterns {
+// Comment filters a comment an agent writes. Comments carry Markdown prose and
+// code, where a line like `token := r.Header.Get("X-Token")` is not a secret,
+// so only the shape rules apply. A credential an agent pastes, such as its own
+// task token, a GitHub token or an API key, is still masked, also when
+// Markdown-escaped or base64-encoded.
+func Comment(s string) string {
+	return redactText(s, 0, shapePatterns)
+}
+
+func redactText(s string, depth int, rules []secretPattern) string {
+	s = redactEscapedRuns(s, depth, rules)
+	for _, p := range rules {
 		s = p.re.ReplaceAllString(s, p.replacement)
 	}
 	if depth >= maxBase64Depth {
 		return s
 	}
 	return base64Run.ReplaceAllStringFunc(s, func(run string) string {
-		if base64HidesSecret(run, depth) {
+		if base64HidesSecret(run, depth, rules) {
 			return base64Placeholder
 		}
 		return run
@@ -219,7 +272,7 @@ var (
 	base64URLAlphabet = strings.NewReplacer("-", "+", "_", "/")
 )
 
-func base64HidesSecret(run string, depth int) bool {
+func base64HidesSecret(run string, depth int, rules []secretPattern) bool {
 	compact := strings.TrimRight(base64LineBreaks.Replace(run), "=")
 	if len(compact) < minBase64Run || len(compact) > maxBase64Run || !mixedCase(compact) {
 		return false
@@ -235,7 +288,7 @@ func base64HidesSecret(run string, depth int) bool {
 		if err != nil {
 			continue
 		}
-		if textHidesSecret(decoded, depth) {
+		if textHidesSecret(decoded, depth, rules) {
 			return true
 		}
 	}
@@ -266,7 +319,7 @@ const minBase64Text = 12
 // lines swallowed with it decode to junk bytes around the real text, so the
 // junk splits the stretches rather than disqualifying the run; binary rarely
 // holds a stretch long enough to scan, and never one that matches a secret.
-func textHidesSecret(b []byte, depth int) bool {
+func textHidesSecret(b []byte, depth int, rules []secretPattern) bool {
 	start := 0
 	for i := 0; i <= len(b); {
 		size := 1
@@ -280,7 +333,7 @@ func textHidesSecret(b []byte, depth int) bool {
 		}
 		if i-start >= minBase64Text {
 			text := string(b[start:i])
-			if redactText(text, depth+1) != text {
+			if redactText(text, depth+1, rules) != text {
 				return true
 			}
 		}
