@@ -233,6 +233,12 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
+shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
+CLI tries to stop the agent process groups recorded for that daemon. If it cannot
+confirm cleanup, it reports an error. After a crash, the daemon also checks for
+leftover groups on startup before recovering tasks.
+
 ### Status
 
 ```bash
@@ -730,7 +736,7 @@ Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into 
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. Filtering happens client-side after the CLI fetches the full response, so this shrinks CLI output size and agent context cost — not network transfer or server-side work. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. The server projects the page when it supports the `fields` parameter (and skips reading the description column when it is not requested), and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -775,7 +781,10 @@ multica issue list --output json --resolve-properties | jq '.issues[] | {identif
 multica issue get <id>
 multica issue get <id> --output json
 multica issue get <id> --resolve-properties   # property names beside the ids, as in issue list
+multica issue get <id> --fields id,title,status --compact   # server-side field projection
 ```
+
+`--fields` (JSON output only, comma-separated top-level issue keys) makes the server project the response; it also skips the description-column read and detail batch reads whose fields are excluded. `--compact` drops null-valued keys and empty arrays/objects. Field names are the real API keys (`assignee_type`/`assignee_id` rather than `assignee`); an unknown name is rejected up front. Neither flag affects `--output table`.
 
 ### Create Issue
 
@@ -785,9 +794,11 @@ multica issue create --title "Fix login bug" --assignee-id 5fb87ac7-23b5-4a7a-81
 multica issue create --title "Ship release" --assignee "Lambda" --status todo --blocked-by MUL-101 --blocked-by MUL-102
 ```
 
-Flags: `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate`, `--pr-auto-complete`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
+Flags: `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate`, `--pr-auto-complete`, `--no-start`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
 
-For issues with unfinished blockers (`--blocked-by`, or earlier `--stage` siblings under the same parent), creating, assigning, or changing status does not start an agent run until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed. Once unblocked, a non-`backlog` issue starts automatically (or notifies a member assignee); a `backlog` issue stays parked until it leaves `backlog`. `issue get --output json` includes `blocked_by` (each with `via: "manual"` or `"stage"`), `blocked_count`, and `blocking` (issues waiting on this one). Direct @-mentions and comment replies still start runs while blockers remain.
+`--no-start` suppresses the run for this write only. To keep an assignment on hold even after dependencies clear, use a status with **Auto-start** off in **Settings → Workflows → Status library**. Admins can change this setting for `backlog` (on by default in new workspaces) and non-terminal custom statuses. Moving the assigned issue from a parked status to `todo` starts the run once blockers clear. Terminal statuses never auto-start runs.
+
+For issues with unfinished blockers (`--blocked-by`, or earlier `--stage` siblings under the same parent), creating, assigning, or changing status does not start an agent run until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed. Once unblocked, an issue in an auto-start status starts a run for its agent or squad, or notifies a member assignee. `issue get --output json` includes `blocked_by` (each with `via: "manual"` or `"stage"`), `blocked_count`, and `blocking` (issues waiting on this one). Direct @-mentions and comment replies still start runs while blockers remain.
 
 ### Update Issue
 
@@ -854,9 +865,8 @@ multica issue status <id> in_progress
 ```
 
 Built-in statuses: `backlog`, `todo`, `in_progress`, `in_review`, `done`, `blocked`,
-`cancelled`. A workspace can define custom statuses on top of these; their keys are
-shown in **Settings → Issue Statuses**, and passing an unknown value returns the full
-list.
+`cancelled`. To find the keys for custom statuses, run `multica issue-status list`
+or open **Settings → Workflows → Status library**.
 
 To cancel an issue because it duplicates another, mark it so the original lists it:
 

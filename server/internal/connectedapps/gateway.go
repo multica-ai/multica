@@ -308,10 +308,47 @@ func jsonResult(v any) map[string]any {
 		return textResult("failed to encode result", true)
 	}
 	text := string(raw)
-	if len(text) > maxResultBytes {
-		text = text[:maxResultBytes] + "\n…(truncated)"
+	if len(text) <= maxResultBytes {
+		return textResult(text, false)
 	}
-	return textResult(text, false)
+	// A byte cut through the JSON (and possibly through a multi-byte
+	// character) leaves the agent text it cannot parse. Return a valid JSON
+	// envelope instead, keeping as much of the original text as fits.
+	return textResult(truncatedJSONResult(text), false)
+}
+
+// truncatedJSONResult wraps the start of an oversized JSON result in
+// {"truncated":true,"preview":"..."} and keeps the whole envelope within
+// maxResultBytes.
+func truncatedJSONResult(text string) string {
+	encode := func(preview string) string {
+		out, _ := json.Marshal(struct {
+			Truncated bool   `json:"truncated"`
+			Preview   string `json:"preview"`
+		}{Truncated: true, Preview: preview})
+		return string(out)
+	}
+	// runeFloor backs n up to the start of a UTF-8 character.
+	runeFloor := func(n int) int {
+		for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		return n
+	}
+	// The encoded size only grows as the preview gets longer, but escaping
+	// (quotes, backslashes, control characters, <>&) can expand each byte
+	// several times over. Binary-search the longest prefix whose envelope
+	// fits; an empty preview always does.
+	lo, hi := 0, min(len(text), maxResultBytes)
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if len(encode(text[:runeFloor(mid)])) <= maxResultBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return encode(text[:runeFloor(lo)])
 }
 
 type toolCallParams struct {

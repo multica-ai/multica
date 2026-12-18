@@ -10,6 +10,7 @@ export type ShortcutActionId =
   | "createIssue"
   | "toggleSidebar"
   | "toggleRightSidebar"
+  | "cyclePageWidth"
   | "toggleChat"
   | "newChat"
   | "findInIssue"
@@ -120,6 +121,14 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "toggleRightSidebar",
     category: "general",
     defaultShortcut: primary("/"),
+    allowInEditable: false,
+  },
+  // Shift+W cycles page reading width (Standard -> Wide -> Full) across
+  // reading surfaces without colliding with Cmd+W / Ctrl+W tab closing.
+  {
+    id: "cyclePageWidth",
+    category: "general",
+    defaultShortcut: createShortcutChord("W", { shift: true }),
     allowInEditable: false,
   },
   // Mod+J follows the "toggle a docked panel" convention, and is one of the few

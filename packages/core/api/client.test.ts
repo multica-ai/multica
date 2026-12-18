@@ -3787,3 +3787,55 @@ describe("workspace guest lists", () => {
     expect(init.headers["X-Client-Capabilities"]).toBe(WORKSPACE_GUESTS_CAPABILITY);
   });
 });
+
+describe("GitHub star daemon relay client validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("rejects non-boolean ok values like string 'false' via Zod parseWithFallback", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: "false" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.starGithubRepoViaDaemon("probe-tok-1");
+    expect(res).toEqual({ ok: false });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/me/star-prompt/github-star/star",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ probe_token: "probe-tok-1" }),
+      }),
+    );
+  });
+
+  it("parses check probe_token and falls back to unavailable on malformed status", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "not_starred", probe_token: "tok-abc" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "bogus" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.checkGithubStarViaDaemon()).toEqual({
+      status: "not_starred",
+      probe_token: "tok-abc",
+    });
+    expect(await client.checkGithubStarViaDaemon()).toEqual({
+      status: "unavailable",
+    });
+  });
+});

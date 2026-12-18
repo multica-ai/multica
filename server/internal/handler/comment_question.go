@@ -249,7 +249,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		QuestionAnswer:          true,
 		FreshReply:              true,
 	})
-	started := commentResultsTriggeredAgent(h.enqueueCommentAgentTriggers(startCtx, issue, answer.ID, triggers))
+	started := commentResultsTriggeredAgent(h.enqueueCommentAgentTriggers(startCtx, issue, commentDeliverySource{Comment: answer, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, triggers))
 
 	// Everything after the start attempt has its own deadline, so a start
 	// that used up its time cannot also starve the follow-up.

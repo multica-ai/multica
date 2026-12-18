@@ -73,7 +73,11 @@ Abra o registro completo para ver cada mensagem entregue junto às etapas da exe
 
 ## Mesclagem de comentários consecutivos
 
-Quando o mesmo agente já tem uma execução aguardando na tarefa, novos comentários são mesclados nessa execução pendente e tratados juntos quando ela começar. Se o agente já estiver em execução, cada comentário é tratado conforme a opção escolhida na caixa de comentários; veja a seção anterior. Você pode continuar adicionando informações sem esperar o agente responder.
+Quando o mesmo agente já tem uma execução aguardando na tarefa, novos comentários normalmente são mesclados nessa execução pendente e tratados juntos quando ela começar. Se o agente já estiver em execução, cada comentário é tratado conforme a opção escolhida na caixa de comentários; veja a seção anterior. Você pode continuar adicionando informações sem esperar o agente responder.
+
+Comentários aceitos para uma execução seguinte sobrevivem a uma reinicialização do servidor. Quando o commit revisado de um pull request vinculado muda, a execução seguinte usa o commit revisado atual em vez de entrar em uma execução aguardando para um commit mais antigo.
+
+Uma entrada pendente é descartada se quem a enviou perder a permissão ou se o roteamento deixar de apontar para esse agente; restaurar o acesso ou a atribuição não a reenvia. O reenvio automático após uma interrupção pelo sistema é limitado: no máximo duas novas tentativas de execução por versão aceita do comentário. Reconstruir um lote depois que outro comentário é editado ou excluído não consome esse limite. Alterar o texto do comentário inicia um novo limite.
 
 Quando um comentário menciona vários agentes diferentes com `@`, cada agente recebe sua própria execução; múltiplas menções que apontam para o mesmo agente mantêm apenas uma.
 

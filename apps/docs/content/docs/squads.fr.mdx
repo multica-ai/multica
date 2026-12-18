@@ -29,7 +29,7 @@ Pour créer un squad, il faut un nom et un chef. Le chef du squad en devient aut
 
 ## Déroulement de l'exécution après l'assignation
 
-Lorsqu'une tâche dans un statut actif (ni en attente ni terminal) est assignée à un squad, Multica met immédiatement en file une exécution pour l'**agent chef** (et non pour chaque membre). Le déroulement est ensuite le suivant :
+Lorsque vous assignez une tâche à un squad, Multica met en file une seule exécution pour l’**agent chef** si le statut autorise le démarrage automatique et qu’il ne reste aucun [bloqueur](/issues#relations).
 
 1. **Le chef récupère l'exécution.** Le runtime de l'agent prend en charge l'exécution lors de sa prochaine interrogation, comme pour toute autre assignation d'agent.
 2. **Le chef reçoit ses consignes.** Au moment de la récupération, Multica ajoute trois sections au prompt système du chef — voir [Ce que le chef voit à chaque tour](#ce-que-le-chef-voit-à-chaque-tour) ci-dessous.
@@ -38,7 +38,7 @@ Lorsqu'une tâche dans un statut actif (ni en attente ni terminal) est assignée
 5. **Le tour de répartition laisse la tâche parente en `in_progress`.** Même contrat de statut géré par l'agent que pour une assignation directe à un agent — coordonner le squad revient à traiter la demande de la tâche parente, qui passe donc de `todo` à `in_progress` ; répartir le travail entre les membres n'est pas une livraison, donc elle y reste pendant que le squad travaille.
 6. **Le chef s'arrête.** Le chef ne réalise pas lui-même l'implémentation. Lorsque le membre délégué publie un retour — ou lorsqu'une sous-tâche ou une barrière d'étape se ferme — le chef est redéclenché (sauf si le squad laisse [les membres se passer la main](#mode-de-collaboration)) pour lire la mise à jour et, au choix, déléguer l'étape suivante, escalader, passer la tâche parente en `in_review` une fois l'objectif global atteint, ou rester silencieux. `done` est laissé à un relecteur humain ou aux intégrations existantes (par exemple une PR avec intention de fermeture qui est fusionnée).
 
-Si la tâche est dans un **statut en attente** (par exemple À planifier lorsque la mise en attente est activée, ou un statut personnalisé en attente) ou dans un statut terminal (`done` / `closed`), le chef n'est pas déclenché — même règle que pour une assignation directe à un agent.
+Comme pour [l’assignation directe à un agent](/assigning-issues), l’assignation à un squad ne lance rien dans un statut en attente ou terminal. Le statut À planifier ne met le travail en attente que si le démarrage automatique y est désactivé.
 
 La séquence ci-dessous ouvre **Platform Team** (chef : Engineer ; membres : Reviewer et Docs) puis assigne une tâche au squad afin que le chef coordonne le travail.
 

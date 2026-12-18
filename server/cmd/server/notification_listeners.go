@@ -894,9 +894,14 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if !ok {
 			return
 		}
-		issue, ok := payload["issue"].(handler.IssueResponse)
+		// Issues created via handler use IssueResponse; autopilot-created issues
+		// use map[string]any (see service/autopilot.go → IssueToMap).
+		issue, ok := extractIssueFields(payload["issue"])
 		if !ok {
 			return
+		}
+		if issue.WorkspaceID == "" {
+			issue.WorkspaceID = e.WorkspaceID
 		}
 
 		// Track who already got notified to avoid duplicates
@@ -1158,7 +1163,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType, commentType, sourceTaskID string
+		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
 		switch c := payload["comment"].(type) {
@@ -1167,6 +1172,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID = c.ID
 			commentContent = c.Content
 			authorType = c.AuthorType
+			authorID = c.AuthorID
 			commentType = c.Type
 			if c.SourceTaskID != nil {
 				sourceTaskID = *c.SourceTaskID
@@ -1185,6 +1191,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID, _ = c["id"].(string)
 			commentContent, _ = c["content"].(string)
 			authorType, _ = c["author_type"].(string)
+			authorID, _ = c["author_id"].(string)
 			commentType, _ = c["type"].(string)
 			switch st := c["source_task_id"].(type) {
 			case string:
@@ -1283,6 +1290,15 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,
 			newCommentDetails)
+
+		// Auto-subscribe @mentioned members AFTER dispatching notifications for
+		// this comment so existing subscriptions (issue, delegated, project)
+		// receive this comment's new_comment normally while newly mentioned
+		// members who muted mentions start following from subsequent comments.
+		if authorID == "" {
+			authorID = e.ActorID
+		}
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, mentions)
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.

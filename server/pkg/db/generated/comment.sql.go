@@ -3078,6 +3078,12 @@ WITH locked_issue AS MATERIALIZED (
               comment.quick_action_id, comment.via_plugin_id, comment.actor_source, comment.actor_source_label, comment.revision,
               comment.deleted_at, comment.question, comment.question_answer,
               comment.question_answered_at, comment.question_answer_comment_id, target.did_change
+), withdrawn_inputs AS (
+    DELETE FROM comment_delivery_obligation obligation
+    USING updated_comment
+    WHERE updated_comment.did_change
+      AND obligation.comment_id = updated_comment.id
+      AND obligation.workspace_id = updated_comment.workspace_id
 ), touched_issue AS (
     UPDATE issue
     SET revision = issue.revision + 1,

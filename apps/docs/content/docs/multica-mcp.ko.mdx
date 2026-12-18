@@ -96,9 +96,15 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 `list_members`는 이름이나 이메일(`query`)로 조회 가능한 멤버를 찾고 `current_user_id`를 함께 반환합니다. 태스크를 생성하거나 수정할 때 멤버의 `user_id`를 `assignee_id`로 사용하고 `assignee_type: member`를 지정하세요. 태스크 필터에도 같은 `user_id`를 사용합니다. 멤버십 행 ID는 담당자 ID가 아닙니다.
 
+`list_docs` 응답에 `next_offset`이 있으면 `scope`를 유지하고 그 값을 다음 호출의 `offset`에 넣으세요. `next_offset`이 없을 때까지 반복합니다. 여기서 오프셋의 단위는 문서 수입니다. 폴더 목록은 매번 반환되며, 중간에 문서를 추가하거나 삭제하면 일부 항목이 빠지거나 중복될 수 있습니다.
+
 쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 
+`create_issue`와 `update_issue`에서 `start_date`와 `due_date`는 `YYYY-MM-DD` 형식으로 지정합니다. `update_issue`에서 `null`이나 `""`를 보내면 해당 날짜가 지워지고, 필드를 생략하면 기존 값이 유지됩니다. `description_edits`와 다른 필드를 함께 보내면 설명을 먼저 수정합니다. 두 번째 쓰기가 실패하면 태스크를 다시 읽은 뒤 재시도하세요.
+
 모든 호출은 워크스페이스 멤버 권한, 비공개 프로젝트·문서 ACL 및 머신 자격 증명 보호 규칙을 적용합니다. 읽기 전용 권한에서는 쓰기 도구가 숨겨지고 서버에서 거부됩니다.
+
+`content[0].text`에 담기는 JSON의 크기는 최대 60,000바이트입니다. 결과가 이 제한을 넘으면 서버는 긴 텍스트와 목록을 줄이고 `truncated`를 `true`로 설정합니다. 이때 `truncated_fields`에 영향을 받은 최상위 필드 목록이 표시되고, `continuation`은 Multica에서 태스크를 여는 등 나머지 내용을 읽는 방법을 안내합니다. 일부 도구는 결과를 직접 제한에 맞춥니다. `list_docs`, `get_doc`, `get_issue`는 나머지를 읽을 수 있도록 `next_offset` 또는 `next_cursor`를 반환하고, `list_members`는 `truncated`만 설정합니다. 읽기 요청 시 이 제한 안에서 유용한 데이터를 반환할 수 없으면 도구는 `isError`를 `true`로 설정하고 `result_too_large` 코드를 반환합니다. 성공한 쓰기는 오류로 보고되지 않습니다. 짧은 미리보기조차 들어가지 않으면 결과에는 작성된 객체의 ID와 리비전만 남습니다. 결과가 줄어들었다는 이유로 쓰기 작업을 반복하지 마세요.
 
 ### 긴 문서와 토론 읽기
 
@@ -108,7 +114,7 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 - **토론**을 살펴볼 때 `get_issue`에 `issue`를 전달하면 스레드 요약이 반환됩니다. 스레드를 펼치려면 첫 댓글 ID를 `thread_id`에 넣으세요. 이전 스레드나 답글을 읽으려면 `thread_id`를 그대로 두고 `next_cursor`를 `cursor`로 전달하세요. 이전 고정 댓글은 별도 호출에서 `pinned_next_cursor`를 `cursor`로 전달해 읽으세요.
 - **태스크 설명이나 댓글**을 이어서 읽으려면 `get_issue`의 `content_of`에 `"description"` 또는 댓글 ID를 지정하고 각각 `description_next_offset` 또는 `content_next_offset`을 `offset`에 넣으세요. `omitted_issue_fields`에 있는 필드는 이름을 `content_of`에 넣고 오프셋 0부터 읽으세요. 이후 호출에는 첫 응답의 `digest`를 매번 포함하세요. `next_offset`이 더 이상 나오지 않을 때까지 읽으세요.
 
-오프셋은 바이트 단위입니다. 리비전이 바뀌거나 다이제스트가 일치하지 않으면 이미 읽은 부분을 버리고 오프셋 0부터 다시 읽으세요.
+`get_doc`과 `get_issue`의 텍스트 오프셋은 바이트 단위입니다. 리비전이 바뀌거나 다이제스트가 일치하지 않으면 이미 읽은 부분을 버리고 오프셋 0부터 다시 읽으세요.
 
 ### 읽기 전용 MCP Resources
 
