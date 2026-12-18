@@ -104,6 +104,8 @@ multica mcp --workspace <workspace-slug>
 
 所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
 
+`content[0].text` 中的 JSON 上限為 60,000 位元組。結果超過此限制時，伺服器會縮短較長的文字和清單，將 `truncated` 設為 `true`，在 `truncated_fields` 列出受影響的頂層欄位，並在 `continuation` 說明如何查看其餘內容，例如在 Multica 中開啟任務。部分工具會自行控制結果大小：`list_docs`、`get_doc` 和 `get_issue` 會傳回 `next_offset` 或 `next_cursor` 供讀取其餘內容，`list_members` 只設定 `truncated`。如果讀取時無法在此限制內傳回有用的資料，工具會將 `isError` 設為 `true` 並傳回錯誤碼 `result_too_large`。成功的寫入不會被回報為錯誤：如果連簡短預覽都放不下，結果只保留已寫入物件的 ID 和版本。不要因為結果被縮短而重複寫入。
+
 ### 讀取長文件和討論
 
 `resources/read` 會截斷超過 60,000 位元組的 Markdown。要讀取完整內容，請改用對應工具，每次傳入同一個文件或任務 ID。

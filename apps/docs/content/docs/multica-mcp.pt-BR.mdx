@@ -104,6 +104,8 @@ Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comme
 
 Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e documentos privados e proteções de credenciais de máquina. Concessões somente leitura ocultam ferramentas de escrita e as bloqueiam no servidor.
 
+O JSON em `content[0].text` tem um limite de 60.000 bytes. Quando um resultado ultrapassa esse limite, o servidor encurta textos e listas longos, define `truncated` como `true`, lista os campos de primeiro nível afetados em `truncated_fields` e explica em `continuation` como ler o restante, por exemplo, abrindo a tarefa no Multica. Algumas ferramentas ajustam o próprio resultado: `list_docs`, `get_doc` e `get_issue` retornam `next_offset` ou `next_cursor` para ler o restante, e `list_members` define apenas `truncated`. Se uma leitura não puder retornar dados úteis dentro desse limite, a ferramenta define `isError` como `true` e retorna o código `result_too_large`. Uma escrita bem-sucedida nunca é informada como erro: se nem uma prévia curta couber, o resultado mantém apenas os IDs e as revisões dos objetos gravados. Não repita uma escrita só porque o resultado veio encurtado.
+
 ### Ler documentos e discussões longos
 
 `resources/read` corta o Markdown que ultrapassa 60.000 bytes. Para ler o conteúdo completo, use a ferramenta correspondente com o mesmo ID de documento ou tarefa em cada chamada.

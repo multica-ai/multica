@@ -104,6 +104,8 @@ Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`
 
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
 
+Le JSON dans `content[0].text` est limité à 60 000 octets. Si un résultat dépasse cette limite, le serveur raccourcit les textes et les listes longs, définit `truncated` sur `true`, liste les champs de premier niveau concernés dans `truncated_fields` et indique dans `continuation` comment lire la suite, par exemple en ouvrant la tâche dans Multica. Certains outils ajustent eux-mêmes leur résultat : `list_docs`, `get_doc` et `get_issue` renvoient `next_offset` ou `next_cursor` pour lire la suite, et `list_members` ne définit que `truncated`. Si une lecture ne peut renvoyer aucune donnée utile dans cette limite, l’outil fixe `isError` à `true` et renvoie le code `result_too_large`. Une écriture réussie n’est jamais signalée comme une erreur : si même un aperçu court ne tient pas, le résultat ne garde que les identifiants et les révisions des objets écrits. Ne répétez pas une écriture simplement parce que son résultat a été raccourci.
+
 ### Lire les longs documents et les discussions
 
 `resources/read` tronque le Markdown au-delà de 60 000 octets. Pour lire la suite, utilisez l’outil correspondant en gardant le même identifiant de document ou de tâche à chaque appel.
