@@ -42,6 +42,7 @@ const (
 	environmentStartFailureWindow = 10 * time.Minute
 
 	maxEnvironmentLogBytes        = 256 * 1024
+	maxEnvironmentResultBodyBytes = 6*maxEnvironmentLogBytes + 64*1024 // JSON can encode one log byte as six (\u00XX)
 	maxEnvironmentCommandError    = 500
 	maxDeclaredEnvironments       = 50
 	maxDeclaredEnvironmentStart   = 500
@@ -469,7 +470,7 @@ func (h *Handler) ReportEnvironmentCommandResult(w http.ResponseWriter, r *http.
 		return
 	}
 	var req EnvironmentCommandResultRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEnvironmentLogBytes+64*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEnvironmentResultBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
