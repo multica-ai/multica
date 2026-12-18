@@ -37,7 +37,9 @@ ORDER BY b.issue_id,b.via,i.number`
 // branch's issues by scanning the workspace's idx_issue_workspace_position
 // range, so even a single issue read a whole workspace's worth of index pages.
 // The fixture copies the tables the view reads into a scratch schema, with
-// workspace sizes whose statistics lead the old query to that plan.
+// workspace sizes whose statistics lead the old query to that plan. A single
+// issue reads through ListIssueBlockersForIssue, which must also reach a
+// generic plan under the default plan_cache_mode, or every call plans again.
 func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
@@ -154,10 +156,29 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 	for n := 1; n <= 100; n++ {
 		page = append(page, issue(3, n))
 	}
+	single := map[string]pgtype.UUID{
+		"stage 3 with a manual edge to stage 1": issue(3, 33),
+		"manual blockers":                       issue(3, 57),
+		"no blockers":                           issue(3, 45),
+	}
+	for name, id := range single {
+		rows, err := q.ListIssueBlockersForIssue(ctx, db.ListIssueBlockersForIssueParams{WorkspaceID: ws, IssueID: id})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := make([]db.ListIssueBlockersRow, len(rows))
+		for i, row := range rows {
+			got[i] = db.ListIssueBlockersRow(row)
+		}
+		if want := legacy([]pgtype.UUID{id}); !slices.Equal(got, want) {
+			t.Errorf("one issue, %s: got %+v, old query returns %+v", name, got, want)
+		}
+	}
+	scalarSQL := capture.sql
 	for name, ids := range map[string][]pgtype.UUID{
-		"stage 3 with a manual edge to stage 1": {issue(3, 33)},
-		"manual blockers":                       {issue(3, 57)},
-		"no blockers":                           {issue(3, 45)},
+		"stage 3 with a manual edge to stage 1": {single["stage 3 with a manual edge to stage 1"]},
+		"manual blockers":                       {single["manual blockers"]},
+		"no blockers":                           {single["no blockers"]},
 		"repeated, foreign and unknown ids": {
 			issue(3, 57), issue(3, 22), issue(3, 57), issue(4, 22), issue(4, 57),
 			{Bytes: [16]byte{1}, Valid: true}, issue(3, 13),
@@ -179,8 +200,37 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 
 	// The fixture's other tables are small enough that scanning them is the
 	// planner's honest choice; only reads of issue have to be by key.
-	plan := explainGeneric(capture.sql)
-	if strings.Contains(plan, "idx_issue_workspace_position") || strings.Contains(plan, "Seq Scan on issue ") {
-		t.Errorf("generic plan scans a workspace instead of looking up each issue:\n%s", plan)
+	for name, sql := range map[string]string{"ids": capture.sql, "one issue": scalarSQL} {
+		plan := explainGeneric(sql)
+		if strings.Contains(plan, "idx_issue_workspace_position") || strings.Contains(plan, "Seq Scan on issue ") {
+			t.Errorf("%s: generic plan scans a workspace instead of looking up each issue:\n%s", name, plan)
+		}
+	}
+
+	// Under the default plan_cache_mode, the statement for one issue switches
+	// to its generic plan after five custom ones. A new connection starts with
+	// an empty statement cache, so the counters belong to these calls only.
+	fresh, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close(context.Background())
+	var mode string
+	if err := fresh.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&mode); err != nil || mode != "auto" {
+		t.Fatalf("plan_cache_mode = %q, err=%v; want auto", mode, err)
+	}
+	const calls = 8
+	for range calls {
+		if _, err := db.New(fresh).ListIssueBlockersForIssue(ctx, db.ListIssueBlockersForIssueParams{WorkspaceID: ws, IssueID: single["stage 3 with a manual edge to stage 1"]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var genericPlans, customPlans int64
+	if err := fresh.QueryRow(ctx, `SELECT generic_plans, custom_plans FROM pg_prepared_statements
+		WHERE statement LIKE '-- name: ListIssueBlockersForIssue %'`).Scan(&genericPlans, &customPlans); err != nil {
+		t.Fatalf("read plan counters: %v", err)
+	}
+	if genericPlans != calls-5 {
+		t.Errorf("plans for one issue: generic=%d custom=%d, want generic=%d", genericPlans, customPlans, calls-5)
 	}
 }
