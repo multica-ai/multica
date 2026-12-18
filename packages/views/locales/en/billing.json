@@ -130,7 +130,8 @@
         "business_autopilots": "3,000 autopilot runs per member each month",
         "business_app_calls": "1,500 app calls per member each month",
         "business_storage": "100 GB of attachment storage per member",
-        "business_dashboard": "365 days of analytics history"
+        "business_dashboard": "365 days of analytics history",
+        "business_secret_scanning": "Comment secret scanning"
       }
     },
     "management": {

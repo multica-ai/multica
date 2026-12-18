@@ -14,6 +14,7 @@ export type BillingPaywallGate =
   | "agent_invocation_members"
   | "runtime_member_sharing"
   | "skill_access_members"
+  | "secret_scanning"
   | "team_app_accounts"
   | "paid_feature";
 
