@@ -2471,8 +2471,9 @@ const RuntimeRateLimitStatusSchema = z
 
 const RuntimeRateLimitWindowSchema = z.object({
   kind: z
-    .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "other"])
+    .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "monthly", "other"])
     .catch("other"),
+  label: z.string().optional().catch(undefined),
   used_percent: z.number().optional().catch(undefined),
   window_minutes: z.number().default(0).catch(0),
   resets_at: z.string().optional().catch(undefined),
@@ -2506,6 +2507,21 @@ const RuntimeRateLimitsSchema = z.object({
 
 export const RuntimeRateLimitsResponseSchema = z.object({
   rate_limits: RuntimeRateLimitsSchema.nullable().catch(null),
+}).loose();
+
+export const WorkspaceRuntimeRateLimitsResponseSchema = z.object({
+  rate_limits: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .default({})
+    .transform((entries) => {
+      const out: Record<string, z.infer<typeof RuntimeRateLimitsSchema>> = {};
+      for (const [id, raw] of Object.entries(entries)) {
+        const parsed = RuntimeRateLimitsSchema.safeParse(raw);
+        if (parsed.success) out[id] = parsed.data;
+      }
+      return out;
+    }),
 }).loose();
 
 export const RuntimeUpdateSchema = z.object({
@@ -5738,3 +5754,12 @@ export const ListMcpCallLogsResponseSchema = z.object({
   next_cursor: z.string().optional(),
   can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();
+
+export const GithubStarCheckResponseSchema = z.object({
+  status: z.enum(["starred", "not_starred", "unavailable"]).catch("unavailable"),
+  probe_token: z.string().min(1).optional().catch(undefined),
+});
+
+export const GithubStarActionResponseSchema = z.object({
+  ok: z.boolean().catch(false),
+});

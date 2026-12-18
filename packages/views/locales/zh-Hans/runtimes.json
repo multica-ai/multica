@@ -626,10 +626,10 @@
   },
   "rate_limits": {
     "title": "额度",
-    "caption": "执行运行时由 CLI 上报",
+    "caption": "由 CLI 在执行运行或定时检测时上报",
     "updated": "{{ago}}更新",
     "empty_title": "还没有额度数据",
-    "empty_hint": "该运行时下次执行运行时会自动记录。API Key 账号没有套餐额度。",
+    "empty_hint": "该运行时上报套餐额度后会自动显示。API Key 账号没有套餐额度。",
     "window_session": "会话",
     "window_session_hours": "会话 · {{hours}} 小时",
     "window_weekly": "本周",
@@ -655,6 +655,21 @@
     "credits_none": "无",
     "duration_minutes": "{{minutes}} 分钟",
     "duration_hours": "{{hours}} 小时 {{minutes}} 分",
-    "duration_days": "{{days}} 天 {{hours}} 小时"
+    "duration_days": "{{days}} 天 {{hours}} 小时",
+    "window_monthly": "本月",
+    "short_monthly": "本月",
+    "remaining": "剩余 {{pct}}%",
+    "remaining_short": "剩 {{pct}}%",
+    "reset_short": "已重置",
+    "bar_trigger": "额度",
+    "bar_aria": "运行时剩余用量",
+    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
+    "bar_provider_limited": "{{provider}} 已触顶",
+    "tab_my_online": "我的在线",
+    "tab_others": "其他",
+    "group_my_offline": "我的离线运行时",
+    "group_shared": "团队共享",
+    "empty_my_online": "暂无在线的个人运行时",
+    "manage_runtimes": "管理运行时"
   }
 }

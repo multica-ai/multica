@@ -63,6 +63,8 @@ Por exemplo:
 
 O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
 
+A prévia mostra os horários programados. Se o servidor definir uma duração positiva em [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables), cada gatilho cujo campo de minutos inclui `0` ou `30` recebe um atraso fixo. Por exemplo, com `4m`, cada ocorrência de `*/15 * * * *` recebe o mesmo atraso de menos de quatro minutos, inclusive nos minutos 15 e 45. O padrão é `0` (desativado).
+
 <Callout type="info">
 **Multica Cloud**: execuções iniciadas por programação ou webhook consomem a cota mensal do espaço de trabalho. A contagem recomeça no início de cada mês em UTC. Execuções iniciadas por um membro com **Executar agora** ficam fora da cota. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).
 </Callout>

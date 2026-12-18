@@ -62,8 +62,10 @@ ORDER BY created_at DESC, id DESC
 LIMIT @row_limit;
 
 -- name: CountSquadMemberHandoffsSince :one
+-- exclude_comment_id leaves out a replayed comment's own records.
 SELECT count(*) FROM activity_log
 WHERE issue_id = @issue_id
   AND action = 'squad_handoff'
   AND details->>'kind' = 'member'
-  AND created_at > @since;
+  AND created_at > @since
+  AND details->>'comment_id' IS DISTINCT FROM sqlc.narg(exclude_comment_id)::text;

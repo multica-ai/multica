@@ -477,6 +477,7 @@ describe("SearchCommand", () => {
         "command:inbox-mark-all-read",
         "command:inbox-archive-all-read",
         "command:theme",
+        "command:cycle-page-width",
         "command:feedback",
       ]);
     });

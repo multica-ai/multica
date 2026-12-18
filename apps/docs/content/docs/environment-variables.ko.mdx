@@ -47,7 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 앱 기본값 | 로그 수준 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 종료 신호를 받은 뒤 graceful shutdown을 시작하기 전 대기 시간 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 오프라인 런타임이 진행 중인 실행을 실패시키지 않고 재연결할 수 있는 유예 시간. `150s` 미만은 `150s`로 조정됨 |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (끔) | 분 필드에 0 또는 30이 포함된 오토파일럿 일정(`0 9 * * *`, `*/30 * * * *` 등)을 분산해 한꺼번에 시작하지 않게 합니다. 각 일정은 예정 시간보다 일정 시간 늦게 실행되며, 지연은 트리거 ID로 정해지는 `0`부터 이 값 사이의 고정값입니다. 다른 분의 일정은 제시간에 실행됩니다. `4m` 같은 Go duration 값을 받습니다 |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (끔) | cron 분 필드에 0 또는 30이 포함된 일정은 트리거 ID로 정해진 고정 지연 시간이 매번 적용됩니다. 지연 시간은 0 이상이며 설정한 Go duration 값(예: `4m`)보다 작습니다. 다른 일정에는 적용되지 않습니다. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. 댓글 합계가 16 MiB를 넘는 태스크는 댓글 없이 인덱싱되므로, 로컬 검색으로는 해당 댓글의 내용을 찾을 수 없습니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 분석 페이지에서 365일 범위를 활성화합니다. 1년 단위 대시보드 쿼리가 데이터베이스에 너무 느리면 `off`로 설정하세요 |
 | `FF_AGENT_QUESTIONS` | `on` | 새 태스크 지침에 `multica issue question ask`로 질문 카드를 게시하는 방법을 추가합니다. `off`로 설정하면 안내만 빠지며 에이전트는 계속 질문을 게시하고 멤버는 답변할 수 있습니다. |

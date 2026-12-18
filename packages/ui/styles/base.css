@@ -69,6 +69,31 @@
   initial-value: transparent;
 }
 
+/* Stable vertical scrollbar gutter with inline-end inset compensation for
+ * scrollable panels and lists whose visual edge padding is `--sb-pad` (default
+ * 0.5rem / 8px). On fine-pointer WebKit/Blink, `*::-webkit-scrollbar` allocates
+ * a classic 10px track (`--sb-gutter`) even while the thumb rests transparent;
+ * without `scrollbar-gutter: stable`, toggling collapsible sections across the
+ * overflow boundary shifts content width by 10px. Trimming inline-end padding
+ * down to a 2px floor keeps focus rings unclipped inside the scrollport, leaves
+ * 4px clear of the 6px capsule thumb, and avoids a lopsided 18px right gap. On
+ * coarse-pointer / overlay-scrollbar platforms (`--sb-gutter: 0px`), padding
+ * stays symmetric at `--sb-pad`. */
+@utility scrollbar-gutter-panel {
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--sb-pad, 0.5rem);
+  padding-inline-end: max(0.125rem, calc(var(--sb-pad, 0.5rem) - var(--sb-gutter)));
+}
+
+/* Matches `PanelHeader`'s 28px trailing action centre to a 24px `PanelSection`
+ * action inside `scrollbar-gutter-panel` for standard overlay (`--sb-gutter:
+ * 0px` → 24px) and fine-pointer WebKit/Blink (`--sb-gutter: 10px` → 28px)
+ * scrollbars. Under `forced-colors: active`, the OS restores native `thin`
+ * scrollbars whose width is platform-defined, so `--sb-gutter` stays `0px`. */
+@utility pe-panel-header {
+  padding-inline-end: calc(0.625rem + max(0px, var(--sb-gutter) - 0.375rem));
+}
+
 /* Shiki dual themes: CSS-only light/dark switching via CSS variables */
 /* @see https://shiki.style/guide/dual-themes */
 .shiki,
@@ -640,6 +665,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   * {
     scrollbar-width: thin;
     scrollbar-color: auto;
+    --sb-gutter: 0px;
   }
 }
 
@@ -666,6 +692,7 @@ html[data-resizing] [data-right-sidebar-panel] {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    --sb-gutter: 0px;
   }
   /* Unified quiet slim-capsule scrollbar for fine-pointer WebKit/Blink
    * (Chrome, Electron, Safari). Setting standard `scrollbar-width` /
@@ -679,10 +706,11 @@ html[data-resizing] [data-right-sidebar-panel] {
         scrollbar-width: auto;
         scrollbar-color: auto;
         --sb-thumb: transparent;
+        --sb-gutter: 10px;
       }
       *::-webkit-scrollbar {
-        width: 10px;
-        height: 10px;
+        width: var(--sb-gutter);
+        height: var(--sb-gutter);
       }
       *::-webkit-scrollbar-track {
         background: var(--scrollbar-track);

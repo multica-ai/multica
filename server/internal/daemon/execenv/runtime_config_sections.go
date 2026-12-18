@@ -401,7 +401,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Available Commands\n\n")
 	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
-	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
+	b.WriteString("- `multica issue get <id> --compact --output json` — issue detail; add `--fields <list>` (e.g. id,title,status,description) to read only some fields.\n")
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
@@ -789,7 +789,7 @@ func writeWorkflowChat(b *strings.Builder) {
 	b.WriteString("**You are in chat mode.**\n\n")
 	b.WriteString("- Respond conversationally and helpfully to the user's message\n")
 	b.WriteString("- You have full access to the `multica` CLI to look up issues, workspace info, members, agents, etc.\n")
-	b.WriteString("- If asked about issues, use `multica issue list --output json` or `multica issue get <id> --output json`\n")
+	b.WriteString("- If asked about issues, list with `multica issue list --fields id,identifier,title,status,status_category,priority,assignee_type,assignee_id,project_id,parent_issue_id,updated_at --output json`; read one with `multica issue get <id> --compact --output json`\n")
 	b.WriteString("- If asked about the workspace, use `multica workspace get --output json`\n")
 	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
 	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
@@ -1140,6 +1140,20 @@ func writeMentions(b *strings.Builder, docsEnabled bool, kind taskKind) {
 	}
 }
 
+// writeChatReferences explains read-only structured mention links in direct chat.
+func writeChatReferences(b *strings.Builder, docsEnabled bool) {
+	b.WriteString("## Mention References\n\n")
+	b.WriteString("In direct chat, `mention://` links (`member`, `agent`, `squad`, `issue`, `project`")
+	if docsEnabled {
+		b.WriteString(", `doc`")
+	}
+	b.WriteString(") are **read-only structured references** — they do NOT notify humans or enqueue other agents. Use the IDs inside them when fetching context (`multica issue get`, ")
+	if docsEnabled {
+		b.WriteString("`multica doc get`, ")
+	}
+	b.WriteString("etc.) or when the user asks you to create/assign an issue.\n\n")
+}
+
 // writeAttachments emits the Attachments pointer.
 func writeAttachments(b *strings.Builder) {
 	b.WriteString("## Attachments\n\n")
@@ -1415,6 +1429,8 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 
 	if taskKind == kindIssue || taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled, taskKind)
+	} else if taskKind == kindChat {
+		writeChatReferences(&b, ctx.DocsEnabled)
 	}
 	if taskKind == kindIssue {
 		writeAttachments(&b)
