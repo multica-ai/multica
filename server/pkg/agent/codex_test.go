@@ -55,8 +55,9 @@ func TestSupplementCodexTurnTargetsExactActiveTurn(t *testing.T) {
 	}
 	c.stdin = stdin
 
-	if err := supplementCodexTurn(context.Background(), c, "keep the original goal and add this"); err != nil {
-		t.Fatalf("supplementCodexTurn: %v", err)
+	steering := &codexTurnSteering{client: c, runCtx: t.Context()}
+	if err := steering.supplement(t.Context(), "keep the original goal and add this"); err != nil {
+		t.Fatalf("supplement: %v", err)
 	}
 	lines := stdin.Lines()
 	if len(lines) != 1 {
@@ -87,12 +88,50 @@ func TestSupplementCodexTurnTargetsExactActiveTurn(t *testing.T) {
 func TestSupplementCodexTurnFailsClosedWithoutActiveTurn(t *testing.T) {
 	c, stdin, _ := newTestCodexClient(t)
 	c.threadID = "thread-current"
-	if err := supplementCodexTurn(context.Background(), c, "extra"); err == nil {
-		t.Fatal("supplementCodexTurn succeeded without an active turn")
+	steering := &codexTurnSteering{client: c, runCtx: t.Context()}
+	if err := steering.supplement(t.Context(), "extra"); err == nil {
+		t.Fatal("supplement succeeded without an active turn")
 	}
 	if len(stdin.Lines()) != 0 {
 		t.Fatalf("wrote a steer request without an active turn: %v", stdin.Lines())
 	}
+}
+
+func TestSupplementCodexTurnQueuedSteersRespectCancellationAndReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, stdin, _ := newTestCodexClient(t)
+		c.setThreadID("thread")
+		c.setActiveTurnID("first")
+		steering := &codexTurnSteering{client: c, runCtx: t.Context(), startup: newCodexStartupSupplements()}
+		first := make(chan error, 1)
+		go func() { first <- steering.supplement(t.Context(), "accepted") }()
+		synctest.Wait()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		queued := make(chan error, 1)
+		go func() { queued <- steering.supplement(ctx, "withdrawn") }()
+		synctest.Wait()
+		cancel()
+		if err := <-queued; !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued steer: %v", err)
+		}
+
+		// The first RPC is still pending as the pooled process changes turns.
+		go func() { queued <- steering.supplement(t.Context(), "stale") }()
+		synctest.Wait()
+		steering.ended.Store(true)
+		c.setActiveTurnID("next")
+		c.handleLine(`{"jsonrpc":"2.0","id":1,"result":{}}`)
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-queued; !errors.Is(err, ErrSupplementTurnEnded) || steering.ready() {
+			t.Fatalf("stale steer: %v, ready=%v", err, steering.ready())
+		}
+		if len(stdin.Lines()) != 1 {
+			t.Fatalf("unexpected steers: %v", stdin.Lines())
+		}
+	})
 }
 
 type fakeStdin struct {

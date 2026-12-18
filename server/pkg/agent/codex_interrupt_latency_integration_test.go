@@ -172,7 +172,7 @@ func runCodexInterruptSample(t *testing.T, path, model string, scenario codexInt
 		Timeout:              scenario.sampleTimeout,
 		TurnInterruptTimeout: 10 * time.Second,
 		ThinkingLevel:        "low",
-	}, 1)
+	}, 1, newCodexStartupSupplements())
 	if err != nil {
 		t.Fatalf("start Codex sample: %v", err)
 	}
