@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,8 +24,11 @@ import (
 //
 // agy loads the other two files on every run and they win a same-name clash:
 // their entry starts, with its own command and credentials, and the managed
-// one is skipped without a word. A run whose managed set clashes with either
-// file therefore fails before agy starts.
+// one is skipped without a word. When an entry in either file already matches
+// the managed server's effective configuration (and is enabled without extra
+// local modifiers), we reuse it and omit it from the --add-dir config; any
+// divergent, disabled, or unrecognized same-name entry still fails closed
+// before agy starts.
 
 const (
 	antigravityMcpDirPrefix = "multica-agy-mcp-"
@@ -73,15 +78,22 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 	if len(servers) == 0 {
 		return "", notice, nil
 	}
+	remaining, reused, err := resolveAntigravityMcpClashes(servers, antigravityGlobalMcpConfigPath(), opts.Cwd)
+	if err != nil {
+		return "", "", err
+	}
+	if len(reused) > 0 && b.cfg.Logger != nil {
+		b.cfg.Logger.Info("agy managed MCP servers already defined identically in existing config; reusing existing entries", "servers", reused)
+	}
+	if len(remaining) == 0 {
+		return "", notice, nil
+	}
 	if b.cfg.BuiltinRuntime {
 		if err := antigravityMcpVersionError(b.cfg.CLIVersion); err != nil {
 			return "", "", err
 		}
 	}
-	if err := antigravityMcpNameClash(servers, antigravityGlobalMcpConfigPath(), opts.Cwd); err != nil {
-		return "", "", err
-	}
-	dir, err = writeAntigravityMcpDir(servers)
+	dir, err = writeAntigravityMcpDir(remaining)
 	return dir, notice, err
 }
 
@@ -158,38 +170,67 @@ func antigravityGlobalMcpConfigPath() string {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
-// antigravityMcpNameClash fails when a managed server shares its name with an
-// entry in the global config or in the working directory's own
-// .agents/mcp_config.json, the two files agy prefers over --add-dir ones.
-func antigravityMcpNameClash(servers map[string]any, globalPath, cwd string) error {
+type antigravityEffectiveMcpServer struct {
+	command string
+	args    []string
+	env     map[string]any
+	url     string
+	headers map[string]any
+}
+
+// resolveAntigravityMcpClashes checks managed servers against ~/.gemini/config/mcp_config.json
+// and <cwd>/.agents/mcp_config.json, the two files agy prefers over --add-dir ones.
+// If an existing enabled entry matches the managed server's effective
+// configuration (with no extra local modifiers), it is reused and omitted from
+// remaining; otherwise, the run fails closed before agy starts.
+func resolveAntigravityMcpClashes(servers map[string]any, globalPath, cwd string) (remaining map[string]any, reused []string, err error) {
 	files := []string{globalPath}
 	if cwd != "" {
 		files = append(files, filepath.Join(cwd, ".agents", "mcp_config.json"))
 	}
+	matched := make(map[string]bool)
 	for _, file := range files {
 		if file == "" {
 			continue
 		}
-		existing := readAntigravityMcpNames(file)
+		existing := readAntigravityMcpEntries(file)
 		var clash []string
-		for name := range servers {
-			if existing[name] {
-				clash = append(clash, "`"+name+"`")
+		for name, managedRaw := range servers {
+			existingRaw, exists := existing[name]
+			if !exists {
+				continue
 			}
+			managedCanon, okM := canonicalAntigravityManagedServer(managedRaw)
+			existingCanon, okE := parseAntigravityExistingMcpServer(existingRaw)
+			if okM && okE && reflect.DeepEqual(managedCanon, existingCanon) {
+				matched[name] = true
+				continue
+			}
+			clash = append(clash, "`"+name+"`")
 		}
 		if len(clash) > 0 {
 			sort.Strings(clash)
-			return fmt.Errorf("antigravity MCP server %s is also defined in %s, and agy would start that entry instead of the one Multica manages; rename the server in Multica or remove it from that file", strings.Join(clash, ", "), file)
+			return nil, nil, fmt.Errorf("antigravity MCP server %s is also defined in %s with a different configuration, and agy would start that entry instead of the one Multica manages; align the two configurations, rename the server in Multica, or remove it from one side", strings.Join(clash, ", "), file)
 		}
 	}
-	return nil
+
+	remaining = make(map[string]any, len(servers))
+	for name, server := range servers {
+		if matched[name] {
+			reused = append(reused, name)
+			continue
+		}
+		remaining[name] = server
+	}
+	sort.Strings(reused)
+	return remaining, reused, nil
 }
 
-// readAntigravityMcpNames returns the server names in one mcp_config.json. agy
-// parses the file as strict JSON and treats an empty file as no servers. A
-// file that is missing or that agy could not parse either names nothing here;
-// in the second case agy reports the error itself.
-func readAntigravityMcpNames(path string) map[string]bool {
+// readAntigravityMcpEntries returns the raw server definitions in one
+// mcp_config.json. agy parses the file as strict JSON and treats an empty file
+// as no servers. A file that is missing or that agy could not parse returns
+// nil; in the second case agy reports the error itself.
+func readAntigravityMcpEntries(path string) map[string]json.RawMessage {
 	raw, err := os.ReadFile(path)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -200,11 +241,212 @@ func readAntigravityMcpNames(path string) map[string]bool {
 	if json.Unmarshal(raw, &doc) != nil {
 		return nil
 	}
-	names := make(map[string]bool, len(doc.McpServers))
-	for name := range doc.McpServers {
-		names[name] = true
+	return doc.McpServers
+}
+
+func canonicalAntigravityManagedServer(raw any) (antigravityEffectiveMcpServer, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return antigravityEffectiveMcpServer{}, false
 	}
-	return names
+	if cmdRaw, hasCmd := m["command"]; hasCmd {
+		for k := range m {
+			if k != "command" && k != "args" && k != "env" {
+				return antigravityEffectiveMcpServer{}, false
+			}
+		}
+		cmd, ok := cmdRaw.(string)
+		if !ok || strings.TrimSpace(cmd) == "" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		args, ok := normalizeAntigravityStringSlice(m["args"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		env, ok := normalizeAntigravityMap(m["env"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		return antigravityEffectiveMcpServer{
+			command: cmd,
+			args:    args,
+			env:     env,
+		}, true
+	}
+	if urlRaw, hasURL := m["url"]; hasURL {
+		for k := range m {
+			if k != "url" && k != "headers" {
+				return antigravityEffectiveMcpServer{}, false
+			}
+		}
+		url, ok := urlRaw.(string)
+		if !ok || strings.TrimSpace(url) == "" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		headers, ok := normalizeAntigravityMap(m["headers"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		return antigravityEffectiveMcpServer{
+			url:     url,
+			headers: headers,
+		}, true
+	}
+	return antigravityEffectiveMcpServer{}, false
+}
+
+func parseAntigravityExistingMcpServer(raw json.RawMessage) (antigravityEffectiveMcpServer, bool) {
+	var entry map[string]any
+	if json.Unmarshal(raw, &entry) != nil || entry == nil {
+		return antigravityEffectiveMcpServer{}, false
+	}
+	if v, has := entry["disabled"]; has {
+		disabled, ok := v.(bool)
+		if !ok || disabled {
+			return antigravityEffectiveMcpServer{}, false
+		}
+	}
+	if v, has := entry["enabled"]; has {
+		enabled, ok := v.(bool)
+		if !ok || !enabled {
+			return antigravityEffectiveMcpServer{}, false
+		}
+	}
+	var kind string
+	if v, has := entry["type"]; has {
+		s, ok := v.(string)
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		kind = strings.ToLower(strings.TrimSpace(s))
+	}
+
+	_, hasCmd := entry["command"]
+	_, hasURL := entry["url"]
+	_, hasServerURL := entry["serverUrl"]
+	if hasCmd && (hasURL || hasServerURL) {
+		return antigravityEffectiveMcpServer{}, false
+	}
+
+	if hasCmd {
+		for k := range entry {
+			switch k {
+			case "command", "args", "env", "type", "disabled", "enabled":
+			default:
+				return antigravityEffectiveMcpServer{}, false
+			}
+		}
+		if kind != "" && kind != "stdio" && kind != "local" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		cmd, ok := entry["command"].(string)
+		if !ok || strings.TrimSpace(cmd) == "" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		args, ok := normalizeAntigravityStringSlice(entry["args"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		env, ok := normalizeAntigravityMap(entry["env"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		return antigravityEffectiveMcpServer{
+			command: cmd,
+			args:    args,
+			env:     env,
+		}, true
+	}
+
+	if hasURL || hasServerURL {
+		for k := range entry {
+			switch k {
+			case "url", "serverUrl", "headers", "type", "disabled", "enabled":
+			default:
+				return antigravityEffectiveMcpServer{}, false
+			}
+		}
+		if kind != "" && kind != "http" && kind != "streamable-http" && kind != "remote" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		var urlVal, serverURLVal string
+		if hasURL {
+			s, ok := entry["url"].(string)
+			if !ok {
+				return antigravityEffectiveMcpServer{}, false
+			}
+			urlVal = s
+		}
+		if hasServerURL {
+			s, ok := entry["serverUrl"].(string)
+			if !ok {
+				return antigravityEffectiveMcpServer{}, false
+			}
+			serverURLVal = s
+		}
+		if hasURL && hasServerURL && urlVal != serverURLVal {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		effectiveURL := urlVal
+		if effectiveURL == "" {
+			effectiveURL = serverURLVal
+		}
+		if strings.TrimSpace(effectiveURL) == "" {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		headers, ok := normalizeAntigravityMap(entry["headers"])
+		if !ok {
+			return antigravityEffectiveMcpServer{}, false
+		}
+		return antigravityEffectiveMcpServer{
+			url:     effectiveURL,
+			headers: headers,
+		}, true
+	}
+
+	return antigravityEffectiveMcpServer{}, false
+}
+
+func normalizeAntigravityStringSlice(raw any) ([]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	switch v := raw.(type) {
+	case []string:
+		if len(v) == 0 {
+			return nil, true
+		}
+		return slices.Clone(v), true
+	case []any:
+		if len(v) == 0 {
+			return nil, true
+		}
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func normalizeAntigravityMap(raw any) (map[string]any, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if len(m) == 0 {
+		return nil, true
+	}
+	return m, true
 }
 
 // writeAntigravityMcpDir writes <temp>/multica-agy-mcp-*/.agents/mcp_config.json.

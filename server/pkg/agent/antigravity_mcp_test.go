@@ -54,7 +54,10 @@ func TestAntigravityMcpNameClash(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	servers := map[string]any{"github": map[string]any{}, "multica_apps": map[string]any{}}
+	servers := map[string]any{
+		"github":       map[string]any{"command": "github-mcp"},
+		"multica_apps": map[string]any{"url": "https://example.test/apps"},
+	}
 
 	write := func(path, content string) {
 		t.Helper()
@@ -64,22 +67,25 @@ func TestAntigravityMcpNameClash(t *testing.T) {
 	}
 
 	// Missing, empty and malformed files name nothing.
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("missing files: %v", err)
+	remaining, reused, err := resolveAntigravityMcpClashes(servers, global, cwd)
+	if err != nil || !reflect.DeepEqual(remaining, servers) || len(reused) != 0 {
+		t.Fatalf("missing files: remaining=%#v reused=%v err=%v", remaining, reused, err)
 	}
 	write(global, "")
 	write(filepath.Join(cwd, ".agents", "mcp_config.json"), "{not json")
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("empty/malformed files: %v", err)
+	remaining, reused, err = resolveAntigravityMcpClashes(servers, global, cwd)
+	if err != nil || !reflect.DeepEqual(remaining, servers) || len(reused) != 0 {
+		t.Fatalf("empty/malformed files: remaining=%#v reused=%v err=%v", remaining, reused, err)
 	}
 
 	write(global, `{"mcpServers":{"other":{"command":"x"}}}`)
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("distinct names: %v", err)
+	remaining, reused, err = resolveAntigravityMcpClashes(servers, global, cwd)
+	if err != nil || !reflect.DeepEqual(remaining, servers) || len(reused) != 0 {
+		t.Fatalf("distinct names: remaining=%#v reused=%v err=%v", remaining, reused, err)
 	}
 
 	write(global, `{"mcpServers":{"github":{"command":"x"}}}`)
-	err := antigravityMcpNameClash(servers, global, cwd)
+	_, _, err = resolveAntigravityMcpClashes(servers, global, cwd)
 	if err == nil || !strings.Contains(err.Error(), "`github`") || !strings.Contains(err.Error(), global) {
 		t.Fatalf("global clash error = %v", err)
 	}
@@ -87,9 +93,194 @@ func TestAntigravityMcpNameClash(t *testing.T) {
 	write(global, `{}`)
 	workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
 	write(workdirConfig, `{"mcpServers":{"multica_apps":{"url":"https://example.test"}}}`)
-	err = antigravityMcpNameClash(servers, global, cwd)
+	_, _, err = resolveAntigravityMcpClashes(servers, global, cwd)
 	if err == nil || !strings.Contains(err.Error(), "`multica_apps`") || !strings.Contains(err.Error(), workdirConfig) {
 		t.Fatalf("working directory clash error = %v", err)
+	}
+}
+
+func TestResolveAntigravityMcpClashesReusesIdenticalEntries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("identical stdio with equivalent shape and key order", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		global := filepath.Join(dir, "global.json")
+		if err := os.WriteFile(global, []byte(`{"mcpServers":{
+			"tool":{"type":"stdio","command":"sh","args":["-c","exec my-mcp"],"env":{"B":"2","A":"1"},"disabled":false,"enabled":true},
+			"minimal":{"command":"bare-bin","args":[],"env":{}}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		servers := map[string]any{
+			"tool":    map[string]any{"command": "sh", "args": []string{"-c", "exec my-mcp"}, "env": map[string]any{"A": "1", "B": "2"}},
+			"minimal": map[string]any{"command": "bare-bin"},
+		}
+		remaining, reused, err := resolveAntigravityMcpClashes(servers, global, "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(remaining) != 0 {
+			t.Fatalf("remaining = %#v, want empty", remaining)
+		}
+		if !slices.Equal(reused, []string{"minimal", "tool"}) {
+			t.Fatalf("reused = %v, want [minimal tool]", reused)
+		}
+	})
+
+	t.Run("identical HTTP with url or legacy serverUrl", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		global := filepath.Join(dir, "global.json")
+		if err := os.WriteFile(global, []byte(`{"mcpServers":{
+			"remote":{"type":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer tok"}},
+			"legacy":{"serverUrl":"https://legacy.test/mcp","headers":{}}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		servers := map[string]any{
+			"remote": map[string]any{"url": "https://example.test/mcp", "headers": map[string]any{"Authorization": "Bearer tok"}},
+			"legacy": map[string]any{"url": "https://legacy.test/mcp"},
+		}
+		remaining, reused, err := resolveAntigravityMcpClashes(servers, global, "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(remaining) != 0 || !slices.Equal(reused, []string{"legacy", "remote"}) {
+			t.Fatalf("remaining=%#v reused=%v", remaining, reused)
+		}
+	})
+
+	t.Run("identical entry in workdir and mixed managed set", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		global := filepath.Join(dir, "global.json")
+		cwd := filepath.Join(dir, "work")
+		if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(global, []byte(`{"mcpServers":{"shared_global":{"command":"shared-cmd"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cwd, ".agents", "mcp_config.json"), []byte(`{"mcpServers":{"shared_workdir":{"url":"https://work.test/mcp"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		servers := map[string]any{
+			"shared_global":  map[string]any{"command": "shared-cmd"},
+			"shared_workdir": map[string]any{"url": "https://work.test/mcp"},
+			"managed_only":   map[string]any{"command": "managed-cmd", "args": []string{"--serve"}},
+		}
+		remaining, reused, err := resolveAntigravityMcpClashes(servers, global, cwd)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		wantRemaining := map[string]any{
+			"managed_only": map[string]any{"command": "managed-cmd", "args": []string{"--serve"}},
+		}
+		if !reflect.DeepEqual(remaining, wantRemaining) {
+			t.Fatalf("remaining = %#v, want %#v", remaining, wantRemaining)
+		}
+		if !slices.Equal(reused, []string{"shared_global", "shared_workdir"}) {
+			t.Fatalf("reused = %v, want [shared_global shared_workdir]", reused)
+		}
+	})
+
+	t.Run("one identical and one differing server names only differing", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		global := filepath.Join(dir, "global.json")
+		if err := os.WriteFile(global, []byte(`{"mcpServers":{
+			"same":{"command":"same-cmd"},
+			"diff":{"command":"other-cmd"}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		servers := map[string]any{
+			"same": map[string]any{"command": "same-cmd"},
+			"diff": map[string]any{"command": "managed-cmd"},
+		}
+		_, _, err := resolveAntigravityMcpClashes(servers, global, "")
+		if err == nil || !strings.Contains(err.Error(), "`diff`") || strings.Contains(err.Error(), "`same`") {
+			t.Fatalf("err = %v, want only `diff`", err)
+		}
+	})
+
+	t.Run("identical in global but conflicting in workdir still fails naming workdir", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		global := filepath.Join(dir, "global.json")
+		cwd := filepath.Join(dir, "work")
+		if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(global, []byte(`{"mcpServers":{"tool":{"command":"expected-cmd"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
+		if err := os.WriteFile(workdirConfig, []byte(`{"mcpServers":{"tool":{"command":"override-cmd"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		servers := map[string]any{"tool": map[string]any{"command": "expected-cmd"}}
+		_, _, err := resolveAntigravityMcpClashes(servers, global, cwd)
+		if err == nil || !strings.Contains(err.Error(), "`tool`") || !strings.Contains(err.Error(), workdirConfig) {
+			t.Fatalf("err = %v, want clash against %s", err, workdirConfig)
+		}
+	})
+}
+
+func TestResolveAntigravityMcpClashesFailsClosedOnDifferences(t *testing.T) {
+	t.Parallel()
+
+	stdioManaged := map[string]any{"srv": map[string]any{
+		"command": "npx",
+		"args":    []string{"-y", "pkg"},
+		"env":     map[string]any{"TOKEN": "a"},
+	}}
+	httpManaged := map[string]any{"srv": map[string]any{
+		"url":     "https://example.test/mcp",
+		"headers": map[string]any{"Authorization": "Bearer a"},
+	}}
+
+	cases := []struct {
+		name     string
+		managed  map[string]any
+		existing string
+	}{
+		{"different stdio command", stdioManaged, `{"command":"uvx","args":["-y","pkg"],"env":{"TOKEN":"a"}}`},
+		{"different stdio args", stdioManaged, `{"command":"npx","args":["-y","other"],"env":{"TOKEN":"a"}}`},
+		{"different stdio env value", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"b"}}`},
+		{"extra stdio env key", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a","EXTRA":"1"}}`},
+		{"different HTTP url", httpManaged, `{"url":"https://other.test/mcp","headers":{"Authorization":"Bearer a"}}`},
+		{"different HTTP headers", httpManaged, `{"url":"https://example.test/mcp","headers":{"Authorization":"Bearer b"}}`},
+		{"missing HTTP headers", httpManaged, `{"url":"https://example.test/mcp"}`},
+		{"transport mismatch", stdioManaged, `{"url":"https://example.test/mcp"}`},
+		{"existing disabled true", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a"},"disabled":true}`},
+		{"existing enabled false", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a"},"enabled":false}`},
+		{"extra disabledTools modifier", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a"},"disabledTools":["rm"]}`},
+		{"extra cwd modifier", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a"},"cwd":"/tmp"}`},
+		{"extra timeout modifier", stdioManaged, `{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"a"},"timeout":30}`},
+		{"extra oauth modifier", httpManaged, `{"url":"https://example.test/mcp","headers":{"Authorization":"Bearer a"},"oauth":{}}`},
+		{"existing type sse", httpManaged, `{"type":"sse","url":"https://example.test/mcp","headers":{"Authorization":"Bearer a"}}`},
+		{"malformed string entry", stdioManaged, `"oops"`},
+		{"empty object entry", stdioManaged, `{}`},
+		{"both command and url", stdioManaged, `{"command":"npx","url":"https://example.test/mcp"}`},
+		{"conflicting url and serverUrl", httpManaged, `{"url":"https://example.test/mcp","serverUrl":"https://other.test/mcp","headers":{"Authorization":"Bearer a"}}`},
+		{"non-string args element", stdioManaged, `{"command":"npx","args":["-y",123],"env":{"TOKEN":"a"}}`},
+		{"array command", stdioManaged, `{"command":["npx","-y","pkg"],"env":{"TOKEN":"a"}}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			global := filepath.Join(t.TempDir(), "global.json")
+			if err := os.WriteFile(global, []byte(`{"mcpServers":{"srv":`+tc.existing+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := resolveAntigravityMcpClashes(tc.managed, global, "")
+			if err == nil || !strings.Contains(err.Error(), "`srv`") || !strings.Contains(err.Error(), global) {
+				t.Fatalf("err = %v, want fail-closed error for `srv`", err)
+			}
+		})
 	}
 }
 
@@ -434,6 +625,87 @@ func TestAntigravityBackendKeepsMcpWaitOutOfLaterFailures(t *testing.T) {
 	if strings.Contains(result.Error, "still waiting for MCP") {
 		t.Fatalf("error blames a connected MCP server: %q", result.Error)
 	}
+}
+
+func TestAntigravityBackendReusesIdenticalGlobalOrWorkdirMcp(t *testing.T) {
+	t.Run("all managed entries identical in global config avoids add-dir and version floor", func(t *testing.T) {
+		home := redirectAntigravityHome(t)
+		globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		if err := os.WriteFile(globalPath, []byte(`{"mcpServers":{
+			"shared":{"command":"sh","args":["-c","exec my-mcp"]}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cwd := t.TempDir()
+		result, out := runFakeAntigravityMcp(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.5.30"},
+			ExecOptions{Cwd: cwd, McpConfig: json.RawMessage(`{"mcpServers":{
+				"shared":{"command":"sh","args":["-c","exec my-mcp"]},
+				"legacy":{"type":"sse","url":"https://example.test/sse"}
+			}}`)},
+		)
+		if result.Status != "completed" {
+			t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+		}
+		if _, err := os.Stat(filepath.Join(out, "mcp_config.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected no temp mcp_config.json when all active entries are reused")
+		}
+		addDirs, _ := os.ReadFile(filepath.Join(out, "add-dirs"))
+		if dirs := strings.Fields(string(addDirs)); len(dirs) != 1 || dirs[0] != filepath.Clean(cwd) {
+			t.Fatalf("--add-dir values = %v, want only [%s]", dirs, filepath.Clean(cwd))
+		}
+		prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
+		if !strings.Contains(string(prompt), "could not load these MCP servers in this run: `legacy`") {
+			t.Fatalf("prompt = %q, want unavailable notice for dropped SSE entry", prompt)
+		}
+	})
+
+	t.Run("mixed set delivers only non-identical servers via add-dir", func(t *testing.T) {
+		home := redirectAntigravityHome(t)
+		globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		if err := os.WriteFile(globalPath, []byte(`{"mcpServers":{
+			"shared_global":{"command":"sh","args":["-c","exec my-mcp"]}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cwd := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cwd, ".agents", "mcp_config.json"), []byte(`{"mcpServers":{
+			"shared_workdir":{"url":"https://work.test/mcp"}
+		}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		result, out := runFakeAntigravityMcp(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.6.0"},
+			ExecOptions{Cwd: cwd, McpConfig: json.RawMessage(`{"mcpServers":{
+				"shared_global":{"command":"sh","args":["-c","exec my-mcp"]},
+				"shared_workdir":{"url":"https://work.test/mcp"},
+				"multica_apps":{"type":"http","url":"http://127.0.0.1:9/mcp","headers":{"Authorization":"Bearer t"}}
+			}}`)},
+		)
+		if result.Status != "completed" {
+			t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+		}
+		delivered, err := os.ReadFile(filepath.Join(out, "mcp_config.json"))
+		if err != nil {
+			t.Fatalf("agy got no mcp_config.json: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(delivered, &doc); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"mcpServers": map[string]any{
+			"multica_apps": map[string]any{"url": "http://127.0.0.1:9/mcp", "headers": map[string]any{"Authorization": "Bearer t"}},
+		}}
+		if !reflect.DeepEqual(doc, want) {
+			t.Fatalf("delivered = %s, want %#v", delivered, want)
+		}
+	})
 }
 
 // setTestTempDir points os.TempDir at dir on every platform.

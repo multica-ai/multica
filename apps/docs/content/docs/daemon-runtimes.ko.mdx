@@ -156,7 +156,7 @@ Claude Code, Codex, Antigravity, Grok CLI 런타임은 각 요금제 기간(5시
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH` 또는 `$OPENCLAW_STATE_DIR/openclaw.json`(기본값 `~/.openclaw/openclaw.json`)의 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 또는 `codearts_cli.jsonc`의 `mcp` |
 
-Antigravity, CodeBuddy, Kimi CLI, OpenCode, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. Antigravity는 자체 설정을 우선합니다. `~/.gemini/config/mcp_config.json` 또는 실행 작업 디렉터리 루트의 `.agents/mcp_config.json`에 있는 서버가 같은 이름의 Multica 서버를 대체하게 되므로, 해당 실행은 Antigravity가 시작되기 전에 실패하고 문제의 서버와 파일을 알려 줍니다. 둘 중 하나의 이름을 바꾸면 해결됩니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
+Antigravity, CodeBuddy, Kimi CLI, OpenCode, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. Antigravity는 자체 설정을 우선합니다. `~/.gemini/config/mcp_config.json` 또는 실행 작업 디렉터리 루트의 `.agents/mcp_config.json`에 있는 서버가 같은 이름의 Multica 서버보다 우선합니다. 기존 항목이 활성화되어 있고 추가 로컬 옵션 없이 실제 설정(명령/인수/환경 변수 또는 URL/헤더)이 완전히 일치하면 중복 실행하지 않고 그대로 재사용합니다. 두 설정이 다르거나 기존 항목이 비활성화되어 있거나 추가 로컬 옵션이 있으면 해당 실행은 Antigravity가 시작되기 전에 실패하고 문제의 서버와 파일을 알려 줍니다. 두 설정을 동일하게 맞추거나, 한쪽의 이름을 바꾸거나 제거하면 해결됩니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
 
 병합은 런타임 컴퓨터에서 이루어지며 로컬 서버의 명령, URL, 헤더, 환경 변수는 업로드되지 않습니다. 에이전트 **MCP** 탭의 "런타임에서 상속" 목록에는 서버 이름, 전송 방식, 출처, 활성화 여부만 표시되고, 에이전트의 같은 이름 서버에 가려진 항목에는 "Multica에서 재정의"(Antigravity는 "이름 충돌")가 표시됩니다. 로컬 설정 파일을 해석할 수 없으면 데몬은 경고를 로그에 남기고 해당 실행은 에이전트 설정만 사용합니다.
 
