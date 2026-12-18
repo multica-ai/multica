@@ -408,6 +408,23 @@ func autopilotHandler(
 			}}, nil
 		}
 
+		tz := DefaultAutopilotScheduleTimezone
+		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
+			tz = trigger.Timezone.String
+		}
+		// Planning used the scope snapshot. Before starting new work, check
+		// that the reloaded schedule still includes this exact UTC slot.
+		// Retries recover an existing occurrence, even after a schedule edit.
+		if in.Attempt == 1 {
+			next, err := service.NextOccurrenceAfterUTC(trigger.CronExpression.String, tz, in.PlanTime.Add(-time.Nanosecond))
+			if err != nil {
+				return HandlerResult{}, fmt.Errorf("recheck autopilot schedule: %w", err)
+			}
+			if !next.Equal(in.PlanTime) {
+				return HandlerResult{Result: map[string]any{"skipped_reason": "schedule_changed"}}, nil
+			}
+		}
+
 		run, err := dispatcher.DispatchAutopilotForPlan(
 			ctx, autopilot, trigger.ID, "schedule", nil, in.PlanTime,
 		)
@@ -426,10 +443,6 @@ func autopilotHandler(
 		// next dispatch refreshes the value regardless; on a cron/timezone
 		// parse failure we fall back to the last_fired_at-only bump so the
 		// fire is still recorded.
-		tz := DefaultAutopilotScheduleTimezone
-		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
-			tz = trigger.Timezone.String
-		}
 		if next, ok := advancedNextRun(trigger.CronExpression.String, tz, in.PlanTime, time.Now()); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
