@@ -213,6 +213,33 @@ describe("WorkspaceIndex", () => {
     expect(index.isServing()).toBe(true);
   });
 
+  it("searches through the server for a while when the server expires the rebuilt copy too", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Expired again") });
+    server.changes = async () => {
+      server.calls.push("changes");
+      throw new IndexFetchError("expired", 410);
+    };
+    const { index, store } = makeIndex(server, undefined, { unavailableRetryMs: 60_000 });
+    await started(index);
+    // The first expiry rebuilds immediately; let it run.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await index.sync();
+
+    const manifests = () => server.calls.filter((c) => c === "manifest").length;
+    expect(manifests()).toBe(2);
+    expect(index.currentState).toBe("unavailable");
+    expect(store.meta?.cursor).toBeNull();
+
+    clock += 30_000;
+    await index.sync();
+    expect(manifests()).toBe(2);
+
+    clock += 30_000;
+    await index.sync();
+    expect(manifests()).toBe(3);
+  });
+
   it("drops the local copy when the workspace is no longer accessible", async () => {
     const server = new FakeServer();
     server.apply({ kind: "issue", record: issueRecord(1, "Private title") });

@@ -334,6 +334,8 @@
     "live_draft": "Agent configuration",
     "live_draft_hint": "You can edit the draft directly.",
     "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not.",
+    "duplicate_restricted_skills_notice_one": "{{count}} restricted skill isn't copied because you don't have access to it.",
+    "duplicate_restricted_skills_notice_other": "{{count}} restricted skills aren't copied because you don't have access to them.",
     "duplicate_runtime_reset_notice": "The original runtime is unavailable, so this copy runs on another one. Model, thinking level and speed were cleared because they only apply to the runtime they were chosen on.",
     "create_agent": "Create agent",
     "create_and_add": "Create & add to squad",
@@ -566,6 +568,8 @@
       "agent_disabled_badge": "Off for agent",
       "runtime_disabled_badge": "Off in runtime",
       "runtime_overridden_badge": "Overridden by Multica",
+      "runtime_conflict_badge": "Name conflict",
+      "runtime_always_loaded_hint": "Antigravity loads these servers on every run, and they can't be turned off here. A run fails if a Multica server has the same name as one of them.",
       "workspace_title": "From the workspace library",
       "workspace_action_failed": "Could not update this agent's MCP servers",
       "workspace_removed_toast": "MCP server removed from this agent",
@@ -720,7 +724,8 @@
       "add_dialog_confirm_one": "Add {{count}} skill",
       "add_dialog_confirm_other": "Add {{count}} skills",
       "add_dialog_cancel": "Cancel",
-      "add_failed_toast": "Failed to add skill"
+      "add_failed_toast": "Failed to add skill",
+      "restricted_hint": "This agent still uses it, but you don't have access."
     },
     "activity": {
       "status": {

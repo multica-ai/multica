@@ -288,7 +288,7 @@ it("keeps an existing private project read-only to additions when the plan lacks
   renderControl();
   await user.click(screen.getByRole("button", { name: "Access" }));
   await screen.findByText("member@test");
-  expect(await screen.findByText(/Read-only\. Upgrade to edit\./)).toBeVisible();
+  expect(await screen.findByText(/You can still remove, but adding needs an upgrade\./)).toBeVisible();
   expect(screen.getByRole("link", { name: "View plans" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add workspace member" })).not.toBeInTheDocument();
   // Reductions stay available: removing someone and making it public.
@@ -304,7 +304,7 @@ it("offers no way to make a workspace project private when the plan lacks the fe
   await user.click(screen.getByRole("button", { name: "Access" }));
   expect(await screen.findByText(/Not included in this workspace's plan\./)).toBeVisible();
   expect(screen.getByRole("radio", { name: "Project members only" })).toBeDisabled();
-  expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/adding needs an upgrade/)).not.toBeInTheDocument();
 });
 
 it("shows no plan notice while the feature is available", async () => {
@@ -312,7 +312,7 @@ it("shows no plan notice while the feature is available", async () => {
   renderControl();
   await user.click(screen.getByRole("button", { name: "Access" }));
   await screen.findByRole("button", { name: "Add workspace member" });
-  expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/adding needs an upgrade/)).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "View plans" })).not.toBeInTheDocument();
 });
 
@@ -327,7 +327,7 @@ it("explains a plan refusal from the server and switches the dialog to read-only
   await user.click(await screen.findByRole("button", { name: "Add workspace member" }));
   await user.click(await screen.findByText("outside@test"));
   expect(await screen.findByText(/isn't included in the workspace's plan/)).toBeVisible();
-  expect(await screen.findByText(/Read-only\. Upgrade to edit\./)).toBeVisible();
+  expect(await screen.findByText(/You can still remove, but adding needs an upgrade\./)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add workspace member" })).not.toBeInTheDocument();
 });
 

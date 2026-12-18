@@ -47,13 +47,14 @@ Use this option when your deployment cannot reach the public internet or you alr
 |----------|-------------|----------|
 | `SMTP_HOST` | SMTP relay hostname (setting this activates SMTP mode) | - |
 | `SMTP_PORT` | SMTP port | `25` |
+| `SMTP_FROM_EMAIL` | Sender for both the SMTP envelope and the `From` header. Sending fails if both sender variables are empty. | `RESEND_FROM_EMAIL` (the self-hosted Compose file sets it to `noreply@multica.ai` by default) |
 | `SMTP_USERNAME` | SMTP username (leave empty for unauthenticated relay) | - |
 | `SMTP_PASSWORD` | SMTP password | - |
-| `SMTP_TLS` | TLS mode. `implicit` (aliases `smtps`, `ssl`) forces SMTPS on connect; port `465` auto-enables it. Unset / `starttls` upgrades via STARTTLS | `starttls` |
+| `SMTP_TLS` | `implicit` (aliases `smtps`, `ssl`) starts TLS on connect. `starttls` upgrades if the relay advertises STARTTLS, even on port `465`. | `implicit` on port `465`, `starttls` otherwise |
 | `SMTP_TLS_INSECURE` | Set `true` to skip TLS certificate verification (self-signed / private CA certs) | `false` |
 | `SMTP_EHLO_NAME` | EHLO/HELO name announced to the relay. Set a real FQDN when a strict relay (e.g. Google Workspace) rejects the default greeting from a public IP | machine hostname |
 
-STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / implicit TLS) is supported and auto-enables implicit TLS; set `SMTP_TLS=implicit` (aliases `smtps`, `ssl`) to force it on a non-standard port.
+For authenticated relays outside localhost, use TLS. If the relay advertises `LOGIN` but not `PLAIN`, Multica uses `LOGIN` directly. Otherwise it tries `PLAIN` first and reconnects with `LOGIN` only if the relay advertises it and rejects `PLAIN` as unsupported, not for an incorrect password.
 
 > **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
@@ -132,6 +133,12 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 
 Uploads and attachments are written to local disk by default. Set `S3_BUCKET` to
 use S3-compatible object storage instead.
+
+`MULTICA_MAX_PREVIEW_SIZE` limits the stored file size for text and HTML
+previews (default `2MiB`, maximum `16MiB`) with either storage backend.
+Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
+`16MiB` preview limit. A value below `2MiB` lowers both limits to that
+value. Restart the API to apply changes.
 
 #### Local disk (default)
 
@@ -247,7 +254,7 @@ backend:
 
 ### Live Doc Co-editing (Optional)
 
-Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Docs over 65,536 characters still use the revision-checked API, up to the storage limit of 262,144 characters. Editors never connect to `collab` directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|
@@ -418,7 +425,7 @@ These are configured on each user's machine, not on the server:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MULTICA_SERVER_URL` | `ws://localhost:8080/ws` | WebSocket URL for daemon → server connection |
-| `MULTICA_APP_URL` | `http://localhost:3000` | Frontend URL for CLI login flow |
+| `MULTICA_APP_URL` | `FRONTEND_ORIGIN`, then the profile’s `app_url` | Web address for browser sign-in. If none is set, run `multica setup self-host` first. Local setup defaults to `http://localhost:3000`. |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Catch-up poll for tasks; WebSocket wake signals normally deliver work sooner |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
@@ -444,6 +451,7 @@ Agent-specific overrides:
 | `MULTICA_CLAUDE_MODEL` | Override the Claude model used |
 | `MULTICA_CODEX_PATH` | Custom path to the `codex` binary |
 | `MULTICA_CODEX_MODEL` | Override the Codex model used |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | Set `1` or `0` to override the daemon profile’s [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) setting (off by default). Restart the daemon after changes. Enabling it lets runs started by other members on shared runtimes trigger your hooks. |
 | `MULTICA_COPILOT_PATH` | Custom path to the `copilot` (GitHub Copilot CLI) binary |
 | `MULTICA_COPILOT_MODEL` | Override the Copilot model used (note: GitHub Copilot routes models through your account entitlement, so this may not be honoured) |
 | `MULTICA_OPENCODE_PATH` | Custom path to the `opencode` binary |

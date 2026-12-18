@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
+import { DOC_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -35,6 +36,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
   docDetailOptions,
+  docKeys,
   docTreeOptions,
   docCommentsOptions,
   folderAncestry,
@@ -67,7 +69,12 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
-import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
+import {
+  DOC_COMMENT_MAX_QUOTE,
+  captureDocAnchor,
+  docAnchorTooLong,
+  type DocAnchor,
+} from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
 import {
@@ -267,8 +274,8 @@ function DocPageSkeleton({
           )
         }
       />
-      <div className="@container min-h-0 flex-1 overflow-auto">
-        <div aria-busy className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
+      <div className="@container min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]">
+        <div aria-busy className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
           {children ?? (
             <>
               {summary ? (
@@ -292,6 +299,16 @@ function DocPageSkeleton({
     </div>
   );
 }
+// Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
+// drafts fit even in UTF-16 units, so they need no scan.
+const LIVE_MAX_CHARS = 65_536;
+function overLiveLimit(text: string) {
+  if (text.length <= LIVE_MAX_CHARS) return false;
+  let count = 0;
+  for (const _char of text) if (++count > LIVE_MAX_CHARS) return true;
+  return false;
+}
+
 function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
@@ -308,6 +325,10 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const solo = collab.mode === "solo";
   const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
+  const queryClient = useQueryClient();
+  const lastSynced = useRef<Doc | null>(null);
+  if (live?.synced) lastSynced.current = doc;
+  const longDraft = useMemo(() => solo && overLiveLimit(draft.content), [solo, draft.content]);
   // The live editor appears once its Tiptap instance exists; until then the
   // static copy stands in, so the body never goes blank.
   const [editorReadyFor, setEditorReadyFor] = useState<number | null>(null);
@@ -317,7 +338,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       const title = liveTitle.take();
       const content = collab.carried ?? null;
       if (title !== null || content !== null) {
-        change({ ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) });
+        // An API write may have ended the live session. Never submit the
+        // old editor's text against a newer revision received while offline.
+        change(
+          { ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) },
+          lastSynced.current ?? doc,
+        );
+      }
+      if (lastSynced.current) {
+        lastSynced.current = null;
+        void queryClient.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
       }
     } else if (live) {
       setAside();
@@ -415,6 +445,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
         if (!anchor) return false;
+        // Say so before the comment is typed, not when it fails to post.
+        if (docAnchorTooLong(anchor)) {
+          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+          return false;
+        }
         setNewAnchor(anchor);
         setActiveThread(null);
         setCommentsOpen(true);
@@ -590,6 +625,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           </>
         }
       />
+      {longDraft && status !== "too_long" && status !== "conflict" && (
+        <div role="status" className="border-b bg-muted/50 px-6 py-2 text-body text-muted-foreground">
+          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString() })}
+        </div>
+      )}
       {solo && status === "conflict" && (
         <div
           role="alert"
@@ -623,11 +663,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       <div
         ref={attachScrollRef}
         data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
-        className="@container min-h-0 min-w-0 flex-1 overflow-auto"
+        className="@container min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
-            <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
+            <div className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
               {draft.backup && (
                 <details className="mb-5 rounded-md border p-3 text-body">
                   <summary className="cursor-pointer">
@@ -652,7 +692,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 }
                 onBlur={solo ? undefined : liveTitle.blur}
               />
-              <div className="mt-3 mb-8 flex items-center gap-2 text-caption text-muted-foreground">
+              <div className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
                 <ActorAvatar
                   actorType={doc.updatedByType}
                   actorId={doc.updatedById}
@@ -709,6 +749,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
                           slashCommandMode="blocks"
+                          mentionHideGuests
                           showBlockHandles
                           onUploadFile={uploadFile}
                           className="min-h-80"
@@ -727,6 +768,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                   placeholder={t(($) => $.editor.placeholder)}
                   enableSlashCommands
                   slashCommandMode="blocks"
+                  mentionHideGuests
                   showBlockHandles
                   onUploadFile={uploadFile}
                   className="min-h-80"

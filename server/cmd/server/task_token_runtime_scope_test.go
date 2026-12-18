@@ -124,6 +124,7 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 				"{runtimeId}", runtimeB,
 				"{updateId}", uuid.NewString(),
 				"{requestId}", uuid.NewString(),
+				"{tool}", "lark-cli",
 			).Replace(rt.pattern)
 			var body any
 			if rt.method == http.MethodPost || rt.method == http.MethodPatch {

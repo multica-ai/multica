@@ -386,6 +386,11 @@ type Hub struct {
 
 	kindMu       sync.RWMutex
 	kindRecorder MessageKindRecorder
+
+	// taskWatchers are in-process task_available listeners keyed by runtime
+	// ID; see WatchTaskAvailable.
+	watchMu      sync.Mutex
+	taskWatchers map[string]map[chan struct{}]struct{}
 }
 
 func NewHub() *Hub {
@@ -403,6 +408,42 @@ func NewHub() *Hub {
 		byWorkspace:        make(map[string]map[*client]bool),
 		byUser:             make(map[string]map[*client]bool),
 		runtimeGoneSeenIDs: make(map[string]struct{}, runtimeGoneDedupCapacity),
+		taskWatchers:       make(map[string]map[chan struct{}]struct{}),
+	}
+}
+
+// WatchTaskAvailable lets an in-process runtime (the server's Qoder Cloud
+// bridge) receive the task_available hints a daemon would get over its
+// WebSocket, whether raised on this node or relayed from another one. Hints
+// coalesce: the channel holds at most one pending signal. Like every hint it
+// is best-effort, so the watcher still needs a fallback claim. stop
+// unsubscribes and may be called more than once.
+func (h *Hub) WatchTaskAvailable(runtimeID string) (signals <-chan struct{}, stop func()) {
+	ch := make(chan struct{}, 1)
+	h.watchMu.Lock()
+	if h.taskWatchers[runtimeID] == nil {
+		h.taskWatchers[runtimeID] = make(map[chan struct{}]struct{})
+	}
+	h.taskWatchers[runtimeID][ch] = struct{}{}
+	h.watchMu.Unlock()
+	return ch, func() {
+		h.watchMu.Lock()
+		defer h.watchMu.Unlock()
+		delete(h.taskWatchers[runtimeID], ch)
+		if len(h.taskWatchers[runtimeID]) == 0 {
+			delete(h.taskWatchers, runtimeID)
+		}
+	}
+}
+
+func (h *Hub) signalTaskWatchers(runtimeID string) {
+	h.watchMu.Lock()
+	defer h.watchMu.Unlock()
+	for ch := range h.taskWatchers[runtimeID] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -553,6 +594,9 @@ func (h *Hub) notifyTask(eventType, runtimeID, taskID, eventID string) {
 	if err != nil {
 		return
 	}
+	if eventType == protocol.EventDaemonTaskAvailable {
+		h.signalTaskWatchers(runtimeID)
+	}
 	delivered, deduped := h.notifyFrame(runtimeID, data, eventID)
 	if delivered {
 		M.WakeupDeliveredHit.Add(1)
@@ -684,6 +728,9 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 			slog.Debug("daemon websocket relay: invalid task wakeup payload", "type", msg.Type, "error", err, "scope_id", scopeID, "event_id", eventID)
 			M.WakeupDeliveredMiss.Add(1)
 			return
+		}
+		if msg.Type == protocol.EventDaemonTaskAvailable {
+			h.signalTaskWatchers(payload.RuntimeID)
 		}
 		delivered, deduped := h.notifyFrame(payload.RuntimeID, frame, eventID)
 		if delivered {

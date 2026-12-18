@@ -12,11 +12,23 @@ import (
 )
 
 const consumeCLILoginCode = `-- name: ConsumeCLILoginCode :one
-DELETE FROM cli_login_code
-WHERE code_hash = $1
-  AND code_challenge = $2
-  AND expires_at > now()
-RETURNING user_id
+WITH consumed AS (
+    UPDATE cli_login_code AS c
+    SET consumed_at = now(),
+        expires_at = now()
+    WHERE c.code_hash = $1
+      AND c.code_challenge = $2
+      AND c.consumed_at IS NULL
+      AND c.expires_at > now()
+    RETURNING c.user_id
+), unredeemed AS (
+    DELETE FROM cli_login_code AS u
+    WHERE u.code_challenge = $2
+      AND u.code_hash <> $1
+      AND u.consumed_at IS NULL
+      AND EXISTS (SELECT 1 FROM consumed)
+)
+SELECT consumed.user_id FROM consumed
 `
 
 type ConsumeCLILoginCodeParams struct {
@@ -24,10 +36,14 @@ type ConsumeCLILoginCodeParams struct {
 	CodeChallenge string `json:"code_challenge"`
 }
 
-// Single use, and only by the CLI that started the login: the row is deleted
-// only when the code and the challenge derived from the CLI's PKCE verifier
-// both match an unexpired code. A wrong verifier leaves the code redeemable
-// by its rightful CLI until it expires.
+// Single use, and only by the CLI that started the login: a code is redeemed
+// only when it and the challenge derived from the CLI's PKCE verifier both
+// match an unexpired, unredeemed code. A wrong verifier leaves the code
+// redeemable by its rightful CLI until it expires.
+//
+// The redeemed row stays as the marker that the link is used up: consumed_at
+// is set and expires_at moves to now, so no server version can redeem it
+// again. The link's other unredeemed codes are deleted.
 func (q *Queries) ConsumeCLILoginCode(ctx context.Context, arg ConsumeCLILoginCodeParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, consumeCLILoginCode, arg.CodeHash, arg.CodeChallenge)
 	var user_id pgtype.UUID
@@ -35,34 +51,45 @@ func (q *Queries) ConsumeCLILoginCode(ctx context.Context, arg ConsumeCLILoginCo
 	return user_id, err
 }
 
-const createCLILoginCode = `-- name: CreateCLILoginCode :exec
+const createCLILoginCode = `-- name: CreateCLILoginCode :execrows
 
 INSERT INTO cli_login_code (code_hash, user_id, code_challenge, expires_at)
-VALUES (
+SELECT
     $1,
     $2,
     $3,
     now() + make_interval(secs => $4::double precision)
+WHERE NOT EXISTS (
+    SELECT 1 FROM cli_login_code
+    WHERE code_challenge = $3
+      AND consumed_at > now() - make_interval(secs => $5::double precision)
 )
 `
 
 type CreateCLILoginCodeParams struct {
-	CodeHash      string      `json:"code_hash"`
-	UserID        pgtype.UUID `json:"user_id"`
-	CodeChallenge string      `json:"code_challenge"`
-	TtlSeconds    float64     `json:"ttl_seconds"`
+	CodeHash                 string      `json:"code_hash"`
+	UserID                   pgtype.UUID `json:"user_id"`
+	CodeChallenge            string      `json:"code_challenge"`
+	TtlSeconds               float64     `json:"ttl_seconds"`
+	ConsumedRetentionSeconds float64     `json:"consumed_retention_seconds"`
 }
 
 // One-time codes for `multica login --remote` (MUL-11130). See
 // server/internal/handler/cli_login_code.go for the flow.
-func (q *Queries) CreateCLILoginCode(ctx context.Context, arg CreateCLILoginCodeParams) error {
-	_, err := q.db.Exec(ctx, createCLILoginCode,
+// Inserts nothing (0 rows) when a login through this challenge already
+// succeeded within the retention period: that sign-in link is used up.
+func (q *Queries) CreateCLILoginCode(ctx context.Context, arg CreateCLILoginCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createCLILoginCode,
 		arg.CodeHash,
 		arg.UserID,
 		arg.CodeChallenge,
 		arg.TtlSeconds,
+		arg.ConsumedRetentionSeconds,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteCLILoginCodesByUser = `-- name: DeleteCLILoginCodesByUser :exec
@@ -76,11 +103,22 @@ func (q *Queries) DeleteCLILoginCodesByUser(ctx context.Context, userID pgtype.U
 }
 
 const deleteExpiredCLILoginCodes = `-- name: DeleteExpiredCLILoginCodes :exec
+WITH expired_codes AS (
+    DELETE FROM cli_login_code
+    WHERE consumed_at IS NULL
+      AND expires_at <= now()
+)
 DELETE FROM cli_login_code
-WHERE expires_at <= now()
+WHERE consumed_at IS NOT NULL
+  AND consumed_at <= now() - make_interval(secs => $1::double precision)
+  AND expires_at <= now()
 `
 
-func (q *Queries) DeleteExpiredCLILoginCodes(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredCLILoginCodes)
+// Removes expired codes, and used-link markers once their retention passes.
+// The two kinds are deleted separately so each reads its own partial index
+// (idx_cli_login_code_unredeemed_expires, idx_cli_login_code_consumed) instead
+// of the whole table; an OR of both would scan every row.
+func (q *Queries) DeleteExpiredCLILoginCodes(ctx context.Context, consumedRetentionSeconds float64) error {
+	_, err := q.db.Exec(ctx, deleteExpiredCLILoginCodes, consumedRetentionSeconds)
 	return err
 }

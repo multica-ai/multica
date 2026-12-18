@@ -47,6 +47,12 @@ import (
 // and breaks CI environments where the runner UID differs from the
 // directory owner.
 func gitEnv() []string {
+	return gitEnvWithConfig(nil)
+}
+
+// gitEnvWithConfig is gitEnv plus extra per-command config entries, appended
+// after safe.directory so they apply to this one Git process only.
+func gitEnvWithConfig(extra [][2]string) []string {
 	base := os.Environ()
 
 	// Find the existing GIT_CONFIG_COUNT so we append at the next index
@@ -62,13 +68,18 @@ func gitEnv() []string {
 	}
 
 	idx := strconv.Itoa(existing)
-	return append(base,
+	env := append(base,
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
-		"GIT_CONFIG_COUNT="+strconv.Itoa(existing+1),
+		"GIT_CONFIG_COUNT="+strconv.Itoa(existing+1+len(extra)),
 		"GIT_CONFIG_KEY_"+idx+"=safe.directory",
 		"GIT_CONFIG_VALUE_"+idx+"=*",
 	)
+	for i, kv := range extra {
+		n := strconv.Itoa(existing + 1 + i)
+		env = append(env, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
+	}
+	return env
 }
 
 var agentGitExcludePatterns = []string{
@@ -89,11 +100,18 @@ var agentGitExcludePatterns = []string{
 const repoCacheGitTimeout = 10 * time.Minute
 
 func newGitCommand(args ...string) *exec.Cmd {
+	return newGitCommandContext(context.Background(), args...)
+}
+
+// newGitCommandContext builds a Git command carrying any per-command config the
+// context holds (see withRemoteAuthFor). The context does not bound the
+// process; callers run it through processtree with their own deadline.
+func newGitCommandContext(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	// A daemon can outlive the checkout it was launched from. Run Git from the
 	// filesystem root instead of inheriting a cwd that may have been deleted.
 	cmd.Dir = filepath.VolumeName(os.TempDir()) + string(os.PathSeparator)
-	cmd.Env = gitEnv()
+	cmd.Env = gitEnvForContext(ctx)
 	return cmd
 }
 
@@ -109,8 +127,9 @@ func runGitCombinedOutputWithTimeoutContext(parent context.Context, timeout time
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommand(args...)
+	cmd := newGitCommandContext(ctx, args...)
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
 	}
@@ -133,8 +152,9 @@ func runGitOutputWithTimeoutContext(parent context.Context, timeout time.Duratio
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommand(args...)
+	cmd := newGitCommandContext(ctx, args...)
 	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
 	}
@@ -153,7 +173,7 @@ func runGitWithTimeoutContext(parent context.Context, timeout time.Duration, arg
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommand(args...)
+	cmd := newGitCommandContext(ctx, args...)
 	err := processtree.Run(ctx, cmd, 5*time.Second)
 	if ctx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
@@ -194,10 +214,9 @@ type Cache struct {
 // transport deadline expires.
 var ErrRepoBusy = errors.New("repository is busy")
 
-// ErrCheckoutPathTaken means the checkout's target path already holds a
-// Multica checkout of a different repository with the same directory name.
-// CreateWorktree reports it before touching that checkout.
-var ErrCheckoutPathTaken = errors.New("checkout path holds another repository")
+// ErrCheckoutPathTaken means an existing file, directory, or checkout of a
+// different repository occupies the target path.
+var ErrCheckoutPathTaken = errors.New("checkout path is already in use")
 
 // Activity is the path-free repository coordination state exposed through the
 // daemon health endpoint. It is diagnostic only.
@@ -439,7 +458,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 			// Already cached — fetch latest.
 			c.logger.Info("repo cache: fetching", "url", repo.URL, "path", barePath)
 			c.configureRepoCABundleLogged(ctx, barePath)
-			if err := gitFetchContext(ctx, barePath); err != nil {
+			if err := gitFetchContext(withRemoteAuthForCache(ctx, barePath), barePath); err != nil {
 				c.logger.Warn("repo cache: fetch failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -455,7 +474,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 				return err
 			}
 			c.logger.Info("repo cache: cloning", "url", repo.URL, "path", barePath, "partial_clone", c.partialClone.Load())
-			if err := gitCloneBareWithOptionsContext(ctx, repo.URL, barePath, c.partialClone.Load(), c.logger); err != nil {
+			if err := gitCloneBareWithOptionsContext(withRemoteAuthFor(ctx, repo.URL), repo.URL, barePath, c.partialClone.Load(), c.logger); err != nil {
 				c.logger.Error("repo cache: clone failed", "url", repo.URL, "error", err)
 				if firstErr == nil {
 					firstErr = err
@@ -1054,6 +1073,10 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// checkouts keep failing age out from under the tasks still trying to use it.
 	MarkUsed(barePath, c.logger)
 	c.configureRepoCABundleLogged(ctx, barePath)
+	// Every Git command below may contact the remote — the refresh fetch, and
+	// on a partial-clone cache the on-demand blob fetches of `worktree add`
+	// and `checkout` — so all of them carry the remote credentials, if any.
+	ctx = withRemoteAuthForCache(ctx, barePath)
 
 	// Fetch latest from origin. This also migrates the bare cache's refspec
 	// to the modern remote-tracking layout on first run, so subsequent fetches
@@ -1126,7 +1149,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// branch below rewrites what it finds there — origin, reset, clean — so
 	// another repository's checkout must be refused before any of them runs.
 	if other := otherRepoCheckout(ctx, barePath, worktreePath); other != "" {
-		return nil, fmt.Errorf("%w: %s already holds %s, not %s; run the checkout from a different directory",
+		return nil, fmt.Errorf("%w: %s already holds %s, not %s",
 			ErrCheckoutPathTaken, worktreePath, other, redact.Text(params.RepoURL))
 	}
 
@@ -1134,7 +1157,20 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// shape even if a later task comes from an older CLI or a different runtime
 	// that omits the mode hint. This also makes provider transitions on a reused
 	// workdir backward compatible.
-	if params.IsolatedGitMetadata || isIsolatedCheckoutContext(ctx, worktreePath) {
+	isolated := params.IsolatedGitMetadata || isIsolatedCheckoutContext(ctx, worktreePath)
+
+	// Repair before any git command runs in a linked worktree of this cache:
+	// with core.bare in the common config, reset/status in a reused worktree
+	// and post-checkout hooks in a new one fail as "must be run in a work
+	// tree". An isolated clone has its own config and does not need it, unless
+	// it is about to replace a linked worktree whose state must be inspected.
+	if !isolated || isGitWorktree(worktreePath) {
+		if err := repairWorktreeConfigContext(ctx, barePath); err != nil {
+			return nil, fmt.Errorf("repair worktree config: %w", err)
+		}
+	}
+
+	if isolated {
 		result, err := c.createOrUpdateIsolatedCheckoutWithSparseContext(
 			ctx,
 			barePath,
@@ -1392,8 +1428,8 @@ func (c *Cache) createOrUpdateIsolatedCheckoutWithSparseContext(ctx context.Cont
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(checkoutPath); err == nil {
-		return nil, fmt.Errorf("checkout path already exists and is not a Multica isolated checkout: %s", checkoutPath)
+	if _, err := os.Lstat(checkoutPath); err == nil {
+		return nil, fmt.Errorf("%w: %s is not a Multica isolated checkout", ErrCheckoutPathTaken, checkoutPath)
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("stat checkout path: %w", err)
 	}
@@ -1788,8 +1824,8 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 	// misclassified as a branch collision, causing the retry to leak branches
 	// into the bare repo. Fail cleanly here instead. The caller is expected
 	// to route reused workdirs through updateExistingWorktreeContext via isGitWorktree.
-	if _, err := os.Stat(worktreePath); err == nil {
-		return "", fmt.Errorf("worktree path already exists and is not a valid git worktree: %s", worktreePath)
+	if _, err := os.Lstat(worktreePath); err == nil {
+		return "", fmt.Errorf("%w: %s is not a valid git worktree", ErrCheckoutPathTaken, worktreePath)
 	}
 
 	// Enable per-worktree config on the shared bare cache before sparse-checkout

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
@@ -138,6 +139,9 @@ func TestRunRuntimeDeleteCascadeConfirmsActiveAgentSnapshot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/runtimes/rt-1":
+			if r.URL.Query().Get("cascade_preflight") != "true" {
+				t.Errorf("cascade must identify its initial DELETE as a preflight")
+			}
 			deleteCount++
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -358,6 +362,9 @@ func isolateRuntimeUpdateTest(t *testing.T) {
 	clearDaemonTaskEnv(t)
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "test-token")
+	interval := runtimeUpdatePollInterval
+	runtimeUpdatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { runtimeUpdatePollInterval = interval })
 }
 
 func TestRuntimeUpdateWaitFailedReturnsError(t *testing.T) {
@@ -429,5 +436,20 @@ func TestRuntimeUpdateWaitFailedJSONStillPrintsBody(t *testing.T) {
 	}
 	if got["status"] != "failed" || got["error"] != "mismatch" {
 		t.Fatalf("stdout = %#v, want the failed update object", got)
+	}
+}
+
+func TestRuntimeDeleteHelpDocumentsCustomProfileRetirementLimits(t *testing.T) {
+	help := runtimeDeleteCmd.Long
+	for _, want := range []string{
+		"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+		"It must be offline with no active agents or unfinished runs. Omit --cascade.",
+		"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.",
+		"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way.",
+		"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("runtimeDeleteCmd.Long missing %q\nfull help:\n%s", want, help)
+		}
 	}
 }

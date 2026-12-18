@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { ApiError } from "@multica/core/api/client";
+import { ApiError } from "@multica/core/api/errors";
 import type { CreateIssueViewRequest, IssueView } from "@multica/core/api/schemas";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";

@@ -141,6 +141,10 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 	if err != nil {
 		return nil, err
 	}
+	return issueDependentRefs(rows, prefix, hidden), nil
+}
+
+func issueDependentRefs(rows []db.ListIssueDependentsRow, prefix string, hidden projectaccess.Hidden) []IssueBlockerResponse {
 	refs := make([]IssueBlockerResponse, 0, len(rows))
 	for _, row := range rows {
 		if !hidden.CanSeeProject(row.ProjectID) {
@@ -148,12 +152,18 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 		}
 		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
 	}
-	return refs, nil
+	return refs
 }
 
 // listIssueBlockers reads primary unless the request is a list read marked by
-// withListBlockerViewer.
+// withListBlockerViewer. One issue's blockers that the request already read
+// (requestReads) are not read again.
 func (h *Handler) listIssueBlockers(ctx context.Context, params db.ListIssueBlockersParams) ([]db.ListIssueBlockersRow, error) {
+	if len(params.IssueIds) == 1 {
+		if read, ok := requestReadsFrom(ctx).blockers().get(issueKey{params.WorkspaceID, params.IssueIds[0]}); ok {
+			return read.rows, read.err
+		}
+	}
 	if replica, _ := ctx.Value(replicaBlockersKey{}).(bool); !replica {
 		return h.Queries.ListIssueBlockers(ctx, params)
 	}

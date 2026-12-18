@@ -30,6 +30,10 @@ export function commentToTimelineEntry(c: Comment): TimelineEntry {
     supplement_failure_reason: c.supplement_failure_reason,
     supplement_delivered_at: c.supplement_delivered_at,
     deleted_at: c.deleted_at,
+    question: c.question,
+    question_answer: c.question_answer,
+    question_answered_at: c.question_answered_at,
+    question_answer_comment_id: c.question_answer_comment_id,
   };
 }
 

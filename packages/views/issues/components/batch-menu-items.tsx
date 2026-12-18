@@ -42,7 +42,7 @@ import { SubmenuPanel } from "../actions/issue-actions-menu-items";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { AssigneePickerPanel } from "./pickers";
 import { BatchLabelPanel, type BatchLabelApply } from "./pickers/batch-label-picker";
-import { stageOptions } from "./pickers/stage-picker";
+import { maxSiblingStage, stageOptions } from "./pickers/stage-picker";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { useT } from "../../i18n";
@@ -136,8 +136,6 @@ export function BatchMenuItems({
   const count = issues.length;
   const anyParent = issues.some((issue) => !!issue.parent_issue_id);
   const allChildren = count > 0 && issues.every((issue) => !!issue.parent_issue_id);
-  const sharedStage = issues.every((issue) => issue.stage === issues[0]?.stage) ? (issues[0]?.stage ?? null) : null;
-  const maxStage = issues.reduce((max, issue) => Math.max(max, issue.stage ?? 0), 0);
 
   const copyLinks = useCopyIssueLinks(issues);
 
@@ -295,16 +293,7 @@ export function BatchMenuItems({
             {t(($) => $.batch.stage)}
           </P.SubTrigger>
           <P.SubContent>
-            <P.Item onClick={() => onUpdate({ stage: null })}>
-              {t(($) => $.stage.none)}
-              {issues.every((issue) => issue.stage == null) && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-            </P.Item>
-            {stageOptions(sharedStage, maxStage).map((n) => (
-              <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
-                {t(($) => $.stage.value, { n })}
-                {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-              </P.Item>
-            ))}
+            <StageMenuItems P={P} issues={issues} onUpdate={onUpdate} />
           </P.SubContent>
         </P.Sub>
       )}
@@ -345,6 +334,31 @@ export function BatchMenuItems({
           </P.Item>
         </>
       )}
+    </>
+  );
+}
+
+// Build the choices only when the submenu mounts.
+function StageMenuItems({
+  P,
+  issues,
+  onUpdate,
+}: Pick<BatchMenuItemsProps, "issues" | "onUpdate"> & { P: MenuPrimitives }) {
+  const { t } = useT("issues");
+  const first = issues[0]?.stage;
+  const sharedStage = issues.every((issue) => issue.stage === first) ? first : undefined;
+  return (
+    <>
+      <P.Item onClick={() => onUpdate({ stage: null })}>
+        {t(($) => $.stage.none)}
+        {sharedStage === null && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+      </P.Item>
+      {stageOptions(sharedStage ?? null, maxSiblingStage(issues)).map((n) => (
+        <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
+          {t(($) => $.stage.value, { n })}
+          {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+        </P.Item>
+      ))}
     </>
   );
 }

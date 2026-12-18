@@ -63,6 +63,12 @@ import { AutopilotDemo } from "@/components/demos/autopilot-demo";
 
 Cron 不包含秒，时区使用 `Asia/Shanghai` 这样的 IANA 名称。保存前，用页面显示的"接下来"时间核对结果。
 
+预览显示计划时间。[`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables) 默认为 `0`（关闭）。如果服务器将它设为正时长，分钟字段包含 `0` 或 `30` 的触发器会各自获得固定延迟。例如设为 `4m` 时，`*/15 * * * *` 的每次触发都会延迟相同的时长（小于 4 分钟），包括每小时的第 15 和第 45 分钟。
+
+<Callout type="info">
+**Multica Cloud**：时间表和 Webhook 发起的运行计入工作区每月的自动化运行次数，每个 UTC 自然月初重置。成员自己点击的**立即运行**不计入。超出额度后，定时运行会跳过，直到再有可用次数；自动化不会被暂停。见[套餐与计费](/billing#autopilot-runs)。
+</Callout>
+
 ![自动化编辑器：Runbook、时间表设置与接下来几次运行的预览](/images/docs/autopilot-schedule.webp)
 
 ## 通过 Webhook 运行
@@ -150,7 +156,7 @@ Webhook URL 中的 token 就是调用凭证。不要把完整 URL 放进公开�
 | 429 | 错误信息 | 请求过于频繁，按响应头 `Retry-After` 稍后重试。 |
 | 500 | 错误信息 | Multica 内部错误，发送方可稍后重试。 |
 
-暂停、归档、事件过滤这类业务上的忽略返回 200，不返回 4xx，以免发送方反复重试。
+暂停、归档、事件过滤这类业务上的忽略返回 200，不返回 4xx，以免发送方反复重试。在 Multica Cloud 上，工作区当月的自动化运行次数用完后收到的投递也返回 200 `ignored`，`reason_code` 为 `quota_exceeded`，不创建运行。
 
 事件与 action 的推断顺序：
 
