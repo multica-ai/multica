@@ -1,9 +1,11 @@
 package execenv
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -17,7 +19,7 @@ import (
 //
 // Layout:
 //
-//   - buildMetaSkillContentSlim is the entry point.
+//   - buildMetaSkillSegments assembles the brief for InjectRuntimeConfig.
 //   - It calls classifyTask (runtime_config_kind.go) to pick one of five
 //     task kinds, then composes the brief from the per-section writers
 //     below.
@@ -1050,7 +1052,7 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 // writeSkills keeps native discovery's names-only index, except for TRAE:
 // its task-local skills need descriptions and file-loading instructions when
 // the runtime does not discover them.
-func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
+func writeSkills(b *strings.Builder, workDir, provider string, ctx TaskContextForEnv) {
 	skills := modelVisibleSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
 		return
@@ -1065,6 +1067,17 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
+	if provider == "claude" && workDir != "" {
+		// JSON would replace invalid UTF-8 and point at a different directory.
+		if root, err := filepath.Abs(skillsDirPath(workDir, provider)); err == nil && utf8.ValidString(root) {
+			// JSON escapes newlines and runtime markers. Also protect the
+			// Markdown code span and keep shell substitutions out of the hint.
+			encoded, _ := json.Marshal(root)
+			literal := strings.ReplaceAll(string(encoded), "`", `\u0060`)
+			literal = strings.ReplaceAll(literal, "$", `\u0024`)
+			fmt.Fprintf(b, "Decode the skill root JSON string `%s` as a literal filesystem path. Do not paste the JSON into a shell. Resolve scripts and resources as `<root>/<listed skill name>/<skill-relative path>` without searching from `/`.\n\n", literal)
+		}
+	}
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	// One recall hint for the platform skill, because it is the only listed
 	// skill whose trigger is "the platform itself" rather than a task the
@@ -1296,9 +1309,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	writeDeliveryInvariant(b)
 }
 
-// buildMetaSkillContentSlim is the post-MUL-3560 brief assembler.
-// Called from buildMetaSkillContent (runtime_config.go). The
-// `runtime_brief_slim` flag that once gated it was retired in MUL-4297.
+// buildMetaSkillContentSlim renders the same brief without a work directory.
 //
 // The Section × Kind matrix encoded below (skip = elide section, keep
 // = always emit, △ = data-driven inside the helper):
@@ -1321,7 +1332,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 // Workflow, Always Use CLI, Output — are shared by every kind and emitted
 // unconditionally (or gated by their own data preconditions).
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
-	brief, _ := buildMetaSkillSegments(provider, ctx)
+	brief, _ := buildMetaSkillSegments("", provider, ctx)
 	return brief
 }
 
@@ -1349,7 +1360,7 @@ type briefSegment struct {
 
 // buildMetaSkillSegments builds the brief and reports, in order, the spans
 // that make it up. The spans concatenate to the brief.
-func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
+func buildMetaSkillSegments(workDir, provider string, ctx TaskContextForEnv) (string, []briefSegment) {
 	var b strings.Builder
 	var segments []briefSegment
 	start, kind := 0, briefSegmentRules
@@ -1425,7 +1436,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// Every kind, quick-create included. Quick-create used to be skipped here
 	// and carried its own names-only index in the workdir sidecar instead;
 	// that sidecar is gone (MUL-6984) and the brief is the single index.
-	writeSkills(&b, provider, ctx)
+	writeSkills(&b, workDir, provider, ctx)
 
 	if taskKind == kindIssue || taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled, taskKind)

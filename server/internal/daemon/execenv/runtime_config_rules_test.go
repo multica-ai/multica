@@ -38,7 +38,7 @@ func TestBriefSegmentsConcatenateToBrief(t *testing.T) {
 		{ChatSessionID: "chat-1", ProjectTitle: "P", ProjectDescription: "desc"},
 		{QuickCreatePrompt: "create a task"},
 	} {
-		brief, segments := buildMetaSkillSegments("antigravity", ctx)
+		brief, segments := buildMetaSkillSegments("", "antigravity", ctx)
 		var b strings.Builder
 		for _, segment := range segments {
 			b.WriteString(segment.text)
@@ -76,7 +76,7 @@ func TestAntigravityRuleFilesCarryLongBriefUnderCap(t *testing.T) {
 			t.Errorf("%s is not valid UTF-8", file.name)
 		}
 	}
-	_, segments := buildMetaSkillSegments("antigravity", ctx)
+	_, segments := buildMetaSkillSegments("", "antigravity", ctx)
 	if got := readAntigravityRuleFiles(t, dir); strings.TrimRight(got, "\n") != strings.TrimRight(groupedBrief(segments), "\n") {
 		t.Fatal("rule files together must carry every byte of the brief, grouped by role")
 	}
@@ -209,7 +209,7 @@ func TestAntigravityRuleFilesReinjectAndCleanup(t *testing.T) {
 	if _, err := InjectRuntimeConfig(dir, "antigravity", short); err != nil {
 		t.Fatal(err)
 	}
-	_, segments := buildMetaSkillSegments("antigravity", short)
+	_, segments := buildMetaSkillSegments("", "antigravity", short)
 	if got := readAntigravityRuleFiles(t, dir); strings.TrimRight(got, "\n") != strings.TrimRight(groupedBrief(segments), "\n") {
 		t.Fatal("re-injected rule files still carry parts of the previous brief")
 	}
@@ -253,7 +253,7 @@ func TestAntigravityRuleFilesAvoidRepositoryNames(t *testing.T) {
 		}
 		ours++
 	}
-	_, segments := buildMetaSkillSegments("antigravity", ctx)
+	_, segments := buildMetaSkillSegments("", "antigravity", ctx)
 	if ours != len(antigravityRuleFiles(segments)) {
 		t.Fatalf("expected every part under the free %s2-NN.md names, got %d", antigravityRuleFilePrefix, ours)
 	}
@@ -398,7 +398,7 @@ func TestAntigravityRuleFilesKeepLinkedDirs(t *testing.T) {
 					t.Fatalf("InjectRuntimeConfig: %v", err)
 				}
 			}
-			_, segments := buildMetaSkillSegments("antigravity", ctx)
+			_, segments := buildMetaSkillSegments("", "antigravity", ctx)
 			if got := readAntigravityRuleFiles(t, dir); strings.TrimRight(got, "\n") != strings.TrimRight(groupedBrief(segments), "\n") {
 				t.Fatal("the brief must reach agy through the link in full")
 			}
