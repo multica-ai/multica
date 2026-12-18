@@ -39,6 +39,8 @@ import { commentTriggerPreviewSignature, useCommentTriggerPreview } from "../hoo
 import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
+import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 
 // Types
@@ -81,9 +83,6 @@ interface ReplyInputProps {
   /** Whether a running turn takes this reply by default: true for the turn
    *  that belongs to this thread. Other recipients' turns can still be chosen. */
   steerByDefault?: (task: AgentTask) => boolean;
-  /** Restricts recipient run state to tasks in this reply's thread lane so
-   *  parallel threads for the same agent do not cross-steer each other. */
-  taskFilter?: (task: AgentTask) => boolean;
 }
 
 const NEVER_STEER_BY_DEFAULT = () => false;
@@ -107,10 +106,10 @@ function ReplyInput({
   annotationComposer,
   targetMissing = false,
   steerByDefault = NEVER_STEER_BY_DEFAULT,
-  taskFilter,
 }: ReplyInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
+  const guest = useIsGuest(useCurrentWorkspace()?.id);
   const sendShortcut = useShortcut("send");
   const placeholderText = placeholder ?? t(($) => $.reply.placeholder);
   const editorRef = useRef<ContentEditorRef>(null);
@@ -149,7 +148,6 @@ function ReplyInput({
     agents: triggerPreview.agents,
     allowSteer: true,
     steerByDefault,
-    taskFilter,
     resetKey: `${issueId}:${previewParentId}`,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
@@ -400,8 +398,9 @@ function ReplyInput({
             debounceMs={100}
             currentIssueId={issueId}
             attachments={pendingAttachments}
-            enableSlashCommands
+            enableSlashCommands={!guest}
             slashCommandMode="command"
+            skillPickerMode="execute"
             quickActionMenu={quickActionMenu}
           />
         </div>

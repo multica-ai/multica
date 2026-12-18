@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -92,6 +93,7 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventTaskOwnerCompleted:         true,
 }
 
 // registerListeners wires up event bus listeners for WS broadcasting.
@@ -353,6 +355,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 				slog.Warn("realtime: dropping member-private event without recipient", "event_type", e.Type)
 				return
 			}
+			// Issue-scoped member-private events must also respect private-project
+			// read access so a creator/requester who lost project membership cannot
+			// receive completion signals for a private issue.
+			if e.Type == protocol.EventTaskOwnerCompleted && projectAudience != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+				recipients, private, err := projectAudience.Audience(ctx, e)
+				cancel()
+				if err != nil {
+					logAudienceFailure(e, err)
+					return
+				}
+				if private && !slices.Contains(recipients, e.MemberPrivateUserID) {
+					return
+				}
+			}
 			realtime.M.RecordEvent(e.Type)
 			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, e.MemberPrivateUserID), data)
 			return
@@ -395,22 +412,14 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 		}
 
-		// Phase 1 (MUL-1138): the per-resource scope routing for high-frequency
-		// task/chat events is intentionally NOT enabled yet. The server-side
-		// pieces — Hub.subscribe/unsubscribe protocol, ScopeAuthorizer, Redis
-		// Streams relay — have all landed, but the client (WSClient + the
-		// per-page chat/task hooks) does not yet send `subscribe` frames or
-		// replay subscriptions on reconnect. Routing these events through
-		// `BroadcastToScope("task"|"chat", ...)` today would silently drop
-		// every chat/task message on the floor, breaking the live chat
-		// timeline, chat unread badges, and pending-task UI.
-		//
-		// Until the client lands its scope-subscription PR, task events stay
-		// on workspace fanout, except chat-task transcripts, which take the
-		// creator-only user-scope route above. The `Event.TaskID` /
-		// `Event.ChatSessionID` hints are still populated by producers so
-		// that flipping the switch later is a one-line change here. See
-		// review on PR #1429 for context.
+		// Task events stay on workspace fanout, except chat-task transcripts,
+		// which take the creator-only user-scope route above. Clients that
+		// connect with task_messages=subscribed send `subscribe` frames for
+		// the runs they show, and the hub narrows an issue run's task:message
+		// to those subscribers at delivery (MUL-11279), so this route still
+		// decides who may receive a frame and the subscription only decides
+		// whether a client wants it. Clients that never subscribe keep the
+		// full fanout.
 
 		if e.WorkspaceID != "" {
 			realtime.M.RecordEvent(e.Type)

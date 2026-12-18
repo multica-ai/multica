@@ -314,6 +314,28 @@ describe("MermaidDiagram inline presentation", () => {
     expect(frame.style.height).toBe("448px");
   });
 
+  it("fits a framed diagram and its zoom row inside the 480px collapse point", async () => {
+    mermaidRenderMock.mockResolvedValue({
+      svg: '<svg viewBox="0 0 400 1800"><g><text>tall</text></g></svg>',
+    });
+    stubColumnWidth(800);
+    render(
+      <MermaidDiagram
+        chart={CHART}
+        frame={{
+          viewerOpen: false,
+          onViewerOpenChange: vi.fn(),
+          onErrorChange: vi.fn(),
+          finalFocusRef: { current: null },
+        }}
+      />,
+    );
+
+    const frame = await findFrame();
+    expect(frame.style.height).toBe("420px");
+    expect(frame.parentElement?.style.maxHeight).toBe("420px");
+  });
+
   it("never upscales a diagram that already fits", async () => {
     mermaidRenderMock.mockResolvedValue({
       svg: '<svg viewBox="0 0 300 120"><g><text>small</text></g></svg>',

@@ -15,7 +15,57 @@ export interface Reaction {
   comment_revision?: number;
 }
 
-export interface Comment {
+/** One choice of an agent question (MUL-7067). */
+export interface AgentQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+/** One question on an agent's question card. */
+export interface AgentQuestionItem {
+  id: string;
+  type: "single" | "multiple";
+  title: string;
+  description?: string;
+  options: AgentQuestionOption[];
+  /** Offers a written answer next to the options. */
+  allow_other: boolean;
+}
+
+/**
+ * The structured question an agent posted with a comment (MUL-7067). The
+ * comment's `content` holds a Markdown copy for clients that do not draw the
+ * card; `text` is the agent's own text shown above it.
+ */
+export interface AgentQuestion {
+  text?: string;
+  questions: AgentQuestionItem[];
+}
+
+export interface AgentQuestionAnswerItem {
+  question_id: string;
+  option_ids: string[];
+  other?: string;
+}
+
+/** Set on a member's answer to an agent question. */
+export interface AgentQuestionAnswer {
+  question_comment_id: string;
+  answers: AgentQuestionAnswerItem[];
+}
+
+/** Agent question fields shared by comments and timeline entries. Server-set only. */
+export interface AgentQuestionFields {
+  question?: AgentQuestion | null;
+  question_answer?: AgentQuestionAnswer | null;
+  /** When the question's first valid answer was accepted. */
+  question_answered_at?: string | null;
+  question_answer_comment_id?: string | null;
+}
+
+export interface Comment extends AgentQuestionFields {
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;

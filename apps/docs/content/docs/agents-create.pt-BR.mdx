@@ -39,7 +39,7 @@ O robô em pixel art da prévia continua como avatar ao criar o agente ou mudar 
 
 Criar um agente exige apenas duas informações:
 
-- **Nome** — precisa ser único no espaço de trabalho.
+- **Nome** — precisa ser único entre os agentes não arquivados do espaço de trabalho. Um agente arquivado não reserva o nome.
 - **Runtime** — o ambiente que executa as tarefas na prática.
 
 Todos os outros campos podem começar com o padrão e ser ajustados após a criação. Por padrão, apenas quem criou o agente pode executá-lo.
@@ -104,7 +104,7 @@ O **Acesso** decide quais membros podem executar este agente (atribuir, menciona
 |---|---|
 | **Somente eu** | Apenas você pode executar. É o padrão. |
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
-| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. |
+| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. No Multica Cloud, isso exige o plano Business; veja [Planos e faturamento](/billing#business-features). |
 
 ![Configurações de acesso: Somente eu, Todo o espaço de trabalho, Pessoas específicas](/images/docs/agent-access-settings.webp)
 
@@ -162,7 +162,7 @@ A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
 | **Da biblioteca do espaço de trabalho** | Servidores compartilhados do espaço de trabalho atribuídos a este agente; veja a próxima seção. |
 | **Herdados do runtime** | Configuração do próprio usuário na ferramenta de código com IA na máquina do runtime, somente leitura. Só pode ser lida enquanto um runtime local está online. |
 
-Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**.
+Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução falha antes de começar; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 

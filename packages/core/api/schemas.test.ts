@@ -645,6 +645,36 @@ describe("IssueTriggerPreviewSchema", () => {
 });
 
 describe("TimelineEntriesSchema", () => {
+  const base = {
+    type: "comment",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    created_at: "2026-01-01T00:00:00Z",
+    content: "markdown copy",
+  };
+
+  it("reads an agent question and fills its defaults (MUL-7067)", () => {
+    const parsed = TimelineEntriesSchema.parse([{
+      ...base,
+      id: "q-1",
+      question: { text: "why", questions: [{ id: "scope", title: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] },
+      question_answered_at: "2026-01-01T00:01:00Z",
+    }]);
+    expect(parsed[0]?.question?.questions[0]).toMatchObject({ type: "single", allow_other: true });
+    expect(parsed[0]?.question_answered_at).toBe("2026-01-01T00:01:00Z");
+  });
+
+  it("drops an unreadable question instead of the timeline", () => {
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "q-1", question: { questions: [{ id: "scope", title: "Which?", options: "not-a-list" }] } },
+      { ...base, id: "q-2", question: { questions: [] } },
+      { ...base, id: "c-1" },
+    ]);
+    expect(parsed.map((e) => e.id)).toEqual(["q-1", "q-2", "c-1"]);
+    expect(parsed[0]?.question).toBeUndefined();
+    expect(parsed[1]?.question).toBeUndefined();
+  });
+
   it("preserves run-bound supplement delivery receipts", () => {
     const parsed = TimelineEntriesSchema.parse([{
       type: "comment",
@@ -2850,13 +2880,6 @@ describe("task usage credits", () => {
     });
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
-  });
-
-  it("keeps string comment_thread_id and degrades malformed values to undefined", () => {
-    const valid = AgentTaskSchema.parse({ id: "run", comment_thread_id: "thread-1" });
-    expect(valid.comment_thread_id).toBe("thread-1");
-    const malformed = AgentTaskSchema.parse({ id: "run", comment_thread_id: 12345 });
-    expect(malformed.comment_thread_id).toBeUndefined();
   });
 });
 

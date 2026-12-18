@@ -251,11 +251,35 @@ UPDATE autopilot_trigger
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
 WHERE autopilot_id = $1;
 
+-- name: LockAutopilotTriggerForUpdate :one
+SELECT * FROM autopilot_trigger
+WHERE id = $1 AND autopilot_id = $2
+FOR NO KEY UPDATE;
+
 -- name: UpdateAutopilotTrigger :one
 UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
     cron_expression = COALESCE(sqlc.narg('cron_expression'), cron_expression),
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
+    -- Only schedule edits invalidate history. Renames, publisher changes
+    -- and the scheduler's own next_run_at writes must allow normal catch-up.
+    -- A timezone change counts only while the column is the effective zone:
+    -- a TZ=/CRON_TZ= cron prefix overrides it, except TZ=Local, which defers
+    -- to the column (robfig's Parser.Parse and service.parseCronSchedule).
+    -- The cron is unchanged whenever this branch decides, so the stored
+    -- value is the one that applies.
+    schedule_changed_at = CASE
+      WHEN kind = 'schedule' AND (
+        cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
+        OR (
+          (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
+            OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
+          AND COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
+              COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        )
+      ) THEN clock_timestamp()
+      ELSE schedule_changed_at
+    END,
     next_run_at = sqlc.narg('next_run_at'),
     label = COALESCE(sqlc.narg('label'), label),
     event_filters = COALESCE(sqlc.narg('event_filters'), event_filters),
@@ -610,7 +634,7 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.kind = 'schedule'

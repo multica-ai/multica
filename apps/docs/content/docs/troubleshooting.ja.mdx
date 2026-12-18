@@ -71,14 +71,14 @@ multica config show
 macOS でデーモンログに `connect: no route to host` が出る一方、同じ Mac のターミナルで `curl -fsS <server-url>/health` が成功する場合は、同じ時間帯の両方の結果を記録してください。デーモンの起動方法（Desktop、ログインサービス、ターミナル）と、macOS とデーモンのバージョンも添えてください。ターミナルでの成功は、そのシェルプロセスから接続できたことだけを示します。
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> がサーバーに到達できないと報告する</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> がサーバーに到達できないと報告する</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-CLI の到達確認は `<server-url>/health` に GET を送り、200 を要求します。backend はこのパスを提供します。現在の web リリースは `/health` を backend へ転送しますが、古いリリースは転送しません。すべてのトラフィックを古い frontend へ転送するリバースプロキシでは 404 が返り、CLI は稼働中のサーバーを到達不能と判断します。
+`multica setup self-host` は `<server-url>/health` にアクセスし、リダイレクトを含めて 2 秒でタイムアウトします。最終応答は HTTP 200 で、本文は `"status":"ok"` を含む 4 KiB 以下の JSON である必要があります。ゲートウェイのログイン画面が返った場合は、200 でも確認に失敗します。
 
-プロキシで `/health` を backend（ポート 8080）へ明示的に転送すれば、すべてのリリースで動作します。[セルフホストクイックスタート](/self-host-quickstart#remote-access)の 2 つの Caddy 例に含まれています。確認方法:
+CLI を実行するコンピュータから応答を確認します。HTML または 404 が返る場合は、[セルフホストクイックスタート](/self-host-quickstart#remote-access)の例のように、プロキシが `/health` をバックエンドのポート 8080 に転送しているか確認してください。
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>

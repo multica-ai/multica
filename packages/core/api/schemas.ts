@@ -667,6 +667,7 @@ export const IssueStatusEntrySchema = z.object({
   color: z.string().optional().default("#6b7280"),
   icon: z.string().nullable().optional(),
   is_system: z.boolean().optional().default(false),
+  parks_agent: z.boolean().optional(),
   position: z.number().optional().default(0),
   archived_at: z.string().nullable().optional().default(null),
   created_at: z.string(),
@@ -1278,6 +1279,46 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
     return parsed.success ? [parsed.data] : [];
   }));
 
+// Agent question card (MUL-7067). Lenient on purpose: a question this client
+// cannot read parses to undefined and the comment renders its Markdown copy,
+// instead of one malformed payload blanking the timeline or crashing the card.
+const AgentQuestionOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional().catch(undefined),
+  recommended: z.boolean().optional().catch(undefined),
+});
+
+const AgentQuestionItemSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(["single", "multiple"]).catch("single"),
+  title: z.string().min(1),
+  description: z.string().optional().catch(undefined),
+  options: z.array(AgentQuestionOptionSchema).min(1),
+  allow_other: z.boolean().catch(true),
+});
+
+const AgentQuestionSchema = z.object({
+  text: z.string().optional().catch(undefined),
+  questions: z.array(AgentQuestionItemSchema).min(1),
+}).nullable().optional().catch(undefined);
+
+const AgentQuestionAnswerSchema = z.object({
+  question_comment_id: z.string(),
+  answers: z.array(z.object({
+    question_id: z.string(),
+    option_ids: z.array(z.string()).catch([]),
+    other: z.string().optional().catch(undefined),
+  })),
+}).nullable().optional().catch(undefined);
+
+const agentQuestionFields = {
+  question: AgentQuestionSchema,
+  question_answer: AgentQuestionAnswerSchema,
+  question_answered_at: z.string().nullable().optional().catch(undefined),
+  question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+};
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1306,6 +1347,7 @@ const TimelineEntrySchema = z.object({
   // Tombstone marker (#8296). Lenient: a malformed value reads as a live
   // comment instead of failing the whole timeline.
   deleted_at: z.string().nullable().optional().catch(undefined),
+  ...agentQuestionFields,
   coalesced_count: z.number().optional(),
 }).loose();
 
@@ -1369,6 +1411,28 @@ export const EMPTY_REFRESH_SESSION_RESPONSE: RefreshSessionResponse = {
   expires_at: "",
   renewed: false,
   check_again_in_seconds: 0,
+};
+
+/**
+ * One-time code for `multica login --remote` (POST /api/cli-login-code). The
+ * signed-in browser shows it once and the user pastes it into the CLI, which
+ * redeems it together with the PKCE verifier only that CLI holds.
+ */
+export interface CliLoginCodeResponse {
+  code: string;
+  expires_in: number;
+}
+
+export const CliLoginCodeResponseSchema = z.object({
+  code: z.string().default(""),
+  expires_in: z.number().int().nonnegative().default(0),
+}).loose();
+
+// Fail closed: without a code there is nothing to show, and the caller reports
+// an error instead of rendering an empty code.
+export const EMPTY_CLI_LOGIN_CODE_RESPONSE: CliLoginCodeResponse = {
+  code: "",
+  expires_in: 0,
 };
 
 export const AppConfigSchema = z.object({
@@ -1530,6 +1594,7 @@ export const CommentSchema = z.object({
   // Set only on comments a quick action produced (MUL-5465). Server-only.
   quick_action_id: z.string().nullable().optional(),
   deleted_at: z.string().nullable().optional().catch(undefined),
+  ...agentQuestionFields,
 }).loose();
 
 export const CommentsListSchema = z.array(CommentSchema);
@@ -1552,6 +1617,23 @@ export const EMPTY_COMMENT: Comment = {
   resolved_at: null,
   resolved_by_type: null,
   resolved_by_id: null,
+};
+
+// Response of POST /api/comments/{id}/question-answer (MUL-7067): the answered
+// question and the member's answer comment. An unreadable response degrades to
+// empty ids, which the caller treats as "refresh the timeline".
+export const AnswerCommentQuestionResponseSchema = z.object({
+  question: CommentSchema,
+  answer: CommentSchema,
+  // False only when the answer is saved but the asking agent did not start.
+  // Servers before this field always started it.
+  agent_started: z.boolean().optional().catch(undefined).transform((v) => v ?? true),
+}).loose();
+
+export const EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE = {
+  question: EMPTY_COMMENT,
+  answer: EMPTY_COMMENT,
+  agent_started: true,
 };
 
 const CommentTriggerPreviewAgentSchema = z.object({
@@ -1727,11 +1809,19 @@ const IssueAutopilotOriginSchema = z.object({
   webhook_event: z.string().optional(),
 }).loose();
 
+export const IssueRunOutcomeSchema = z.object({
+  target_type: z.string(),
+  target_id: z.string(),
+  status: z.string(),
+  reason_code: z.string(),
+}).loose();
+
 export const IssueSchema = z.object({
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
   // Detail reads only: the issues waiting on this one.
   blocking: z.array(IssueBlockerSchema).optional().catch(undefined),
+  run_outcome: IssueRunOutcomeSchema.optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string(),
   number: z.number(),
@@ -2381,8 +2471,9 @@ const RuntimeRateLimitStatusSchema = z
 
 const RuntimeRateLimitWindowSchema = z.object({
   kind: z
-    .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "other"])
+    .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "monthly", "other"])
     .catch("other"),
+  label: z.string().optional().catch(undefined),
   used_percent: z.number().optional().catch(undefined),
   window_minutes: z.number().default(0).catch(0),
   resets_at: z.string().optional().catch(undefined),
@@ -2416,6 +2507,21 @@ const RuntimeRateLimitsSchema = z.object({
 
 export const RuntimeRateLimitsResponseSchema = z.object({
   rate_limits: RuntimeRateLimitsSchema.nullable().catch(null),
+}).loose();
+
+export const WorkspaceRuntimeRateLimitsResponseSchema = z.object({
+  rate_limits: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .default({})
+    .transform((entries) => {
+      const out: Record<string, z.infer<typeof RuntimeRateLimitsSchema>> = {};
+      for (const [id, raw] of Object.entries(entries)) {
+        const parsed = RuntimeRateLimitsSchema.safeParse(raw);
+        if (parsed.success) out[id] = parsed.data;
+      }
+      return out;
+    }),
 }).loose();
 
 export const RuntimeUpdateSchema = z.object({
@@ -2536,7 +2642,6 @@ export const AgentTaskSchema = z.object({
   parent_task_id: z.string().optional(),
   attempt: z.number().optional(),
   trigger_comment_id: z.string().optional(),
-  comment_thread_id: z.string().optional().catch(undefined),
   // Coverage is additive display metadata. A mixed-version or partially
   // upgraded server must not make one malformed optional field erase the
   // entire execution log, so degrade that field to "absent" independently.
@@ -4950,6 +5055,10 @@ export const SkillSummarySchema = z.object({
   // whole skill (or the list it lives in). Older backends omit it; the
   // filter treats an empty array as "no labels".
   labels: z.array(LabelSchema).catch([]),
+  // Older backends omit both; an unknown visibility reads as the default so
+  // a newer server cannot hide a skill behind a value this client can't show.
+  visibility: z.enum(["workspace", "members"]).catch("workspace"),
+  visible_to: z.array(z.string()).catch([]),
 }).loose();
 
 export const EMPTY_SKILL_SUMMARY: SkillSummary = {
@@ -4962,6 +5071,8 @@ export const EMPTY_SKILL_SUMMARY: SkillSummary = {
   created_at: "",
   updated_at: "",
   labels: [],
+  visibility: "workspace",
+  visible_to: [],
 };
 
 export const SkillSchema = SkillSummarySchema.extend({
@@ -5643,3 +5754,12 @@ export const ListMcpCallLogsResponseSchema = z.object({
   next_cursor: z.string().optional(),
   can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();
+
+export const GithubStarCheckResponseSchema = z.object({
+  status: z.enum(["starred", "not_starred", "unavailable"]).catch("unavailable"),
+  probe_token: z.string().min(1).optional().catch(undefined),
+});
+
+export const GithubStarActionResponseSchema = z.object({
+  ok: z.boolean().catch(false),
+});

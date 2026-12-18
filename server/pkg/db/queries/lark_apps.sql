@@ -35,7 +35,9 @@ RETURNING *;
 -- Device Flow write-back. It lands only on the connection version, app and
 -- brand the authorization started from, and never on a revoked row.
 -- Disconnecting or switching apps bumps auth_version, so an authorization
--- begun before either one matches no row and changes nothing.
+-- begun before either one matches no row and changes nothing. Activation
+-- bumps it too: requests already in flight keep to the grant they started
+-- with instead of retrying on the new tokens.
 UPDATE lark_app_connection
 SET access_token       = $2,
     refresh_token      = $3,
@@ -45,6 +47,7 @@ SET access_token       = $2,
     account_name       = CASE WHEN sqlc.arg('account_name')::text <> '' THEN sqlc.arg('account_name')::text ELSE account_name END,
     open_id            = CASE WHEN sqlc.arg('open_id')::text <> '' THEN sqlc.arg('open_id')::text ELSE open_id END,
     status             = 'active',
+    auth_version       = auth_version + 1,
     connected_at       = now(),
     updated_at         = now()
 WHERE id = $1

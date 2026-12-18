@@ -61,7 +61,9 @@ RETURNING *;
 -- name: RebindUnclaimedAssignmentTasks :many
 -- Moves the runs to the step the issue is on now, so each acts where the issue
 -- stands when it starts. A workflow handoff also stamps its issue revision,
--- which marks the write as covered if it is replayed.
+-- which marks the write as covered if it is replayed. Nothing moves unless the
+-- issue still sits at that step with this agent: a write that a newer one
+-- overtook must not pull the runs back to the step the issue left.
 UPDATE agent_task_queue
 SET workflow_step = @workflow_step,
     context = CASE
@@ -78,6 +80,13 @@ WHERE issue_id = @issue_id
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
   AND squad_id IS NULL
+  AND EXISTS (
+      SELECT 1 FROM issue
+      WHERE issue.id = @issue_id
+        AND issue.status = @workflow_step
+        AND issue.assignee_type = 'agent'
+        AND issue.assignee_id = @agent_id
+  )
 RETURNING *;
 
 -- name: GetWorkflowDirectHandoffTask :one

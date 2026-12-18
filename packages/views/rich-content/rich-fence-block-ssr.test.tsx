@@ -44,9 +44,9 @@ const CHART = "flowchart LR\n  A --> B";
 const CACHED_HEIGHT = 412;
 // What the shell reserves for the whole block: the title bar (38px) plus the
 // body — the 280px skeleton, or the cached drawn height plus the diagram's
-// 32px of padding.
+// 32px of padding and the 28px zoom row.
 const SKELETON_BLOCK_HEIGHT = 38 + 280;
-const CACHED_BLOCK_HEIGHT = 38 + CACHED_HEIGHT + 32;
+const CACHED_BLOCK_HEIGHT = 38 + CACHED_HEIGHT + 32 + 28;
 
 /** Mirrors the layout-cache key: editor/mermaid-diagram.tsx + utils/source-hash.ts. */
 function cacheKey(chart: string): string {
@@ -65,7 +65,10 @@ beforeEach(() => {
     cacheKey(CHART),
     JSON.stringify({ width: 800, height: CACHED_HEIGHT }),
   );
-  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    disconnect() {}
+  });
 });
 
 afterEach(() => {
@@ -138,7 +141,7 @@ describe("RichFenceBlock reserved height", () => {
     container.remove();
   });
 
-  it("adopts the cached height after mount, so the zero-shift benefit survives", async () => {
+  it("adopts the cached height after hydration while waiting for intersection", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -156,7 +159,7 @@ describe("RichFenceBlock reserved height", () => {
     container.remove();
   });
 
-  it("falls back to the skeleton height when the cache is cold", async () => {
+  it("falls back to the skeleton height before intersection when the cache is cold", async () => {
     window.sessionStorage.clear();
 
     const container = document.createElement("div");
@@ -172,5 +175,17 @@ describe("RichFenceBlock reserved height", () => {
 
     await act(async () => root.unmount());
     container.remove();
+  });
+
+  it("releases the shell when the real diagram renders", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(block()));
+
+    const shell = container.querySelector<HTMLElement>("[data-rich-block-shell]")!;
+    expect(shell.querySelector("iframe")).not.toBeNull();
+    expect(shell.style.minHeight).toBe("");
+    await act(async () => root.unmount());
   });
 });

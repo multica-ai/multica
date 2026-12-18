@@ -1360,6 +1360,21 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"whatever a tool response promises",
 				"Never background-and-yield",
 			}
+			if tc.name == "claude" {
+				// Tasks Claude Code tracks hold the run open only when it
+				// reports session state; without it a live non-ambient task
+				// fails the run. Work detached outside that tracking keeps the generic
+				// restriction.
+				providerPins = append(providerPins,
+					"When Claude Code reports session state",
+					"keeps the run open until it ends and its report is handled",
+					"a non-ambient background task it tracks itself",
+					"Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then",
+					"If unsure which applies, collect required results inside foreground tool calls",
+					"Anything you start outside that tracking",
+					"Never background-and-yield untracked work",
+				)
+			}
 			if tc.name == "antigravity" {
 				// Its model subturn can end while the same agy process waits.
 				// Detached processes and the shared CI contract stay restricted.
@@ -1455,7 +1470,7 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 		"## Available Commands",
 		"core agent loop and common issue create/update tasks",
 		"`multica <command> --help`",
-		"multica issue get <id> --output json",
+		"multica issue get <id> --compact --output json",
 		"multica issue comment list <issue-id>",
 		"multica issue create --title",
 		"multica issue update <id>",
@@ -5499,7 +5514,9 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// guard above and pin the decision and delivery checks instead.
 			"who needs to act next",
 			"thread reply alone does not restart the delegating agent",
-			"squad rule or wakeup",
+			// A workflow handoff or assignment already starts the next
+			// agent; a mention on top queues a second run (MUL-11229).
+			"no workflow handoff, assignment, squad rule, or wakeup already covers the next step",
 			"use the mention link",
 			"Check the dispatch result for intended handoffs",
 			"result itself finishes the work",
@@ -6016,8 +6033,9 @@ func TestInjectRuntimeConfigBriefOmitsResumedThreadAnchor(t *testing.T) {
 	hint := BuildResumedCommentsHint(issueID, triggerID, "thread-root-1")
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {

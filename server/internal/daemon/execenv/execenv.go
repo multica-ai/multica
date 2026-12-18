@@ -130,14 +130,14 @@ type PrepareParams struct {
 	// (daemon defaults + profile-fixed + per-agent custom_args). Only the
 	// Windows sandbox decision reads them, to honor a `-c windows.sandbox=...`
 	// override that never lands in config.toml (MUL-4957).
-	CodexCustomArgs []string
-	Task            TaskContextForEnv // context data for writing files
+	CodexCustomArgs       []string
+	CodexInheritUserHooks bool
+	Task                  TaskContextForEnv // context data for writing files
 }
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
 	IssueID          string
-	CommentThreadID  string // root thread ID (or wakeup ID) scoping this task's execution lane (MUL-11008); empty for assignment-level tasks
 	TriggerCommentID string // comment that triggered this task (empty for on_assign)
 	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
@@ -203,6 +203,12 @@ type TaskContextForEnv struct {
 	// lists `multica doc` and mention://doc only when it is true, so agents are
 	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
+	// AgentQuestionsEnabled is whether the server takes agent questions
+	// (MUL-7067), from the claim. Current servers always say true; older ones
+	// gated it behind a flag or predate it. The brief teaches `multica issue
+	// question ask` only when it is true. Like DocsEnabled it is a server-wide
+	// fact, stable across a session's runs, so it may shape the brief.
+	AgentQuestionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string
@@ -230,6 +236,10 @@ type TaskContextForEnv struct {
 	// cap dropped from IssueStatuses, so the brief can disclose truncation
 	// instead of presenting a partial catalog as complete.
 	IssueStatusesOmitted int
+	// ParkedStatusKeys is the workspace's active statuses with parks_agent=true
+	// (MUL-11419). Nil means an older server (fall back to legacy backlog
+	// parking); non-nil empty slice means no status parks agents.
+	ParkedStatusKeys *[]string
 	// HasProjectWorkflow is true when the claim carried a project workflow
 	// brief for this issue (MUL-7420). The brief then swaps its built-in
 	// in_progress / in_review rules for a pointer at that per-turn block, whose
@@ -272,6 +282,7 @@ type IssueStatusForEnv struct {
 	Name        string
 	Category    string
 	Description string
+	ParksAgent  bool
 }
 
 type SkillContextForEnv struct {
@@ -281,6 +292,9 @@ type SkillContextForEnv struct {
 	Description string
 	Content     string
 	Files       []SkillFileContextForEnv
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection: installed on disk, but left out of the runtime brief.
+	Ephemeral bool
 }
 
 // SkillFileContextForEnv represents a supporting file within a skill.
@@ -329,6 +343,8 @@ type Environment struct {
 	LocalWorktree *LocalWorktree
 	// CodexHome is the path to the per-task CODEX_HOME directory (set only for codex provider).
 	CodexHome string
+	// CodexHooksFallback applies only to this preparation, never the daemon profile.
+	CodexHooksFallback string
 	// ClaudeSettingsPath is a task-local --settings JSON file that applies
 	// disabled runtime-skill policy without mutating the user's Claude config.
 	ClaudeSettingsPath string
@@ -669,13 +685,11 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// session), which must never block dispatching this task.
 	if params.LocalWorkDir == "" && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
 		if err := WriteManagedEnvProvenance(envRoot, ManagedEnvProvenance{
-			WorkspaceID:     params.WorkspaceID,
-			IssueID:         params.Task.IssueID,
-			CommentThreadID: params.Task.CommentThreadID,
-			ThreadScoped:    params.Task.IssueID != "",
-			ChatSessionID:   params.Task.ChatSessionID,
-			DocID:           params.Task.DocID,
-			AgentID:         params.Task.AgentID,
+			WorkspaceID:   params.WorkspaceID,
+			IssueID:       params.Task.IssueID,
+			ChatSessionID: params.Task.ChatSessionID,
+			DocID:         params.Task.DocID,
+			AgentID:       params.Task.AgentID,
 		}); err != nil && logger != nil {
 			logger.Warn("execenv: write managed env provenance failed (non-fatal); a follow-up may start a fresh session", "error", err)
 		}
@@ -684,7 +698,14 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	// For Codex, set up a per-task CODEX_HOME seeded from ~/.codex/ with skills.
 	if params.Provider == "codex" {
 		codexHome := filepath.Join(envRoot, codexHomeDirName)
-		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{CodexVersion: params.CodexVersion, IsLocalDirectory: params.LocalWorkDir != "" || params.LocalWorktree != nil, SessionStoreKey: codexSessionStoreKey(params.Profile, params.Task), CodexCustomArgs: params.CodexCustomArgs}, logger); err != nil {
+		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
+			CodexVersion:     params.CodexVersion,
+			InheritUserHooks: params.CodexInheritUserHooks,
+			HooksFallback:    &env.CodexHooksFallback,
+			IsLocalDirectory: params.LocalWorkDir != "" || params.LocalWorktree != nil,
+			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
+			CodexCustomArgs:  params.CodexCustomArgs,
+		}, logger); err != nil {
 			return nil, fmt.Errorf("execenv: prepare codex-home: %w", err)
 		}
 		if env.PreparedSkillNames, err = hydrateCodexSkillsTracked(codexHome, params.Task.AgentSkills, params.Task.DisabledRuntimeSkills, logger, env.SkillDirectories); err != nil {
@@ -807,7 +828,6 @@ type ReuseParams struct {
 	// too — a marker removed while the daemon runs is restored before a reused
 	// task spawns, not only on the fresh-Prepare path.
 	WorkspacesRoot string
-	WorkspaceID    string
 	WorkDir        string
 	Provider       string
 	CodexVersion   string // only used when Provider == "codex"
@@ -858,8 +878,9 @@ type ReuseParams struct {
 	// CodexCustomArgs mirrors PrepareParams.CodexCustomArgs on reuse so the
 	// Windows sandbox decision honors a `-c windows.sandbox=...` override here
 	// too (MUL-4957).
-	CodexCustomArgs []string
-	Task            TaskContextForEnv // refreshed context files / skills
+	CodexCustomArgs       []string
+	CodexInheritUserHooks bool
+	Task                  TaskContextForEnv // refreshed context files / skills
 }
 
 // Reuse wraps an existing workdir into an Environment and refreshes context files.
@@ -910,30 +931,6 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		if err := os.Chmod(env.MulticaConfigRoot, 0o700); err != nil {
 			logger.Warn("execenv: restrict task-local Multica config directory failed; forcing fresh prepare", "error", err)
 			return nil
-		}
-		// Refresh managed-env provenance on reuse so a pre-upgrade env is
-		// immediately pinned to the lane that claimed it (MUL-11008), preventing
-		// another thread or assignment lane from reusing the same directory.
-		if !params.LocalDirectory && (params.Task.IssueID != "" || params.Task.ChatSessionID != "" || params.Task.DocID != "") {
-			wsID := params.WorkspaceID
-			if wsID == "" {
-				if existing, err := ReadManagedEnvProvenance(env.RootDir); err == nil && existing != nil {
-					wsID = existing.WorkspaceID
-				}
-			}
-			if wsID != "" {
-				if err := WriteManagedEnvProvenance(env.RootDir, ManagedEnvProvenance{
-					WorkspaceID:     wsID,
-					IssueID:         params.Task.IssueID,
-					CommentThreadID: params.Task.CommentThreadID,
-					ThreadScoped:    params.Task.IssueID != "",
-					ChatSessionID:   params.Task.ChatSessionID,
-					DocID:           params.Task.DocID,
-					AgentID:         params.Task.AgentID,
-				}); err != nil && logger != nil {
-					logger.Warn("execenv: refresh managed env provenance on reuse failed (non-fatal)", "error", err)
-				}
-			}
 		}
 	}
 
@@ -1013,7 +1010,15 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	// config (especially sandbox/network access) is up to date.
 	if params.Provider == "codex" {
 		codexHome := filepath.Join(env.RootDir, codexHomeDirName)
-		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{CodexVersion: params.CodexVersion, ResumeSessionID: params.ResumeSessionID, IsLocalDirectory: params.LocalDirectory, SessionStoreKey: codexSessionStoreKey(params.Profile, params.Task), CodexCustomArgs: params.CodexCustomArgs}, logger); err != nil {
+		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
+			CodexVersion:     params.CodexVersion,
+			InheritUserHooks: params.CodexInheritUserHooks,
+			HooksFallback:    &env.CodexHooksFallback,
+			ResumeSessionID:  params.ResumeSessionID,
+			IsLocalDirectory: params.LocalDirectory,
+			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
+			CodexCustomArgs:  params.CodexCustomArgs,
+		}, logger); err != nil {
 			// Leaving env.CodexHome empty does not launch Codex against an
 			// ambient home: configureCodexTaskShellEnvironment rejects the empty
 			// value ("task CODEX_HOME is missing") and the run fails before
@@ -1303,14 +1308,12 @@ const ManagedEnvProvenanceManagedBy = "multica-daemon-managed-env"
 // chat envs, so its presence is itself the "safe to reuse, not a user
 // local_directory" assertion; see shouldReusePriorWorkdir.
 type ManagedEnvProvenance struct {
-	ManagedBy       string `json:"managed_by"`
-	WorkspaceID     string `json:"workspace_id"`
-	IssueID         string `json:"issue_id,omitempty"`
-	CommentThreadID string `json:"comment_thread_id,omitempty"`
-	ThreadScoped    bool   `json:"thread_scoped,omitempty"`
-	ChatSessionID   string `json:"chat_session_id,omitempty"`
-	DocID           string `json:"doc_id,omitempty"`
-	AgentID         string `json:"agent_id"`
+	ManagedBy     string `json:"managed_by"`
+	WorkspaceID   string `json:"workspace_id"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
+	AgentID       string `json:"agent_id"`
 }
 
 // WriteManagedEnvProvenance persists the reuse-eligibility marker at the env

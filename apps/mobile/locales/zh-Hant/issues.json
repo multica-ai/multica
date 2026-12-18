@@ -100,6 +100,8 @@
     "duplicate_removed": "取消了 {{identifier}} 對這個任務的重複標記",
     "tasks_completed_other": "完成了 {{count}} 次執行",
     "tasks_failed_other": "有 {{count}} 次執行失敗",
+    "wakeup_checkin": "靜默檢查：{{note}}",
+    "wakeup_checkin_coalesced_other": "靜默檢查 {{count}} 次 · 最近一次：{{note}}",
     "squad_action_with_reason": "評估後執行操作：{{reason}}",
     "squad_action": "評估後執行操作",
     "squad_no_action_with_reason": "評估結果：無需操作（{{reason}}）",
@@ -355,5 +357,18 @@
     "open_file": "開啟 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 則新訊息"
+  "jump_new_other": "{{count}} 則新訊息",
+  "parked": {
+    "banner_agent": "{{name}} 尚未啟動 · {{status}} 不會自動執行",
+    "banner_move_and_start": "移至待辦並啟動",
+    "create_hint": "{{name}} 在「{{status}}」中不會自動啟動",
+    "switch_to_todo": "切換為待辦",
+    "assign_alert_title": "任務位於「{{status}}」",
+    "assign_alert_message": "在「{{status}}」中指派給 {{name}} 不會自動啟動執行。",
+    "assign_keep_parked": "僅在「{{status}}」中指派",
+    "assign_move_and_start": "移至待辦並啟動",
+    "handoff_alert_title": "移至「{{status}}」並交接？",
+    "handoff_alert_message": "依專案工作流規則，移至「{{status}}」會將此任務交接給 {{name}}。",
+    "handoff_alert_confirm": "移動並交接"
+  }
 }

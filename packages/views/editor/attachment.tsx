@@ -52,6 +52,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { api } from "@multica/core/api";
 import { useConfigStore } from "@multica/core/config";
 import type { Attachment as AttachmentRecord } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import {
   attachmentDownloadPath,
   attachmentIdFromDownloadURL,
@@ -1033,6 +1034,7 @@ function ImageAttachmentView({
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
+              if (isImeComposing(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 const trimmed = captionDraft.trim();

@@ -39,7 +39,7 @@ import { CreateAgentDemo } from "@/components/demos/create-agent-demo";
 
 建立 AI 代理只要求兩項：
 
-- **名稱**：在當前工作區中必須唯一。
+- **名稱**：在當前工作區的未歸檔 AI 代理中必須唯一，已歸檔的 AI 代理不佔用名稱。
 - **執行時**：選擇實際執行的環境。
 
 其他欄位可以先使用預設值，建立後再調整。新 AI 代理預設只有建立者可以執行。
@@ -104,7 +104,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 |---|---|
 | **僅自己**（Only me） | 只有你可以執行。預設選項。 |
 | **整個工作區**（Entire workspace） | 角色為 `owner`、`admin` 或 `member` 的成員。 |
-| **指定成員**（Specific people） | 只有你和選中的成員可以執行。 |
+| **指定成員**（Specific people） | 只有你和選中的成員可以執行。在 Multica Cloud 上需要 Business 套餐，見[套餐與計費](/billing#business-features)。 |
 
 ![Access 設定：僅自己、整個工作區、指定成員三檔](/images/docs/agent-access-settings.webp)
 
@@ -162,7 +162,7 @@ AI 代理詳情頁的 **MCP** 分三組列出這名 AI 代理能用的 MCP serve
 | **工作區 MCP Server** | 從工作區共享庫裡分配給它的 server，見下一節。 |
 | **從執行時繼承** | 執行時所在電腦上 AI 程式設計工具自己的使用者配置，只讀。只有本地執行時線上時才能讀取。 |
 
-名稱相同時，AI 代理自己的配置優先於工作區分配的 server，兩者又都優先於執行時裡的同名 server。被蓋住的一項會標上**已覆蓋**或**已由 Multica 覆蓋**。
+名稱相同時，AI 代理自己的配置優先於工作區分配的 server，兩者又都優先於執行時裡的同名 server。被蓋住的一項會標上**已覆蓋**或**已由 Multica 覆蓋**。Antigravity 例外：它自己的 server 優先於 Multica 的同名 server，因此執行時裡的那一項會標上**名稱衝突**，執行會在啟動前失敗，參見[本機 MCP 配置](/daemon-runtimes#local-mcp)。
 
 ### 工作區共享的 MCP Server
 

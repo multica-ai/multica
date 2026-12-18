@@ -110,6 +110,18 @@ func ComputeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return NextOccurrenceAfterUTC(cronExpr, timezone, time.Now())
 }
 
+// CronFiresOnHourOrHalfHour reports whether cronExpr's minute field includes
+// minute 0 or 30, the minutes schedules are commonly written for (MUL-11402). An
+// expression that does not parse reports false.
+func CronFiresOnHourOrHalfHour(cronExpr string) bool {
+	sched, _, err := parseCronSchedule(cronExpr, "UTC")
+	if err != nil {
+		return false
+	}
+	s, ok := sched.(wallClockSchedule)
+	return ok && s.spec.Minute&(1<<0|1<<30) != 0
+}
+
 // ValidateTimezone returns an error if the timezone string is not recognized.
 func ValidateTimezone(timezone string) error {
 	_, err := time.LoadLocation(timezone)

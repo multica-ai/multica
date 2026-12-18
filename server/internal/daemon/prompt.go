@@ -89,70 +89,14 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
-	b.WriteString(buildActiveSiblingRunsBlock(task))
 	return b.String()
 }
 
-// buildActiveSiblingRunsBlock tells an issue run which other runs are currently
-// in flight on the same issue across sibling threads or agents (MUL-11008).
-// Kept in perTurnContextBlocks so it never invalidates the static brief's
-// prompt cache prefix.
-func buildActiveSiblingRunsBlock(task Task) string {
-	if task.IssueID == "" || task.ChatSessionID != "" || len(task.ActiveSiblingRuns) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("\n## Concurrent Runs On This Issue\n\n")
-	b.WriteString("Other run(s) are currently active on this issue. Avoid duplicating their work or contradicting them without checking their thread first:\n")
-	for _, run := range task.ActiveSiblingRuns {
-		who := strings.TrimSpace(run.AgentName)
-		if who == "" {
-			who = "Agent"
-		}
-		if run.AgentID != "" && run.AgentID == task.AgentID {
-			who += " (same agent)"
-		}
-		lane := "assignment run"
-		switch {
-		case run.WakeupID != "" && run.CommentThreadID != "":
-			lane = fmt.Sprintf("wakeup run in thread `%s`", run.CommentThreadID)
-		case run.WakeupID != "":
-			lane = "wakeup run"
-		case run.CommentThreadID != "":
-			lane = fmt.Sprintf("thread `%s`", run.CommentThreadID)
-		}
-		status := run.Status
-		if status == "" {
-			status = "active"
-		}
-		summary := sanitizeSiblingRunSummary(run.TriggerSummary)
-		if summary != "" {
-			fmt.Fprintf(&b, "- **%s** · %s (%s): %s\n", who, lane, status, summary)
-		} else {
-			fmt.Fprintf(&b, "- **%s** · %s (%s)\n", who, lane, status)
-		}
-	}
-	return b.String()
-}
-
-func sanitizeSiblingRunSummary(s string) string {
-	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
-	const maxRunes = 200
-	runes := []rune(s)
-	if len(runes) > maxRunes {
-		return string(runes[:maxRunes-1]) + "…"
-	}
-	return s
-}
-
-// buildParentIssueBlock points a sub-issue's run at its parent. The sub-issue's
-// description is only what its author handed down; the decisions behind it stay
-// on the parent. A resumed session may already have read the parent, so it gets
-// the pointer without the full instruction. It still names the commands,
-// because a session resumed from before this block existed never saw them.
-// The parent reads are part of workflow step 1 and depend on nothing but the
-// parent id given here, so both forms ask for them in the same turn as the
-// reads above rather than one after another (MUL-9919, MUL-10028).
+// Keep the read policy here so the cached brief cannot override a resumed
+// session's shorter instruction. Only a parent this session has itself read
+// may be reused: a summary of it, or a parent the child has since moved away
+// from, is not a read. A session may predate the parent block or have lost
+// context, so both forms include the commands (MUL-8441, MUL-10028).
 func buildParentIssueBlock(task Task) string {
 	p := task.ParentIssue
 	if p == nil || p.ID == "" || task.IssueID == "" || task.ChatSessionID != "" {
@@ -162,18 +106,25 @@ func buildParentIssueBlock(task Task) string {
 	if p.Identifier != "" {
 		name = p.Identifier
 	}
-	getCmd := fmt.Sprintf("`multica issue get %s --output json`", p.ID)
-	scanCmd := fmt.Sprintf("`multica issue comment list %s --roots-only --summary --compact --output json`", p.ID)
+	getCmd := "`multica issue get " + p.ID + " --compact --output json`"
+	scanCmd := "`multica issue comment list " + p.ID + " --roots-only --summary --compact --output json`"
+	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
+		return "[Parent issue]\n" + name + " \"" + p.Title + "\" (" + p.Status + ")\n" +
+			"Reuse context only if you've read this parent in this session and still have that context. Otherwise, or if it appears stale, run both with the opening reads.\n" +
+			getCmd + "\n" + scanCmd + "\n\n"
+	}
 
 	var b strings.Builder
 	b.WriteString("[Parent issue]\n")
 	fmt.Fprintf(&b, "This issue is a sub-issue of %s \"%s\" (status: %s).", name, p.Title, p.Status)
-	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
-		fmt.Fprintf(&b, " If you have not read the parent in this session, read it in the same turn as the reads above: %s and %s.\n\n", getCmd, scanCmd)
-		return b.String()
-	}
 	b.WriteString(" The discussion that produced this sub-issue — decisions, trade-offs, mockups — lives on the parent; this issue's description is only the part handed to you.\n")
-	fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	// A first-turn issue record replaces this issue's own reads, not the
+	// parent's (MUL-11514).
+	when := "in the same turn as the reads above"
+	if len(task.FirstTurnIssue) > 0 {
+		when = "in your first turn"
+	}
+	fmt.Fprintf(&b, "Read the parent %s: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", when, getCmd, scanCmd, p.ID)
 	b.WriteString("This issue's description defines your scope; the parent is context. If they conflict, ask on this issue instead of picking one.\n\n")
 	return b.String()
 }
@@ -210,11 +161,14 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	requestDraft                string
+	inPlaceLocalDirectory       bool
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
 	chatSkillRefs               []SlashSkillRef
 	triggerCommentStripped      bool
+	memberAsksInCommand         bool
 	worktreeReplayConflicts     []string
 	worktreeBranch              string
 	worktreeBase                string
@@ -223,6 +177,15 @@ type promptOpts struct {
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
 type PromptOption func(*promptOpts)
+
+// WithInPlaceLocalDirectory marks a turn running directly inside a user's
+// existing local repository directory (as opposed to an isolated checkout or
+// local worktree). Unlike WithSharedLocalDirectory, it applies to locked
+// turns (such as issues) too and suppresses isolated-checkout guidance without
+// altering shared-directory lock warnings.
+func WithInPlaceLocalDirectory() PromptOption {
+	return func(o *promptOpts) { o.inPlaceLocalDirectory = true }
+}
 
 // WithSharedLocalDirectory marks a turn that runs inside the user's own
 // directory WITHOUT holding its path mutex — today, a chat turn on an in_place
@@ -407,6 +370,14 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		apply(&opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
+	if isFreshOpeningGuidanceEligible(task, opts) {
+		if len(task.Repos) > 0 {
+			body += "\nFor repository work, use the listed checkout command directly with --ref for a requested revision. Check the returned path and revision before reading it. Batch independent source searches in the first available turn.\n"
+		}
+		if provider == "antigravity" {
+			body += "\nGroup related, independent file reads and searches in one bounded foreground run_command where permitted. Use targeted ranges and follow up on missing evidence.\n"
+		}
+	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
 	// the cached prefix (MUL-5377).
@@ -417,6 +388,25 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		body += blocks
 	}
 	return body
+}
+
+// isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new
+// task or chat session in an isolated checkout (not a resume, cross-runtime
+// PriorWorkDir continuation, wakeup, comment trigger, shared local directory,
+// or local worktree), so it can safely receive fresh-opening repo/search
+// batching guidance without altering resumed prompt prefixes.
+func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
+	if task.PriorSessionID != "" || task.PriorSessionResumeUnavailable || task.PriorWorkDir != "" ||
+		task.WakeupID != "" || task.TriggerCommentID != "" {
+		return false
+	}
+	if opts.inPlaceLocalDirectory || opts.sharedLocalDirectory || opts.worktreeBranch != "" {
+		return false
+	}
+	if task.ChatSessionID != "" {
+		return true
+	}
+	return task.IssueID != "" && task.DocID == "" && task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
 }
 
 func buildPromptBody(task Task, provider string) string {
@@ -430,7 +420,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		// Same opening read as the assignment path: workflow step 2 owns the
 		// catch-up rule and the thread expansion; this line only hands over the
 		// two commands that carry this issue's real id (MUL-10559, MUL-10759).
-		fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
+		fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
 			fmt.Fprintf(&b, "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it; members manage it on the issue.\n")
@@ -455,7 +445,11 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		return buildAutopilotPrompt(task)
 	}
 	if task.QuickCreatePrompt != "" {
-		return buildQuickCreatePrompt(task)
+		body := buildQuickCreatePrompt(task)
+		if opts.requestDraft != "" {
+			body += fmt.Sprintf("A verified UTF-8 file already contains exactly the user input above. If it is a complete description as written, use `--description-file ./%s` directly in the single create call. No file read or rewrite is needed. If routing, filler, CC, or added context requires edits, write your own description per the field rules instead.\n", opts.requestDraft)
+		}
+		return body
 	}
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
@@ -469,12 +463,23 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		}
 		b.WriteString("\n")
 	}
+	// The claim already answered both opening reads (MUL-11514): the server
+	// rendered the issue as this agent would read it and found no comments.
+	// Workflow steps 1 and 2 name this record as their answer. The compact
+	// record is one line of JSON, so nothing in it can close the fence.
+	if len(task.FirstTurnIssue) > 0 {
+		fmt.Fprintf(&b, "The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n", task.IssueID)
+		b.WriteString("```json\n")
+		b.Write(task.FirstTurnIssue)
+		b.WriteString("\n```\n\nDo NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n")
+		return b.String()
+	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).
 	// Workflow step 2 owns the catch-up rule, the thread expansion and the flag
 	// mechanics (MUL-6984, MUL-5372); this line only hands over the two
 	// commands that carry this issue's real id (MUL-10559).
-	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
+	fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.\n", task.IssueID, task.IssueID)
 	return b.String()
 }
 
@@ -607,6 +612,15 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// that run's transcript is what this session resumes. Say which version
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
+		hasEditedCoalesced := false
+		if resumed {
+			for _, cc := range task.CoalescedComments {
+				if cc.EditedAt != "" {
+					hasEditedCoalesced = true
+					break
+				}
+			}
+		}
 		// MUL-10754: when earlier comments were folded into this run, the
 		// header must not demote them to context — the block after the quote
 		// requires addressing every one of them.
@@ -625,7 +639,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		}
 		fmt.Fprintf(&b, "> %s\n\n", quote)
 		if editedSinceResume {
-			b.WriteString(buildEditedTriggerNote(task))
+			b.WriteString(buildEditedTriggerNote(task, !hasEditedCoalesced))
 		}
 		// MUL-4195: comments that arrived before this run started were folded
 		// into it rather than dropped. The trigger above is the newest; the
@@ -672,7 +686,11 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
 			}
 			if editedCoalesced > 0 {
-				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s\n", editedCoalesced, editedCommentGuidance)
+				leadIn := ""
+				if editedSinceResume {
+					leadIn = "For every edit, including the trigger, apply the rule below. "
+				}
+				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s%s\n", editedCoalesced, leadIn, editedCommentGuidance)
 			}
 			fmt.Fprintf(&b, "\nIf you need the surrounding discussion for any of them, fetch its thread with `multica issue comment list %s --thread <thread-id> --tail 30 --compact --output json` using the thread id shown above.\n\n", task.IssueID)
 		} else if len(task.CoalescedCommentIDs) > 0 {
@@ -710,6 +728,16 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 			}
 			fmt.Fprintf(&b, "Fetch each id you still need directly: `multica issue comment list %s --thread <comment-id> --tail 30 --compact --output json`. `--thread` accepts a reply id, not just a thread root, so you do not need to know which thread the comment lives in. If it is older than those 30 replies, page back with the `Next reply cursor` values (`--before` / `--before-id`) until it appears. Do not finish this turn until every id above is accounted for.\n\n",
 				task.IssueID)
+		}
+		// Claude's native skill split: member comments above are labels and
+		// their text rides once in the trailing slash command. Say where the
+		// text went, that it is the current version, and where each answer goes.
+		if opts.memberAsksInCommand {
+			b.WriteString(memberAsksInCommandNote)
+			if editedSinceResume || hasEditedCoalesced {
+				b.WriteString(" " + memberAsksInCommandEditedNote)
+			}
+			b.WriteString("\n\n")
 		}
 	}
 	// Explicitly selected skills ride the same claim-scoped refs as chat: the
@@ -1197,7 +1225,12 @@ func taskIsSquadLeader(task Task) bool {
 // text; only the version quoted in this prompt is an instruction. The note
 // deliberately does not call the previous run void: files it changed,
 // commands it ran and comments it posted still happened.
-func buildEditedTriggerNote(task Task) string {
+//
+// When includeGuidance is false (because edited coalesced comments follow and
+// will emit the shared rule once for every edit), the note keeps the trigger's
+// ID, revision, edit timestamp, and stale-history warning without repeating
+// editedCommentGuidance.
+func buildEditedTriggerNote(task Task, includeGuidance bool) string {
 	var b strings.Builder
 	b.WriteString("This comment")
 	if task.TriggerCommentID != "" {
@@ -1207,9 +1240,21 @@ func buildEditedTriggerNote(task Task) string {
 		}
 		b.WriteString(")")
 	}
-	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it. %s\n\n", task.TriggerCommentEditedAt, editedCommentGuidance)
+	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it.", task.TriggerCommentEditedAt)
+	if includeGuidance {
+		b.WriteString(" ")
+		b.WriteString(editedCommentGuidance)
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
+
+// memberAsksInCommandNote explains the labels Claude's native skill split
+// leaves in place of member comments (see issueRuntimePrompt).
+const memberAsksInCommandNote = "Member comments shown above as `[see command]` or `[ask N]` are not empty: each one's full text is in the arguments of the slash command at the end of this input, under the same label (`[see command]` means the whole argument text). Act on that text, and answer each one in the thread of the comment where its label appears."
+
+// memberAsksInCommandEditedNote ties the edit rules to the labelled text.
+const memberAsksInCommandEditedNote = "For an edited comment shown as a label, that argument text is its current version: the edit rule above applies to it, not to the label."
 
 // editedCommentGuidance is the shared instruction for any edited comment a
 // resumed session receives, trigger or folded-in (MUL-8218).

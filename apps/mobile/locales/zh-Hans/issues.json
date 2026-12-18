@@ -100,6 +100,8 @@
     "duplicate_removed": "取消了 {{identifier}} 对这个任务的重复标记",
     "tasks_completed_other": "完成了 {{count}} 次运行",
     "tasks_failed_other": "有 {{count}} 次运行失败",
+    "wakeup_checkin": "静默检查：{{note}}",
+    "wakeup_checkin_coalesced_other": "静默检查 {{count}} 次 · 最近一次：{{note}}",
     "squad_action_with_reason": "评估后执行操作：{{reason}}",
     "squad_action": "评估后执行操作",
     "squad_no_action_with_reason": "评估结果：无需操作（{{reason}}）",
@@ -355,5 +357,18 @@
     "open_file": "打开 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 条新消息"
+  "jump_new_other": "{{count}} 条新消息",
+  "parked": {
+    "banner_agent": "{{name}} 暂未启动 · {{status}} 不会自动执行",
+    "banner_move_and_start": "移至待办并启动",
+    "create_hint": "{{name}} 在「{{status}}」中不会自动启动",
+    "switch_to_todo": "切换为待办",
+    "assign_alert_title": "任务位于「{{status}}」",
+    "assign_alert_message": "在「{{status}}」中指派给 {{name}} 不会自动启动执行。",
+    "assign_keep_parked": "仅在「{{status}}」中指派",
+    "assign_move_and_start": "移至待办并开始",
+    "handoff_alert_title": "移至「{{status}}」并交接？",
+    "handoff_alert_message": "按项目工作流规则，移至「{{status}}」会将此任务交接给 {{name}}。",
+    "handoff_alert_confirm": "移动并交接"
+  }
 }

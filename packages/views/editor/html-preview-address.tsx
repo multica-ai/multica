@@ -21,6 +21,7 @@ import {
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { normalizeHtmlPreviewAddress } from "./utils/iframe-location-bridge";
+import { isImeComposing } from "@multica/core/utils";
 
 interface HtmlPreviewAddressProps {
   filename: string;
@@ -45,6 +46,11 @@ export function HtmlPreviewAddress({
   const hint = t(($) => $.attachment.address_hint);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // A key the IME owns must not reach the viewer either: Escape would close it.
+    if (isImeComposing(e)) {
+      e.stopPropagation();
+      return;
+    }
     if (e.key !== "Escape" || draft === null || draft === address) return;
     // Revert the edit; the Escape does not reach the viewer, which would close.
     e.stopPropagation();
