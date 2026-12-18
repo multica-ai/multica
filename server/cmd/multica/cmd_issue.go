@@ -869,6 +869,7 @@ func init() {
 	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
+	issueCommentAddCmd.Flags().Bool("final-delivery", false, "Mark this result as the final delivery of the current delegated run")
 	issueCommentAddCmd.Flags().String("idempotency-key", "", "Key that makes resending this comment safe: a retry with the same key returns the comment already posted instead of posting it again. Inside an agent run the CLI derives one from the run, issue, parent, content and attachments")
 	issueCommentAddCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -3201,10 +3202,14 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	parentID, _ := cmd.Flags().GetString("parent")
+	finalDelivery, _ := cmd.Flags().GetBool("final-delivery")
 	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	if idempotencyKey == "" && client.TaskID != "" {
 		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending)
+		if finalDelivery {
+			idempotencyKey = "final:" + idempotencyKey
+		}
 	}
 	if idempotencyKey != "" && len(pending) > 0 {
 		// Ask before uploading: on a rerun whose comment already landed, the
@@ -3212,7 +3217,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		// Any answer other than a replay (no receipt yet, an older server
 		// without this route, a network error) falls through to the keyed
 		// POST, which is still safe.
-		if saved, ok := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey); ok {
+		if saved, ok := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey, finalDelivery); ok {
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
@@ -3231,6 +3236,9 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	content = applyAttachmentLinks(os.Stderr, content, "comment body", pending, uploaded)
 
 	body := map[string]any{"content": content}
+	if finalDelivery {
+		body["final_delivery"] = true
+	}
 	if len(steerTargets) > 0 {
 		steerTaskIDs := make([]string, len(steerTargets))
 		for i, target := range steerTargets {
@@ -3292,10 +3300,17 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 
 // lookupIdempotentComment reports the comment already saved under key, if the
 // server has one and supports the lookup.
-func lookupIdempotentComment(ctx context.Context, client *cli.APIClient, issueID, parentID, key string) (map[string]any, bool) {
+func lookupIdempotentComment(ctx context.Context, client *cli.APIClient, issueID, parentID, key string, finalDelivery bool) (map[string]any, bool) {
 	path := "/api/issues/" + url.PathEscape(issueID) + "/comments/idempotent"
+	query := url.Values{}
 	if parentID != "" {
-		path += "?parent_id=" + url.QueryEscape(parentID)
+		query.Set("parent_id", parentID)
+	}
+	if finalDelivery {
+		query.Set("type", "final_delivery:"+client.TaskID)
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	var saved map[string]any
 	headers, err := client.GetJSONWithRequestHeaders(ctx, path, map[string]string{"Idempotency-Key": key}, &saved)
