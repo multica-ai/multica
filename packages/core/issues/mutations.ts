@@ -1253,19 +1253,29 @@ export function useDeleteComment(issueId: string) {
     mutationFn: async (commentId: string) => {
       const keepReplies = configStore.getState().commentDeleteKeepRepliesSupported;
       await api.deleteComment(commentId, { keepReplies });
-      return keepReplies;
     },
-    // Not optimistic: whether the comment disappears or stays as a tombstone
-    // depends on replies only the server sees for certain (#8296). Once it
-    // confirms, mirror its outcome; realtime events and the settle refetch
-    // reconcile the rest.
-    onSuccess: (keptReplies, commentId) => {
+    // Optimistic: apply the server's outcome from the cached replies — a
+    // tombstone or a removal (#8296) — and restore the snapshot on failure.
+    // The cache may miss a reply only the server sees; realtime events and
+    // the settle refetch reconcile that.
+    onMutate: async (commentId) => {
+      await qc.cancelQueries({ queryKey: issueKeys.timeline(issueId) });
+      const prev = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));
+      const keepReplies = configStore.getState().commentDeleteKeepRepliesSupported;
       qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
         if (!old) return old;
-        return keptReplies
+        return keepReplies
           ? applyCommentDeletion(old, commentId, new Date().toISOString())
           : removeCommentSubtree(old, commentId);
       });
+      return { prev };
+    },
+    onError: (_err, _commentId, ctx) => {
+      if (ctx?.prev !== undefined) {
+        qc.setQueryData(issueKeys.timeline(issueId), ctx.prev);
+      }
+    },
+    onSuccess: () => {
       // The endpoint remains 204 for compatibility, so the local caller has
       // no body carrying issue_revision. The realtime event will narrow this
       // with its revision when connected; this is the no-WS safety net.
