@@ -3077,14 +3077,19 @@ func TestCreateWorktreeReusedCheckoutRefreshesForCachedCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial checkout failed: %v", err)
 	}
-	// Make a commit on the task branch and push it directly to origin without
-	// updating refs/remotes/origin/* in the shared bare cache.
+	// Make a commit on the task branch and push it to origin, then remove the
+	// remote-tracking ref from the shared bare cache (some Git versions update
+	// refs/remotes/origin/* opportunistically when pushing to origin's URL).
+	// This deterministically simulates an external push that the bare cache has
+	// not fetched yet.
 	addEmptyCommit(t, first.Path, "pushed-work")
 	pushedSHA := gitHead(t, first.Path)
 	if err := runGitContext(t.Context(), "-C", first.Path, "push", repo, "HEAD:refs/heads/pushed-work"); err != nil {
 		t.Fatalf("push to origin failed: %v", err)
 	}
-	if gitRefExistsContext(t.Context(), cache.BarePath("ws", repo), "refs/remotes/origin/pushed-work") {
+	barePath := cache.BarePath("ws", repo)
+	_ = runGitContext(t.Context(), "-C", barePath, "update-ref", "-d", "refs/remotes/origin/pushed-work")
+	if gitRefExistsContext(t.Context(), barePath, "refs/remotes/origin/pushed-work") {
 		t.Fatal("expected bare cache remote-tracking refs to be stale before reused checkout")
 	}
 
@@ -3104,6 +3109,9 @@ func TestCreateWorktreeReusedCheckoutRefreshesForCachedCommit(t *testing.T) {
 	}
 	if second.RefreshSkipped {
 		t.Fatal("RefreshSkipped = true on a reused checkout; must refresh remote-tracking refs")
+	}
+	if got := gitRefCommit(t, barePath, "refs/remotes/origin/pushed-work"); got != pushedSHA {
+		t.Fatalf("bare refs/remotes/origin/pushed-work = %q, want %s after reused checkout refresh", got, pushedSHA)
 	}
 	if second.Kept != "" {
 		t.Fatalf("expected clean pushed checkout to switch to requested commit, got Kept=%q (unpushed=%d)", second.Kept, second.UnpushedCommits)

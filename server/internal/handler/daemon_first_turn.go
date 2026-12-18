@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -29,34 +30,45 @@ var (
 
 type firstTurnBudgetKey struct{}
 
-// withFirstTurnIssueBudget attaches a shared optional-read deadline to a claim
-// request so all tasks in a batch share one bounded budget.
-func withFirstTurnIssueBudget(r *http.Request) *http.Request {
-	deadline := time.Now().Add(firstTurnIssueBudget)
-	if reqDeadline, ok := r.Context().Deadline(); ok {
+type firstTurnBudget struct {
+	once     sync.Once
+	duration time.Duration
+	deadline time.Time
+}
+
+func (b *firstTurnBudget) resolve(parent context.Context) (time.Time, bool) {
+	b.once.Do(func() {
+		b.deadline = time.Now().Add(b.duration)
+	})
+	deadline := b.deadline
+	if reqDeadline, ok := parent.Deadline(); ok {
 		capped := reqDeadline.Add(-firstTurnIssueRequestHeadroom)
 		if capped.Before(deadline) {
 			deadline = capped
 		}
 	}
-	return r.WithContext(context.WithValue(r.Context(), firstTurnBudgetKey{}, deadline))
+	return deadline, deadline.After(time.Now())
+}
+
+// withFirstTurnIssueBudget attaches a shared optional-read budget to a claim
+// request so all tasks in a batch share one bounded window starting at the
+// first eligible first-turn attempt, while always preserving headroom below
+// the request deadline.
+func withFirstTurnIssueBudget(r *http.Request) *http.Request {
+	budget := &firstTurnBudget{duration: firstTurnIssueBudget}
+	return r.WithContext(context.WithValue(r.Context(), firstTurnBudgetKey{}, budget))
 }
 
 func firstTurnIssueContext(parent context.Context) (context.Context, context.CancelFunc, bool) {
 	if parent.Err() != nil {
 		return nil, nil, false
 	}
-	deadline, ok := parent.Value(firstTurnBudgetKey{}).(time.Time)
-	if !ok {
-		deadline = time.Now().Add(firstTurnIssueBudget)
-		if reqDeadline, hasReqDeadline := parent.Deadline(); hasReqDeadline {
-			capped := reqDeadline.Add(-firstTurnIssueRequestHeadroom)
-			if capped.Before(deadline) {
-				deadline = capped
-			}
-		}
+	budget, ok := parent.Value(firstTurnBudgetKey{}).(*firstTurnBudget)
+	if !ok || budget == nil {
+		budget = &firstTurnBudget{duration: firstTurnIssueBudget}
 	}
-	if !deadline.After(time.Now()) {
+	deadline, valid := budget.resolve(parent)
+	if !valid {
 		return nil, nil, false
 	}
 	ctx, cancel := context.WithDeadline(parent, deadline)

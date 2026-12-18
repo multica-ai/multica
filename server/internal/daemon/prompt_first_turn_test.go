@@ -171,9 +171,14 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 
 	// Verify WithInPlaceLocalDirectory suppresses checkout guidance without
 	// injecting the shared-directory lock-exemption warning meant only for
-	// lock-exempt chat turns.
+	// lock-exempt chat turns (positive and negative check against exact heading).
+	const sharedHeading = "## Shared working directory"
+	sharedChat := BuildPrompt(Task{ChatSessionID: "c1", ChatMessage: "hi", Repos: repos}, "antigravity", WithSharedLocalDirectory())
+	if !strings.Contains(sharedChat, sharedHeading) {
+		t.Errorf("WithSharedLocalDirectory missing %q:\n%s", sharedHeading, sharedChat)
+	}
 	inPlaceIssue := BuildPrompt(Task{IssueID: "i1", Repos: repos}, "antigravity", WithInPlaceLocalDirectory())
-	if strings.Contains(inPlaceIssue, "running without holding the directory lock") || strings.Contains(inPlaceIssue, "Shared local directory") {
-		t.Errorf("WithInPlaceLocalDirectory unexpectedly injected shared-lock warning:\n%s", inPlaceIssue)
+	if strings.Contains(inPlaceIssue, sharedHeading) {
+		t.Errorf("WithInPlaceLocalDirectory unexpectedly injected %q:\n%s", sharedHeading, inPlaceIssue)
 	}
 }

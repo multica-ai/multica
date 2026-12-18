@@ -65,6 +65,17 @@ func readIssueAsRun(t *testing.T, token, issueID string) map[string]any {
 	return body
 }
 
+// withFirstTurnBudget overrides firstTurnIssueBudget for deterministic
+// correctness tests on loaded CI runners (AGENTS.md: avoid short wall-clock
+// deadlines on DB-backed correctness flows) while keeping the production
+// budget intact.
+func withFirstTurnBudget(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := firstTurnIssueBudget
+	firstTurnIssueBudget = d
+	t.Cleanup(func() { firstTurnIssueBudget = prev })
+}
+
 // MUL-11514: a cold start on an issue without comments carries the issue record
 // the run would read itself — the same record, through the same visibility —
 // so the agent can skip its opening reads.
@@ -72,6 +83,7 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	withFirstTurnBudget(t, 30*time.Second)
 	ctx := context.Background()
 	marker := fmt.Sprintf("ft%d", time.Now().UnixNano())
 	outsider := createPlainMember(t, marker+"-outsider@multica.test")
@@ -149,6 +161,7 @@ func TestClaimFirstTurnIssueOnlyForColdStartsWithoutComments(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	withFirstTurnBudget(t, 30*time.Second)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name    string
@@ -209,20 +222,26 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	withFirstTurnBudget(t, 30*time.Second)
 	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
 	ctx := context.Background()
 	runtimeID := createClaimReclaimRuntime(t, ctx, "First turn live runtime")
 	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "First turn live agent")
 	dbfx.Exec(t, `UPDATE issue SET description = 'Saved' WHERE id = $1`, issueID)
 
+	var flushCalls atomic.Int32
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/documents/issue:"+issueID+"/flush" {
 			_, _ = w.Write([]byte(`{"loaded":false}`))
 			return
 		}
+		flushCalls.Add(1)
 		// The live session stores what was typed since the last save.
-		if _, err := testPool.Exec(r.Context(), `UPDATE issue SET description = 'Typed live' WHERE id = $1`, issueID); err != nil {
+		tag, err := testPool.Exec(r.Context(), `UPDATE issue SET description = 'Typed live' WHERE id = $1`, issueID)
+		if err != nil {
 			t.Errorf("store flushed description: %v", err)
+		} else if tag.RowsAffected() != 1 {
+			t.Errorf("store flushed description affected %d rows, want 1", tag.RowsAffected())
 		}
 		_, _ = w.Write([]byte(`{"loaded":true}`))
 	}))
@@ -231,6 +250,9 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
 
 	claim := claimFirstTurn(t, runtimeID, true)
+	if got := flushCalls.Load(); got != 1 {
+		t.Fatalf("collab flush calls = %d, want 1", got)
+	}
 	var carried struct {
 		Description string `json:"description"`
 	}
@@ -275,6 +297,7 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	withFirstTurnBudget(t, 30*time.Second)
 	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
 	ctx := context.Background()
 
@@ -288,11 +311,18 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
 		dbfx.Exec(t, `UPDATE issue SET description = 'Before move' WHERE id = $1`, issueID)
 
+		var flushCalls atomic.Int32
 		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/internal/documents/issue:"+issueID+"/flush" {
+				flushCalls.Add(1)
 				// Move issue into the private project and update description
 				// while collab flush is in flight.
-				_, _ = testPool.Exec(r.Context(), `UPDATE issue SET project_id = $1, description = 'Restricted secret' WHERE id = $2`, restrictedProjectID, issueID)
+				tag, err := testPool.Exec(r.Context(), `UPDATE issue SET project_id = $1, description = 'Restricted secret' WHERE id = $2`, restrictedProjectID, issueID)
+				if err != nil {
+					t.Errorf("move issue during flush: %v", err)
+				} else if tag.RowsAffected() != 1 {
+					t.Errorf("move issue during flush affected %d rows, want 1", tag.RowsAffected())
+				}
 				_, _ = w.Write([]byte(`{"loaded":true}`))
 				return
 			}
@@ -306,6 +336,9 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 			"originator_user_id": outsider, "accountable_user_id": outsider,
 		})
 		claim := claimFirstTurn(t, runtimeID, true)
+		if got := flushCalls.Load(); got != 1 {
+			t.Fatalf("collab flush calls = %d, want 1 (test must actually exercise post-flush recheck)", got)
+		}
 		if len(claim.FirstTurnIssue) != 0 {
 			t.Fatalf("first_turn_issue leaked after concurrent move to restricted project: %s", claim.FirstTurnIssue)
 		}
@@ -316,11 +349,18 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
 
+		var flushCalls atomic.Int32
 		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/internal/documents/issue:"+issueID+"/flush" {
-				_, _ = testPool.Exec(r.Context(),
+				flushCalls.Add(1)
+				tag, err := testPool.Exec(r.Context(),
 					`INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content) VALUES ($1, $2, 'member', $3, 'New concurrent comment')`,
 					testWorkspaceID, issueID, testUserID)
+				if err != nil {
+					t.Errorf("insert concurrent comment during flush: %v", err)
+				} else if tag.RowsAffected() != 1 {
+					t.Errorf("insert concurrent comment affected %d rows, want 1", tag.RowsAffected())
+				}
 				_, _ = w.Write([]byte(`{"loaded":true}`))
 				return
 			}
@@ -331,6 +371,9 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 
 		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
 		claim := claimFirstTurn(t, runtimeID, true)
+		if got := flushCalls.Load(); got != 1 {
+			t.Fatalf("collab flush calls = %d, want 1 (test must actually exercise post-flush recheck)", got)
+		}
 		if len(claim.FirstTurnIssue) != 0 {
 			t.Fatalf("first_turn_issue carried despite comment arriving during flush: %s", claim.FirstTurnIssue)
 		}
@@ -342,7 +385,11 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
 		dbfx.Exec(t, `UPDATE issue SET description = 'Stale saved body' WHERE id = $1`, issueID)
 
+		var flushCalls atomic.Int32
 		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/documents/issue:"+issueID+"/flush" {
+				flushCalls.Add(1)
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 		defer service.Close()
@@ -350,6 +397,9 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 
 		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
 		claim := claimFirstTurn(t, runtimeID, true)
+		if got := flushCalls.Load(); got != 1 {
+			t.Fatalf("collab flush calls = %d, want 1 (test must actually hit 503 response)", got)
+		}
 		if len(claim.FirstTurnIssue) != 0 {
 			t.Fatalf("first_turn_issue carried stale description after collab 503: %s", claim.FirstTurnIssue)
 		}
@@ -358,7 +408,9 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 
 // TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput verifies that
 // a slow collab flush cannot starve subsequent tasks in a batch claim: all
-// tasks share one short optional budget, fall back cleanly, and deliver fast.
+// tasks share one bounded optional budget (production default), the stalled
+// flush is canceled by that budget, subsequent tasks skip collab immediately,
+// and all 3/3 tasks deliver cleanly.
 func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -379,16 +431,22 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 	}
 
 	var collabCalls atomic.Int32
+	release := make(chan struct{})
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		collabCalls.Add(1)
+		// Stay blocked until after ClaimTasksByRuntime returns; returning 3/3
+		// tasks while release is still open proves the client-side shared
+		// first-turn budget aborted this stalled flush rather than waiting.
 		select {
 		case <-r.Context().Done():
-			return
-		case <-time.After(1500 * time.Millisecond):
+		case <-release:
+			_, _ = w.Write([]byte(`{"loaded":true}`))
 		}
-		_, _ = w.Write([]byte(`{"loaded":true}`))
 	}))
-	defer service.Close()
+	t.Cleanup(func() {
+		close(release)
+		service.Close()
+	})
 	useCollab(t, service.URL)
 
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", map[string]any{
@@ -398,26 +456,31 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 	})
 	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
 
-	start := time.Now()
 	var resp struct {
 		Tasks []firstTurnClaim `json:"tasks"`
 	}
 	testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK).JSON(&resp)
-	elapsed := time.Since(start)
 
 	if len(resp.Tasks) != 3 {
-		t.Fatalf("delivered %d/3 tasks in %s; slow optional first-turn flush starved batch claim", len(resp.Tasks), elapsed)
-	}
-	if elapsed > 1200*time.Millisecond {
-		t.Fatalf("batch claim took %s with slow collab; want shared budget to cap optional flush well below 1.2s", elapsed)
+		t.Fatalf("delivered %d/3 tasks; slow optional first-turn flush starved batch claim", len(resp.Tasks))
 	}
 	if got := collabCalls.Load(); got != 1 {
-		t.Fatalf("collab flush called %d times across 3-task batch after budget expired; want 1", got)
+		t.Fatalf("collab flush called %d times across 3-task batch after shared budget expired; want 1", got)
 	}
 	for i, tk := range resp.Tasks {
 		if len(tk.FirstTurnIssue) != 0 {
 			t.Errorf("task[%d] unexpectedly carried first_turn_issue despite timed-out flush", i)
 		}
+	}
+}
+
+func TestFirstTurnIssueContextSkipsWhenHeadroomExhausted(t *testing.T) {
+	t.Parallel()
+	tightCtx, cancel := context.WithTimeout(context.Background(), firstTurnIssueRequestHeadroom/2)
+	defer cancel()
+	if ctx, c, ok := firstTurnIssueContext(tightCtx); ok {
+		c()
+		t.Fatalf("expected firstTurnIssueContext to skip when remaining request time < headroom, got ctx=%v", ctx)
 	}
 }
 
@@ -430,6 +493,7 @@ func TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	withFirstTurnBudget(t, 30*time.Second)
 	ctx := context.Background()
 	marker := fmt.Sprintf("ftqc%d", time.Now().UnixNano())
 	runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
