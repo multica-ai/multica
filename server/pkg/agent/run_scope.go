@@ -31,6 +31,9 @@ import (
 //   - it inherited the scope's runScopeEnv value, which reaches descendants
 //     that changed process group or session, like Jenkins' JENKINS_NODE_COOKIE
 //     and the GitHub Actions runner's RUNNER_TRACKING_ID;
+//   - on macOS, the lineage tracker saw one of the scope's processes start
+//     it, or saw it lead the process group it is in; see
+//     run_scope_lineage_darwin.go;
 //   - it is in the process group of a process proven by the above, which
 //     reaches a pipeline whose other members cannot be read (macOS hides the
 //     environment of its own platform binaries such as /bin/sh and tail).
