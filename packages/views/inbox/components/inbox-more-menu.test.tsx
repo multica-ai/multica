@@ -274,7 +274,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue and its sub-issues", ok.call);
     first.unmount();
     await ok.resolve();
-    expect(toast.success).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed with sub-issues");
 
     const fail = pending();
     const second = render({ unsubscribeFromIssueSubtree: fail.call }, [{ id: "c1" }]);

@@ -183,7 +183,7 @@ export function InboxSettledMenuItems({
     );
   const unsubscribeSubtree = () =>
     void leaveSubtree.mutateAsync({ userId, userType: "member" }).then(
-      () => toast.success(tIssues(($) => $.detail.unsubscribe_subtree_succeeded)),
+      () => toast.success(t(($) => $.toasts.unsubscribed_archived_subtree)),
       () => toast.error(tIssues(($) => $.detail.unsubscribe_subtree_failed)),
     );
 

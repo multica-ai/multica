@@ -158,7 +158,7 @@
     "archived_many_other": "{{count}} уведомления архивированы",
     "unarchived": "Уведомление восстановлено",
     "deleted": "Уведомление удалено",
-    "unsubscribed_archived": "Вы отписались, уведомление в архиве",
+    "unsubscribed_archived": "Отписка · уведомление в архиве",
     "unsubscribed_archived_subtree": "Отписка с подзадачами",
     "undo": "Отменить",
     "done_archived": "Выполнено и в архиве"

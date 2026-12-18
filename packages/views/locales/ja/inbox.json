@@ -191,7 +191,7 @@
     "done_archive_failed": "完了にできませんでした",
     "undo_done_archive_failed": "元に戻せませんでした",
     "undo_done_conflict": "この課題は別の場所で変更されたため、最新の状態に更新しました",
-    "done_archived_partial": "完了しましたが、アーカイブに失敗しました"
+    "done_archived_partial": "完了（アーカイブに失敗）"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
