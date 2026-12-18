@@ -140,11 +140,21 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	return nil
 }
 
-// CheckIn lets a run of a scheduled check end without a comment when it found
-// nothing new. The note is kept on the run and shown with the rule; the run
-// completion then skips the synthesized fallback comment. This is the only
-// exception to "every run leaves a comment": it needs a run the rule itself
-// started, and only an every/cron rule.
+// wakeupAllowsCheckin reports whether a rule's runs may end with a check-in:
+// scheduled checks (every, cron) and repeating event rules (event, continuous).
+// A repeating event rule fires on every matching change, and most changes need
+// nothing from the agent, exactly like a scheduled check that found nothing
+// new. A once rule answers a single wait, so its run always reports.
+func wakeupAllowsCheckin(kind, mode string) bool {
+	return kind == "every" || kind == "cron" || (kind == "event" && mode == "continuous")
+}
+
+// CheckIn lets a run of a scheduled check or a repeating event rule end
+// without a comment when it found nothing that needs a reply. The note is kept
+// on the run and shown with the rule; the run completion then skips the
+// synthesized fallback comment. This is the only exception to "every run
+// leaves a comment": it needs a run the rule itself started, and only a rule
+// that wakeupAllowsCheckin accepts.
 func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pgtype.UUID, agentID string, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" || utf8.RuneCountInString(note) > maxWakeupCheckinRunes {
@@ -172,8 +182,8 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	if err != nil {
 		return err
 	}
-	if w.Kind != "every" && w.Kind != "cron" {
-		return fmt.Errorf("%w: check-ins are for scheduled checks; post a comment instead", ErrWakeupInput)
+	if !wakeupAllowsCheckin(w.Kind, w.Mode) {
+		return fmt.Errorf("%w: check-ins are for scheduled checks and repeating event rules; post a comment instead", ErrWakeupInput)
 	}
 	var now time.Time
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {

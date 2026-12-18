@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -185,13 +186,42 @@ func TestWakeupTriggerDeleteAndCheckIn(t *testing.T) {
 	}
 }
 
-func TestWakeupCheckInIsOnlyForScheduledChecks(t *testing.T) {
+// Check-ins are for rules that repeat: scheduled checks and continuous event
+// rules. A once event rule answers a single wait, so its run must report.
+func TestWakeupCheckInIsOnlyForRepeatingRules(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
-	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Reply"})
-	task := f.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "running", "context": `{"wakeup_id":"` + util.UUIDToString(w.ID) + `"}`,
-		"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')")})
-	if err := s.CheckIn(context.Background(), issue, w.ID, parseTestUUID(t, task), agent, "no reply needed"); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("event rule check-in: %v", err)
+	checkIn := func(w db.IssueWakeup) error {
+		task := f.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "running", "context": `{"wakeup_id":"` + util.UUIDToString(w.ID) + `"}`,
+			"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')")})
+		return s.CheckIn(context.Background(), issue, w.ID, parseTestUUID(t, task), agent, "no reply needed")
+	}
+	once := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Reply"})
+	if err := checkIn(once); !errors.Is(err, ErrWakeupInput) {
+		t.Fatalf("once event rule check-in: %v", err)
+	}
+	repeating := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"issue.status_changed"}, Instruction: "Look at the new column"})
+	if err := checkIn(repeating); err != nil {
+		t.Fatalf("continuous event rule check-in: %v", err)
+	}
+}
+
+// Only rules that allow a check-in tell the run how to end with one.
+func TestWakeupNoteHeaderOffersCheckInOnlyForRepeatingRules(t *testing.T) {
+	cases := []struct {
+		kind, mode, want string
+	}{
+		{"every", "continuous", "This is a scheduled check."},
+		{"cron", "continuous", "This is a scheduled check."},
+		{"event", "continuous", "This is a repeating event rule."},
+		{"event", "once", ""},
+		{"at", "once", ""},
+	}
+	for _, c := range cases {
+		header := wakeupNoteHeader(db.IssueWakeup{Kind: c.kind, Mode: c.mode, Instruction: "x"})
+		got := strings.Contains(header, "wakeup checkin")
+		if got != (c.want != "") || (c.want != "" && !strings.Contains(header, c.want)) {
+			t.Errorf("%s/%s header = %q, want check-in offer %q", c.kind, c.mode, header, c.want)
+		}
 	}
 }
 

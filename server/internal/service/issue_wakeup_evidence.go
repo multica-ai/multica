@@ -134,13 +134,17 @@ func canonicalWakeupPayload(raw json.RawMessage) json.RawMessage {
 	return result
 }
 
-// wakeupNoteHeader opens the [WAKEUP] block. A scheduled check may end with a
-// check-in instead of a comment when nothing needs a reply; say so, with the
-// exact command, only for those rules.
+// wakeupNoteHeader opens the [WAKEUP] block. A scheduled check or a repeating
+// event rule may end with a check-in instead of a comment when nothing needs a
+// reply; say so, with the exact command, only for those rules.
 func wakeupNoteHeader(w db.IssueWakeup) string {
 	header := "Wakeup " + util.UUIDToString(w.ID) + " triggered. Instruction:\n" + w.Instruction + "\n"
-	if w.Kind == "every" || w.Kind == "cron" {
-		header += "This is a scheduled check. If it finds nothing that needs a reply, end with `multica issue wakeup checkin " + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something changed, needs attention, or the check is done.\n"
+	if wakeupAllowsCheckin(w.Kind, w.Mode) {
+		what := "a scheduled check"
+		if w.Kind == "event" {
+			what = "a repeating event rule"
+		}
+		header += "This is " + what + ". If it finds nothing that needs a reply, end with `multica issue wakeup checkin " + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something changed, needs attention, or the check is done.\n"
 	}
 	return header + "Trigger facts (read current state before deciding what to do):\n"
 }

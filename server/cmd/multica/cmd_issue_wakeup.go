@@ -40,9 +40,9 @@ func newIssueWakeupCommand() *cobra.Command {
 		case "delete":
 			short = "Delete a wakeup and withdraw its runs that have not started"
 		case "checkin":
-			short = "End a scheduled check silently (every/cron runs only)"
+			short = "End a check silently (every, cron and continuous event runs only)"
 			c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
-			c.Long = "Run this from a run that an every or cron wakeup started, when the check found nothing that needs a reply. The note is shown on the rule and in the issue timeline, and the run then posts no comment. Anything else still ends with a comment."
+			c.Long = "Run this from a run that an every, cron or continuous event wakeup started, when the run found nothing that needs a reply. The note is shown on the rule and in the issue timeline, and the run then posts no comment. Anything else still ends with a comment."
 			c.Flags().String("note", "", "What the check found, e.g. \"CI still running\" (up to 500 characters)")
 			wake.AddCommand(c)
 			continue
