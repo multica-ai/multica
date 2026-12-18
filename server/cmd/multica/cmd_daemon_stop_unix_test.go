@@ -97,3 +97,40 @@ func TestDaemonStopForceDoesNotReportOrphanedTaskAsStopped(t *testing.T) {
 		t.Fatalf("daemon lock should be released: stopped=%v, err=%v", stopped, err)
 	}
 }
+
+// A supervisor that restarts a daemon killed by a signal (the LaunchAgent's
+// KeepAlive) would undo a forced stop, so it has to be told to let go while
+// the daemon is still alive — before the kill, not after launchd already
+// started a replacement.
+func TestDaemonStopForceReleasesSupervisorBeforeKill(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-supervisor-test"
+	mkProfiles(t, profile)
+	lock, err := acquireDaemonProfileLock(profile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	pid := startBlockingChild(t)
+	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
+	_, port := stopTestServer(t, health, func() {})
+
+	var released []string
+	aliveAtRelease := false
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) {
+		released = append(released, p)
+		aliveAtRelease = syscall.Kill(pid, 0) == nil
+	}
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	// The test keeps the profile lock, so the stop reports it still locked;
+	// what matters here is the order around the kill.
+	_ = stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond)
+	if len(released) != 1 || released[0] != profile {
+		t.Fatalf("supervisor released for %q, want exactly [%q]", released, profile)
+	}
+	if !aliveAtRelease {
+		t.Fatal("supervisor was released after the daemon was already killed")
+	}
+}

@@ -1280,20 +1280,21 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			_ = logRotator.Close()
 		}
 
-		// Under OUR OWN systemd unit, spawning a successor and exiting 0
-		// loses it: systemd sees a clean stop of Type=simple and kills
-		// everything left in the cgroup — successor included (Setsid escapes
-		// a session, not a cgroup) — while Restart=on-failure never fires
-		// for exit 0. The first auto-update after a boot-autostarted start
-		// would leave the runtime offline until the next reboot. Exit with
-		// the dedicated handoff status instead; the generated unit carries
-		// RestartForceExitStatus for it, so systemd restarts the new binary.
-		// Any other supervisor (launchd's process-group kill, no supervisor
-		// at all) keeps the portable spawn handoff below.
-		if daemonUnderOwnSystemdUnit(profile) {
-			logger.Info("handing off to systemd for the updated binary",
-				"path", restartBin, "exit_code", daemonSystemdHandoffExitStatus)
-			os.Exit(daemonSystemdHandoffExitStatus)
+		// Under OUR OWN systemd unit or LaunchAgent, spawning a successor and
+		// exiting 0 can lose it. systemd sees a clean stop of Type=simple and
+		// kills everything left in the cgroup — successor included (Setsid
+		// escapes a session, not a cgroup). On macOS the successor is forked
+		// from a binary `brew cleanup` may already have deleted, and macOS
+		// can kill it before it runs (#11993). Either way the supervisor sees
+		// exit 0 and never restarts, leaving the runtime offline until
+		// someone starts it again. Exit with the dedicated handoff status
+		// instead; both generated entries restart on it, from the registered
+		// stable path. Anything else (no supervisor, someone else's) keeps
+		// the portable spawn handoff below.
+		if daemonUnderOwnSupervisor(profile) {
+			logger.Info("handing off to the autostart supervisor for the updated binary",
+				"path", restartBin, "exit_code", daemonHandoffExitStatus)
+			os.Exit(daemonHandoffExitStatus)
 		}
 
 		args := buildDaemonStartArgs(cmd)
@@ -1520,6 +1521,7 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	// already uses for self-restart.
 	if err := requestDaemonShutdown(healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
+		preventSupervisorRestart(profile)
 		if kerr := process.Kill(); kerr != nil {
 			return fmt.Errorf("kill daemon (pid %d): %w", int(pid), kerr)
 		}

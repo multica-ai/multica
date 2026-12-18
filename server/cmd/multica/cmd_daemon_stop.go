@@ -139,6 +139,8 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		return err
 	}
 	defer process.Release()
+	// A supervisor that restarts on a kill would undo this stop.
+	preventSupervisorRestart(profile)
 	if err := process.Kill(); err != nil {
 		if stopped, probeErr := daemonStopComplete(profile); probeErr == nil && stopped {
 			return confirmDaemonCleanup(profile, pidAtStop)
