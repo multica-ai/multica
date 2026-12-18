@@ -1343,19 +1343,36 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Read once when the container attaches, for the timeline's row height
   // estimates; 0 while it is not laid out (a hidden desktop tab).
   const [scrollContainerWidth, setScrollContainerWidth] = useState(0);
-  // Matches `@xl` (36rem) on the scroll container (`@container`) so the
-  // right-edge minimap rail yields to the header outline trigger at the exact
-  // width where `ISSUE_READING_GUTTER` drops its minimap floor. Unmeasured
-  // (`clientWidth === 0`, e.g. SSR/jsdom) stays false until a real narrow pane
-  // is measured.
+  // Matches `@xl` (36rem) on the scroll container (`@container`) using the exact
+  // fractional content-box inline size — never rounded integer `clientWidth` —
+  // so sub-pixel widths like 575.64px stay consistent with CSS container queries
+  // and never mount the right-edge rail while the column is still in its narrow
+  // gutter tier. Unmeasured (`0`, e.g. SSR/jsdom) stays false until measured.
   const [isNarrowDesktopPane, setIsNarrowDesktopPane] = useState(false);
   useLayoutEffect(() => {
     if (isMobile || isPeek || !scrollContainerEl) {
       setIsNarrowDesktopPane(false);
       return;
     }
-    const measure = () => {
-      const width = scrollContainerEl.clientWidth;
+    const readContentInlineWidth = (entry?: ResizeObserverEntry): number => {
+      const boxInline = entry?.contentBoxSize?.[0]?.inlineSize;
+      if (typeof boxInline === "number" && boxInline > 0) return boxInline;
+      const rectWidth = entry?.contentRect?.width;
+      if (typeof rectWidth === "number" && rectWidth > 0) return rectWidth;
+      const rect = scrollContainerEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        const cs = getComputedStyle(scrollContainerEl);
+        const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+        const scrollbarX = Math.max(
+          0,
+          scrollContainerEl.offsetWidth - scrollContainerEl.clientWidth - Math.round(borderX),
+        );
+        return Math.max(0, rect.width - borderX - scrollbarX);
+      }
+      return scrollContainerEl.clientWidth;
+    };
+    const measure = (entries?: ResizeObserverEntry[]) => {
+      const width = readContentInlineWidth(entries?.[0]);
       if (width === 0) {
         setIsNarrowDesktopPane(false);
         return;
@@ -1365,7 +1382,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver((entries) => measure(entries));
     ro.observe(scrollContainerEl);
     return () => ro.disconnect();
   }, [isMobile, isPeek, scrollContainerEl]);
@@ -4090,7 +4107,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 threads={minimapThreads}
                 description={minimapDescription}
                 subIssues={minimapSubIssues}
+                scrollContainerEl={scrollContainerEl}
                 onJump={handleMinimapJump}
+                onJumpToBottom={jumpToLatest.jump}
+                tailPending={timelineTailPending}
               />
             )}
             {!guest ? (

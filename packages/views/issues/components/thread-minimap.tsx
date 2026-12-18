@@ -836,17 +836,25 @@ function ThreadOutlineList({
   );
 }
 
+const EMPTY_ANCHOR_IDS: readonly string[] = [];
+
 /**
  * Header trigger for the same issue outline when the desktop reading pane is
- * narrower than `@xl` (576px) and the right-edge tick rail yields so the
- * reading column stays symmetrically compact.
+ * narrower than `@xl` (36rem / 576px) and the right-edge tick rail yields so
+ * the reading column stays symmetrically compact.
  */
 export function ThreadOutlineButton({
   description,
   subIssues,
   threads,
+  scrollContainerEl,
   onJump,
-}: Pick<ThreadMinimapProps, "description" | "subIssues" | "threads" | "onJump">) {
+  onJumpToBottom,
+  tailPending = false,
+}: Pick<
+  ThreadMinimapProps,
+  "description" | "subIssues" | "threads" | "scrollContainerEl" | "onJump" | "onJumpToBottom" | "tailPending"
+>) {
   const [open, setOpen] = useState(false);
   const {
     t,
@@ -858,6 +866,7 @@ export function ThreadOutlineButton({
     itemLabel,
     avatarFor,
   } = useThreadOutlineModel({ description, subIssues, threads });
+  const { atTop, atBottom } = useMinimapScrollState(EMPTY_ANCHOR_IDS, scrollContainerEl, tailPending);
 
   const descriptionJump = description.onJump;
   const subIssuesJump = subIssues?.onJump;
@@ -870,6 +879,18 @@ export function ThreadOutlineButton({
     },
     [descriptionJump, subIssuesJump, onJump],
   );
+  const handleJumpToTop = useCallback(() => {
+    setOpen(false);
+    descriptionJump();
+  }, [descriptionJump]);
+  const handleJumpToBottom = useCallback(() => {
+    setOpen(false);
+    if (onJumpToBottom) {
+      onJumpToBottom();
+    } else if (scrollContainerEl) {
+      scrollContainerEl.scrollTop = scrollContainerEl.scrollHeight;
+    }
+  }, [onJumpToBottom, scrollContainerEl]);
   const handleToggleReplies = useCallback(
     (threadId: string) => {
       toggleThreadReplies(threadId);
@@ -879,6 +900,13 @@ export function ThreadOutlineButton({
 
   // Same visibility rule as ThreadMinimap: a bare description alone needs no outline.
   if (threads.length === 0 && !subIssues) return null;
+
+  const topLabel = atTop ? t(($) => $.detail.already_at_top) : t(($) => $.detail.scroll_to_top);
+  const bottomLabel = atBottom
+    ? t(($) => $.detail.already_at_bottom)
+    : t(($) => $.detail.scroll_to_bottom);
+  const edgeBtnClass =
+    "flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-caption transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -898,9 +926,12 @@ export function ThreadOutlineButton({
       <PopoverContent
         align="end"
         data-thread-outline-popover=""
-        className="w-80 max-w-[calc(100vw-2rem)] max-h-[min(28rem,calc(100dvh-5rem))] overflow-y-auto overscroll-contain p-2"
+        className="flex max-h-[min(28rem,calc(100dvh-5rem))] w-80 max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0"
       >
-        <nav aria-label={t(($) => $.detail.quick_jump_label)}>
+        <nav
+          aria-label={t(($) => $.detail.quick_jump_label)}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
+        >
           <ThreadOutlineList
             items={items}
             subIssues={subIssues}
@@ -913,6 +944,40 @@ export function ThreadOutlineButton({
             onToggleThreadReplies={handleToggleReplies}
           />
         </nav>
+        <div className="flex shrink-0 items-center gap-1 border-t border-border/60 p-1.5">
+          <button
+            type="button"
+            data-outline-edge="top"
+            aria-label={topLabel}
+            disabled={atTop}
+            onClick={handleJumpToTop}
+            className={cn(
+              edgeBtnClass,
+              atTop
+                ? "cursor-default text-faint-foreground"
+                : "cursor-pointer text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+            )}
+          >
+            <ArrowUp className="size-3.5 shrink-0" />
+            <span className="truncate">{topLabel}</span>
+          </button>
+          <button
+            type="button"
+            data-outline-edge="bottom"
+            aria-label={bottomLabel}
+            disabled={atBottom}
+            onClick={handleJumpToBottom}
+            className={cn(
+              edgeBtnClass,
+              atBottom
+                ? "cursor-default text-faint-foreground"
+                : "cursor-pointer text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+            )}
+          >
+            <ArrowDown className="size-3.5 shrink-0" />
+            <span className="truncate">{bottomLabel}</span>
+          </button>
+        </div>
       </PopoverContent>
     </Popover>
   );

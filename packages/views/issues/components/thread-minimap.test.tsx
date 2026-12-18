@@ -889,7 +889,12 @@ describe("ThreadOutlineButton", () => {
 
   it("renders nothing when there are neither threads nor sub-issues", () => {
     const { container } = renderWithI18n(
-      <ThreadOutlineButton description={outlineDescription} threads={[]} onJump={vi.fn()} />,
+      <ThreadOutlineButton
+        description={outlineDescription}
+        threads={[]}
+        scrollContainerEl={null}
+        onJump={vi.fn()}
+      />,
     );
     expect(container.firstChild).toBeNull();
   });
@@ -904,6 +909,7 @@ describe("ThreadOutlineButton", () => {
         description={{ ...outlineDescription, onJump: onDescJump }}
         subIssues={{ ...subIssues, onJump: onSubJump }}
         threads={outlineThreads}
+        scrollContainerEl={null}
         onJump={onJump}
       />,
     );
@@ -943,9 +949,101 @@ describe("ThreadOutlineButton", () => {
     expect(onDescJump).toHaveBeenCalledTimes(1);
   });
 
+  it("exposes top and bottom jump actions matching scroll position and tailPending state", async () => {
+    const scrollContainer = document.createElement("div");
+    let scrollTop = 1052; // 148px from bottom (2000 - 800 - 1052 = 148px > 16px, where centered JumpToLatest is hidden)
+    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, get: () => 800 });
+    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, get: () => 2000 });
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+    });
+    document.body.append(scrollContainer);
+
+    const onJumpToBottom = vi.fn();
+    const onDescJump = vi.fn();
+    try {
+      const { rerender } = renderWithI18n(
+        <ThreadOutlineButton
+          description={{ ...outlineDescription, onJump: onDescJump }}
+          threads={outlineThreads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          onJumpToBottom={onJumpToBottom}
+          tailPending={false}
+        />,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Quick navigation" });
+      fireEvent.click(trigger);
+      await screen.findByRole("navigation", { name: "Quick navigation" });
+
+      // Near bottom (148px away): both Back to top and Jump to bottom are enabled.
+      const bottomBtn = screen.getByRole("button", { name: "Jump to bottom" });
+      expect(bottomBtn).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Back to top" })).toBeEnabled();
+      fireEvent.click(bottomBtn);
+      expect(onJumpToBottom).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("navigation", { name: "Quick navigation" })).toBeNull();
+
+      // At exact bottom with tailPending = true (virtualized tail unrendered): stays enabled.
+      scrollTop = 1200;
+      rerender(
+        <ThreadOutlineButton
+          description={{ ...outlineDescription, onJump: onDescJump }}
+          threads={outlineThreads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          onJumpToBottom={onJumpToBottom}
+          tailPending
+        />,
+      );
+      fireEvent.click(trigger);
+      await screen.findByRole("navigation", { name: "Quick navigation" });
+      expect(screen.getByRole("button", { name: "Jump to bottom" })).toBeEnabled();
+
+      // Once tailPending clears at bottom: disabled ("Already at bottom").
+      rerender(
+        <ThreadOutlineButton
+          description={{ ...outlineDescription, onJump: onDescJump }}
+          threads={outlineThreads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          onJumpToBottom={onJumpToBottom}
+          tailPending={false}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Already at bottom" })).toBeDisabled();
+
+      // Clicking Back to top jumps to description and closes popover.
+      fireEvent.click(screen.getByRole("button", { name: "Back to top" }));
+      expect(onDescJump).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("navigation", { name: "Quick navigation" })).toBeNull();
+
+      // At top: "Already at top" is disabled.
+      scrollTop = 0;
+      fireEvent.scroll(scrollContainer);
+      fireEvent.click(trigger);
+      await screen.findByRole("navigation", { name: "Quick navigation" });
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Already at top" })).toBeDisabled();
+      });
+    } finally {
+      scrollContainer.remove();
+    }
+  });
+
   it("closes on Escape and returns focus to the trigger button", async () => {
     renderWithI18n(
-      <ThreadOutlineButton description={outlineDescription} threads={outlineThreads} onJump={vi.fn()} />,
+      <ThreadOutlineButton
+        description={outlineDescription}
+        threads={outlineThreads}
+        scrollContainerEl={null}
+        onJump={vi.fn()}
+      />,
     );
     const trigger = screen.getByRole("button", { name: "Quick navigation" });
     trigger.focus();
