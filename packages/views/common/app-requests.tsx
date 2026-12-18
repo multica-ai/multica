@@ -253,9 +253,16 @@ function AppRequestList({
         else failed++;
       }
     }
+    const batchResumes = batch.some((r) => Boolean(r.issue_id || r.chat_session_id));
     if (limited) toast.error(t(($) => $.connected_apps.request.rate_limited_some, { count: limited }));
     else if (failed) toast.error(t(($) => $.connected_apps.request.toast_failed));
-    else toast.success(t(($) => $.connected_apps.request.toast_approved));
+    else {
+      toast.success(
+        batchResumes
+          ? t(($) => $.connected_apps.request.toast_approved)
+          : t(($) => $.connected_apps.request.status.approved),
+      );
+    }
   };
 
   return (
@@ -333,6 +340,7 @@ function AppRequestCard({
   const agent = getActorName("agent", request.agent_id);
   const approver = getActorName("member", request.approver_user_id);
   const pending = request.status === "pending";
+  const resumes = Boolean(request.issue_id || request.chat_session_id);
   const isConnect = request.kind === "connect";
   const team = isTeamConnect(request);
   // Older servers omit can_decide; the approver answered everything then.
@@ -365,7 +373,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "approve", arguments: args },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_approved)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_approved)
+              : t(($) => $.connected_apps.request.status.approved),
+          ),
         onError: (e) => toast.error(approveErrorMessage(e, t)),
       },
     );
@@ -374,7 +387,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "reject", reason: reason.trim() || undefined },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_rejected)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_rejected)
+              : t(($) => $.connected_apps.request.status.rejected),
+          ),
         onError: () => toast.error(t(($) => $.connected_apps.request.toast_failed)),
       },
     );

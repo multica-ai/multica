@@ -700,6 +700,22 @@ WHERE autopilot_run_id = $1
 ORDER BY created_at
 LIMIT 1;
 
+-- name: ListAutopilotInboxTitlesByTaskIDs :many
+-- Resolves autopilot titles for task-backed app notifications at inbox read
+-- time so private-project visibility is always checked against the reader's
+-- current membership (revocation immediately hides the autopilot title while
+-- keeping the stored agent-name notification actionable). Non-autopilot tasks
+-- (e.g. private doc comments) never join here.
+SELECT t.id AS task_id,
+       t.trigger_summary,
+       a.title AS autopilot_title,
+       a.project_id
+FROM agent_task_queue t
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
+
 -- =====================
 -- Run lookup by linked entities
 -- =====================

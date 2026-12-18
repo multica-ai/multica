@@ -187,6 +187,72 @@ func extractGatewayBearerToken(t *testing.T, mcpConfig json.RawMessage) string {
 	return tok
 }
 
+func (f *autopilotAppsFixture) listInboxItems(t *testing.T, userID string) []InboxItemResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.ListInbox(w, appsReqAs(t, userID, http.MethodGet, "/api/inbox", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListInbox(%s): %d %s", userID, w.Code, w.Body.String())
+	}
+	var items []InboxItemResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+		t.Fatalf("decode ListInbox: %v", err)
+	}
+	return items
+}
+
+func (f *autopilotAppsFixture) listArchivedInboxItems(t *testing.T, userID string) []InboxItemResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.ListArchivedInbox(w, appsReqAs(t, userID, http.MethodGet, "/api/inbox/archived", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListArchivedInbox(%s): %d %s", userID, w.Code, w.Body.String())
+	}
+	var items []InboxItemResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+		t.Fatalf("decode ListArchivedInbox: %v", err)
+	}
+	return items
+}
+
+func (f *autopilotAppsFixture) listArchivedInboxPageItems(t *testing.T, userID string) []InboxItemResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.h.ListArchivedInboxPage(w, appsReqAs(t, userID, http.MethodGet, "/api/inbox/archived/page", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("ListArchivedInboxPage(%s): %d %s", userID, w.Code, w.Body.String())
+	}
+	var resp struct {
+		Items []InboxItemResponse `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode ListArchivedInboxPage: %v", err)
+	}
+	return resp.Items
+}
+
+func findInboxItemByRequestID(t *testing.T, items []InboxItemResponse, requestID string) (InboxItemResponse, bool) {
+	t.Helper()
+	for _, it := range items {
+		var d struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(it.Details, &d); err == nil && d.RequestID == requestID {
+			return it, true
+		}
+	}
+	return InboxItemResponse{}, false
+}
+
+func findInboxItemByID(items []InboxItemResponse, id string) (InboxItemResponse, bool) {
+	for _, it := range items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return InboxItemResponse{}, false
+}
+
 func TestAutopilotRunOnly_ManualMountsPersonalAndTeamAppsIncludingLarkCLI(t *testing.T) {
 	f := newAutopilotAppsFixture(t)
 	ctx := context.Background()
@@ -505,17 +571,29 @@ func TestAutopilotRunOnly_RequestConnectionWithoutIssueOrChatIsObservableAndClea
 		t.Fatalf("expected pending run_only requests for notion & feishu, got %+v", listResp.Requests)
 	}
 
-	// 4) Inbox notification carries the Autopilot title from task.TriggerSummary.
-	var inboxTitle string
+	// 4) Stored inbox_item.title keeps agent name, while ListInbox projects the
+	// Autopilot title at read time for an authorized viewer.
+	agent, err := f.h.Queries.GetAgent(ctx, parseUUID(f.agentID))
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	var storedTitle string
 	if err := testPool.QueryRow(ctx, `
 		SELECT title FROM inbox_item
 		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
 		  AND details->>'request_id' = $3`,
-		testWorkspaceID, testUserID, notionReq.ID).Scan(&inboxTitle); err != nil {
+		testWorkspaceID, testUserID, notionReq.ID).Scan(&storedTitle); err != nil {
 		t.Fatalf("query inbox item: %v", err)
 	}
-	if inboxTitle != apTitle {
-		t.Fatalf("inbox title = %q, want autopilot title %q", inboxTitle, apTitle)
+	if storedTitle != agent.Name {
+		t.Fatalf("stored inbox title = %q, want agent name %q", storedTitle, agent.Name)
+	}
+	inboxItem, ok := findInboxItemByRequestID(t, f.listInboxItems(t, testUserID), notionReq.ID)
+	if !ok {
+		t.Fatalf("ListInbox missing app_connect_requested item for request %s", notionReq.ID)
+	}
+	if inboxItem.Title != apTitle {
+		t.Fatalf("ListInbox title = %q, want autopilot title %q", inboxItem.Title, apTitle)
 	}
 
 	// 5) Once the person connects notion, ResolveConnectRequests approves the request and
@@ -682,30 +760,173 @@ func TestConnectedAppsInboxTitle_IsolatesPrivateProjectAutopilotFromOutsideAdmin
 		t.Fatalf("apps_request_connection(notion team) = %d isErr=%v text=%q", code, isErr, text)
 	}
 
-	// Outside admin MUST NOT see the private-project autopilot title in Inbox — falls back to agent name.
-	var outsideTitle string
+	// Look up the created inbox items and confirm raw DB rows only store agent.Name.
+	var outsideItemID, insiderItemID, outsideStoredTitle, insiderStoredTitle string
 	if err := testPool.QueryRow(ctx, `
-		SELECT title FROM inbox_item
+		SELECT id::text, title FROM inbox_item
 		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
 		ORDER BY created_at DESC LIMIT 1`,
-		testWorkspaceID, pp.outsideAdmin).Scan(&outsideTitle); err != nil {
+		testWorkspaceID, pp.outsideAdmin).Scan(&outsideItemID, &outsideStoredTitle); err != nil {
 		t.Fatalf("query outsideAdmin inbox: %v", err)
 	}
-	if outsideTitle != agent.Name || strings.Contains(outsideTitle, pp.marker) {
-		t.Fatalf("outsideAdmin inbox title = %q, want agent name %q without secret marker %q", outsideTitle, agent.Name, pp.marker)
+	if outsideStoredTitle != agent.Name {
+		t.Fatalf("outsideAdmin stored inbox title = %q, want agent name %q", outsideStoredTitle, agent.Name)
 	}
-
-	// Workspace owner (who IS a member of the private project) sees the autopilot title.
-	var insiderAdminTitle string
 	if err := testPool.QueryRow(ctx, `
-		SELECT title FROM inbox_item
+		SELECT id::text, title FROM inbox_item
 		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
 		ORDER BY created_at DESC LIMIT 1`,
-		testWorkspaceID, testUserID).Scan(&insiderAdminTitle); err != nil {
+		testWorkspaceID, testUserID).Scan(&insiderItemID, &insiderStoredTitle); err != nil {
 		t.Fatalf("query insider admin inbox: %v", err)
 	}
-	if insiderAdminTitle != secretTitle {
-		t.Fatalf("project-member admin inbox title = %q, want %q", insiderAdminTitle, secretTitle)
+	if insiderStoredTitle != agent.Name {
+		t.Fatalf("insider admin stored inbox title = %q, want agent name %q", insiderStoredTitle, agent.Name)
+	}
+
+	// Outside admin MUST NOT see the private-project autopilot title via ListInbox — falls back to agent name.
+	outsideItem, ok := findInboxItemByID(f.listInboxItems(t, pp.outsideAdmin), outsideItemID)
+	if !ok {
+		t.Fatalf("outsideAdmin ListInbox missing item %s", outsideItemID)
+	}
+	if outsideItem.Title != agent.Name || strings.Contains(outsideItem.Title, pp.marker) {
+		t.Fatalf("outsideAdmin ListInbox title = %q, want agent name %q without secret marker %q", outsideItem.Title, agent.Name, pp.marker)
+	}
+
+	// Workspace owner (who IS a member of the private project) sees the autopilot title via ListInbox.
+	insiderItem, ok := findInboxItemByID(f.listInboxItems(t, testUserID), insiderItemID)
+	if !ok {
+		t.Fatalf("insider admin ListInbox missing item %s", insiderItemID)
+	}
+	if insiderItem.Title != secretTitle {
+		t.Fatalf("project-member admin ListInbox title = %q, want %q", insiderItem.Title, secretTitle)
+	}
+}
+
+func TestConnectedAppsInboxTitle_RevokingPrivateProjectAccessHidesTitleAcrossInboxViews(t *testing.T) {
+	f := newAutopilotAppsFixture(t)
+	pp := newPrivateProjectFixture(t)
+	ctx := context.Background()
+
+	// Create a workspace admin who starts inside the private project, receives the
+	// team connection request, and is later removed from the private project.
+	revokedAdmin := createWorkspaceAdmin(t, pp.marker+"-revoked-admin@multica.test")
+	addProjectMemberRow(t, pp.projectID, revokedAdmin)
+
+	publicRT := dbfx.Runtime(t, pp.marker+"-rev-rt", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+	f.runtimeID = publicRT
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1, runtime_id = $2 WHERE id = $3`, pp.insider, publicRT, f.agentID); err != nil {
+		t.Fatalf("set agent owner/runtime: %v", err)
+	}
+	agent, err := f.h.Queries.GetAgent(ctx, parseUUID(f.agentID))
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{
+		{"toolkit_slug": "notion", "account_scope": "team", "level": "write"},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("putAgentApps: %d %s", w.Code, w.Body.String())
+	}
+
+	secretTitle := pp.marker + " Revoked Project Autopilot"
+	apID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id":    testWorkspaceID,
+		"title":           secretTitle,
+		"description":     "Confidential review",
+		"assignee_type":   "agent",
+		"assignee_id":     f.agentID,
+		"status":          "active",
+		"execution_mode":  "run_only",
+		"project_id":      pp.projectID,
+		"created_by_type": "member",
+		"created_by_id":   pp.insider,
+	})
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+		testPool.Exec(bg, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
+		testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, apID)
+	})
+
+	ap, err := f.h.Queries.GetAutopilot(ctx, parseUUID(apID))
+	if err != nil {
+		t.Fatalf("load autopilot: %v", err)
+	}
+	if _, _, err := f.apSvc.DispatchAutopilotManual(ctx, ap, pgtype.UUID{}, nil, parseUUID(pp.insider)); err != nil {
+		t.Fatalf("DispatchAutopilotManual: %v", err)
+	}
+	claimed := f.claimNextTask(t)
+	mcpToken := extractGatewayBearerToken(t, claimed.Agent.McpConfig)
+
+	code, text, isErr := f.gateway(t, mcpToken, "apps_request_connection", map[string]any{
+		"app": "notion", "summary": "Connect workspace Notion",
+	})
+	if code != http.StatusOK || isErr {
+		t.Fatalf("apps_request_connection(notion team) = %d isErr=%v text=%q", code, isErr, text)
+	}
+
+	var itemID string
+	if err := testPool.QueryRow(ctx, `
+		SELECT id::text FROM inbox_item
+		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
+		ORDER BY created_at DESC LIMIT 1`,
+		testWorkspaceID, revokedAdmin).Scan(&itemID); err != nil {
+		t.Fatalf("query revokedAdmin inbox: %v", err)
+	}
+
+	// Before revocation: admin sees the autopilot title in ListInbox.
+	before, ok := findInboxItemByID(f.listInboxItems(t, revokedAdmin), itemID)
+	if !ok || before.Title != secretTitle {
+		t.Fatalf("before revocation ListInbox item = %+v (found=%v), want title %q", before, ok, secretTitle)
+	}
+
+	// Revoke the admin's membership in the private project.
+	if _, err := testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, pp.projectID, revokedAdmin); err != nil {
+		t.Fatalf("remove admin from private project: %v", err)
+	}
+	getW := httptest.NewRecorder()
+	f.h.GetAutopilot(getW, withURLParam(appsReqAs(t, revokedAdmin, http.MethodGet, "/api/autopilots/"+apID, nil), "id", apID))
+	if getW.Code != http.StatusNotFound {
+		t.Fatalf("revokedAdmin GetAutopilot = %d, want 404", getW.Code)
+	}
+
+	// After revocation: active ListInbox falls back to agent name immediately, while the
+	// admin keeps the notification and can still list/handle the team request.
+	afterActive, ok := findInboxItemByID(f.listInboxItems(t, revokedAdmin), itemID)
+	if !ok {
+		t.Fatalf("revokedAdmin ListInbox dropped item %s", itemID)
+	}
+	if afterActive.Title != agent.Name || strings.Contains(afterActive.Title, pp.marker) {
+		t.Fatalf("after revocation ListInbox title = %q, want agent name %q without %q", afterActive.Title, agent.Name, pp.marker)
+	}
+	reqW := httptest.NewRecorder()
+	f.h.ListAppRequests(reqW, appsReqAs(t, revokedAdmin, http.MethodGet, "/api/app-requests", nil))
+	if reqW.Code != http.StatusOK || !strings.Contains(reqW.Body.String(), `"toolkit_slug":"notion"`) {
+		t.Fatalf("revokedAdmin ListAppRequests = %d %s, want pending notion request still actionable", reqW.Code, reqW.Body.String())
+	}
+
+	// Archive the notification and verify single-item archive response, archived list,
+	// and archived paginated list all return agent name without leaking the private title.
+	archW := httptest.NewRecorder()
+	f.h.ArchiveInboxItem(archW, withURLParam(appsReqAs(t, revokedAdmin, http.MethodPost, "/api/inbox/"+itemID+"/archive", nil), "id", itemID))
+	if archW.Code != http.StatusOK {
+		t.Fatalf("ArchiveInboxItem: %d %s", archW.Code, archW.Body.String())
+	}
+	var archResp InboxItemResponse
+	if err := json.Unmarshal(archW.Body.Bytes(), &archResp); err != nil {
+		t.Fatalf("decode ArchiveInboxItem: %v", err)
+	}
+	if archResp.Title != agent.Name || strings.Contains(archResp.Title, pp.marker) {
+		t.Fatalf("ArchiveInboxItem title = %q, want agent name %q", archResp.Title, agent.Name)
+	}
+
+	archListItem, ok := findInboxItemByID(f.listArchivedInboxItems(t, revokedAdmin), itemID)
+	if !ok || archListItem.Title != agent.Name || strings.Contains(archListItem.Title, pp.marker) {
+		t.Fatalf("ListArchivedInbox item = %+v (found=%v), want agent name %q", archListItem, ok, agent.Name)
+	}
+
+	archPageItem, ok := findInboxItemByID(f.listArchivedInboxPageItems(t, revokedAdmin), itemID)
+	if !ok || archPageItem.Title != agent.Name || strings.Contains(archPageItem.Title, pp.marker) {
+		t.Fatalf("ListArchivedInboxPage item = %+v (found=%v), want agent name %q", archPageItem, ok, agent.Name)
 	}
 }
 
@@ -756,15 +977,19 @@ func TestConnectedAppsInboxTitle_NeverLeaksPrivateDocTriggerSummary(t *testing.T
 		t.Fatalf("apps_request_connection(notion team) = %d isErr=%v text=%q", code, isErr, text)
 	}
 
-	var outsideTitle string
+	var outsideItemID string
 	if err := testPool.QueryRow(ctx, `
-		SELECT title FROM inbox_item
+		SELECT id::text FROM inbox_item
 		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
 		ORDER BY created_at DESC LIMIT 1`,
-		testWorkspaceID, pp.outsideAdmin).Scan(&outsideTitle); err != nil {
+		testWorkspaceID, pp.outsideAdmin).Scan(&outsideItemID); err != nil {
 		t.Fatalf("query outsideAdmin inbox: %v", err)
 	}
-	if outsideTitle != agent.Name || strings.Contains(outsideTitle, pp.marker) {
-		t.Fatalf("outsideAdmin inbox title = %q, want agent name %q without secret comment %q", outsideTitle, agent.Name, pp.marker)
+	outsideItem, ok := findInboxItemByID(f.listInboxItems(t, pp.outsideAdmin), outsideItemID)
+	if !ok {
+		t.Fatalf("outsideAdmin ListInbox missing item %s", outsideItemID)
+	}
+	if outsideItem.Title != agent.Name || strings.Contains(outsideItem.Title, pp.marker) {
+		t.Fatalf("outsideAdmin ListInbox title = %q, want agent name %q without secret comment %q", outsideItem.Title, agent.Name, pp.marker)
 	}
 }

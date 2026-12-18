@@ -1393,6 +1393,60 @@ func (q *Queries) ListAutopilotIDsForCollaborator(ctx context.Context, userID pg
 	return items, nil
 }
 
+const listAutopilotInboxTitlesByTaskIDs = `-- name: ListAutopilotInboxTitlesByTaskIDs :many
+SELECT t.id AS task_id,
+       t.trigger_summary,
+       a.title AS autopilot_title,
+       a.project_id
+FROM agent_task_queue t
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY($2::uuid[])
+`
+
+type ListAutopilotInboxTitlesByTaskIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListAutopilotInboxTitlesByTaskIDsRow struct {
+	TaskID         pgtype.UUID `json:"task_id"`
+	TriggerSummary pgtype.Text `json:"trigger_summary"`
+	AutopilotTitle string      `json:"autopilot_title"`
+	ProjectID      pgtype.UUID `json:"project_id"`
+}
+
+// Resolves autopilot titles for task-backed app notifications at inbox read
+// time so private-project visibility is always checked against the reader's
+// current membership (revocation immediately hides the autopilot title while
+// keeping the stored agent-name notification actionable). Non-autopilot tasks
+// (e.g. private doc comments) never join here.
+func (q *Queries) ListAutopilotInboxTitlesByTaskIDs(ctx context.Context, arg ListAutopilotInboxTitlesByTaskIDsParams) ([]ListAutopilotInboxTitlesByTaskIDsRow, error) {
+	rows, err := q.db.Query(ctx, listAutopilotInboxTitlesByTaskIDs, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAutopilotInboxTitlesByTaskIDsRow{}
+	for rows.Next() {
+		var i ListAutopilotInboxTitlesByTaskIDsRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.TriggerSummary,
+			&i.AutopilotTitle,
+			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutopilotRunGCStatuses = `-- name: ListAutopilotRunGCStatuses :many
 SELECT ar.id, ar.status, ar.completed_at
 FROM autopilot_run ar
