@@ -93,13 +93,32 @@ func TestBuildRuntimePromptIssueClaudeEditedRequests(t *testing.T) {
 	if prompt != inv.FallbackPrompt() || !strings.Contains(prompt, trigger) || strings.Count(prompt, quoted) != 2 || !strings.Contains(prompt, "FIRST BODY") {
 		t.Fatalf("incomplete fallback: %s", prompt)
 	}
-	// Matching peer text must survive. Only the two member quotes may change.
+	// Matching peer text must survive. Only the two member quotes change, plus
+	// one note saying where their current text went.
+	note := memberAsksInCommandNote + " " + memberAsksInCommandEditedNote + "\n\n"
+	if strings.Count(inv.PlatformPrompt, note) != 1 {
+		t.Fatalf("split block must explain the labels and their edits once: %s", inv.PlatformPrompt)
+	}
 	want := strings.Replace(inv.Prompt, trigger, "[ask 2]", 1)
 	want = strings.Replace(want, quoted, "[ask 1]", 1)
-	if inv.PlatformPrompt != want {
+	if strings.Replace(inv.PlatformPrompt, note, "", 1) != want {
 		t.Fatalf("unexpected platform block: %s", inv.PlatformPrompt)
 	}
-	for _, want := range []string{"[EDITED COMMENT]", "[EDITED at 2026-11-16T08:30:00Z, revision 2", "[thread root]", "--parent early", "--parent comment-trigger", "feature"} {
+	// Labels number the member asks, reply targets number the threads: the
+	// agent thread in between makes [ask 2] the THIRD target. Each label is
+	// answered in the thread of the comment that shows it.
+	for _, want := range []string{
+		"\n> [ask 2]\n",
+		"- comment early (A user) [thread root] [EDITED at 2026-11-16T08:30:00Z, revision 2 — current version]:\n  > [ask 1]\n",
+		"1. thread root → reply with `--parent early`",
+		"2. thread peer → reply with `--parent peer`",
+		"3. thread comment-trigger → reply with `--parent comment-trigger`",
+	} {
+		if !strings.Contains(inv.PlatformPrompt, want) {
+			t.Errorf("label/thread mapping missing %q: %s", want, inv.PlatformPrompt)
+		}
+	}
+	for _, want := range []string{"[EDITED COMMENT]", "[EDITED at 2026-11-16T08:30:00Z, revision 2", "[thread root]", "--parent early", "--parent comment-trigger", "feature", editedCommentGuidance} {
 		if !strings.Contains(inv.PlatformPrompt, want) {
 			t.Errorf("platform block missing %q", want)
 		}
@@ -121,9 +140,51 @@ func TestBuildRuntimePromptIssueClaudeSingleRequest(t *testing.T) {
 			if inv.UserMessage != "review the patch" || strings.Contains(inv.PlatformPrompt, "review the patch") || !strings.Contains(inv.PlatformPrompt, "[NEW COMMENT]") {
 				t.Fatalf("unexpected Claude platform block: %s", inv.PlatformPrompt)
 			}
-		} else if inv.PlatformPrompt != inv.Prompt || inv.UserMessage != "/review-code review the patch" {
+		} else if inv.PlatformPrompt != inv.Prompt {
 			t.Fatal("other providers must retain the complete platform prompt")
 		}
+	}
+}
+
+// TestBuildRuntimePromptIssueClaudeEditedNote covers one edited request and
+// an edit that only touches a folded-in comment: either way the labelled
+// argument text is named as the current version, and an unedited resume
+// carries only the label note.
+func TestBuildRuntimePromptIssueClaudeEditedNote(t *testing.T) {
+	dirs := issueSkillDirs(t)
+	for _, tc := range []struct {
+		name          string
+		edit          func(*Task)
+		edited, label string
+	}{
+		{"single edited trigger", func(task *Task) { task.TriggerCommentEditedAt = "2026-11-16T09:00:00Z" }, "yes", "> [see command]\n"},
+		{"edited coalesced only", func(task *Task) {
+			task.CoalescedComments = []CoalescedCommentData{{ID: "early", ThreadID: "root", AuthorType: "member", Content: "check docs", EditedAt: "2026-11-16T08:30:00Z", Revision: 2}}
+		}, "yes", "> [ask 2]\n"},
+		{"unedited resume", func(*Task) {}, "", "> [see command]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := issueSkillTask("[/review](slash://skill/one)只审查，不要合入")
+			task.PriorSessionID = "previous"
+			tc.edit(&task)
+			_, inv := buildRuntimePrompt(task, "claude", dirs)
+			if inv == nil || strings.Contains(inv.PlatformPrompt, "只审查") || !strings.Contains(inv.PlatformPrompt, tc.label) {
+				t.Fatalf("request must ride only in the command: %+v", inv)
+			}
+			if !strings.Contains(inv.UserMessage, "只审查，不要合入") || strings.HasPrefix(inv.UserMessage, "/review-code") {
+				t.Fatalf("command arguments = %q", inv.UserMessage)
+			}
+			if strings.Count(inv.PlatformPrompt, memberAsksInCommandNote) != 1 {
+				t.Fatalf("label note missing: %s", inv.PlatformPrompt)
+			}
+			hasEdited := strings.Contains(inv.PlatformPrompt, memberAsksInCommandEditedNote)
+			if hasEdited != (tc.edited != "") || hasEdited != strings.Contains(inv.PlatformPrompt, editedCommentGuidance) {
+				t.Fatalf("edit rule and its label note must travel together: %s", inv.PlatformPrompt)
+			}
+			if strings.Contains(inv.Prompt, memberAsksInCommandNote) {
+				t.Fatal("the fallback quotes the full text and must not mention labels")
+			}
+		})
 	}
 }
 
@@ -137,6 +198,12 @@ func TestBuildRuntimePromptIssueClaudeLeadingSkill(t *testing.T) {
 		{link, "[/other](slash://skill/two) review this", "/review-code-multica-2 review this"},
 		{"/review-code literal", link, "/review-code literal"},
 		{link + " check tests", "check docs", "[ask 1] check tests\n\n[ask 2] check docs"},
+		// No separator is needed after a verified leading selection.
+		{"", link + "核对边界✅", "核对边界✅"},
+		{"", link + "，核对边界", "，核对边界"},
+		{"", link + ": check", ": check"},
+		{"", link + link + " twice", "/review-code twice"},
+		{"", "/review-code" + link + " literal", "/review-code/review-code literal"},
 	} {
 		task := issueSkillTask(tc.trigger)
 		if tc.earlier != "" {
@@ -207,7 +274,9 @@ func TestBuildRuntimePromptIssueCoalescedAuthorGate(t *testing.T) {
 	if invocation == nil || len(invocation.Skills) != 1 || invocation.Skills[0].Name != "review-code" {
 		t.Fatalf("member coalesced pick ignored: %+v", invocation)
 	}
-	if invocation.UserMessage != "/review-code run review" {
+	// UserMessage is the native command's argument text: the leading pick is
+	// the command itself, so only the member's ask remains.
+	if invocation.UserMessage != "run review" {
 		t.Fatalf("UserMessage must carry only the rewritten member text: %q", invocation.UserMessage)
 	}
 	if !strings.Contains(prompt, "Explicitly selected skills:\n- review-code\n") {
