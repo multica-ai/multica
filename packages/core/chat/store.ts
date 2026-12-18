@@ -400,7 +400,11 @@ export interface ChatState {
   /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
   startNewChat: () => void;
   /** Ask `surface` to focus its compose box once it shows `sessionId`. Replaces any earlier request. */
-  requestComposerFocus: (sessionId: string, surface: ComposerFocusSurface) => void;
+  requestComposerFocus: (
+    sessionId: string,
+    surface: ComposerFocusSurface,
+    options?: { fromKeyboard?: boolean },
+  ) => void;
   /** Drop the request with this `id` (taken, superseded or stranded); a newer request is kept. */
   dropComposerFocusRequest: (id: number) => void;
   /** Give a chat a chip in the bottom bar. No-op when it already has one. */
@@ -444,6 +448,11 @@ export interface ComposerFocusRequest {
   id: number;
   sessionId: string;
   surface: ComposerFocusSurface;
+  /**
+   * The switch was a keyboard shortcut. Someone typing on a keyboard gets the
+   * cursor even on a touch screen: a hardware keyboard raises no on-screen one.
+   */
+  fromKeyboard?: boolean;
 }
 
 export interface ChatStoreOptions {
@@ -563,9 +572,16 @@ export function createChatStore(options: ChatStoreOptions) {
       setOpen(true);
       set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
     },
-    requestComposerFocus: (sessionId, surface) => {
+    requestComposerFocus: (sessionId, surface, options) => {
       composerFocusRequestSeq += 1;
-      set({ composerFocusRequest: { id: composerFocusRequestSeq, sessionId, surface } });
+      set({
+        composerFocusRequest: {
+          id: composerFocusRequestSeq,
+          sessionId,
+          surface,
+          ...(options?.fromKeyboard ? { fromKeyboard: true } : {}),
+        },
+      });
     },
     dropComposerFocusRequest: (id) => {
       if (get().composerFocusRequest?.id === id) set({ composerFocusRequest: null });

@@ -13,6 +13,8 @@ export type ShortcutActionId =
   | "cyclePageWidth"
   | "toggleChat"
   | "newChat"
+  | "previousChat"
+  | "nextChat"
   | "findInIssue"
   | "archiveInboxItem"
   | "markDoneArchiveInboxItem"
@@ -81,6 +83,12 @@ export interface ShortcutActionDefinition {
   defaultShortcut: ShortcutChord | null;
   /** Whether the global handler may run while focus is inside an editor/control. */
   allowInEditable: boolean;
+  /**
+   * Actions whose key this one takes over on its own surface only, so the two
+   * may share a binding: Previous chat is Go back's key while focus is in a
+   * chat, and Go back everywhere else.
+   */
+  sharesKeyWith?: readonly ShortcutActionId[];
 }
 
 export function createShortcutChord(
@@ -145,6 +153,25 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     category: "general",
     defaultShortcut: createShortcutChord("J", { primary: true, shift: true }),
     allowInEditable: true,
+  },
+  // Back and Forward inside a chat: the chat above or below the open one in
+  // the list. These are Go back / Go forward's keys, which stand down while
+  // the caret is in an editor, so in the chat composer, where the caret sits
+  // after every switch, the chord was free; outside a chat surface Go back
+  // and Go forward keep it. `allowInEditable` so it works from the composer.
+  {
+    id: "previousChat",
+    category: "general",
+    defaultShortcut: primary("["),
+    allowInEditable: true,
+    sharesKeyWith: ["goBack"],
+  },
+  {
+    id: "nextChat",
+    category: "general",
+    defaultShortcut: primary("]"),
+    allowInEditable: true,
+    sharesKeyWith: ["goForward"],
   },
   { id: "findInIssue", category: "general", defaultShortcut: primary("F"), allowInEditable: true },
   {
@@ -274,6 +301,17 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(
   SHORTCUT_ACTIONS.map((action) => [action.id, action]),
 ) as Record<ShortcutActionId, ShortcutActionDefinition>;
+
+/**
+ * Whether two actions may hold the same binding because one of them takes the
+ * key only on its own surface (see `sharesKeyWith`).
+ */
+export function shortcutActionsShareKey(left: ShortcutActionId, right: ShortcutActionId): boolean {
+  return (
+    !!SHORTCUT_ACTION_BY_ID[left].sharesKeyWith?.includes(right) ||
+    !!SHORTCUT_ACTION_BY_ID[right].sharesKeyWith?.includes(left)
+  );
+}
 
 export type FixedShortcutConflictId =
   | "listMoveDown"

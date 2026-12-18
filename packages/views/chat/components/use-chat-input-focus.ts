@@ -103,7 +103,8 @@ export function pendingFocusRequest(summed: number, applied: number): number {
  *    it): focusing then would file what the person types under the chat they
  *    just left. ChatInput reports the draft it holds through `onDraftLoaded`.
  *  - Once the target is shown with its draft loaded it is taken: the composer
- *    focuses, except on a touch screen (see `prefersTouchInput`).
+ *    focuses, except on a touch screen (see `prefersTouchInput`) unless the
+ *    switch came from a keyboard shortcut.
  *  - A disabled composer (archived chat, revoked access, no runtime) can't
  *    send, so the request is dropped there without focusing.
  *  - The store drops it when the selection moves anywhere else, a newer
@@ -154,7 +155,7 @@ export function useComposerFocusRequest({
     }
     if (loadedDraftKey !== request.sessionId) return;
     dropComposerFocusRequest(request.id);
-    if (!prefersTouchInput()) setFocusRequest((n) => n + 1);
+    if (request.fromKeyboard || !prefersTouchInput()) setFocusRequest((n) => n + 1);
   }, [request, surface, isActive, sessionId, ready, disabled, loadedDraftKey]);
 
   return {

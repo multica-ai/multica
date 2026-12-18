@@ -468,6 +468,14 @@
         "label": "Demander à Multica",
         "description": "Démarrer une nouvelle discussion dans la fenêtre de discussion flottante."
       },
+      "previousChat": {
+        "label": "Discussion précédente",
+        "description": "Ouvre la discussion située au-dessus de celle ouverte dans la liste, sur la page Discussion, dans la fenêtre de discussion et dans la liste Discussion de la barre latérale."
+      },
+      "nextChat": {
+        "label": "Discussion suivante",
+        "description": "Ouvre la discussion située en dessous de celle ouverte dans la liste, sur la page Discussion, dans la fenêtre de discussion et dans la liste Discussion de la barre latérale."
+      },
       "findInIssue": {
         "label": "Rechercher dans la tâche",
         "description": "Rechercher dans la tâche ouverte."
@@ -636,6 +644,7 @@
         "issue": "Tâche",
         "navigation": "Navigation",
         "general": "Général",
+        "chat": "Discussion",
         "list": "Listes et tableaux",
         "editor": "Éditeur"
       },

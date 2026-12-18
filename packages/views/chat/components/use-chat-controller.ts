@@ -448,6 +448,18 @@ export function useChatWorkspaceController(opts?: {
     [requestComposerFocus, focusSurface, selectSession],
   );
 
+  // Previous / Next chat from the keyboard: the same switch, and the cursor
+  // goes to the compose box so typing carries on in the chat that opened.
+  // A keyboard switch focuses on a touch screen too: a hardware keyboard
+  // raises no on-screen one.
+  const handleSelectSessionFromKeyboard = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      requestComposerFocus(session.id, focusSurface, { fromKeyboard: true });
+      selectSession(session);
+    },
+    [requestComposerFocus, focusSurface, selectSession],
+  );
+
   const handleProjectChange = useCallback(
     (projectId: string | null) => {
       if (projectId === activeProjectId) return;
@@ -574,6 +586,7 @@ export function useChatWorkspaceController(opts?: {
     handleStartNewChat,
     handleSelectAgent,
     handleSelectSession,
+    handleSelectSessionFromKeyboard,
     handleProjectChange,
     advanceSelectionAfterArchive,
     archiveSession,

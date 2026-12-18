@@ -48,7 +48,8 @@ import { ChatWakeupStrip } from "./chat-wakeups";
 import { EmptyState } from "./chat-empty-state";
 import { SessionRenameInput } from "./session-rename-input";
 import { SessionHistoryList } from "./session-history-list";
-import { chatActivity } from "./chat-bar-sessions";
+import { chatActivity, chatBarOrder } from "./chat-bar-sessions";
+import { stepChat, useChatSwitchShortcuts } from "./use-chat-switch-shortcuts";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
 import { useChatSessionPrefetch } from "./use-chat-session-prefetch";
@@ -100,6 +101,29 @@ export function ChatWindow() {
     sessionId: activeSessionId,
     ready: !!currentSession && c.agentsSettled,
     disabled: c.conversation.inputDisabled,
+  });
+
+  // Previous / Next chat: the chips in the bottom bar, in their order, the
+  // overflow included. Only while the window is open and has focus.
+  const chatBarKept = useChatStore((s) => s.chatBarKept);
+  const chatBarDismissed = useChatStore((s) => s.chatBarDismissed);
+  const { data: pendingTasks } = useQuery(pendingChatTasksOptions(wsId));
+  useChatSwitchShortcuts({
+    scope: "window",
+    enabled: isOpen,
+    rootRef: windowRef,
+    onStep: (step) => {
+      const order = chatBarOrder({
+        sessions: c.sessions,
+        runningSessionIds: new Set((pendingTasks?.tasks ?? []).map((task) => task.chat_session_id)),
+        openSessionId: activeSessionId,
+        kept: chatBarKept,
+        dismissed: chatBarDismissed,
+      });
+      const targetId = stepChat(order.map((session) => session.id), activeSessionId, step);
+      const target = order.find((session) => session.id === targetId);
+      if (target) c.handleSelectSessionFromKeyboard(target);
+    },
   });
 
   // Mount / unmount logging. ChatWindow lives in DashboardLayout, so this
@@ -247,6 +271,7 @@ export function ChatWindow() {
   return (
     <motion.div
       data-mc="chat-window"
+      data-chat-switch-scope="window"
       ref={windowRef}
       inert={!isOpen}
       aria-hidden={!isOpen}

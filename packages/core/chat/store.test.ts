@@ -418,6 +418,20 @@ describe("chat store — composer focus request", () => {
     expect(s().composerFocusRequest?.surface).toBe("page");
   });
 
+  it("says when a keyboard shortcut made the request", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().requestComposerFocus("session-1", "window", { fromKeyboard: true });
+    expect(s().composerFocusRequest).toMatchObject({
+      sessionId: "session-1",
+      surface: "window",
+      fromKeyboard: true,
+    });
+
+    s().requestComposerFocus("session-1", "window");
+    expect(s().composerFocusRequest?.fromKeyboard).toBeUndefined();
+  });
+
   it("is not persisted, so a reload starts without one", () => {
     const storage = memStorage();
     createChatStore({ storage }).getState().requestComposerFocus("session-1", "page");

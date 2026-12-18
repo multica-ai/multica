@@ -9,10 +9,12 @@ import {
   parseLegacyShortcut,
   SHORTCUT_ACTIONS,
   SHORTCUT_ACTION_BY_ID,
+  shortcutActionsShareKey,
   shortcutChordEquals,
   shortcutFromEvent,
   shortcutMatchesEvent,
   shortcutModifiersMatchEvent,
+  type ShortcutActionId,
 } from "./definitions";
 import {
   configureShortcutPlatform,
@@ -69,11 +71,15 @@ describe("keyboard shortcut definitions", () => {
   });
 
   it("ships at most one action per default binding", () => {
-    const seen: { id: string; shortcut: ReturnType<typeof createShortcutChord> }[] = [];
+    const seen: { id: ShortcutActionId; shortcut: ReturnType<typeof createShortcutChord> }[] = [];
     for (const action of SHORTCUT_ACTIONS) {
       const shortcut = action.defaultShortcut;
       if (!shortcut) continue;
-      const clash = seen.find((other) => shortcutChordEquals(other.shortcut, shortcut));
+      const clash = seen.find(
+        (other) =>
+          shortcutChordEquals(other.shortcut, shortcut) &&
+          !shortcutActionsShareKey(other.id, action.id),
+      );
       expect(clash?.id, `${action.id} duplicates ${clash?.id}`).toBeUndefined();
       seen.push({ id: action.id, shortcut });
     }
@@ -116,6 +122,47 @@ describe("keyboard shortcut definitions", () => {
     expect(action.allowInEditable).toBe(true);
     expect(shortcutMatchesEvent(chord, keyEvent("J", { metaKey: true, shiftKey: true }), "macos")).toBe(true);
     expect(shortcutMatchesEvent(chord, keyEvent("j", { metaKey: true }), "macos")).toBe(false);
+  });
+
+  it("binds Previous / Next chat to Go back / Go forward's keys, shared only with those two", () => {
+    expect(SHORTCUT_ACTION_BY_ID.previousChat.defaultShortcut).toEqual(
+      createShortcutChord("[", { primary: true }),
+    );
+    expect(SHORTCUT_ACTION_BY_ID.nextChat.defaultShortcut).toEqual(
+      createShortcutChord("]", { primary: true }),
+    );
+    expect(SHORTCUT_ACTION_BY_ID.goBack.defaultShortcut).toEqual(
+      SHORTCUT_ACTION_BY_ID.previousChat.defaultShortcut,
+    );
+    expect(SHORTCUT_ACTION_BY_ID.goForward.defaultShortcut).toEqual(
+      SHORTCUT_ACTION_BY_ID.nextChat.defaultShortcut,
+    );
+    expect(shortcutActionsShareKey("previousChat", "goBack")).toBe(true);
+    expect(shortcutActionsShareKey("goForward", "nextChat")).toBe(true);
+    expect(shortcutActionsShareKey("previousChat", "goForward")).toBe(false);
+    expect(shortcutActionsShareKey("previousChat", "nextChat")).toBe(false);
+    expect(shortcutActionsShareKey("goBack", "goForward")).toBe(false);
+    // They work from the chat composer, where the caret is after a switch.
+    expect(SHORTCUT_ACTION_BY_ID.previousChat.allowInEditable).toBe(true);
+    expect(SHORTCUT_ACTION_BY_ID.nextChat.allowInEditable).toBe(true);
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        for (const id of ["previousChat", "nextChat"] as const) {
+          expect(
+            isShortcutAllowedForAction(id, SHORTCUT_ACTION_BY_ID[id].defaultShortcut!, platform, runtime),
+            `${id} must stay assignable on ${platform}/${runtime}`,
+          ).toBe(true);
+        }
+      }
+    }
+    // ⌘[ on macOS, Ctrl+[ on Windows and Linux; Shift or Option is another chord.
+    const previous = SHORTCUT_ACTION_BY_ID.previousChat.defaultShortcut;
+    expect(shortcutMatchesEvent(previous, keyEvent("[", { metaKey: true }), "macos")).toBe(true);
+    expect(shortcutMatchesEvent(previous, keyEvent("[", { ctrlKey: true }), "windows")).toBe(true);
+    expect(shortcutMatchesEvent(previous, keyEvent("[", { ctrlKey: true }), "macos")).toBe(false);
+    expect(shortcutMatchesEvent(previous, keyEvent("{", { metaKey: true, shiftKey: true }), "macos")).toBe(false);
+    expect(formatShortcut(previous, "macos")).toBe("⌘[");
+    expect(formatShortcut(SHORTCUT_ACTION_BY_ID.nextChat.defaultShortcut, "linux")).toBe("Ctrl+]");
   });
 
   it("ships defaults for Copy issue link (⇧L) and Copy issue ID (⌘.) on every platform/runtime", () => {
