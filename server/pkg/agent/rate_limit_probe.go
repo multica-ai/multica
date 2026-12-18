@@ -511,11 +511,15 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 				kind, mins := antigravityWindowKindAndMinutes(b.Window)
 				label := groupName
 				bucketName := strings.TrimSpace(b.Name)
-				if len(enabled) > 1 && bucketName != "" {
+				hasBucket := len(enabled) > 1 && bucketName != ""
+				if hasBucket {
 					label = groupName + " · " + bucketName
 				}
 				if len(label) > 64 {
 					label = strings.TrimSpace(truncateUTF8(label, 64))
+					if hasBucket && label == groupName+" ·" {
+						label = groupName
+					}
 				}
 				status := RateLimitStatusAllowed
 				if *used >= 100 {
