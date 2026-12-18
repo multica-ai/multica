@@ -74,14 +74,25 @@ func (h *Handler) RequireFeatureAddition(w http.ResponseWriter, r *http.Request,
 	return admission.admitted, ok
 }
 
-// CommentScanner sees the text of every comment created or edited through the
-// comment endpoints and public plugin comment API, which is how members,
-// agents (the CLI), API clients and plugins write comments.
+// CommentWrite carries the text and optional structured payloads of a comment
+// write so the scanner inspects and (in auto-redact mode) cleans every copy
+// stored on the comment row together.
+type CommentWrite struct {
+	Content        string
+	Question       []byte
+	QuestionAnswer []byte
+	// MaxRunes bounds the rewritten Content length (0 uses the default
+	// CommentContentMaxChars limit).
+	MaxRunes int
+}
+
+// CommentScanner sees every comment created or edited through the comment
+// endpoints, question answers, quick actions, and public plugin API.
 type CommentScanner interface {
-	// ScanComment returns the content to store, and a function to call with
-	// the comment once it is saved, or nil when there is nothing to record.
-	// edit is true when the content replaces an existing comment's text.
-	ScanComment(ctx context.Context, workspaceID pgtype.UUID, content string, edit bool) (stored string, saved func(context.Context, db.Comment))
+	// ScanComment returns the write payload to store, and a function to call
+	// with the comment once it is saved, or nil when there is nothing to
+	// record. edit is true when the content replaces an existing comment.
+	ScanComment(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (stored CommentWrite, saved func(context.Context, db.Comment))
 }
 
 // SetCommentScanner installs s for every comment write. Call it while

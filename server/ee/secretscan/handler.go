@@ -2,11 +2,14 @@ package secretscan
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -18,11 +21,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 const (
-	listLimit       = 200
+	defaultPageSize = 50
+	maxPageSize     = 200
 	maxActionTarget = 200
 )
 
@@ -48,6 +51,13 @@ type FindingResponse struct {
 	CreatedAt       string  `json:"created_at"`
 }
 
+type RedactionResponse struct {
+	CommentID      string  `json:"comment_id"`
+	ResolvedByType *string `json:"resolved_by_type"`
+	ResolvedByID   *string `json:"resolved_by_id"`
+	ResolvedAt     *string `json:"resolved_at"`
+}
+
 type FindingCounts struct {
 	Open      int64 `json:"open"`
 	Redacted  int64 `json:"redacted"`
@@ -55,8 +65,31 @@ type FindingCounts struct {
 }
 
 type ListFindingsResponse struct {
-	Findings []FindingResponse `json:"findings"`
-	Counts   FindingCounts     `json:"counts"`
+	Findings   []FindingResponse `json:"findings"`
+	Counts     FindingCounts     `json:"counts"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+type listCursor struct {
+	At time.Time `json:"at"`
+	FP string    `json:"fp"`
+}
+
+func encodeCursor(at time.Time, fp string) string {
+	raw, _ := json.Marshal(listCursor{At: at.UTC(), FP: fp})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeCursor(s string) (listCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return listCursor{}, err
+	}
+	var c listCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.At.IsZero() || c.FP == "" {
+		return listCursor{}, errors.New("invalid cursor")
+	}
+	return c, nil
 }
 
 func settingsResponse(s scandb.SecretScanSetting) SettingsResponse {
@@ -200,17 +233,49 @@ func (s *Service) ListFindings(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, http.StatusBadRequest, "status must be open, redacted or dismissed")
 		return
 	}
+	pageSize := defaultPageSize
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 1 || n > maxPageSize {
+			handler.WriteError(w, http.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", maxPageSize))
+			return
+		}
+		pageSize = n
+	}
+	var cursorAt pgtype.Timestamptz
+	var cursorFP pgtype.Text
+	if rawCursor := r.URL.Query().Get("cursor"); rawCursor != "" {
+		cur, err := decodeCursor(rawCursor)
+		if err != nil {
+			handler.WriteError(w, http.StatusBadRequest, "invalid cursor")
+			return
+		}
+		cursorAt = pgtype.Timestamptz{Time: cur.At, Valid: true}
+		cursorFP = pgtype.Text{String: cur.FP, Valid: true}
+	}
 	hidden, ok := s.h.HiddenProjects(w, r, c.workspaceID)
 	if !ok {
 		return
 	}
-	rows, err := s.q.ListFindings(r.Context(), scandb.ListFindingsParams{
-		WorkspaceID: c.workspace, Status: status, HiddenProjectIds: hidden.Param(), RowLimit: listLimit,
+	fpRows, err := s.q.ListFindingFingerprints(r.Context(), scandb.ListFindingFingerprintsParams{
+		WorkspaceID:       c.workspace,
+		Status:            status,
+		HiddenProjectIds:  hidden.Param(),
+		CursorAt:          cursorAt,
+		CursorFingerprint: cursorFP,
+		PageLimit:         int32(pageSize + 1),
 	})
 	if err != nil {
-		slog.Warn("secret scan: list findings", append(logger.RequestAttrs(r), "error", err)...)
+		slog.Warn("secret scan: list finding fingerprints", append(logger.RequestAttrs(r), "error", err)...)
 		handler.WriteError(w, http.StatusInternalServerError, "failed to list findings")
 		return
+	}
+	var nextCursor *string
+	if len(fpRows) > pageSize {
+		last := fpRows[pageSize-1]
+		enc := encodeCursor(last.LatestAt.Time, last.Fingerprint)
+		nextCursor = &enc
+		fpRows = fpRows[:pageSize]
 	}
 	counts, err := s.q.CountFindings(r.Context(), scandb.CountFindingsParams{WorkspaceID: c.workspace, HiddenProjectIds: hidden.Param()})
 	if err != nil {
@@ -218,16 +283,9 @@ func (s *Service) ListFindings(w http.ResponseWriter, r *http.Request) {
 		handler.WriteError(w, http.StatusInternalServerError, "failed to list findings")
 		return
 	}
-	prefix := ""
-	if ws, err := s.h.Queries.GetWorkspace(r.Context(), c.workspace); err == nil {
-		prefix = ws.IssuePrefix
-	}
-	resp := ListFindingsResponse{Findings: make([]FindingResponse, 0, len(rows))}
-	for _, row := range rows {
-		f := findingResponse(row.SecretFinding)
-		f.IssueIdentifier = fmt.Sprintf("%s-%d", prefix, row.IssueNumber)
-		f.IssueTitle = row.IssueTitle
-		resp.Findings = append(resp.Findings, f)
+	resp := ListFindingsResponse{
+		Findings:   make([]FindingResponse, 0),
+		NextCursor: nextCursor,
 	}
 	for _, n := range counts {
 		switch n.Status {
@@ -239,11 +297,42 @@ func (s *Service) ListFindings(w http.ResponseWriter, r *http.Request) {
 			resp.Counts.Dismissed += n.Total
 		}
 	}
+	if len(fpRows) > 0 {
+		fps := make([]string, len(fpRows))
+		for i, row := range fpRows {
+			fps[i] = row.Fingerprint
+		}
+		rows, err := s.q.ListFindingsByFingerprints(r.Context(), scandb.ListFindingsByFingerprintsParams{
+			WorkspaceID:      c.workspace,
+			Status:           status,
+			Fingerprints:     fps,
+			HiddenProjectIds: hidden.Param(),
+		})
+		if err != nil {
+			slog.Warn("secret scan: list findings by fingerprints", append(logger.RequestAttrs(r), "error", err)...)
+			handler.WriteError(w, http.StatusInternalServerError, "failed to list findings")
+			return
+		}
+		prefix := ""
+		if ws, err := s.h.Queries.GetWorkspace(r.Context(), c.workspace); err == nil {
+			prefix = ws.IssuePrefix
+		}
+		byFP := make(map[string][]FindingResponse, len(fps))
+		for _, row := range rows {
+			f := findingResponse(row.SecretFinding)
+			f.IssueIdentifier = fmt.Sprintf("%s-%d", prefix, row.IssueNumber)
+			f.IssueTitle = row.IssueTitle
+			byFP[f.Fingerprint] = append(byFP[f.Fingerprint], f)
+		}
+		for _, fp := range fps {
+			resp.Findings = append(resp.Findings, byFP[fp]...)
+		}
+	}
 	handler.WriteJSON(w, http.StatusOK, resp)
 }
 
 // ListIssueFindings lists the open findings in an issue's comments that the
-// caller may act on.
+// caller may act on, plus redaction markers for comments on the issue.
 func (s *Service) ListIssueFindings(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.caller(w, r)
 	if !ok {
@@ -276,7 +365,22 @@ func (s *Service) ListIssueFindings(w http.ResponseWriter, r *http.Request) {
 			out = append(out, findingResponse(f))
 		}
 	}
-	handler.WriteJSON(w, http.StatusOK, map[string]any{"findings": out})
+	redactionRows, err := s.q.ListIssueRedactions(r.Context(), scandb.ListIssueRedactionsParams{WorkspaceID: c.workspace, IssueID: issueID})
+	if err != nil {
+		slog.Warn("secret scan: list issue redactions", append(logger.RequestAttrs(r), "error", err)...)
+		handler.WriteError(w, http.StatusInternalServerError, "failed to list findings")
+		return
+	}
+	redactions := make([]RedactionResponse, 0, len(redactionRows))
+	for _, row := range redactionRows {
+		redactions = append(redactions, RedactionResponse{
+			CommentID:      util.UUIDToString(row.CommentID),
+			ResolvedByType: util.TextToPtr(row.ResolvedByType),
+			ResolvedByID:   util.UUIDToPtr(row.ResolvedByID),
+			ResolvedAt:     util.TimestampToPtr(row.ResolvedAt),
+		})
+	}
+	handler.WriteJSON(w, http.StatusOK, map[string]any{"findings": out, "redactions": redactions})
 }
 
 // targets loads the open findings a redact or dismiss request names,
@@ -347,7 +451,7 @@ func (s *Service) Dismiss(w http.ResponseWriter, r *http.Request) {
 	for i, f := range targets {
 		ids[i] = f.ID
 	}
-	settled, err := s.settle(r, c, ids, StatusDismissed, actorType, actorID)
+	settled, err := s.settle(r, c, ids, StatusDismissed, actorType, actorID, 0)
 	if err != nil {
 		slog.Warn("secret scan: dismiss", append(logger.RequestAttrs(r), "error", err)...)
 		handler.WriteError(w, http.StatusInternalServerError, "failed to dismiss findings")
@@ -356,10 +460,10 @@ func (s *Service) Dismiss(w http.ResponseWriter, r *http.Request) {
 	handler.WriteJSON(w, http.StatusOK, map[string]any{"settled": settled})
 }
 
-// Redact replaces the named secrets in their comments with placeholders, and
-// in the notification copies of those comments. The secrets stay valid
-// wherever else they were used, so the response does not end the matter for
-// the people who own them.
+// Redact replaces the named secrets in their comments (including structured
+// question/answer payloads) with placeholders, and in the notification copies
+// of those comments. Findings are settled only after both the comment and its
+// notification copies are clean, so a transient failure stays retryable.
 func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.caller(w, r)
 	if !ok {
@@ -398,23 +502,12 @@ func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 		g.ids = append(g.ids, f.ID)
 		g.fps[f.Fingerprint] = true
 	}
-	strip := func(fps map[string]bool) func(string) string {
-		return func(text string) string {
-			var hits []redact.Match
-			for _, m := range redact.FindBounded(text, maxScanBytes) {
-				if fps[fingerprint(setting.Salt, m)] {
-					hits = append(hits, m)
-				}
-			}
-			return redact.Replace(text, hits)
-		}
-	}
 
 	settled := 0
 	for _, commentID := range order {
 		g := groups[commentID]
-		rewrite := strip(g.fps)
-		_, changed, err := s.h.RewriteComment(r, c.workspace, commentID, rewrite, actorType, actorID)
+		rewrite := stripByFingerprints(setting.Salt, g.fps)
+		comment, commentChanged, err := s.h.RewriteComment(r, c.workspace, commentID, rewrite, actorType, actorID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			handler.WriteError(w, http.StatusConflict, "the comment changed; reload and try again")
 			return
@@ -424,12 +517,17 @@ func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 			handler.WriteError(w, http.StatusInternalServerError, "failed to redact")
 			return
 		}
-		s.stripInbox(r, g.issueID, commentID, rewrite)
+		inboxChanged, err := s.cleanInbox(r.Context(), g.issueID, commentID, rewrite)
+		if err != nil {
+			slog.Warn("secret scan: clean inbox copies", append(logger.RequestAttrs(r), "comment_id", util.UUIDToString(commentID), "error", err)...)
+			handler.WriteError(w, http.StatusInternalServerError, "failed to redact notification copies; try again")
+			return
+		}
 		status := StatusRedacted
-		if !changed {
+		if !commentChanged && !inboxChanged {
 			status = StatusResolved
 		}
-		n, err := s.settle(r, c, g.ids, status, actorType, actorID)
+		n, err := s.settle(r, c, g.ids, status, actorType, actorID, comment.Revision)
 		if err != nil {
 			slog.Warn("secret scan: settle findings", append(logger.RequestAttrs(r), "error", err)...)
 			handler.WriteError(w, http.StatusInternalServerError, "failed to redact")
@@ -440,35 +538,17 @@ func (s *Service) Redact(w http.ResponseWriter, r *http.Request) {
 	handler.WriteJSON(w, http.StatusOK, map[string]any{"settled": settled})
 }
 
-// stripInbox redacts the copies of a comment kept in notifications. A copy
-// left behind is logged, not fatal: the comment itself is already clean.
-func (s *Service) stripInbox(r *http.Request, issueID, commentID pgtype.UUID, rewrite func(string) string) {
-	items, err := s.q.ListCommentInboxBodies(r.Context(), scandb.ListCommentInboxBodiesParams{IssueID: issueID, CommentID: util.UUIDToString(commentID)})
-	if err != nil {
-		slog.Warn("secret scan: list inbox copies", "comment_id", util.UUIDToString(commentID), "error", err)
-		return
-	}
-	for _, item := range items {
-		body := rewrite(item.Body.String)
-		if body == item.Body.String {
-			continue
-		}
-		if err := s.q.SetInboxBody(r.Context(), scandb.SetInboxBodyParams{ID: item.ID, Body: util.StrToText(body)}); err != nil {
-			slog.Warn("secret scan: redact inbox copy", "inbox_item_id", util.UUIDToString(item.ID), "error", err)
-		}
-	}
-}
-
-func (s *Service) settle(r *http.Request, c caller, ids []pgtype.UUID, status, actorType, actorID string) (int, error) {
+func (s *Service) settle(r *http.Request, c caller, ids []pgtype.UUID, status, actorType, actorID string, commentRevision int64) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
 	rows, err := s.q.SettleFindings(r.Context(), scandb.SettleFindingsParams{
-		Status:         status,
-		ResolvedByType: util.StrToText(actorType),
-		ResolvedByID:   parseOptionalUUID(actorID),
-		WorkspaceID:    c.workspace,
-		Ids:            ids,
+		Status:          status,
+		ResolvedByType:  util.StrToText(actorType),
+		ResolvedByID:    parseOptionalUUID(actorID),
+		CommentRevision: commentRevision,
+		WorkspaceID:     c.workspace,
+		Ids:             ids,
 	})
 	if err != nil {
 		return 0, err

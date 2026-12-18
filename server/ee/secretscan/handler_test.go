@@ -2,24 +2,32 @@ package secretscan
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var (
@@ -383,4 +391,360 @@ func TestBusinessFeatureObserveRecordsAttemptAndAllowsUsage(t *testing.T) {
 	e.withFeature(t, entitlement.FeatureDecision{Action: entitlement.ActionEnforce, Reason: entitlement.ReasonRefreshed})
 	testutil.Call(t, testService.UpdateSettings, e.request(e.ownerID, http.MethodPut, "/api/secret-scan/settings", map[string]any{"mode": ModeNotify})).
 		Want(http.StatusOK)
+}
+
+func TestQuestionCardAutoAndManualRedactCleanStructuredFields(t *testing.T) {
+	e := newEnv(t)
+	e.fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, e.issueID)
+	e.fx.Cleanup(t, `DELETE FROM agent WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, `DELETE FROM agent_runtime WHERE workspace_id = $1`, e.workspaceID)
+
+	rtID := e.fx.Runtime(t, "rt-q")
+	agentID := e.fx.Agent(t, "Asker", rtID, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})
+	taskID := e.fx.Task(t, agentID, testutil.Cols{"runtime_id": rtID, "issue_id": e.issueID, "status": "running"})
+
+	tok1 := asm("ghp_", "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2")
+	tok2 := asm("ghp_", "Yz9Xw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8")
+	body := func(tok string) map[string]any {
+		return map[string]any{
+			"content": "Note with " + tok,
+			"question": map[string]any{
+				"questions": []map[string]any{{
+					"id":    "env",
+					"title": "Use " + tok + "?",
+					"options": []map[string]any{
+						{"id": "yes", "label": "Yes", "description": "Token " + tok},
+						{"id": "no", "label": "No"},
+					},
+				}},
+			},
+		}
+	}
+	agentPost := func(tok string) *http.Request {
+		req := e.request(e.ownerID, http.MethodPost, "/api/issues/"+e.issueID+"/comments", body(tok), "id", e.issueID)
+		req.Header.Set("X-Agent-ID", agentID)
+		req.Header.Set("X-Task-ID", taskID)
+		return req
+	}
+
+	// Notify mode + manual redact rewrites both content and structured question JSON (and broadcasts it).
+	var broadcastMu sync.Mutex
+	broadcastByID := map[string]handler.CommentResponse{}
+	testHandler.Bus.Subscribe(protocol.EventCommentUpdated, func(ev events.Event) {
+		if m, ok := ev.Payload.(map[string]any); ok {
+			if resp, ok := m["comment"].(handler.CommentResponse); ok {
+				broadcastMu.Lock()
+				broadcastByID[resp.ID] = resp
+				broadcastMu.Unlock()
+			}
+		}
+	})
+
+	var qComment handler.CommentResponse
+	testutil.Call(t, testHandler.CreateComment, agentPost(tok1)).Want(http.StatusCreated).JSON(&qComment)
+	findings := e.issueFindings(t, e.ownerID)
+	if len(findings) != 1 {
+		t.Fatalf("question findings = %+v, want 1", findings)
+	}
+	testutil.Call(t, testService.Redact, e.request(e.ownerID, http.MethodPost, "/api/secret-scan/findings/redact",
+		map[string]any{"finding_ids": []string{findings[0].ID}})).Want(http.StatusOK)
+
+	var storedContent string
+	var storedQuestion []byte
+	e.fx.QueryRow(t, `SELECT content, question FROM comment WHERE id = $1`, qComment.ID).Scan(&storedContent, &storedQuestion)
+	if strings.Contains(storedContent, tok1) || strings.Contains(string(storedQuestion), tok1) {
+		t.Fatalf("manual redact left secret in question card: content=%q question=%s", storedContent, storedQuestion)
+	}
+	broadcastMu.Lock()
+	broadcast := broadcastByID[qComment.ID]
+	broadcastMu.Unlock()
+	if strings.Contains(string(broadcast.Question), tok1) || !strings.Contains(string(broadcast.Question), "[REDACTED GITHUB TOKEN]") {
+		t.Fatalf("broadcast question not redacted: %s", broadcast.Question)
+	}
+
+	// Auto-redact mode cleans both content and structured question JSON before save.
+	e.setMode(t, ModeRedact)
+	var autoComment handler.CommentResponse
+	testutil.Call(t, testHandler.CreateComment, agentPost(tok2)).Want(http.StatusCreated).JSON(&autoComment)
+	if strings.Contains(autoComment.Content, tok2) || strings.Contains(string(autoComment.Question), tok2) {
+		t.Fatalf("auto-redact response leaked secret: content=%q question=%s", autoComment.Content, autoComment.Question)
+	}
+	e.fx.QueryRow(t, `SELECT content, question FROM comment WHERE id = $1`, autoComment.ID).Scan(&storedContent, &storedQuestion)
+	if strings.Contains(storedContent, tok2) || strings.Contains(string(storedQuestion), tok2) {
+		t.Fatalf("auto-redact DB leaked secret: content=%q question=%s", storedContent, storedQuestion)
+	}
+}
+
+func TestQuestionAnswerAndQuickActionCommentsAreScanned(t *testing.T) {
+	e := newEnv(t)
+	e.fx.Cleanup(t, `DELETE FROM quick_action WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, e.issueID)
+	e.fx.Cleanup(t, `DELETE FROM agent WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, `DELETE FROM agent_runtime WHERE workspace_id = $1`, e.workspaceID)
+
+	rtID := e.fx.Runtime(t, "rt")
+	agentID := e.fx.Agent(t, "Helper", rtID, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})
+	e.fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2) ON CONFLICT DO NOTHING`, agentID, e.workspaceID)
+
+	// Quick action comment holding a secret is scanned (notify + redact).
+	qaTok := asm("ghp_", "Qa1Wb2Ec3Rd4Tf5Yg6Uh7Ij8Ok9Pl0Mn1Bv2")
+	qaID := e.fx.Insert(t, "quick_action", testutil.Cols{
+		"workspace_id": e.workspaceID, "name": "Deploy", "description": "", "assignee_type": "agent", "assignee_id": agentID,
+		"prompt": "deploy with " + qaTok, "visibility": "public", "created_by_type": "member", "created_by_id": e.ownerID,
+	})
+	var qaComment handler.CommentResponse
+	testutil.Call(t, testHandler.RunQuickAction, e.request(e.authorID, http.MethodPost, "/api/issues/"+e.issueID+"/quick-actions/"+qaID+"/run", nil, "id", e.issueID, "quickActionId", qaID)).
+		Want(http.StatusCreated).JSON(&qaComment)
+	if n := e.fx.Count(t, `SELECT count(*) FROM secret_finding WHERE comment_id = $1 AND status = 'open'`, qaComment.ID); n != 1 {
+		t.Fatalf("quick action findings = %d, want 1", n)
+	}
+
+	// Answer to an agent question with a free-text secret is scanned and redactable in both content and question_answer JSON.
+	qPayload, _ := json.Marshal(agentquestion.Payload{
+		Questions: []agentquestion.Question{{
+			ID: "tok", Type: agentquestion.TypeSingle, Title: "Which env?",
+			Options: []agentquestion.Option{{ID: "dev", Label: "Dev"}, {ID: "prod", Label: "Prod"}},
+		}},
+	})
+	qCommentID := e.fx.Comment(t, e.issueID, "Which env?", testutil.Cols{
+		"author_type": "agent", "author_id": agentID, "question": string(qPayload),
+	})
+	ansTok := asm("ghp_", "An1Sw2Er3To4Ke5N6Xy7Za8Bc9De0Fg1Hi2J")
+	var ansResp handler.AnswerCommentQuestionResponse
+	testutil.Call(t, testHandler.AnswerCommentQuestion, e.request(e.authorID, http.MethodPost, "/api/comments/"+qCommentID+"/answer", map[string]any{
+		"answers": []map[string]any{{"question_id": "tok", "other": "use " + ansTok}},
+	}, "commentId", qCommentID)).Want(http.StatusCreated).JSON(&ansResp)
+	if n := e.fx.Count(t, `SELECT count(*) FROM secret_finding WHERE comment_id = $1 AND status = 'open'`, ansResp.Answer.ID); n != 1 {
+		t.Fatalf("question answer findings = %d, want 1", n)
+	}
+	ansFindings := e.issueFindings(t, e.authorID)
+	var ansFindingID string
+	for _, f := range ansFindings {
+		if f.CommentID == ansResp.Answer.ID {
+			ansFindingID = f.ID
+		}
+	}
+	testutil.Call(t, testService.Redact, e.request(e.authorID, http.MethodPost, "/api/secret-scan/findings/redact",
+		map[string]any{"finding_ids": []string{ansFindingID}})).Want(http.StatusOK)
+	var ansContent string
+	var ansJSON []byte
+	e.fx.QueryRow(t, `SELECT content, question_answer FROM comment WHERE id = $1`, ansResp.Answer.ID).Scan(&ansContent, &ansJSON)
+	if strings.Contains(ansContent, ansTok) || strings.Contains(string(ansJSON), ansTok) {
+		t.Fatalf("answer redact left secret: content=%q json=%s", ansContent, ansJSON)
+	}
+
+	// Under auto-redact mode, quick action stores placeholder directly.
+	e.setMode(t, ModeRedact)
+	var qaAuto handler.CommentResponse
+	testutil.Call(t, testHandler.RunQuickAction, e.request(e.authorID, http.MethodPost, "/api/issues/"+e.issueID+"/quick-actions/"+qaID+"/run", nil, "id", e.issueID, "quickActionId", qaID)).
+		Want(http.StatusCreated).JSON(&qaAuto)
+	if strings.Contains(qaAuto.Content, qaTok) || !strings.Contains(qaAuto.Content, "[REDACTED GITHUB TOKEN]") {
+		t.Fatalf("quick action auto-redact = %q", qaAuto.Content)
+	}
+}
+
+func TestAutoRedactOnEditCleansInboxAndFailureIsRetryable(t *testing.T) {
+	e := newEnv(t)
+	// Post in notify mode and seed an inbox notification copy.
+	c := e.comment(t, e.authorID, "token "+githubToken)
+	e.fx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": e.workspaceID, "recipient_type": "member", "recipient_id": e.ownerID,
+		"type": "new_comment", "issue_id": e.issueID, "title": "New comment",
+		"body": "token " + githubToken, "details": fmt.Sprintf(`{"comment_id":"%s"}`, c.ID),
+	})
+
+	// Switch to redact mode and edit the comment: inbox copy must be cleaned too.
+	e.setMode(t, ModeRedact)
+	e.edit(t, e.authorID, c.ID, "token "+githubToken+" (edited)")
+	var inboxBody string
+	e.fx.QueryRow(t, `SELECT body FROM inbox_item WHERE issue_id = $1`, e.issueID).Scan(&inboxBody)
+	if strings.Contains(inboxBody, githubToken) {
+		t.Fatalf("auto-redact edit left secret in inbox_item: %q", inboxBody)
+	}
+	if got := e.statusOf(t, c.ID); got != StatusRedacted {
+		t.Fatalf("status = %q, want redacted", got)
+	}
+
+	// Manual redact: if inbox cleanup fails, request returns 500, finding stays open, and retry succeeds as redacted.
+	e.setMode(t, ModeNotify)
+	tok2 := asm("ghp_", "Rt1Yu2Io3Pa4Sd5Fg6Hj7Kl8Zx9Cv0Bn1Mq2")
+	c2 := e.comment(t, e.authorID, "retry "+tok2)
+	e.fx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": e.workspaceID, "recipient_type": "member", "recipient_id": e.ownerID,
+		"type": "new_comment", "issue_id": e.issueID, "title": "New comment",
+		"body": "retry " + tok2, "details": fmt.Sprintf(`{"comment_id":"%s"}`, c2.ID),
+	})
+	f2 := e.issueFindings(t, e.authorID)
+	if len(f2) != 1 {
+		t.Fatalf("findings = %+v, want 1", f2)
+	}
+	prevCleaner := testService.cleanInbox
+	testService.cleanInbox = func(context.Context, pgtype.UUID, pgtype.UUID, func(string, int) string) (bool, error) {
+		return false, errors.New("simulated inbox db failure")
+	}
+	t.Cleanup(func() { testService.cleanInbox = prevCleaner })
+
+	testutil.Call(t, testService.Redact, e.request(e.authorID, http.MethodPost, "/api/secret-scan/findings/redact",
+		map[string]any{"finding_ids": []string{f2[0].ID}})).Want(http.StatusInternalServerError)
+	if got := e.statusOf(t, c2.ID); got != StatusOpen {
+		t.Fatalf("finding settled despite inbox failure: status=%q", got)
+	}
+
+	// Restore cleaner and retry: inbox copy is cleaned and status becomes redacted (not resolved).
+	testService.cleanInbox = prevCleaner
+	testutil.Call(t, testService.Redact, e.request(e.authorID, http.MethodPost, "/api/secret-scan/findings/redact",
+		map[string]any{"finding_ids": []string{f2[0].ID}})).Want(http.StatusOK)
+	if got := e.statusOf(t, c2.ID); got != StatusRedacted {
+		t.Fatalf("status after retry = %q, want redacted", got)
+	}
+	e.fx.QueryRow(t, `SELECT body FROM inbox_item WHERE details->>'comment_id' = $1`, c2.ID).Scan(&inboxBody)
+	if strings.Contains(inboxBody, tok2) {
+		t.Fatalf("inbox still has secret after retry: %q", inboxBody)
+	}
+}
+
+func TestStaleEditCallbackCannotCloseNewerFindingOrResurrectOld(t *testing.T) {
+	e := newEnv(t)
+	c := e.comment(t, e.authorID, "initial "+githubToken)
+	// Edit to clean (rev 2), then edit back to secret (rev 3).
+	e.edit(t, e.authorID, c.ID, "clean rev 2")
+	e.edit(t, e.authorID, c.ID, "secret rev 3 "+githubToken)
+
+	var rev3 db.Comment
+	e.fx.QueryRow(t, `SELECT id, workspace_id, issue_id, author_type, author_id, revision FROM comment WHERE id = $1`, c.ID).
+		Scan(&rev3.ID, &rev3.WorkspaceID, &rev3.IssueID, &rev3.AuthorType, &rev3.AuthorID, &rev3.Revision)
+	if got := e.statusOf(t, c.ID); got != StatusOpen {
+		t.Fatalf("rev 3 status = %q, want open", got)
+	}
+
+	// Replay a delayed clean callback carrying stale revision = rev3.Revision - 1.
+	staleClean := rev3
+	staleClean.Revision = rev3.Revision - 1
+	_, staleSaved := testService.ScanComment(context.Background(), rev3.WorkspaceID, handler.CommentWrite{Content: "clean rev 2"}, true)
+	if staleSaved == nil {
+		t.Fatal("expected edit callback")
+	}
+	staleSaved(context.Background(), staleClean)
+	if got := e.statusOf(t, c.ID); got != StatusOpen {
+		t.Fatalf("stale clean callback closed newer finding: status=%q", got)
+	}
+
+	// Now edit to clean (rev 4) and replay a delayed secret callback from rev 3: must not reopen.
+	e.edit(t, e.authorID, c.ID, "clean rev 4")
+	if got := e.statusOf(t, c.ID); got != StatusResolved {
+		t.Fatalf("rev 4 status = %q, want resolved", got)
+	}
+	_, staleSecretSaved := testService.ScanComment(context.Background(), rev3.WorkspaceID, handler.CommentWrite{Content: "secret rev 3 " + githubToken}, true)
+	staleSecretSaved(context.Background(), rev3)
+	if got := e.statusOf(t, c.ID); got != StatusResolved {
+		t.Fatalf("stale secret callback reopened resolved finding: status=%q", got)
+	}
+}
+
+func TestPaginationByFingerprintCoversOver200DistinctFindingsWithCompleteGroups(t *testing.T) {
+	e := newEnv(t)
+	// Put 205 distinct tokens across a few comments, plus repeat token 0 across 3 comments.
+	var firstTok string
+	var chunks []string
+	for i := 0; i < 205; i++ {
+		tok := asm("ghp_", fmt.Sprintf("%036d", i+1))
+		if i == 0 {
+			firstTok = tok
+		}
+		chunks = append(chunks, tok)
+		if len(chunks) == 50 || i == 204 {
+			e.comment(t, e.authorID, strings.Join(chunks, " "))
+			chunks = nil
+		}
+	}
+	// Paste firstTok in two more comments (3 comments total for that fingerprint).
+	e.comment(t, e.authorID, "dup1 "+firstTok)
+	e.comment(t, e.authorID, "dup2 "+firstTok)
+
+	seenFP := map[string]int{}
+	cursor := ""
+	pages := 0
+	for {
+		path := "/api/secret-scan/findings?status=open&limit=50"
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		var page ListFindingsResponse
+		testutil.Call(t, testService.ListFindings, e.request(e.ownerID, http.MethodGet, path, nil)).Want(http.StatusOK).JSON(&page)
+		if page.Counts.Open != 205 {
+			t.Fatalf("counts.open = %d, want 205", page.Counts.Open)
+		}
+		// Every fingerprint on this page must appear with all its comments together (never split across pages).
+		pageFPs := map[string]int{}
+		for _, f := range page.Findings {
+			pageFPs[f.Fingerprint]++
+		}
+		for fp, cnt := range pageFPs {
+			if _, already := seenFP[fp]; already {
+				t.Fatalf("fingerprint %s split across pages", fp)
+			}
+			seenFP[fp] = cnt
+		}
+		pages++
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	if len(seenFP) != 205 || pages != 5 {
+		t.Fatalf("paginated %d distinct fingerprints across %d pages, want 205 across 5", len(seenFP), pages)
+	}
+	foundTriple := false
+	for _, cnt := range seenFP {
+		if cnt == 3 {
+			foundTriple = true
+		}
+	}
+	if !foundTriple {
+		t.Fatal("expected the 3-comment fingerprint group to stay complete")
+	}
+}
+
+func TestShortSecretAtMaxCommentLengthDoesNotOverflow(t *testing.T) {
+	e := newEnv(t)
+	e.setMode(t, ModeRedact)
+	url := "postgres://u:" + asm("p", "w") + "@h"
+	pad := strings.Repeat("x", fieldlimit.CommentContentMaxChars-utf8.RuneCountInString(url))
+	c := e.comment(t, e.authorID, pad+url)
+	if got := utf8.RuneCountInString(c.Content); got > fieldlimit.CommentContentMaxChars {
+		t.Fatalf("stored comment grew to %d runes (max %d)", got, fieldlimit.CommentContentMaxChars)
+	}
+	if !strings.HasPrefix(c.Content, pad+"postgres://u:") || !strings.HasSuffix(c.Content, "@h") || strings.Contains(c.Content, asm("p", "w")) {
+		t.Fatalf("redacted content corrupted or leaked secret")
+	}
+}
+
+func TestIssueFindingsReturnsManualAndAutomaticRedactions(t *testing.T) {
+	e := newEnv(t)
+	c1 := e.comment(t, e.authorID, "manual "+githubToken)
+	f1 := e.issueFindings(t, e.authorID)
+	testutil.Call(t, testService.Redact, e.request(e.ownerID, http.MethodPost, "/api/secret-scan/findings/redact",
+		map[string]any{"finding_ids": []string{f1[0].ID}})).Want(http.StatusOK)
+
+	e.setMode(t, ModeRedact)
+	c2 := e.comment(t, e.authorID, "auto "+githubToken)
+
+	var resp struct {
+		Findings   []FindingResponse   `json:"findings"`
+		Redactions []RedactionResponse `json:"redactions"`
+	}
+	testutil.Call(t, testService.ListIssueFindings, e.request(e.otherID, http.MethodGet, "/api/secret-scan/issues/"+e.issueID+"/findings", nil, "issueId", e.issueID)).
+		Want(http.StatusOK).JSON(&resp)
+	byComment := map[string]RedactionResponse{}
+	for _, r := range resp.Redactions {
+		byComment[r.CommentID] = r
+	}
+	m, ok := byComment[c1.ID]
+	if !ok || m.ResolvedByType == nil || *m.ResolvedByType != "member" || m.ResolvedByID == nil || *m.ResolvedByID != e.ownerID {
+		t.Fatalf("manual redaction marker = %+v", m)
+	}
+	a, ok := byComment[c2.ID]
+	if !ok || a.ResolvedByType != nil || a.ResolvedByID != nil {
+		t.Fatalf("automatic redaction marker = %+v", a)
+	}
 }

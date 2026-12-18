@@ -1,13 +1,13 @@
 // Package secretscan finds API keys, access tokens and private keys pasted
 // into comments (MUL-10283), a Business plan EE feature.
 //
-// Every comment written through the comment endpoints or plugin public API is
-// checked as it is saved, against the high-confidence rules in pkg/redact. By
-// default a hit is recorded and shown to the comment's author and the
-// workspace admins, who can redact it or mark it as not a secret; a workspace
-// can instead have hits replaced with a placeholder before the comment is
-// stored. A finding keeps the kind of secret, a masked preview and a salted
-// fingerprint, never the secret itself.
+// Every comment written through the comment endpoints, question answers,
+// quick actions, or plugin public API is checked as it is saved, against the
+// high-confidence rules in pkg/redact. By default a hit is recorded and shown
+// to the comment's author and the workspace admins, who can redact it or mark
+// it as not a secret; a workspace can instead have hits replaced with a
+// placeholder before the comment is stored. A finding keeps the kind of
+// secret, a masked preview and a salted fingerprint, never the secret itself.
 package secretscan
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/ee/secretscan/scandb"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/extension"
@@ -72,13 +73,18 @@ func Mount(r chi.Router, h *handler.Handler) {
 	})
 }
 
+type inboxStripper func(ctx context.Context, issueID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string) (bool, error)
+
 type Service struct {
-	h *handler.Handler
-	q *scandb.Queries
+	h          *handler.Handler
+	q          *scandb.Queries
+	cleanInbox inboxStripper
 }
 
 func New(h *handler.Handler) *Service {
-	return &Service{h: h, q: scandb.New(h.DB)}
+	s := &Service{h: h, q: scandb.New(h.DB)}
+	s.cleanInbox = s.stripInbox
+	return s
 }
 
 type finding struct {
@@ -111,59 +117,117 @@ func findingsOf(salt []byte, ms []redact.Match) []finding {
 	return out
 }
 
+func findInWrite(write handler.CommentWrite) []redact.Match {
+	ms := redact.FindBounded(write.Content, maxScanBytes)
+	collect := func(text string) {
+		if sub := redact.FindBounded(text, maxScanBytes); len(sub) > 0 {
+			ms = append(ms, sub...)
+		}
+	}
+	agentquestion.VisitPayloadTexts(write.Question, collect)
+	agentquestion.VisitAnswerTexts(write.QuestionAnswer, collect)
+	return ms
+}
+
+func stripByFingerprints(salt []byte, fps map[string]bool) func(text string, maxRunes int) string {
+	return func(text string, maxRunes int) string {
+		var hits []redact.Match
+		for _, m := range redact.FindBounded(text, maxScanBytes) {
+			if fps[fingerprint(salt, m)] {
+				hits = append(hits, m)
+			}
+		}
+		return redact.ReplaceFitting(text, hits, maxRunes)
+	}
+}
+
 // ScanComment implements handler.CommentScanner. Workspaces whose plan
 // enforces a restriction on secret_scanning skip scanning entirely without
 // refusing the comment. A scan that cannot read the workspace's setting lets
 // the comment through unscanned: a comment is never refused by the scanner.
-func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, content string, edit bool) (string, func(context.Context, db.Comment)) {
+func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, write handler.CommentWrite, edit bool) (handler.CommentWrite, func(context.Context, db.Comment)) {
 	if s.h.FeatureRestricted(ctx, workspaceID, entitlement.FeatureSecretScanning) {
-		return content, nil
+		return write, nil
 	}
-	ms := redact.FindBounded(content, maxScanBytes)
+	ms := findInWrite(write)
 	if len(ms) == 0 {
 		if !edit {
-			return content, nil
+			return write, nil
 		}
-		return content, func(ctx context.Context, c db.Comment) { s.record(ctx, c, nil, "", true) }
+		return write, func(ctx context.Context, c db.Comment) { s.record(ctx, c, nil, "", true, nil) }
 	}
 	setting, err := s.q.EnsureSetting(ctx, workspaceID)
 	if err != nil {
 		slog.Warn("secret scan: load setting", "workspace_id", util.UUIDToString(workspaceID), "error", err)
-		return content, nil
+		return write, nil
 	}
 	found := findingsOf(setting.Salt, ms)
 	status := StatusOpen
+	var inboxRewrite func(text string, maxRunes int) string
 	if setting.Mode == ModeRedact {
-		content = redact.Replace(content, ms)
+		maxRunes := write.MaxRunes
+		if maxRunes <= 0 {
+			maxRunes = fieldlimit.CommentContentMaxChars
+		}
+		rewrite := func(text string, limit int) string {
+			return redact.ReplaceFitting(text, redact.FindBounded(text, maxScanBytes), limit)
+		}
+		write.Content = rewrite(write.Content, maxRunes)
+		write.Question, _ = agentquestion.RewritePayload(write.Question, rewrite)
+		write.QuestionAnswer, _ = agentquestion.RewriteAnswerPayload(write.QuestionAnswer, rewrite)
 		status = StatusRedacted
+		if edit {
+			fps := make(map[string]bool, len(found))
+			for _, f := range found {
+				fps[f.fingerprint] = true
+			}
+			inboxRewrite = stripByFingerprints(setting.Salt, fps)
+		}
 	}
-	return content, func(ctx context.Context, c db.Comment) { s.record(ctx, c, found, status, edit) }
+	return write, func(ctx context.Context, c db.Comment) { s.record(ctx, c, found, status, edit, inboxRewrite) }
 }
 
-func (s *Service) record(ctx context.Context, c db.Comment, found []finding, status string, edit bool) {
+func (s *Service) record(ctx context.Context, c db.Comment, found []finding, status string, edit bool, inboxRewrite func(text string, maxRunes int) string) {
 	ctx = context.WithoutCancel(ctx)
-	changed := len(found) > 0
+	// When an edit auto-redacts a comment that may already have notification
+	// copies in inbox_item, clean those copies before marking the finding
+	// redacted. If cleanup fails, keep the finding open so an admin or author
+	// can retry Redact.
+	if edit && status == StatusRedacted && inboxRewrite != nil {
+		if _, err := s.cleanInbox(ctx, c.IssueID, c.ID, inboxRewrite); err != nil {
+			slog.Warn("secret scan: clean inbox copies on auto-redact edit", "comment_id", util.UUIDToString(c.ID), "error", err)
+			status = StatusOpen
+		}
+	}
+	changed := false
 	for _, f := range found {
-		if err := s.q.RecordFinding(ctx, scandb.RecordFindingParams{
-			WorkspaceID: c.WorkspaceID,
-			IssueID:     c.IssueID,
-			CommentID:   c.ID,
-			AuthorType:  c.AuthorType,
-			AuthorID:    c.AuthorID,
-			Rule:        f.rule,
-			Masked:      f.masked,
-			Fingerprint: f.fingerprint,
-			Status:      status,
-		}); err != nil {
+		n, err := s.q.RecordFinding(ctx, scandb.RecordFindingParams{
+			WorkspaceID:     c.WorkspaceID,
+			IssueID:         c.IssueID,
+			CommentID:       c.ID,
+			AuthorType:      c.AuthorType,
+			AuthorID:        c.AuthorID,
+			Rule:            f.rule,
+			Masked:          f.masked,
+			Fingerprint:     f.fingerprint,
+			Status:          status,
+			CommentRevision: c.Revision,
+		})
+		if err != nil {
 			slog.Warn("secret scan: record finding", "comment_id", util.UUIDToString(c.ID), "error", err)
 		}
+		changed = changed || n > 0
 	}
 	if edit {
 		keep := make([]string, len(found))
 		for i, f := range found {
 			keep[i] = f.fingerprint
 		}
-		n, err := s.q.ResolveMissingFindings(ctx, scandb.ResolveMissingFindingsParams{CommentID: c.ID, Keep: keep})
+		n, err := s.q.ResolveMissingFindings(ctx, scandb.ResolveMissingFindingsParams{
+			CommentID:       c.ID,
+			Keep:            keep,
+			CommentRevision: c.Revision,
+		})
 		if err != nil {
 			slog.Warn("secret scan: resolve findings", "comment_id", util.UUIDToString(c.ID), "error", err)
 		}
@@ -172,6 +236,28 @@ func (s *Service) record(ctx context.Context, c db.Comment, found []finding, sta
 	if changed {
 		s.publishIssue(util.UUIDToString(c.WorkspaceID), c.IssueID, "system", "")
 	}
+}
+
+// stripInbox redacts the copies of a comment kept in notifications. Returns
+// whether any copy was modified and any error encountered so callers can
+// withhold success and allow retries.
+func (s *Service) stripInbox(ctx context.Context, issueID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string) (bool, error) {
+	items, err := s.q.ListCommentInboxBodies(ctx, scandb.ListCommentInboxBodiesParams{IssueID: issueID, CommentID: util.UUIDToString(commentID)})
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, item := range items {
+		body := rewrite(item.Body.String, 0)
+		if body == item.Body.String {
+			continue
+		}
+		if err := s.q.SetInboxBody(ctx, scandb.SetInboxBodyParams{ID: item.ID, Body: util.StrToText(body)}); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func (s *Service) publishIssue(workspaceID string, issueID pgtype.UUID, actorType, actorID string) {

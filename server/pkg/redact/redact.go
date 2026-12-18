@@ -214,11 +214,15 @@ func Find(s string) []Match {
 			if start < 0 || overlaps(out, start, end) {
 				continue
 			}
+			val := s[start:end]
+			if p.rule == RuleConnectionPassword && isRedactedPlaceholder(val) {
+				continue
+			}
 			placeholder := p.placeholder
 			if placeholder == "" {
 				placeholder = p.replacement
 			}
-			out = append(out, Match{Rule: p.rule, Start: start, End: end, Value: s[start:end], Placeholder: placeholder})
+			out = append(out, Match{Rule: p.rule, Start: start, End: end, Value: val, Placeholder: placeholder})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
@@ -300,6 +304,19 @@ func overlaps(ms []Match, start, end int) bool {
 	return false
 }
 
+// isRedactedPlaceholder reports values that Replace or ReplaceFitting already
+// wrote for a connection-string password, so rescanning a redacted comment is
+// idempotent.
+func isRedactedPlaceholder(v string) bool {
+	if v == "" {
+		return true
+	}
+	if v == "[REDACTED]" || v == "[***]" || (strings.HasPrefix(v, "[REDACTED") && strings.HasSuffix(v, "]")) {
+		return true
+	}
+	return strings.Trim(v, "•") == ""
+}
+
 // Replace returns s with each match's secret swapped for its placeholder. The
 // matches must come from Find(s) or FindBounded(s, ...).
 func Replace(s string, ms []Match) string {
@@ -308,6 +325,67 @@ func Replace(s string, ms []Match) string {
 	for _, m := range ms {
 		b.WriteString(s[prev:m.Start])
 		b.WriteString(m.Placeholder)
+		prev = m.End
+	}
+	b.WriteString(s[prev:])
+	return b.String()
+}
+
+// ReplaceFitting replaces every match in ms while keeping the result within
+// max(maxRunes, runeCount(s)) without truncating unrelated text. When a short
+// secret (such as a short connection-string password) would grow past the
+// budget with its descriptive placeholder, it falls back to shorter
+// placeholders down to same-length bullets ("••") so growth is at most zero.
+func ReplaceFitting(s string, ms []Match, maxRunes int) string {
+	if len(ms) == 0 {
+		return s
+	}
+	if maxRunes <= 0 {
+		return Replace(s, ms)
+	}
+	origRunes := utf8.RuneCountInString(s)
+	budget := maxRunes
+	if origRunes > budget {
+		budget = origRunes
+	}
+	placeholders := make([]string, len(ms))
+	totalRunes := origRunes
+	for i, m := range ms {
+		placeholders[i] = m.Placeholder
+		totalRunes += utf8.RuneCountInString(m.Placeholder) - utf8.RuneCountInString(m.Value)
+	}
+	if totalRunes <= budget {
+		return Replace(s, ms)
+	}
+	for _, candidate := range []string{"[REDACTED]", "[***]", ""} {
+		if totalRunes <= budget {
+			break
+		}
+		for i, m := range ms {
+			if totalRunes <= budget {
+				break
+			}
+			curRunes := utf8.RuneCountInString(placeholders[i])
+			valRunes := utf8.RuneCountInString(m.Value)
+			if curRunes <= valRunes {
+				continue
+			}
+			next := candidate
+			if next == "" {
+				next = strings.Repeat("•", valRunes)
+			}
+			nextRunes := utf8.RuneCountInString(next)
+			if nextRunes < curRunes {
+				placeholders[i] = next
+				totalRunes -= curRunes - nextRunes
+			}
+		}
+	}
+	var b strings.Builder
+	prev := 0
+	for i, m := range ms {
+		b.WriteString(s[prev:m.Start])
+		b.WriteString(placeholders[i])
 		prev = m.End
 	}
 	b.WriteString(s[prev:])

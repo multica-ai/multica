@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS secret_finding (
     fingerprint TEXT NOT NULL,
     -- resolved: the secret left the comment through an edit.
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'redacted', 'dismissed', 'resolved')),
+    comment_revision BIGINT NOT NULL DEFAULT 0,
     resolved_by_type TEXT,
     resolved_by_id UUID,
     resolved_at TIMESTAMPTZ,

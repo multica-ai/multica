@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -2103,14 +2104,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if authorType == "member" {
 		suppressAgentIDs = suppressOpenQuestionAsker(parentComment, req.Content, false, suppressAgentIDs)
 	}
-	content, commentSaved := h.scanComment(r.Context(), issue.WorkspaceID, req.Content, false)
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		Question: questionJSON,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
 		IssueID:          issue.ID,
 		WorkspaceID:      issue.WorkspaceID,
 		AuthorType:       authorType,
 		AuthorID:         parseUUID(authorID),
-		Content:          content,
+		Content:          scanned.Content,
 		Type:             req.Type,
 		ParentID:         parentID,
 		SourceTaskID:     sourceTaskID,
@@ -2119,7 +2124,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
-		Question:           questionJSON,
+		Question:           scanned.Question,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -3904,8 +3909,12 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
-	var commentSaved func(context.Context, db.Comment)
-	req.Content, commentSaved = h.scanComment(r.Context(), wsUUID, req.Content, true)
+	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: maxEditRunes,
+	}, true)
+	req.Content = scannedEdit.Content
 
 	oldContent := existing.Content
 	// Preserve the existing authority lineage by default — this path is taken only
@@ -4137,19 +4146,20 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) scanComment(ctx context.Context, workspaceID pgtype.UUID, content string, edit bool) (string, func(context.Context, db.Comment)) {
+func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
 	if h.commentScanner == nil {
-		return content, nil
+		return write, nil
 	}
-	return h.commentScanner.ScanComment(ctx, workspaceID, content, edit)
+	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
 }
 
-// RewriteComment replaces a comment's text with rewrite(current text) on the
-// actor's behalf and broadcasts the edit. Unlike an edit through
-// UpdateComment it neither cancels nor starts agent runs: the text is being
-// cleaned, not changed. It reports false when rewrite left the text as is,
-// and pgx.ErrNoRows when the comment is gone or changed underneath it.
-func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.UUID, rewrite func(string) string, actorType, actorID string) (db.Comment, bool, error) {
+// RewriteComment replaces a comment's text and any structured question/answer
+// JSON using rewrite(text, maxRunes) on the actor's behalf and broadcasts the
+// edit. Unlike an edit through UpdateComment it neither cancels nor starts
+// agent runs: the text is being cleaned, not changed. It reports false when
+// rewrite left every field as is, and pgx.ErrNoRows when the comment is gone
+// or changed underneath it.
+func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string, actorType, actorID string) (db.Comment, bool, error) {
 	existing, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: commentID, WorkspaceID: workspaceID})
 	if err != nil {
 		return db.Comment{}, false, err
@@ -4157,17 +4167,20 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 	if existing.DeletedAt.Valid {
 		return db.Comment{}, false, pgx.ErrNoRows
 	}
-	content := rewrite(existing.Content)
-	if content == existing.Content {
+	maxRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	content := rewrite(existing.Content, maxRunes)
+	questionJSON, questionChanged := agentquestion.RewritePayload(existing.Question, rewrite)
+	answerJSON, answerChanged := agentquestion.RewriteAnswerPayload(existing.QuestionAnswer, rewrite)
+	if content == existing.Content && !questionChanged && !answerChanged {
 		return existing, false, nil
 	}
-	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.UpdateCommentRow, error) {
-		return q.UpdateComment(r.Context(), db.UpdateCommentParams{
-			ID:                 commentID,
-			Content:            content,
-			SourceTaskID:       existing.SourceTaskID,
-			SuppressedAgentIds: existing.SuppressedAgentIds,
-			ExpectedRevision:   pgtype.Int8{Int64: existing.Revision, Valid: true},
+	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.RewriteCommentRow, error) {
+		return q.RewriteComment(r.Context(), db.RewriteCommentParams{
+			ID:               commentID,
+			Content:          content,
+			Question:         questionJSON,
+			QuestionAnswer:   answerJSON,
+			ExpectedRevision: existing.Revision,
 		})
 	})
 	if err != nil {

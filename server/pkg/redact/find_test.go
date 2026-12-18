@@ -3,6 +3,7 @@ package redact
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestFindReportsEachRule(t *testing.T) {
@@ -94,6 +95,34 @@ func TestFindBoundedRespectsLimitAndUTF8Boundary(t *testing.T) {
 	got := Replace(full, ms)
 	if got != "lead [REDACTED GITHUB TOKEN] "+tail {
 		t.Fatalf("Replace after FindBounded = %q", got)
+	}
+}
+
+func TestReplaceFittingKeepsMaxRunesWithoutTruncatingBody(t *testing.T) {
+	t.Parallel()
+	const limit = 65536
+	url := "postgres://u:" + asm("p", "w") + "@h"
+	pad := strings.Repeat("a", limit-utf8.RuneCountInString(url))
+	input := pad + url
+	if got := utf8.RuneCountInString(input); got != limit {
+		t.Fatalf("fixture runes = %d, want %d", got, limit)
+	}
+	ms := Find(input)
+	if len(ms) != 1 {
+		t.Fatalf("Find = %+v, want 1 match", ms)
+	}
+	out := ReplaceFitting(input, ms, limit)
+	if got := utf8.RuneCountInString(out); got > limit {
+		t.Fatalf("ReplaceFitting grew to %d runes (limit %d)", got, limit)
+	}
+	if !strings.HasPrefix(out, pad+"postgres://u:") || !strings.HasSuffix(out, "@h") {
+		t.Fatal("ReplaceFitting altered or truncated unrelated body text")
+	}
+	if strings.Contains(out, asm("p", "w")) {
+		t.Fatal("ReplaceFitting left secret in output")
+	}
+	if again := Find(out); len(again) != 0 {
+		t.Fatalf("Find(redacted) = %+v, want idempotent empty result", again)
 	}
 }
 

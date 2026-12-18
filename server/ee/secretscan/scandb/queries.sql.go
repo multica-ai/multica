@@ -91,7 +91,7 @@ func (q *Queries) EnsureSetting(ctx context.Context, workspaceID pgtype.UUID) (S
 }
 
 const getFindings = `-- name: GetFindings :many
-SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at, i.project_id
+SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.comment_revision, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at, i.project_id
 FROM secret_finding f
 JOIN issue i ON i.id = f.issue_id
 WHERE f.workspace_id = $1 AND f.id = ANY($2::uuid[])
@@ -103,22 +103,23 @@ type GetFindingsParams struct {
 }
 
 type GetFindingsRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	CommentID      pgtype.UUID        `json:"comment_id"`
-	AuthorType     string             `json:"author_type"`
-	AuthorID       pgtype.UUID        `json:"author_id"`
-	Rule           string             `json:"rule"`
-	Masked         string             `json:"masked"`
-	Fingerprint    string             `json:"fingerprint"`
-	Status         string             `json:"status"`
-	ResolvedByType pgtype.Text        `json:"resolved_by_type"`
-	ResolvedByID   pgtype.UUID        `json:"resolved_by_id"`
-	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-	ProjectID      pgtype.UUID        `json:"project_id"`
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	AuthorType      string             `json:"author_type"`
+	AuthorID        pgtype.UUID        `json:"author_id"`
+	Rule            string             `json:"rule"`
+	Masked          string             `json:"masked"`
+	Fingerprint     string             `json:"fingerprint"`
+	Status          string             `json:"status"`
+	CommentRevision int64              `json:"comment_revision"`
+	ResolvedByType  pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID    pgtype.UUID        `json:"resolved_by_id"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	ProjectID       pgtype.UUID        `json:"project_id"`
 }
 
 func (q *Queries) GetFindings(ctx context.Context, arg GetFindingsParams) ([]GetFindingsRow, error) {
@@ -141,6 +142,7 @@ func (q *Queries) GetFindings(ctx context.Context, arg GetFindingsParams) ([]Get
 			&i.Masked,
 			&i.Fingerprint,
 			&i.Status,
+			&i.CommentRevision,
 			&i.ResolvedByType,
 			&i.ResolvedByID,
 			&i.ResolvedAt,
@@ -211,45 +213,107 @@ func (q *Queries) ListCommentInboxBodies(ctx context.Context, arg ListCommentInb
 	return items, nil
 }
 
-const listFindings = `-- name: ListFindings :many
-SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at, i.number AS issue_number, i.title AS issue_title
+const listFindingFingerprints = `-- name: ListFindingFingerprints :many
+SELECT f.fingerprint, max(f.created_at)::timestamptz AS latest_at
 FROM secret_finding f
 JOIN comment c ON c.id = f.comment_id AND c.deleted_at IS NULL
 JOIN issue i ON i.id = f.issue_id
 WHERE f.workspace_id = $1 AND f.status = $2
   AND ($3::uuid[] IS NULL
        OR NOT COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[]))
-ORDER BY f.created_at DESC
-LIMIT $4
+GROUP BY f.fingerprint
+HAVING (
+    $4::timestamptz IS NULL
+    OR max(f.created_at) < $4::timestamptz
+    OR (max(f.created_at) = $4::timestamptz AND f.fingerprint < $5::text)
+)
+ORDER BY max(f.created_at) DESC, f.fingerprint DESC
+LIMIT $6
 `
 
-type ListFindingsParams struct {
-	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
-	Status           string        `json:"status"`
-	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
-	RowLimit         int32         `json:"row_limit"`
+type ListFindingFingerprintsParams struct {
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	Status            string             `json:"status"`
+	HiddenProjectIds  []pgtype.UUID      `json:"hidden_project_ids"`
+	CursorAt          pgtype.Timestamptz `json:"cursor_at"`
+	CursorFingerprint pgtype.Text        `json:"cursor_fingerprint"`
+	PageLimit         int32              `json:"page_limit"`
 }
 
-type ListFindingsRow struct {
-	SecretFinding SecretFinding `json:"secret_finding"`
-	IssueNumber   int32         `json:"issue_number"`
-	IssueTitle    string        `json:"issue_title"`
+type ListFindingFingerprintsRow struct {
+	Fingerprint string             `json:"fingerprint"`
+	LatestAt    pgtype.Timestamptz `json:"latest_at"`
 }
 
-func (q *Queries) ListFindings(ctx context.Context, arg ListFindingsParams) ([]ListFindingsRow, error) {
-	rows, err := q.db.Query(ctx, listFindings,
+// Pages visible secret groups by (latest created_at, fingerprint) so every
+// returned group is complete and never split across pages.
+func (q *Queries) ListFindingFingerprints(ctx context.Context, arg ListFindingFingerprintsParams) ([]ListFindingFingerprintsRow, error) {
+	rows, err := q.db.Query(ctx, listFindingFingerprints,
 		arg.WorkspaceID,
 		arg.Status,
 		arg.HiddenProjectIds,
-		arg.RowLimit,
+		arg.CursorAt,
+		arg.CursorFingerprint,
+		arg.PageLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListFindingsRow{}
+	items := []ListFindingFingerprintsRow{}
 	for rows.Next() {
-		var i ListFindingsRow
+		var i ListFindingFingerprintsRow
+		if err := rows.Scan(&i.Fingerprint, &i.LatestAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFindingsByFingerprints = `-- name: ListFindingsByFingerprints :many
+SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.comment_revision, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at, i.number AS issue_number, i.title AS issue_title
+FROM secret_finding f
+JOIN comment c ON c.id = f.comment_id AND c.deleted_at IS NULL
+JOIN issue i ON i.id = f.issue_id
+WHERE f.workspace_id = $1
+  AND f.status = $2
+  AND f.fingerprint = ANY($3::text[])
+  AND ($4::uuid[] IS NULL
+       OR NOT COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[]))
+ORDER BY f.created_at DESC, f.id DESC
+`
+
+type ListFindingsByFingerprintsParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	Status           string        `json:"status"`
+	Fingerprints     []string      `json:"fingerprints"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListFindingsByFingerprintsRow struct {
+	SecretFinding SecretFinding `json:"secret_finding"`
+	IssueNumber   int32         `json:"issue_number"`
+	IssueTitle    string        `json:"issue_title"`
+}
+
+func (q *Queries) ListFindingsByFingerprints(ctx context.Context, arg ListFindingsByFingerprintsParams) ([]ListFindingsByFingerprintsRow, error) {
+	rows, err := q.db.Query(ctx, listFindingsByFingerprints,
+		arg.WorkspaceID,
+		arg.Status,
+		arg.Fingerprints,
+		arg.HiddenProjectIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFindingsByFingerprintsRow{}
+	for rows.Next() {
+		var i ListFindingsByFingerprintsRow
 		if err := rows.Scan(
 			&i.SecretFinding.ID,
 			&i.SecretFinding.WorkspaceID,
@@ -261,6 +325,7 @@ func (q *Queries) ListFindings(ctx context.Context, arg ListFindingsParams) ([]L
 			&i.SecretFinding.Masked,
 			&i.SecretFinding.Fingerprint,
 			&i.SecretFinding.Status,
+			&i.SecretFinding.CommentRevision,
 			&i.SecretFinding.ResolvedByType,
 			&i.SecretFinding.ResolvedByID,
 			&i.SecretFinding.ResolvedAt,
@@ -279,8 +344,57 @@ func (q *Queries) ListFindings(ctx context.Context, arg ListFindingsParams) ([]L
 	return items, nil
 }
 
+const listIssueRedactions = `-- name: ListIssueRedactions :many
+SELECT DISTINCT ON (f.comment_id)
+    f.comment_id, f.resolved_by_type, f.resolved_by_id, f.resolved_at
+FROM secret_finding f
+JOIN comment c ON c.id = f.comment_id AND c.deleted_at IS NULL
+WHERE f.workspace_id = $1 AND f.issue_id = $2 AND f.status = 'redacted'
+ORDER BY f.comment_id, f.resolved_at DESC NULLS LAST, f.updated_at DESC
+`
+
+type ListIssueRedactionsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListIssueRedactionsRow struct {
+	CommentID      pgtype.UUID        `json:"comment_id"`
+	ResolvedByType pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID   pgtype.UUID        `json:"resolved_by_id"`
+	ResolvedAt     pgtype.Timestamptz `json:"resolved_at"`
+}
+
+// Latest redaction per live comment on an issue, so the comment header can
+// show who redacted it (or that it was redacted automatically) once the open
+// notice is gone.
+func (q *Queries) ListIssueRedactions(ctx context.Context, arg ListIssueRedactionsParams) ([]ListIssueRedactionsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueRedactions, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueRedactionsRow{}
+	for rows.Next() {
+		var i ListIssueRedactionsRow
+		if err := rows.Scan(
+			&i.CommentID,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenIssueFindings = `-- name: ListOpenIssueFindings :many
-SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at
+SELECT f.id, f.workspace_id, f.issue_id, f.comment_id, f.author_type, f.author_id, f.rule, f.masked, f.fingerprint, f.status, f.comment_revision, f.resolved_by_type, f.resolved_by_id, f.resolved_at, f.created_at, f.updated_at
 FROM secret_finding f
 JOIN comment c ON c.id = f.comment_id AND c.deleted_at IS NULL
 WHERE f.workspace_id = $1 AND f.issue_id = $2 AND f.status = 'open'
@@ -312,6 +426,7 @@ func (q *Queries) ListOpenIssueFindings(ctx context.Context, arg ListOpenIssueFi
 			&i.Masked,
 			&i.Fingerprint,
 			&i.Status,
+			&i.CommentRevision,
 			&i.ResolvedByType,
 			&i.ResolvedByID,
 			&i.ResolvedAt,
@@ -328,40 +443,51 @@ func (q *Queries) ListOpenIssueFindings(ctx context.Context, arg ListOpenIssueFi
 	return items, nil
 }
 
-const recordFinding = `-- name: RecordFinding :exec
+const recordFinding = `-- name: RecordFinding :execrows
 INSERT INTO secret_finding (
     workspace_id, issue_id, comment_id, author_type, author_id,
-    rule, masked, fingerprint, status, resolved_at
-) VALUES (
+    rule, masked, fingerprint, status, resolved_at, comment_revision
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    CASE WHEN $9::text = 'open' THEN NULL ELSE now() END
-)
+    CASE WHEN $9::text = 'open' THEN NULL ELSE now() END,
+    $10::bigint
+FROM comment c
+WHERE c.id = $3
+  AND c.deleted_at IS NULL
+  AND c.revision = $10::bigint
 ON CONFLICT (comment_id, fingerprint) DO UPDATE SET
     status = EXCLUDED.status,
     resolved_by_type = NULL,
     resolved_by_id = NULL,
     resolved_at = EXCLUDED.resolved_at,
+    comment_revision = EXCLUDED.comment_revision,
     updated_at = now()
-WHERE secret_finding.status <> 'dismissed' AND secret_finding.status <> EXCLUDED.status
+WHERE secret_finding.comment_revision <= EXCLUDED.comment_revision
+  AND secret_finding.status <> 'dismissed'
+  AND (secret_finding.status <> EXCLUDED.status OR secret_finding.comment_revision < EXCLUDED.comment_revision)
 `
 
 type RecordFindingParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
-	AuthorType  string      `json:"author_type"`
-	AuthorID    pgtype.UUID `json:"author_id"`
-	Rule        string      `json:"rule"`
-	Masked      string      `json:"masked"`
-	Fingerprint string      `json:"fingerprint"`
-	Status      string      `json:"status"`
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentID       pgtype.UUID `json:"comment_id"`
+	AuthorType      string      `json:"author_type"`
+	AuthorID        pgtype.UUID `json:"author_id"`
+	Rule            string      `json:"rule"`
+	Masked          string      `json:"masked"`
+	Fingerprint     string      `json:"fingerprint"`
+	Status          string      `json:"status"`
+	CommentRevision int64       `json:"comment_revision"`
 }
 
 // A secret someone marked as not a secret stays dismissed; one that is back
-// in the text after being redacted or edited out is open again.
-func (q *Queries) RecordFinding(ctx context.Context, arg RecordFindingParams) error {
-	_, err := q.db.Exec(ctx, recordFinding,
+// in the text after being redacted or edited out is open again. Guarded by
+// comment.revision so an out-of-order callback from an older edit cannot
+// insert or reopen a finding after a newer revision cleaned or redacted it.
+func (q *Queries) RecordFinding(ctx context.Context, arg RecordFindingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordFinding,
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.CommentID,
@@ -371,28 +497,41 @@ func (q *Queries) RecordFinding(ctx context.Context, arg RecordFindingParams) er
 		arg.Masked,
 		arg.Fingerprint,
 		arg.Status,
+		arg.CommentRevision,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resolveMissingFindings = `-- name: ResolveMissingFindings :execrows
-UPDATE secret_finding SET
+UPDATE secret_finding f SET
     status = 'resolved',
     resolved_at = now(),
+    comment_revision = $1::bigint,
     updated_at = now()
-WHERE comment_id = $1
-  AND status = 'open'
-  AND NOT (fingerprint = ANY($2::text[]))
+FROM comment c
+WHERE f.comment_id = $2
+  AND c.id = f.comment_id
+  AND c.deleted_at IS NULL
+  AND c.revision = $1::bigint
+  AND f.comment_revision <= $1::bigint
+  AND f.status = 'open'
+  AND NOT (f.fingerprint = ANY($3::text[]))
 `
 
 type ResolveMissingFindingsParams struct {
-	CommentID pgtype.UUID `json:"comment_id"`
-	Keep      []string    `json:"keep"`
+	CommentRevision int64       `json:"comment_revision"`
+	CommentID       pgtype.UUID `json:"comment_id"`
+	Keep            []string    `json:"keep"`
 }
 
-// Open findings whose secret an edit took out of the comment.
+// Open findings whose secret an edit took out of the comment. Guarded by
+// comment.revision so a delayed callback from an earlier clean edit cannot
+// close findings recorded by a newer revision.
 func (q *Queries) ResolveMissingFindings(ctx context.Context, arg ResolveMissingFindingsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, resolveMissingFindings, arg.CommentID, arg.Keep)
+	result, err := q.db.Exec(ctx, resolveMissingFindings, arg.CommentRevision, arg.CommentID, arg.Keep)
 	if err != nil {
 		return 0, err
 	}
@@ -437,24 +576,26 @@ func (q *Queries) SetMode(ctx context.Context, arg SetModeParams) (SecretScanSet
 }
 
 const settleFindings = `-- name: SettleFindings :many
-UPDATE secret_finding SET
+UPDATE secret_finding f SET
     status = $1,
     resolved_by_type = $2,
     resolved_by_id = $3,
     resolved_at = now(),
+    comment_revision = GREATEST(f.comment_revision, $4::bigint),
     updated_at = now()
-WHERE workspace_id = $4
-  AND id = ANY($5::uuid[])
-  AND status = 'open'
-RETURNING id, issue_id
+WHERE f.workspace_id = $5
+  AND f.id = ANY($6::uuid[])
+  AND f.status = 'open'
+RETURNING f.id, f.issue_id
 `
 
 type SettleFindingsParams struct {
-	Status         string        `json:"status"`
-	ResolvedByType pgtype.Text   `json:"resolved_by_type"`
-	ResolvedByID   pgtype.UUID   `json:"resolved_by_id"`
-	WorkspaceID    pgtype.UUID   `json:"workspace_id"`
-	Ids            []pgtype.UUID `json:"ids"`
+	Status          string        `json:"status"`
+	ResolvedByType  pgtype.Text   `json:"resolved_by_type"`
+	ResolvedByID    pgtype.UUID   `json:"resolved_by_id"`
+	CommentRevision int64         `json:"comment_revision"`
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	Ids             []pgtype.UUID `json:"ids"`
 }
 
 type SettleFindingsRow struct {
@@ -467,6 +608,7 @@ func (q *Queries) SettleFindings(ctx context.Context, arg SettleFindingsParams) 
 		arg.Status,
 		arg.ResolvedByType,
 		arg.ResolvedByID,
+		arg.CommentRevision,
 		arg.WorkspaceID,
 		arg.Ids,
 	)
