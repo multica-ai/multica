@@ -96,6 +96,7 @@ export function TranscriptButton({
   const returnFocus = finalFocus ?? fromKeyboard;
   const [loading, setLoading] = useState(false);
   const [loadedItems, setLoadedItems] = useState<TimelineItem[] | null>(null);
+  const queryClient = useQueryClient();
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = controlledOnOpenChange ?? setUncontrolledOpen;
 
@@ -138,7 +139,8 @@ export function TranscriptButton({
         if (onOpenTranscript) onOpenTranscript(timeline, keyboard);
         else setOpen(true, keyboard);
       };
-      if (providedItems !== undefined || loadedItems !== null) {
+      // The timeline omits file diffs. Restore the raw messages if the cache expired.
+      if (providedItems !== undefined || (loadedItems !== null && queryClient.getQueryData(chatKeys.taskMessages(task.id)) !== undefined)) {
         openTerminal(providedItems ?? loadedItems ?? []);
         return;
       }
@@ -146,6 +148,7 @@ export function TranscriptButton({
       api
         .listTaskMessages(task.id)
         .then((msgs) => {
+          queryClient.setQueryData<TaskMessagePayload[]>(chatKeys.taskMessages(task.id), msgs);
           const timeline = buildTimeline(msgs);
           setLoadedItems(timeline);
           openTerminal(timeline);
@@ -157,7 +160,7 @@ export function TranscriptButton({
         })
         .finally(() => setLoading(false));
     },
-    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript],
+    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript, queryClient],
   );
 
   useEffect(() => {

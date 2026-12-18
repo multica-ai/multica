@@ -71,6 +71,7 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import { LIVE_END_ROW_ATTR, useStickToBottom } from "./stick-to-bottom";
 import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
+import { CommitChanges } from "../../common/commit-changes/commit-changes";
 import { formatElapsedMs, formatMessageTime } from "../lib/format";
 import {
   canonicalAnswerText,
@@ -786,13 +787,16 @@ function AssistantMessage({
   // so the user can see exactly where the run broke.
   if (message?.failure_reason) {
     return (
-      <FailureBubble
-        reason={message.failure_reason}
-        rawError={message.content}
-        timeline={timeline}
-        elapsedMs={message.elapsed_ms}
-        createdAt={message.created_at}
-      />
+      <div className="w-full space-y-1.5">
+        <FailureBubble
+          reason={message.failure_reason}
+          rawError={message.content}
+          timeline={timeline}
+          elapsedMs={message.elapsed_ms}
+          createdAt={message.created_at}
+        />
+        {!isPending && <CommitChanges messages={taskMessages ?? []} />}
+      </div>
     );
   }
 
@@ -834,6 +838,7 @@ function AssistantMessage({
           />
         </div>
       ) : null}
+      {!isPending && <CommitChanges messages={taskMessages ?? []} />}
       {message && (
         <>
           <AttachmentList

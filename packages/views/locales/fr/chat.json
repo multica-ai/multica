@@ -317,5 +317,33 @@
     },
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
+  },
+  "commit_changes": {
+    "repositories": "{{total}} dépôts",
+    "new_repository": "Nouveau dépôt",
+    "no_baseline": "Ce dépôt a été détecté après le démarrage. Aucun état initial disponible pour la comparaison.",
+    "scan_failed": "Certains dépôts n’ont pas pu être vérifiés.",
+    "branch_changed": "La branche Git a changé ou la HEAD détachée pointe vers un autre commit. La comparaison peut inclure des modifications antérieures.",
+    "repository_missing": "Dépôt indisponible",
+    "heading": "Fichiers modifiés pendant cette exécution",
+    "files": "Fichiers modifiés",
+    "incomplete": "Certaines modifications ont été omises en raison des limites d’enregistrement.",
+    "unavailable": "Le diff de ce fichier n’a pas pu être enregistré en entier. Consultez-le dans le dépôt.",
+    "no_text": "Aucun diff textuel disponible.",
+    "loading": "Chargement des modifications…",
+    "retry": "Recharger les modifications",
+    "empty": "Aucun relevé des modifications de fichiers n’est disponible pour cette exécution. Les anciennes exécutions ou un échec de transmission peuvent ne laisser aucun relevé.",
+    "worktree": "Arbre de travail : début et fin",
+    "commits": "Commits",
+    "draft": "Brouillon enregistré",
+    "recorded_files_one": "{{count}} fichier",
+    "recorded_files_other": "{{count}} fichiers",
+    "incomplete_record": "Enregistrement incomplet",
+    "repositories_omitted": "Seuls les 8 premiers dépôts sont enregistrés. Les modifications des autres dépôts peuvent manquer.",
+    "worktree_unavailable": "Impossible d’enregistrer les modifications de l’arbre de travail.",
+    "commits_unavailable": "Impossible d’enregistrer les différences entre les commits.",
+    "draft_unavailable": "Impossible d’enregistrer les modifications du brouillon.",
+    "worktree_unchanged": "Aucune modification nette de l’arbre de travail.",
+    "comparison_unchanged": "Aucun fichier modifié dans cette comparaison."
   }
 }

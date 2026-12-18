@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, for
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { TaskCommitChanges } from "../commit-changes/commit-changes";
 import { UI_EASE_IN, UI_EASE_OUT, UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
@@ -180,7 +181,7 @@ interface AgentTranscriptDialogProps {
 
 const NO_STEERS: readonly DeliveredSteer[] = [];
 const NO_ITEMS: TimelineItem[] = [];
-const PURGEABLE_STATUSES = new Set(["completed", "failed", "cancelled"]);
+const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -392,7 +393,7 @@ export function AgentTranscriptDialog({
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [purging, setPurging] = useState(false);
   const canPurge =
-    !purge && !isLive && PURGEABLE_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
+    !purge && !isLive && TERMINAL_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
   const items = purge ? NO_ITEMS : itemsProp;
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -1262,6 +1263,11 @@ export function AgentTranscriptDialog({
         {/* Read off the tool inputs, so it has nothing true to say when those
             were withheld. */}
         {!toolDetailsHidden && <RunOutcomeRow outcome={outcome} branch={task.branch_name} />}
+        {!toolDetailsHidden && !purge && !isLive && TERMINAL_STATUSES.has(task.status) && (
+          <div className="shrink-0 px-4">
+            <TaskCommitChanges taskId={task.id} />
+          </div>
+        )}
 
         {/* ── Where the time went ────────────────────────────────────── */}
         {lanes && (
