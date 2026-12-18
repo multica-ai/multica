@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -263,5 +264,212 @@ func TestClaimNeedsFirstTurnIssueExcludesPriorWorkDirAndUnavailableResume(t *tes
 	}
 	if claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{PriorSessionResumeUnavailable: true}) {
 		t.Fatal("expected run with PriorSessionResumeUnavailable to be excluded")
+	}
+}
+
+// TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors verifies that when
+// live editing is enabled, concurrent project moves to restricted projects,
+// concurrent comments arriving during flush, or collab 503 errors all omit
+// first_turn_issue rather than leaking restricted content or stale descriptions.
+func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	ctx := context.Background()
+
+	t.Run("moved to restricted project during flush", func(t *testing.T) {
+		marker := fmt.Sprintf("ftmove%d", time.Now().UnixNano())
+		outsider := createPlainMember(t, marker+"-outsider@multica.test")
+		restrictedProjectID := dbfx.Project(t, marker+" private", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+		addProjectMemberRow(t, restrictedProjectID, testUserID)
+
+		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
+		dbfx.Exec(t, `UPDATE issue SET description = 'Before move' WHERE id = $1`, issueID)
+
+		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/documents/issue:"+issueID+"/flush" {
+				// Move issue into the private project and update description
+				// while collab flush is in flight.
+				_, _ = testPool.Exec(r.Context(), `UPDATE issue SET project_id = $1, description = 'Restricted secret' WHERE id = $2`, restrictedProjectID, issueID)
+				_, _ = w.Write([]byte(`{"loaded":true}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"loaded":false}`))
+		}))
+		defer service.Close()
+		useCollab(t, service.URL)
+
+		dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtimeID, "issue_id": issueID,
+			"originator_user_id": outsider, "accountable_user_id": outsider,
+		})
+		claim := claimFirstTurn(t, runtimeID, true)
+		if len(claim.FirstTurnIssue) != 0 {
+			t.Fatalf("first_turn_issue leaked after concurrent move to restricted project: %s", claim.FirstTurnIssue)
+		}
+	})
+
+	t.Run("comment added during flush", func(t *testing.T) {
+		marker := fmt.Sprintf("ftcmt%d", time.Now().UnixNano())
+		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
+
+		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/documents/issue:"+issueID+"/flush" {
+				_, _ = testPool.Exec(r.Context(),
+					`INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content) VALUES ($1, $2, 'member', $3, 'New concurrent comment')`,
+					testWorkspaceID, issueID, testUserID)
+				_, _ = w.Write([]byte(`{"loaded":true}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"loaded":false}`))
+		}))
+		defer service.Close()
+		useCollab(t, service.URL)
+
+		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
+		claim := claimFirstTurn(t, runtimeID, true)
+		if len(claim.FirstTurnIssue) != 0 {
+			t.Fatalf("first_turn_issue carried despite comment arriving during flush: %s", claim.FirstTurnIssue)
+		}
+	})
+
+	t.Run("collab flush 503 falls back to opening reads", func(t *testing.T) {
+		marker := fmt.Sprintf("ft503%d", time.Now().UnixNano())
+		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
+		dbfx.Exec(t, `UPDATE issue SET description = 'Stale saved body' WHERE id = $1`, issueID)
+
+		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer service.Close()
+		useCollab(t, service.URL)
+
+		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
+		claim := claimFirstTurn(t, runtimeID, true)
+		if len(claim.FirstTurnIssue) != 0 {
+			t.Fatalf("first_turn_issue carried stale description after collab 503: %s", claim.FirstTurnIssue)
+		}
+	})
+}
+
+// TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput verifies that
+// a slow collab flush cannot starve subsequent tasks in a batch claim: all
+// tasks share one short optional budget, fall back cleanly, and deliver fast.
+func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	ctx := context.Background()
+	marker := fmt.Sprintf("ftbatch%d", time.Now().UnixNano())
+	daemonID := "daemon-" + marker
+	providers := []string{"claude", "codex", "antigravity"}
+	runtimeIDs := make([]string, 0, len(providers))
+	for i, prov := range providers {
+		rtID := createClaimReclaimRuntime(t, ctx, fmt.Sprintf("%s runtime %d", marker, i))
+		dbfx.Exec(t, `UPDATE agent_runtime SET daemon_id = $1, provider = $2 WHERE id = $3`, daemonID, prov, rtID)
+		agentID := dbfx.Agent(t, fmt.Sprintf("%s agent %d", marker, i), rtID)
+		issueID := dbfx.Issue(t, fmt.Sprintf("%s issue %d", marker, i), nil)
+		dbfx.Task(t, agentID, testutil.Cols{"runtime_id": rtID, "issue_id": issueID})
+		runtimeIDs = append(runtimeIDs, rtID)
+	}
+
+	var collabCalls atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		collabCalls.Add(1)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(1500 * time.Millisecond):
+		}
+		_, _ = w.Write([]byte(`{"loaded":true}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", map[string]any{
+		"daemon_id":   daemonID,
+		"runtime_ids": runtimeIDs,
+		"max_tasks":   3,
+	})
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
+
+	start := time.Now()
+	var resp struct {
+		Tasks []firstTurnClaim `json:"tasks"`
+	}
+	testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK).JSON(&resp)
+	elapsed := time.Since(start)
+
+	if len(resp.Tasks) != 3 {
+		t.Fatalf("delivered %d/3 tasks in %s; slow optional first-turn flush starved batch claim", len(resp.Tasks), elapsed)
+	}
+	if elapsed > 1200*time.Millisecond {
+		t.Fatalf("batch claim took %s with slow collab; want shared budget to cap optional flush well below 1.2s", elapsed)
+	}
+	if got := collabCalls.Load(); got != 1 {
+		t.Fatalf("collab flush called %d times across 3-task batch after budget expired; want 1", got)
+	}
+	for i, tk := range resp.Tasks {
+		if len(tk.FirstTurnIssue) != 0 {
+			t.Errorf("task[%d] unexpectedly carried first_turn_issue despite timed-out flush", i)
+		}
+	}
+}
+
+// TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession verifies that when an
+// agent runs Quick Create (which stamps issue_id onto the completed
+// quick_create task row) and is then assigned the newly created zero-comment
+// issue, the first execution turn does not inherit the quick_create session or
+// workdir and still receives first_turn_issue.
+func TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	marker := fmt.Sprintf("ftqc%d", time.Now().UnixNano())
+	runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
+
+	// Seed a completed quick_create task linked to the new issue on the same
+	// agent and runtime, mirroring what Quick Create leaves behind.
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+		"status":     "completed",
+		"session_id": "qc-session-" + marker,
+		"work_dir":   "/tmp/task-qc-" + marker + "/workdir",
+		"context":    testutil.Raw(`'{"type":"quick_create","prompt":"create issue"}'::jsonb`),
+	})
+	// Now enqueue the real first execution turn on the newly created issue.
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+	})
+
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
+	req = withURLParam(req, "runtimeId", runtimeID)
+	var resp struct {
+		Task *struct {
+			ID             string          `json:"id"`
+			PriorSessionID string          `json:"prior_session_id"`
+			PriorWorkDir   string          `json:"prior_work_dir"`
+			FirstTurnIssue json.RawMessage `json:"first_turn_issue"`
+		} `json:"task"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
+	if resp.Task == nil {
+		t.Fatal("expected claimed task")
+	}
+	if resp.Task.PriorSessionID != "" || resp.Task.PriorWorkDir != "" {
+		t.Fatalf("first issue execution inherited quick_create session/workdir: session=%q workdir=%q", resp.Task.PriorSessionID, resp.Task.PriorWorkDir)
+	}
+	if len(resp.Task.FirstTurnIssue) == 0 {
+		t.Fatal("first_turn_issue omitted after prior quick_create task on the same agent")
 	}
 }

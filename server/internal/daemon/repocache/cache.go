@@ -1834,7 +1834,11 @@ func refreshForCheckoutContext(ctx context.Context, barePath, ref string, allowS
 		spec, specErr := readFetchRefspecContext(noLazyCtx, barePath)
 		if resolveErr == nil && resolved == ref && specErr == nil &&
 			(spec == modernFetchRefspec || spec == strings.TrimPrefix(modernFetchRefspec, "+")) {
-			if typ, err := runGitOutputContext(noLazyCtx, "-C", barePath, "cat-file", "-t", ref); err == nil && strings.TrimSpace(string(typ)) == "commit" {
+			// Compare the canonical full object ID (40 hex for SHA-1, 64 hex for
+			// SHA-256) against ref so a 40-hex prefix in a SHA-256 repository is
+			// recognized as an abbreviation and still fetches.
+			oidOut, oidErr := runGitOutputContext(noLazyCtx, "-C", barePath, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+			if oidErr == nil && strings.TrimSpace(string(oidOut)) == ref {
 				if treeTyp, err := runGitOutputContext(noLazyCtx, "-C", barePath, "cat-file", "-t", ref+"^{tree}"); err == nil && strings.TrimSpace(string(treeTyp)) == "tree" {
 					return true, nil
 				}

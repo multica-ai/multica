@@ -147,8 +147,7 @@ func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) d
 }
 
 // flushIssueDescriptionForAgent is flushIssueDescriptionCollab for a caller
-// that already knows the reader is an agent: the daemon claim, rendering a
-// run's first-turn issue (MUL-11514).
+// that already knows the reader is an agent.
 func (h *Handler) flushIssueDescriptionForAgent(parent context.Context, issue db.Issue) db.Issue {
 	client := h.issueCollab(parent)
 	if client == nil {
@@ -165,6 +164,29 @@ func (h *Handler) flushIssueDescriptionForAgent(parent context.Context, issue db
 		return issue
 	}
 	return fresh
+}
+
+// flushIssueDescriptionForFirstTurn flushes live edits before rendering a
+// claim's first_turn_issue (MUL-11508). Unlike flushIssueDescriptionForAgent,
+// it respects the caller's tight budget context and fails closed on flush or
+// reload errors so the claim omits first_turn_issue and falls back to normal
+// opening reads instead of handing out a stale description while waiving
+// `multica issue get`.
+func (h *Handler) flushIssueDescriptionForFirstTurn(ctx context.Context, issue db.Issue) (db.Issue, bool) {
+	client := h.issueCollab(ctx)
+	if client == nil {
+		return issue, true
+	}
+	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
+		slog.Warn("first-turn issue collab flush failed; falling back to opening reads",
+			"issue_id", uuidToString(issue.ID), "error", err)
+		return issue, false
+	}
+	fresh, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return issue, false
+	}
+	return fresh, true
 }
 
 // CreateIssueCollabTicket lets an editor join the live session of an issue's

@@ -156,6 +156,7 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 		{"wakeup", Task{IssueID: "i1", WakeupID: "w1", Repos: repos}, nil},
 		{"trigger comment", Task{IssueID: "i1", TriggerCommentID: "tc1", TriggerCommentContent: "hi", Repos: repos}, nil},
 		{"shared local dir", Task{ChatSessionID: "c1", ChatMessage: "hi", Repos: repos}, []PromptOption{WithSharedLocalDirectory()}},
+		{"in-place local dir issue", Task{IssueID: "i1", Repos: repos}, []PromptOption{WithInPlaceLocalDirectory()}},
 		{"local worktree", Task{IssueID: "i1", Repos: repos}, []PromptOption{WithWorktreeBranch("feat/x", "abc123")}},
 		{"quick create", Task{QuickCreatePrompt: "create issue", Repos: repos}, nil},
 		{"doc", Task{DocID: "d1", Repos: repos}, nil},
@@ -166,5 +167,13 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 		if strings.Contains(out, repoHint) || strings.Contains(out, agHint) {
 			t.Errorf("%s: unexpected fresh opening guidance in prompt:\n%s", tc.name, out)
 		}
+	}
+
+	// Verify WithInPlaceLocalDirectory suppresses checkout guidance without
+	// injecting the shared-directory lock-exemption warning meant only for
+	// lock-exempt chat turns.
+	inPlaceIssue := BuildPrompt(Task{IssueID: "i1", Repos: repos}, "antigravity", WithInPlaceLocalDirectory())
+	if strings.Contains(inPlaceIssue, "running without holding the directory lock") || strings.Contains(inPlaceIssue, "Shared local directory") {
+		t.Errorf("WithInPlaceLocalDirectory unexpectedly injected shared-lock warning:\n%s", inPlaceIssue)
 	}
 }

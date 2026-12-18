@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -16,6 +17,51 @@ import (
 // record (a long description, a large source context) is left to the agent's
 // own read, as before.
 const maxFirstTurnIssueBytes = 16 << 10
+
+// firstTurnIssueBudget caps total time spent assembling optional
+// first_turn_issue records across an entire claim request (single or batch).
+// Leaving headroom below the request deadline guarantees that a slow collab
+// flush or optional read never starves remaining tasks or claim finalization.
+var (
+	firstTurnIssueBudget          = 250 * time.Millisecond
+	firstTurnIssueRequestHeadroom = 500 * time.Millisecond
+)
+
+type firstTurnBudgetKey struct{}
+
+// withFirstTurnIssueBudget attaches a shared optional-read deadline to a claim
+// request so all tasks in a batch share one bounded budget.
+func withFirstTurnIssueBudget(r *http.Request) *http.Request {
+	deadline := time.Now().Add(firstTurnIssueBudget)
+	if reqDeadline, ok := r.Context().Deadline(); ok {
+		capped := reqDeadline.Add(-firstTurnIssueRequestHeadroom)
+		if capped.Before(deadline) {
+			deadline = capped
+		}
+	}
+	return r.WithContext(context.WithValue(r.Context(), firstTurnBudgetKey{}, deadline))
+}
+
+func firstTurnIssueContext(parent context.Context) (context.Context, context.CancelFunc, bool) {
+	if parent.Err() != nil {
+		return nil, nil, false
+	}
+	deadline, ok := parent.Value(firstTurnBudgetKey{}).(time.Time)
+	if !ok {
+		deadline = time.Now().Add(firstTurnIssueBudget)
+		if reqDeadline, hasReqDeadline := parent.Deadline(); hasReqDeadline {
+			capped := reqDeadline.Add(-firstTurnIssueRequestHeadroom)
+			if capped.Before(deadline) {
+				deadline = capped
+			}
+		}
+	}
+	if !deadline.After(time.Now()) {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithDeadline(parent, deadline)
+	return ctx, cancel, true
+}
 
 // claimNeedsFirstTurnIssue reports whether this claim starts an agent cold on
 // an issue with nothing but the assignment to go on: the run whose prompt opens
@@ -31,7 +77,7 @@ func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *Ag
 		resp.PriorWorkDir == "" && !resp.PriorSessionResumeUnavailable
 }
 
-// firstTurnIssue renders the claim's FirstTurnIssue (MUL-11514): the record
+// firstTurnIssue renders the claim's FirstTurnIssue (MUL-11508): the record
 // `multica issue get <id> --compact --output json` would print for this run's
 // agent, sent only when the issue has no comments, so that together they
 // answer workflow steps 1 and 2 before the agent starts.
@@ -43,28 +89,62 @@ func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *Ag
 // comments need no read: an issue without comments has none, and the compact
 // record omits an empty list.
 //
+// When live collaborative editing is enabled, flush runs fail-closed under the
+// request's shared optional budget, and both run-principal project visibility
+// and comment emptiness are re-verified against the reloaded issue row so a
+// concurrent project move, permission change, or new comment during the flush
+// can never leak restricted content or skip comment catch-up.
+//
 // It also returns the issue the record was rendered from, which can carry a
 // newer description than the row the claim loaded, so that the claim's issue
 // snapshot describes what this run was handed.
 //
-// It returns a nil record whenever any part of that cannot be established — a
-// failed read, a comment on the issue, an issue the run may not see, a record
-// over maxFirstTurnIssueBytes — and the agent then reads the issue itself.
-func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue db.Issue) (json.RawMessage, db.Issue) {
-	ctx := r.Context()
-	comments, err := h.Queries.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
+// It returns a nil record whenever any part of that cannot be established —
+// budget exhausted, flush error, failed read, a comment on the issue, an issue
+// the run may not see, or a record over maxFirstTurnIssueBytes — and the agent
+// then reads the issue itself.
+func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origIssue db.Issue) (json.RawMessage, db.Issue) {
+	budgetCtx, cancel, ok := firstTurnIssueContext(r.Context())
+	if !ok {
+		return nil, origIssue
+	}
+	defer cancel()
+
+	comments, err := h.Queries.ListCommentsForIssue(budgetCtx, db.ListCommentsForIssueParams{
+		IssueID:     origIssue.ID,
+		WorkspaceID: origIssue.WorkspaceID,
 		Limit:       1,
 	})
 	if err != nil || len(comments) > 0 {
-		return nil, issue
+		return nil, origIssue
 	}
-	hidden, err := h.hiddenProjectsForAgentRun(ctx, issue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
-	if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
-		return nil, issue
+	hidden, err := h.hiddenProjectsForAgentRun(budgetCtx, origIssue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
+	if err != nil || !hidden.CanSeeProject(origIssue.ProjectID) {
+		return nil, origIssue
 	}
-	issue = h.flushIssueDescriptionForAgent(ctx, issue)
+
+	hadCollab := h.issueCollab(budgetCtx) != nil
+	issue, flushOK := h.flushIssueDescriptionForFirstTurn(budgetCtx, origIssue)
+	if !flushOK {
+		return nil, origIssue
+	}
+	if hadCollab {
+		// Re-verify access and comment emptiness against the reloaded row after
+		// the network flush so concurrent moves to restricted projects, access
+		// revocations, or new comments fail closed.
+		hidden, err = h.hiddenProjectsForAgentRun(budgetCtx, issue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
+		if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
+			return nil, origIssue
+		}
+		comments, err = h.Queries.ListCommentsForIssue(budgetCtx, db.ListCommentsForIssueParams{
+			IssueID:     issue.ID,
+			WorkspaceID: issue.WorkspaceID,
+			Limit:       1,
+		})
+		if err != nil || len(comments) > 0 {
+			return nil, origIssue
+		}
+	}
 
 	// The claim request is the daemon's, not the agent's. The detail's
 	// blocker projection resolves the reader's hidden projects from its
@@ -72,21 +152,21 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, issue
 	// that the viewer.
 	reads := &requestReads{}
 	reads.hidden().set(issue.WorkspaceID, hidden)
-	agentRead := r.WithContext(context.WithValue(ctx, requestReadsKey{}, reads))
+	agentRead := r.WithContext(context.WithValue(budgetCtx, requestReadsKey{}, reads))
 	agentRead = agentRead.WithContext(context.WithValue(agentRead.Context(), blockerViewerKey{}, agentRead))
 
 	detail, err := h.issueDetailResponse(agentRead, issue, hidden, allIssueDetailReadNeeds(), attachmentURLModeStable)
-	if err != nil {
-		return nil, issue
+	if err != nil || budgetCtx.Err() != nil {
+		return nil, origIssue
 	}
 	encoded, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
 	if err != nil {
-		return nil, issue
+		return nil, origIssue
 	}
 	if len(encoded) > maxFirstTurnIssueBytes {
 		slog.Debug("claim: first-turn issue over budget; agent reads it",
 			"task_id", uuidToString(task.ID), "issue_id", uuidToString(issue.ID), "bytes", len(encoded))
-		return nil, issue
+		return nil, origIssue
 	}
 	return encoded, issue
 }

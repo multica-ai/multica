@@ -330,3 +330,70 @@ func TestRefreshForCheckoutFallsBackWhenGitRejectsNoLazyFetch(t *testing.T) {
 		t.Fatalf("refs/remotes/origin/%s = %s, want %s after fallback fetch", branch, got, latest)
 	}
 }
+
+// TestCreateWorktreeSHA256Abbreviated40HexRefreshes verifies that in a SHA-256
+// repository (64-hex object IDs), a full 64-hex cached commit skips refresh
+// while its 40-hex prefix is treated as an abbreviation and still refreshes
+// origin/*.
+func TestCreateWorktreeSHA256Abbreviated40HexRefreshes(t *testing.T) {
+	t.Parallel()
+	sourceRepo := t.TempDir()
+	if out, err := runGitCombinedOutput("init", "--object-format=sha256", "-b", "main", sourceRepo); err != nil {
+		t.Skipf("git does not support --object-format=sha256: %s: %v", out, err)
+	}
+	runGitAuthored(t, sourceRepo, "config", "user.email", "test@example.com")
+	runGitAuthored(t, sourceRepo, "config", "user.name", "Test User")
+	runGitAuthored(t, sourceRepo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "initial")
+	initial := gitHead(t, sourceRepo)
+	if len(initial) != 64 {
+		t.Fatalf("expected 64-hex SHA-256 commit ID, got len=%d (%s)", len(initial), initial)
+	}
+
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	addEmptyCommit(t, sourceRepo, "second commit")
+	latest := gitHead(t, sourceRepo)
+
+	// Full 64-hex cached commit skips remote refresh.
+	fullRes, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		Ref:         initial,
+		AgentName:   "Reviewer",
+		TaskID:      "sha256-full",
+	})
+	if err != nil {
+		t.Fatalf("full 64-hex checkout failed: %v", err)
+	}
+	if !fullRes.RefreshSkipped {
+		t.Fatal("RefreshSkipped = false for full 64-hex cached commit, want true")
+	}
+	if got := gitRefCommit(t, fullRes.Path, "refs/remotes/origin/main"); got != initial {
+		t.Fatalf("origin/main after skipped full 64-hex checkout = %s, want stale %s", got, initial)
+	}
+
+	// 40-hex prefix of the SHA-256 commit is an abbreviation and must refresh.
+	abbrevRes, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		Ref:         initial[:40],
+		AgentName:   "Reviewer",
+		TaskID:      "sha256-abbrev40",
+	})
+	if err != nil {
+		t.Fatalf("40-hex abbreviated checkout failed: %v", err)
+	}
+	if abbrevRes.RefreshSkipped {
+		t.Fatal("RefreshSkipped = true for 40-hex abbreviated SHA-256 commit, want false")
+	}
+	if got := gitRefCommit(t, abbrevRes.Path, "refs/remotes/origin/main"); got != latest {
+		t.Fatalf("origin/main after 40-hex abbreviated checkout = %s, want refreshed %s", got, latest)
+	}
+	if got := gitHead(t, abbrevRes.Path); got != initial {
+		t.Fatalf("HEAD = %s, want %s", got, initial)
+	}
+}

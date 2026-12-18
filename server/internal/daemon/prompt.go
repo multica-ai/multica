@@ -162,6 +162,7 @@ func buildJoinedWakeupsBlock(notes string) string {
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
 	requestDraft                string
+	inPlaceLocalDirectory       bool
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -176,6 +177,15 @@ type promptOpts struct {
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
 type PromptOption func(*promptOpts)
+
+// WithInPlaceLocalDirectory marks a turn running directly inside a user's
+// existing local repository directory (as opposed to an isolated checkout or
+// local worktree). Unlike WithSharedLocalDirectory, it applies to locked
+// turns (such as issues) too and suppresses isolated-checkout guidance without
+// altering shared-directory lock warnings.
+func WithInPlaceLocalDirectory() PromptOption {
+	return func(o *promptOpts) { o.inPlaceLocalDirectory = true }
+}
 
 // WithSharedLocalDirectory marks a turn that runs inside the user's own
 // directory WITHOUT holding its path mutex — today, a chat turn on an in_place
@@ -390,7 +400,7 @@ func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
 		task.WakeupID != "" || task.TriggerCommentID != "" {
 		return false
 	}
-	if opts.sharedLocalDirectory || opts.worktreeBranch != "" {
+	if opts.inPlaceLocalDirectory || opts.sharedLocalDirectory || opts.worktreeBranch != "" {
 		return false
 	}
 	if task.ChatSessionID != "" {
