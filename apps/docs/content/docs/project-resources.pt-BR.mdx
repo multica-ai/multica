@@ -175,6 +175,8 @@ Nada que o agente deixe sem commit é excluído junto com o worktree, mesmo quan
 
 Uma exceção: uma execução que começa concluindo um merge com suas edições locais (veja [conflitos](#conflicts-are-resolved-by-the-agent)) commita tudo o que deixar, porque essas alterações não commitadas incluem as suas edições.
 
+O Multica faz checkout dos submódulos Git disponíveis localmente nos commits registrados no worktree. Para incluir suas próprias edições em um submódulo no snapshot inicial, faça commit delas dentro do submódulo antes da execução. Em um submódulo aninhado, faça commit também do gitlink atualizado em cada submódulo intermediário. Na entrega, o Multica salva os commits do agente nos repositórios locais dos submódulos e registra os IDs desses commits no repositório pai. Para compartilhar a branch em um remoto, publique antes os commits de submódulo referenciados.
+
 Para ver o que uma execução salvou, liste as refs com `git for-each-ref refs/multica/leftovers` e inspecione uma com `git show --stat <ref>`. O comando `git restore --source=<ref> -- <path>` traz um arquivo de volta para o seu checkout.
 
 No caso raro de o commit ou o salvamento em si falhar — por exemplo, um repositório com `commit.gpgSign` sem chave de assinatura disponível para o runtime — o worktree é mantido deliberadamente, a execução é marcada como falha e `git worktree list` no seu repositório aponta para o diretório que guarda o trabalho.
