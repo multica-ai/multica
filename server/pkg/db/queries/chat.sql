@@ -1632,11 +1632,15 @@ FOR UPDATE;
 -- name: LockRuntimeTeardownChatSessions :exec
 -- Serialize session writers without blocking task inserts that need session
 -- FK KEY SHARE while holding an agent lock. User sessions can also reference
--- the runtime directly: its deletion detaches those references.
+-- the runtime directly: its deletion detaches those references. The ARRAY
+-- subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+-- against agent here falls back to scanning both tables.
 SELECT cs.id FROM chat_session cs
-LEFT JOIN agent a ON a.id = cs.agent_id
 WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
-   OR (a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system')
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
 FOR NO KEY UPDATE OF cs;
 
@@ -1644,9 +1648,11 @@ FOR NO KEY UPDATE OF cs;
 -- A session created before we locked its carrier may have been missed by
 -- the first scan. Fail without waiting if a writer now holds that session.
 SELECT cs.id FROM chat_session cs
-LEFT JOIN agent a ON a.id = cs.agent_id
 WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
-   OR (a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system')
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
 FOR UPDATE OF cs NOWAIT;
 

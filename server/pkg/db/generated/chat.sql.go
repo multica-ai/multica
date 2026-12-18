@@ -2967,9 +2967,11 @@ func (q *Queries) LockChatSessionsByWorkspace(ctx context.Context, workspaceID p
 
 const lockLateRuntimeTeardownChatSessions = `-- name: LockLateRuntimeTeardownChatSessions :exec
 SELECT cs.id FROM chat_session cs
-LEFT JOIN agent a ON a.id = cs.agent_id
 WHERE cs.runtime_id = ANY($1::uuid[])
-   OR (a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system')
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
 FOR UPDATE OF cs NOWAIT
 `
@@ -2983,16 +2985,20 @@ func (q *Queries) LockLateRuntimeTeardownChatSessions(ctx context.Context, runti
 
 const lockRuntimeTeardownChatSessions = `-- name: LockRuntimeTeardownChatSessions :exec
 SELECT cs.id FROM chat_session cs
-LEFT JOIN agent a ON a.id = cs.agent_id
 WHERE cs.runtime_id = ANY($1::uuid[])
-   OR (a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system')
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
 FOR NO KEY UPDATE OF cs
 `
 
 // Serialize session writers without blocking task inserts that need session
 // FK KEY SHARE while holding an agent lock. User sessions can also reference
-// the runtime directly: its deletion detaches those references.
+// the runtime directly: its deletion detaches those references. The ARRAY
+// subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+// against agent here falls back to scanning both tables.
 func (q *Queries) LockRuntimeTeardownChatSessions(ctx context.Context, runtimeIds []pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockRuntimeTeardownChatSessions, runtimeIds)
 	return err
