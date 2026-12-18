@@ -1,4 +1,9 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "../api";
 import type { Agent, Squad, Workspace } from "../types";
 
@@ -48,6 +53,8 @@ export function memberListOptions(wsId: string) {
   });
 }
 
+export const AGENT_AVAILABILITY_POLL_MS = 30_000;
+
 export function agentListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agents(wsId),
@@ -55,15 +62,40 @@ export function agentListOptions(wsId: string) {
       api.listAgents({ workspace_id: wsId, include_archived: true }),
     // Projected unstable can age offline without an event; polling online also
     // covers a missed demotion. Offline recovery is event/reconnect-driven.
-    refetchInterval: (query) =>
-      query.state.data?.some(
+    // Compute the remaining delay from the last server attempt so in-place
+    // status patches (which preserve dataUpdatedAt) do not postpone the poll.
+    refetchInterval: (query) => {
+      const shouldPoll = query.state.data?.some(
         (agent) =>
           !agent.archived_at &&
           (agent.runtime_availability === "online" ||
             agent.runtime_availability === "unstable"),
-      )
-        ? 30_000
-        : false,
+      );
+      if (!shouldPoll) return false;
+
+      if (query.state.fetchStatus && query.state.fetchStatus !== "idle") {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const lastServerAttemptAt = Math.max(
+        query.state.dataUpdatedAt ?? 0,
+        query.state.errorUpdatedAt ?? 0,
+      );
+      if (lastServerAttemptAt <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const elapsed = Date.now() - lastServerAttemptAt;
+      if (elapsed <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const remaining = AGENT_AVAILABILITY_POLL_MS - elapsed;
+      if (!focusManager.isFocused() || !onlineManager.isOnline()) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+      return Math.max(1, remaining);
+    },
   });
 }
 
