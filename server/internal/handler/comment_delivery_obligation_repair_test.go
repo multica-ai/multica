@@ -55,6 +55,47 @@ func TestCommentDeliveryObligationPreservesSurvivorsAcrossBatchChanges(t *testin
 	}
 }
 
+// A claimed batch is cancelled when one of its inputs is edited or deleted.
+// That cancellation did not finish the other inputs, so their claim receipt
+// must not settle them: the survivors run again, as they do for a queued batch.
+func TestCommentDeliveryObligationRequeuesClaimedSurvivorsAfterBatchChange(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, action := range []string{"edit", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			fixture := createCommentDeliveryFixture(t, "Claimed batch change")
+			makeCommentDeliverySingleThread(t, fixture)
+			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, fixture.issueID)
+			dbfx.Exec(t, `UPDATE issue SET assignee_type='agent', assignee_id=$2 WHERE id=$1`, fixture.issueID, fixture.agentID)
+			claimed := claimCommentDeliveryFixture(t, fixture, protocol.DaemonCapabilityCoalescedCommentsV1)
+			for _, id := range fixture.commentID {
+				if !slices.Contains(claimed.DeliveredCommentIDs, id) {
+					t.Fatalf("fixture claim did not deliver %s", id)
+				}
+			}
+			if action == "edit" {
+				testutil.Call(t, testHandler.UpdateComment, withURLParam(newRequest(http.MethodPatch, "/api/comments/"+fixture.commentID[0], map[string]any{
+					"content": "Edited after the run started",
+				}), "commentId", fixture.commentID[0])).Want(http.StatusOK)
+			} else {
+				testutil.Call(t, testHandler.DeleteComment, withURLParam(newRequest(http.MethodDelete, "/api/comments/"+fixture.commentID[0], nil), "commentId", fixture.commentID[0])).Want(http.StatusNoContent)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='cancelled'`, fixture.taskID); n != 1 {
+				t.Fatal("the claimed batch was not cancelled")
+			}
+			for _, survivor := range fixture.commentID[1:] {
+				if !commentCoveredByAnyActiveTask(t, fixture.issueID, fixture.agentID, survivor) {
+					t.Errorf("%s of another input dropped surviving comment %s", action, survivor)
+				}
+			}
+			if action == "delete" && commentCoveredByAnyActiveTask(t, fixture.issueID, fixture.agentID, fixture.commentID[0]) {
+				t.Fatal("deleted input was requeued with the survivors")
+			}
+		})
+	}
+}
+
 type commentDeliveryPolicyFailureDB struct {
 	dbExecutor
 	failure error

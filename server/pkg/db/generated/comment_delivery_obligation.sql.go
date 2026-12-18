@@ -75,6 +75,10 @@ SELECT
           AND (
               (t.status IN ('completed', 'failed', 'cancelled')
                AND c.id = ANY(t.delivered_comment_ids)
+               -- Editing or deleting another input cancels the whole claimed
+               -- batch and requeues the survivors. That cancellation did not
+               -- finish this input, so its receipt does not cover it.
+               AND (t.context ->> 'comment_change_cancelled_task_id') IS DISTINCT FROM t.id::text
                AND (
                    (jsonb_typeof(t.context -> 'delivered_comment_revisions' -> c.id::text) = 'number'
                     AND t.context -> 'delivered_comment_revisions' -> c.id::text >= to_jsonb(o.comment_revision))
