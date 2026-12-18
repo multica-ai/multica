@@ -1769,7 +1769,7 @@ describe("IssueDetail (shared)", () => {
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
       expect(archive.closest("header")).not.toBeNull();
-      const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
+      const composer = container.querySelector("[data-mc='comment-composer']")?.closest("[data-issue-composer]");
       expect(composer).toHaveClass("mt-4");
       expect(composer).not.toHaveClass("sticky");
       expect(container.querySelector("[data-composer-dock] [data-inbox-bar]")).toBeNull();

@@ -58,6 +58,14 @@
     "zoom_actual": "실제 크기"
   },
   "attachment": {
+    "properties_and_files": "속성 및 결과물",
+    "back_to": "{{name}}(으)로 돌아가기",
+    "write_reply": "답장 작성",
+    "hide_reply": "입력창 접기",
+    "comment_on": "{{name}}에 댓글 작성",
+    "message_to": "{{name}}에게 메시지 보내기",
+    "back_to_split": "분할 보기로 돌아가기",
+    "resize_preview": "미리보기 너비 조절",
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
     "preparing_download": "파일 준비 중...",
     "download_ready": "{{filename}} 준비 완료",

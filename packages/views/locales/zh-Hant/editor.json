@@ -58,6 +58,14 @@
     "zoom_actual": "實際大小"
   },
   "attachment": {
+    "properties_and_files": "屬性與產物",
+    "back_to": "返回{{name}}",
+    "write_reply": "寫回覆",
+    "hide_reply": "收合輸入框",
+    "comment_on": "在 {{name}} 下留言",
+    "message_to": "傳訊息給 {{name}}",
+    "back_to_split": "返回分割檢視",
+    "resize_preview": "調整預覽寬度",
     "download_failed": "下載連結獲取失敗，請稍後重試。",
     "preparing_download": "準備檔案中…",
     "download_ready": "{{filename}} 已準備好",

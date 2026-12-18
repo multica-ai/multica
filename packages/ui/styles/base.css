@@ -669,6 +669,14 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
 }
 
+/* A docked preview keeps its PDF frame inside the page when expanded.
+   Raise that page over the desktop toolbar even under backdrop isolation.
+   The viewer can then cover in-page floating windows while its menus and
+   tooltips, portaled later to the body at z-50, stay above the page. */
+[data-mc="page"]:has([data-preview-fullscreen]) {
+  z-index: 50;
+}
+
 /* Sonner toast: keep single-line icon, title, and action vertically centered;
    when a description is present, align the icon to the title's first line. */
 [data-sonner-toast]:has([data-description]) [data-icon] {
