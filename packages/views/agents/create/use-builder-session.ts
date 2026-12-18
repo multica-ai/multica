@@ -14,6 +14,7 @@ import {
   chatKeys,
   chatMessagesOptions,
   pendingChatTaskOptions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
@@ -89,6 +90,7 @@ export function useBuilderSession(options: {
   const pendingQuery = useQuery(pendingChatTaskOptions(sessionId));
   const messages = messagesQuery.data ?? EMPTY_CHAT_MESSAGES;
   const pending = !!pendingQuery.data?.task_id;
+  usePendingChatTurnPolling(sessionId, pendingQuery.data?.task_id);
   // The conversation named by the URL is gone — discarded here, deleted from
   // another tab, or a link that outlived it. Read off the transcript fetch
   // rather than "absent from the drafts list", because a conversation is only
