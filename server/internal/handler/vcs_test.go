@@ -308,6 +308,41 @@ func TestConnectVCSRejectsMetadataInstanceURL(t *testing.T) {
 	}
 }
 
+// An allowed instance that redirects the token check to a refused address is a
+// rejected address (400), not an unreachable instance (502).
+func TestConnectVCSRejectsRedirectToForbiddenAddress(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+	}))
+	defer provider.Close()
+
+	withVCSBox(t)
+	t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+	req := vcsHandlerRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/vcs/connections", map[string]any{
+		"provider":     "forgejo",
+		"instance_url": provider.URL,
+		"access_token": "test-token",
+	}, "")
+	var resp struct {
+		Error string `json:"error"`
+	}
+	testutil.Call(t, testHandler.ConnectVCS, req).Want(http.StatusBadRequest).JSON(&resp)
+	if resp.Error != "instance_url is not a permitted provider address" {
+		t.Fatalf("error = %q", resp.Error)
+	}
+	var count int
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT count(*) FROM vcs_connection WHERE workspace_id = $1 AND instance_url = $2`,
+		testWorkspaceID, provider.URL,
+	).Scan(&count); err != nil {
+		t.Fatalf("count VCS connections: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("a refused connect must not store a connection, got %d rows", count)
+	}
+}
+
 // A host that does not resolve is unreachable, not a rejected address: the
 // response matches what the token check reports for an unreachable instance.
 func TestConnectVCSUnresolvedInstanceHostIsUnreachable(t *testing.T) {

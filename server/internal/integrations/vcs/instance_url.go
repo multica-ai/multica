@@ -125,19 +125,41 @@ func isForbiddenInstanceHostname(host string) bool {
 	return strings.HasSuffix(host, ".localhost")
 }
 
+// blockedInstancePrefixes are cloud metadata and other unicast ranges that are
+// never a Git instance. RFC1918 and general ULA are intentionally not listed.
+var blockedInstancePrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.100.100.200/32"), // Alibaba metadata
+	netip.MustParsePrefix("fd00:ec2::/32"),      // AWS IPv6 metadata
+	// IPv6 transition ranges carry an IPv4 destination that the checks above
+	// never see (2002:a9fe:a9fe::1 is 169.254.169.254 through a 6to4 relay).
+	// No Git instance lives here, so refuse them instead of decoding each one.
+	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64 (RFC 8215)
+	netip.MustParsePrefix("2002::/16"),      // 6to4
+}
+
+// nat64WellKnownPrefix carries an IPv4 address in its low 32 bits. An IPv6-only
+// cluster reaches every IPv4 instance through it, so the embedded address gets
+// the IPv4 policy instead of a blanket refusal.
+var nat64WellKnownPrefix = netip.MustParsePrefix("64:ff9b::/96")
+
 func isForbiddenInstanceAddress(address netip.Addr) bool {
 	address = address.Unmap()
+	// A zone only scopes link-local addresses, which are refused anyway, and
+	// netip.Prefix.Contains never matches a zoned address: fd00:ec2::254%0
+	// would pass every prefix below. No Git instance URL needs one.
+	if address.Zone() != "" {
+		return true
+	}
 	if !address.IsValid() || address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() {
 		return true
 	}
-	// Cloud metadata and other unicast ranges that are never a Git instance.
-	// RFC1918 and general ULA are intentionally not listed.
-	blocked := []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba metadata
-		netip.MustParsePrefix("fd00:ec2::/32"),      // AWS IPv6 metadata
+	if nat64WellKnownPrefix.Contains(address) {
+		raw := address.As16()
+		return isForbiddenInstanceAddress(netip.AddrFrom4([4]byte(raw[12:16])))
 	}
-	for _, prefix := range blocked {
+	for _, prefix := range blockedInstancePrefixes {
 		if prefix.Contains(address) {
 			return true
 		}
@@ -161,19 +183,18 @@ type instanceTransport struct {
 }
 
 func (t *instanceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxy := t.base.Proxy
-	if proxy == nil {
-		proxy = http.ProxyFromEnvironment
-	}
-	proxyURL, err := proxy(req)
-	if err != nil {
-		return nil, err
-	}
-	if proxyURL != nil {
-		if err := validateInstanceRequestURL(req.Context(), req.URL); err != nil {
+	// A nil Proxy means a direct connection, which DialContext checks.
+	if t.base.Proxy != nil {
+		proxyURL, err := t.base.Proxy(req)
+		if err != nil {
 			return nil, err
 		}
-		req = req.Clone(context.WithValue(req.Context(), proxyDialKey{}, true))
+		if proxyURL != nil {
+			if err := validateInstanceRequestURL(req.Context(), req.URL); err != nil {
+				return nil, err
+			}
+			req = req.Clone(context.WithValue(req.Context(), proxyDialKey{}, true))
+		}
 	}
 	return t.base.RoundTrip(req)
 }

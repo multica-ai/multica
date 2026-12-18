@@ -52,6 +52,10 @@ func TestValidateInstanceURL(t *testing.T) {
 		{name: "userinfo", raw: "https://user:token@gitlab.example", wantErr: ErrForbiddenInstance},
 		{name: "alibaba metadata", raw: "http://100.100.100.200/", wantErr: ErrForbiddenInstance},
 		{name: "aws ipv6 metadata", raw: "http://[fd00:ec2::254]/", wantErr: ErrForbiddenInstance},
+		{name: "aws ipv6 metadata with zone", raw: "http://[fd00:ec2::254%250]/", wantErr: ErrForbiddenInstance},
+		{name: "loopback ipv6 with zone", raw: "http://[::1%250]:3000/", wantErr: ErrForbiddenInstance},
+		{name: "nat64 metadata", raw: "http://[64:ff9b::a9fe:a9fe]/", wantErr: ErrForbiddenInstance},
+		{name: "nat64 private", raw: "http://[64:ff9b::a00:5]:3000/", wantErr: nil},
 	}
 
 	for _, tt := range tests {
@@ -104,14 +108,24 @@ func TestInstanceHTTPClientRejectsRedirectToMetadata(t *testing.T) {
 func TestIsForbiddenInstanceAddress(t *testing.T) {
 	t.Parallel()
 
-	forbidden := []string{"127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "100.100.100.200", "fd00:ec2::254"}
+	forbidden := []string{
+		"127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "100.100.100.200", "fd00:ec2::254",
+		// Zoned: netip.Prefix.Contains never matches these.
+		"fd00:ec2::254%0", "fd00:ec2::254%eth0", "fd12:3456::1%0",
+		// IPv6 transition forms of loopback and metadata.
+		"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1", "2002:7f00:1::1", "::169.254.169.254",
+	}
 	for _, raw := range forbidden {
 		addr := netip.MustParseAddr(raw)
 		if !isForbiddenInstanceAddress(addr) {
 			t.Fatalf("isForbiddenInstanceAddress(%s) = false, want true", raw)
 		}
 	}
-	allowed := []string{"1.1.1.1", "192.168.1.10", "10.0.0.5", "172.16.0.2", "fd12:3456::1"}
+	allowed := []string{
+		"1.1.1.1", "192.168.1.10", "10.0.0.5", "172.16.0.2", "fd12:3456::1",
+		// NAT64 to a public or private IPv4 instance from an IPv6-only cluster.
+		"64:ff9b::101:101", "64:ff9b::a00:5",
+	}
 	for _, raw := range allowed {
 		addr := netip.MustParseAddr(raw)
 		if isForbiddenInstanceAddress(addr) {
@@ -168,5 +182,35 @@ func TestInstanceHTTPClientWorksThroughLoopbackProxy(t *testing.T) {
 	}
 	if proxied.Load() != 1 {
 		t.Fatalf("forbidden instance reached the proxy: proxied = %d", proxied.Load())
+	}
+}
+
+// The production client, with no proxy, re-checks the address when it dials:
+// a loopback instance or a zoned metadata literal is refused before any
+// connection is made.
+func TestInstanceHTTPClientRefusesForbiddenDial(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+	}))
+	t.Cleanup(local.Close)
+
+	client := newInstanceHTTPClient()
+	client.Transport.(*instanceTransport).base.Proxy = nil
+	client.CheckRedirect = nil // isolate the dial check from the redirect check
+
+	for _, raw := range []string{local.URL + "/api/v4/user", "http://[fd00:ec2::254%250]/latest/meta-data"} {
+		resp, err := client.Get(raw)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if !errors.Is(err, ErrForbiddenInstance) {
+			t.Fatalf("GET %s: err = %v, want ErrForbiddenInstance", raw, err)
+		}
+	}
+	if got := reached.Load(); got != 0 {
+		t.Fatalf("loopback instance was reached %d times", got)
 	}
 }

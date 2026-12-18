@@ -215,6 +215,11 @@ func (h *Handler) ConnectVCS(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "the provider rejected the access token")
 			return
 		}
+		// The instance redirected to, or re-resolved to, a refused address.
+		if errors.Is(err, vcs.ErrForbiddenInstance) {
+			writeError(w, http.StatusBadRequest, "instance_url is not a permitted provider address")
+			return
+		}
 		slog.Warn("vcs: connect validation failed",
 			"workspace_id", workspaceID,
 			"provider", provider.Kind(),
