@@ -8,10 +8,10 @@ import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AppDetailPage } from "./app-detail-page";
 
-vi.mock("@multica/core/api", () => ({ api: {
+vi.mock("@multica/core/api", () => ({ ApiError: class ApiError extends Error {}, api: {
   getAppsOverview: vi.fn(), listAppCatalog: vi.fn(), listAgents: vi.fn(), updateAgentApps: vi.fn(),
   listAppActivity: vi.fn(), getIssue: vi.fn(), requestTeamApp: vi.fn(), dismissTeamAppRequests: vi.fn(),
-  connectApp: vi.fn(),
+  connectApp: vi.fn(), getLarkAppDomains: vi.fn(), beginLarkAppAuth: vi.fn(),
 } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
@@ -77,7 +77,7 @@ beforeEach(() => {
         ...body.apps.map((a) => ({ agent_id: agentId, toolkit_slug: a.toolkit_slug, account_scope: a.account_scope, level: a.level ?? "write" })),
       ],
     };
-    return { apps: [] } as never;
+    return { apps: overview.agent_apps.filter((a) => a.agent_id === agentId) };
   });
 });
 afterEach(() => {
@@ -85,16 +85,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderPage() {
+function renderPage(slug = "notion") {
   const adapter: NavigationAdapter = {
-    push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: "/acme/apps/notion",
+    push: vi.fn(), replace: vi.fn(), back: vi.fn(), pathname: `/acme/apps/${slug}`,
     searchParams: new URLSearchParams(), hash: "", getShareableUrl: (p) => p,
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={client}>
       <NavigationProvider value={adapter}>
-        <AppDetailPage toolkitSlug="notion" />
+        <AppDetailPage toolkitSlug={slug} />
       </NavigationProvider>
     </QueryClientProvider>,
   );
@@ -103,6 +103,39 @@ function renderPage() {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("keeps domain management with the connected account actions and opens the saved app", async () => {
+    const user = userEvent.setup();
+    const metadata = { brand: "lark", account_name: "Alex", app_id: "cli_demo", granted_domains: ["docs", "wiki"] };
+    overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "active", connected_at: "", last_used_at: null, metadata }];
+    overview.agent_apps = [{ agent_id: "mine", toolkit_slug: "feishu", account_scope: "personal", level: "write" }];
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "feishu", name: "Feishu / Lark", curated: true, provider: "multica_cli" },
+    ] });
+    vi.mocked(api.getLarkAppDomains).mockResolvedValue({ domains: [], existing_app: { ...metadata, status: "active" } });
+    vi.mocked(api.beginLarkAppAuth).mockResolvedValue({
+      ...metadata, session_token: "test", verification_url: "https://example.com/verify",
+      user_code: "CODE", expires_in: 240, interval: 5, scopes: [], domains: metadata.granted_domains,
+    });
+    renderPage("feishu");
+    const manage = await screen.findByRole("button", { name: "Manage domains" });
+    expect(manage.parentElement).toContainElement(screen.getByRole("button", { name: "Feishu / Lark actions" }));
+    expect(screen.getByText("Lark (Global)").parentElement).toHaveTextContent("Alex");
+    expect(screen.getByText(/2 domains authorized/)).toHaveTextContent("Used only in runs you start");
+    expect(await screen.findByText("Whoever starts the run")).toBeVisible();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    await user.click(manage);
+    expect(await screen.findByRole("link", { name: /Open confirmation/ })).toHaveAttribute("href", "https://example.com/verify");
+    expect(api.beginLarkAppAuth).toHaveBeenCalledWith("personal", expect.objectContaining({ domains: ["docs", "wiki"] }));
+  });
+
+  it("offers reconnection instead of managing expired Feishu grants", async () => {
+    overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "expired", connected_at: "", last_used_at: null }];
+    renderPage("feishu");
+    expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Manage domains" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask an admin" })).not.toBeInTheDocument();
+  });
+
   it("lists live agents with whose account each uses", async () => {
     renderPage();
     await waitFor(() => expect(agentSwitch("Mine")).toBeChecked());
@@ -121,6 +154,35 @@ describe("AppDetailPage", () => {
       apps: [{ toolkit_slug: "gmail", account_scope: "personal", level: "read" }],
     }));
     await waitFor(() => expect(agentSwitch("Mine")).not.toBeChecked());
+  });
+
+  it("shows the new value before the save lands and keeps it after", async () => {
+    let finish!: () => void;
+    const saved = new Promise<void>((resolve) => { finish = resolve; });
+    const save = vi.mocked(api.updateAgentApps).getMockImplementation()!;
+    vi.mocked(api.updateAgentApps).mockImplementation(async (agentId, body) => {
+      await saved;
+      return save(agentId, body);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
+    await user.click(agentSwitch("Mine"));
+    expect(agentSwitch("Mine")).not.toBeChecked();
+    expect(agentSwitch("Mine")).toHaveAttribute("aria-disabled", "true");
+    finish();
+    await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(agentSwitch("Mine")).not.toBeChecked();
+  });
+
+  it("puts the switch back when the save fails", async () => {
+    vi.mocked(api.updateAgentApps).mockRejectedValue(new Error("nope"));
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
+    await user.click(agentSwitch("Mine"));
+    await waitFor(() => expect(agentSwitch("Mine")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(agentSwitch("Mine")).toBeChecked();
   });
 
   it("gives a member's agent the triggerer's account when enabled", async () => {

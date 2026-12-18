@@ -325,9 +325,19 @@ func TestJWTSecretBootError(t *testing.T) {
 		{"production_with_compose_default_is_rejected", "change-me-in-production", "production", true},
 		{"production_with_uppercase_env_is_rejected", "change-me-in-production", "PRODUCTION", true},
 		{"production_with_whitespace_env_is_rejected", "change-me-in-production", " production ", true},
+		{"empty_env_with_empty_secret_is_rejected", "", "", true},
+		{"empty_env_with_code_default_is_rejected", "multica-dev-secret-change-in-production", "", true},
+		{"prod_env_with_empty_secret_is_rejected", "", "prod", true},
+		{"prod_env_with_code_default_is_rejected", "multica-dev-secret-change-in-production", "prod", true},
+		{"staging_env_with_empty_secret_is_rejected", "", "staging", true},
 		{"production_with_strong_secret_is_accepted", strong, "production", false},
-		{"non_production_with_empty_secret_is_allowed", "", "", false},
-		{"non_production_with_weak_secret_is_allowed", "change-me-in-production", "development", false},
+		{"empty_env_with_strong_secret_is_accepted", strong, "", false},
+		{"prod_env_with_strong_secret_is_accepted", strong, "prod", false},
+		{"development_with_empty_secret_is_allowed", "", "development", false},
+		{"development_with_weak_secret_is_allowed", "change-me-in-production", "development", false},
+		{"dev_with_empty_secret_is_allowed", "", "dev", false},
+		{"local_with_empty_secret_is_allowed", "", "local", false},
+		{"test_with_empty_secret_is_allowed", "", "test", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

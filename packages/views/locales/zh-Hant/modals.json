@@ -88,7 +88,19 @@
     "toast_failed": "操作失敗",
     "create_will_start": "建立後 {{name}} 會立即開始工作。",
     "create_will_start_squad": "建立後 {{name}} 的隊長會評估並開始安排任務。",
-    "create_parked": "已指派——在待規劃中不會開始工作。"
+    "create_parked": "已指派——在待規劃中不會開始工作。",
+    "title_assign_parked": "任務仍在「{{status}}」中",
+    "assign_parked_single": "將這個任務指派給 {{name}}。處於「{{status}}」時智能體不會自動開始。",
+    "keep_parked": "僅指派，留在{{status}}",
+    "move_todo_and_start": "移至待辦並開始",
+    "title_assign_batch_parked": "所選任務均在暫存狀態中",
+    "assign_batch_all_parked": "選中的 {{count}} 個任務均處於暫存狀態。指派給 {{name}} 後預設不會自動開始。",
+    "keep_batch_parked": "僅指派，保持暫存",
+    "assign_batch_mixed": "將 {{count}} 個任務指派給 {{name}}。其中 {{parkedCount}} 個處於暫存狀態，預設不會自動開始。",
+    "promote_batch_parked_checkbox": "同時將這 {{parkedCount}} 個暫存任務移至「待辦」並開始",
+    "confirm_assign_and_move": "指派並移至待辦",
+    "create_parked_status": "已指派給 {{name}}，但「{{status}}」為暫存狀態，不會自動開始。",
+    "switch_to_todo": "改為待辦"
   },
   "create_squad": {
     "title": "建立小隊",
@@ -104,7 +116,6 @@
     "members_optional": "（可選）",
     "members_hint": "隊長可向這些成員委派子任務。",
     "members_placeholder": "新增 AI 代理或工作區成員",
-    "members_selected_count_other": "已選 {{count}} 人",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "移除 {{name}}",
     "picker_search_placeholder": "搜尋 AI 代理或成員...",
@@ -197,13 +208,14 @@
       "addon_description": "加購執行次數可在本月恢復自動化執行，也可以等待額度重置。",
       "contact_addon_description": "請聯絡工作區所有者或管理員加購執行次數，或等待額度重置。",
       "contact_addon_or_upgrade_description": "請聯絡工作區所有者或管理員加購執行次數或升級方案，或等待額度重置。",
+      "trial_description": "訂閱後本月額度會重新計算，自動化執行立即恢復；也可以等待額度重置。",
+      "contact_trial_description": "請聯絡工作區所有者或管理員訂閱方案，訂閱後本月額度會重新計算；也可以等待額度重置。",
       "addon_action": "加購執行次數",
       "upgrade_business_action": "升級到 Business"
     },
     "toast_link_subissues_all_failed": "關聯子任務失敗",
     "toast_link_subissues_partial": "{{total}} 個子任務中有 {{failed}} 個關聯失敗",
     "toast_link_labels_failed": "關聯標籤失敗",
-    "toast_set_properties_failed": "有 {{count}} 個自定義屬性設定失敗",
     "unavailable_property_removed": "一個已不可用的自定義屬性已從草稿移除，請確認後重新提交。",
     "switch_to_agent": "切換到 AI 代理",
     "switch_to_agent_tooltip": "切換到透過 AI 代理建立——一句話描述，讓它替你建",
@@ -237,8 +249,9 @@
     },
     "agent": {
       "created_by": "建立者",
-      "select_agent_aria": "選擇 AI 代理",
       "pick_an_agent": "選一個 AI 代理...",
+      "all_actors": "全部 AI 代理和小隊",
+      "frequent_actors_aria": "常用",
       "no_agents": "暫無可用 AI 代理或小隊。",
       "search_placeholder": "搜尋 AI 代理或小隊...",
       "agents_group": "AI 代理",
@@ -264,7 +277,11 @@
       "error_daemon_version": "該 AI 代理的守護程序 CLI（{{current}}）低於要求的 {{min}}。請升級守護程序後再使用透過 AI 代理建立。",
       "error_unknown": "提交失敗，請重試。",
       "sub_issue_of": "作為 {{identifier}} 的子任務"
-    }
+    },
+    "submit_parked": "建立並暫存",
+    "toast_created_parked": "已建立任務（暫存於{{status}}）",
+    "toast_move_todo_and_start": "移至待辦並開始",
+    "toast_created_suppressed": "已建立任務（未啟動執行）"
   },
   "mark_duplicate": {
     "title": "標記為重複",

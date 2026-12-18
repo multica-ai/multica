@@ -370,7 +370,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 		}
 		return w.Instruction, true, nil
 	}
-	if !w.Enabled || issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) == "backlog" {
+	if !w.Enabled || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) {
 		return "", false, nil
 	}
 	target, err := resolveWakeTarget(ctx, q, issue)
@@ -385,7 +385,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if ws, err := q.GetWorkspace(ctx, issue.WorkspaceID); err == nil {
 		settings = ws.Settings
 	}
-	return ChildDoneInstruction(w.Instruction, settings), true, nil
+	return systemWakeupInstruction(w, settings), true, nil
 }
 
 // takenRun is a run that took some of a rule's inputs along and has started.

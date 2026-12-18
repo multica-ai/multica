@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ChevronRight } from "@multica/ui/icons";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { AnimatePresence, usePresence } from "motion/react";
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronRight } from "@multica/ui/icons";
 import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useT, useTimeAgo } from "../../i18n";
 import { ProgressRing } from "./progress-ring";
@@ -25,6 +28,83 @@ import { ProgressRing } from "./progress-ring";
  * thread. Past this, ticks compressed to their minimum pitch stop being
  * individually targetable; the outline still lists every reply.
  */
+function MinimapOutlineCard({
+  cardRef,
+  reducedMotion,
+  onPointerEnter,
+  onPointerLeave,
+  onFocusCapture,
+  onBlurCapture,
+  children,
+}: {
+  cardRef: RefObject<HTMLDivElement | null>;
+  reducedMotion: boolean;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+  onFocusCapture: () => void;
+  onBlurCapture: () => void;
+  children: ReactNode;
+}) {
+  const [isPresent, safeToRemove] = usePresence();
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el || reducedMotion || typeof el.animate !== "function") return;
+    const anim = el.animate(
+      [
+        { opacity: 0, translate: "6px 0", scale: "0.97" },
+        { opacity: 1, translate: "0 0", scale: "1" },
+      ],
+      { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
+    );
+    return () => { anim.cancel(); };
+  }, [cardRef, reducedMotion]);
+
+  useEffect(() => {
+    if (isPresent) return;
+    const el = cardRef.current;
+    if (el && !reducedMotion && typeof el.animate === "function") {
+      const anim = el.animate(
+        [
+          { opacity: 1, translate: "0 0", scale: "1" },
+          { opacity: 0, translate: "4px 0", scale: "0.97" },
+        ],
+        { duration: UI_MOTION_DURATION.micro * 1000, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
+      );
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        safeToRemove();
+      };
+      anim.onfinish = finish;
+      anim.oncancel = finish;
+      return () => { anim.cancel(); };
+    }
+    safeToRemove();
+    return undefined;
+  }, [cardRef, isPresent, reducedMotion, safeToRemove]);
+
+  return (
+    <div
+      ref={cardRef}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocusCapture={onFocusCapture}
+      onBlurCapture={onBlurCapture}
+      // Centered with auto margins, never a translate utility: the enter/exit
+      // animation writes `translate`, which would drop the card by half its
+      // height mid-animation and overflow the panel into a second scrollbar.
+      className={cn(
+        "absolute inset-y-0 right-8 my-auto h-fit max-h-[calc(100%-3rem)] w-80 max-w-[calc(100vw-4rem)] origin-right overflow-y-auto overscroll-contain rounded-xl bg-popover p-2 text-body text-popover-foreground shadow-floating ring-1 ring-foreground/10",
+        isPresent ? "pointer-events-auto" : "pointer-events-none",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export const MAX_RAIL_TICKS = 80;
 
 /** Intent delay before the card first appears; gliding afterwards is instant. */
@@ -129,6 +209,10 @@ interface ThreadMinimapProps {
   scrollContainerEl: HTMLElement | null;
   /** Called with a thread root id or a reply id. */
   onJump: (commentId: string) => void;
+  /** Called when the bottom end-cap arrow is clicked; defaults to scrolling to the container end. */
+  onJumpToBottom?: () => void;
+  /** True while virtualized tail rows are still unrendered, so the reader is not yet at the bottom. */
+  tailPending?: boolean;
   /** Positioning within the page (e.g. `absolute right-3 top-12 bottom-0`) — owned by the caller, like FindBar. */
   className?: string;
 }
@@ -215,28 +299,55 @@ function sameIdSet(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
-function useVisibleAnchorIds(
+const SCROLL_EDGE_EPSILON_PX = 16;
+
+interface MinimapScrollState {
+  visibleIds: Set<string>;
+  atTop: boolean;
+  atBottom: boolean;
+}
+
+const EMPTY_SCROLL_STATE: MinimapScrollState = {
+  visibleIds: new Set(),
+  atTop: false,
+  atBottom: false,
+};
+
+function useMinimapScrollState(
   anchorIds: readonly string[],
   scrollContainerEl: HTMLElement | null,
-): Set<string> {
-  const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
+  tailPending: boolean,
+): MinimapScrollState {
+  const [state, setState] = useState<MinimapScrollState>(EMPTY_SCROLL_STATE);
 
   useEffect(() => {
     const container = scrollContainerEl;
-    if (!container) return;
+    if (!container) {
+      setState(EMPTY_SCROLL_STATE);
+      return;
+    }
 
     let raf = 0;
     const compute = () => {
       raf = 0;
       const rect = container.getBoundingClientRect();
-      const next = new Set<string>();
+      const nextIds = new Set<string>();
       for (const id of anchorIds) {
         const el = document.getElementById(id);
         if (!el) continue;
         const r = el.getBoundingClientRect();
-        if (r.bottom > rect.top && r.top < rect.bottom) next.add(id);
+        if (r.bottom > rect.top && r.top < rect.bottom) nextIds.add(id);
       }
-      setVisibleIds((prev) => (sameIdSet(prev, next) ? prev : next));
+      const atTop = container.scrollTop <= SCROLL_EDGE_EPSILON_PX;
+      const atBottom =
+        !tailPending &&
+        container.scrollHeight - container.scrollTop - container.clientHeight <= SCROLL_EDGE_EPSILON_PX;
+
+      setState((prev) =>
+        sameIdSet(prev.visibleIds, nextIds) && prev.atTop === atTop && prev.atBottom === atBottom
+          ? prev
+          : { visibleIds: nextIds, atTop, atBottom },
+      );
     };
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(compute);
@@ -254,9 +365,105 @@ function useVisibleAnchorIds(
       ro.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [anchorIds, scrollContainerEl]);
+  }, [anchorIds, scrollContainerEl, tailPending]);
 
-  return visibleIds;
+  return state;
+}
+
+function MinimapEdgeCap({
+  direction,
+  label,
+  disabled,
+  reducedMotion,
+  onPointerEnter,
+  onPointerLeave,
+  onClick,
+}: {
+  direction: "top" | "bottom";
+  label: string;
+  disabled: boolean;
+  reducedMotion: boolean;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
+}) {
+  const capRef = useRef<HTMLDivElement | null>(null);
+  const [isPresent, safeToRemove] = usePresence();
+  const isTop = direction === "top";
+  const offset = isTop ? "0 4px" : "0 -4px";
+
+  useLayoutEffect(() => {
+    const el = capRef.current;
+    if (!el || reducedMotion || typeof el.animate !== "function") return;
+    const anim = el.animate(
+      [
+        { opacity: 0, translate: offset },
+        { opacity: 1, translate: "0 0" },
+      ],
+      { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
+    );
+    return () => { anim.cancel(); };
+  }, [offset, reducedMotion]);
+
+  useEffect(() => {
+    if (isPresent) return;
+    const el = capRef.current;
+    if (el && !reducedMotion && typeof el.animate === "function") {
+      const anim = el.animate(
+        [
+          { opacity: 1, translate: "0 0" },
+          { opacity: 0, translate: offset },
+        ],
+        { duration: UI_MOTION_DURATION.micro * 1000, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
+      );
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        safeToRemove();
+      };
+      anim.onfinish = finish;
+      anim.oncancel = finish;
+      return () => { anim.cancel(); };
+    }
+    safeToRemove();
+    return undefined;
+  }, [isPresent, offset, reducedMotion, safeToRemove]);
+
+  return (
+    <div
+      ref={capRef}
+      inert={!isPresent || undefined}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      // Seated directly outside the tick stack with seamless padding (no gap),
+      // so pointer travel from the rail onto the arrow never triggers leave
+      // and the ticks themselves never shift vertically.
+      className={cn(
+        "absolute -right-0.5 flex justify-end",
+        isTop ? "bottom-full pb-1" : "top-full pt-1",
+        isPresent ? "pointer-events-auto" : "pointer-events-none",
+      )}
+    >
+      <TooltipHint label={label} side="left">
+        <button
+          type="button"
+          data-minimap-edge={direction}
+          aria-label={label}
+          disabled={disabled}
+          onClick={onClick}
+          className={cn(
+            "flex h-6 w-5 items-center justify-center rounded-md transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            disabled
+              ? "cursor-default text-faint-foreground"
+              : "cursor-pointer text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+          )}
+        >
+          {isTop ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />}
+        </button>
+      </TooltipHint>
+    </div>
+  );
 }
 
 /**
@@ -339,6 +546,8 @@ export function ThreadMinimap({
   threads,
   scrollContainerEl,
   onJump,
+  onJumpToBottom,
+  tailPending = false,
   className,
 }: ThreadMinimapProps) {
   const { t } = useT("issues");
@@ -377,7 +586,11 @@ export function ThreadMinimap({
     () => railIndexes.map((i) => items[i]!.anchorId),
     [items, railIndexes],
   );
-  const visibleIds = useVisibleAnchorIds(railAnchorIds, scrollContainerEl);
+  const { visibleIds, atTop, atBottom } = useMinimapScrollState(
+    railAnchorIds,
+    scrollContainerEl,
+    tailPending,
+  );
 
   // Flattened previews, cached per comment by content so an unrelated timeline
   // update (reaction, new reply elsewhere) doesn't re-flatten every comment.
@@ -416,6 +629,7 @@ export function ThreadMinimap({
   }, [reducedMotion]);
 
   const [preview, setPreview] = useState<PreviewAnchor | null>(null);
+  const [railActive, setRailActive] = useState(false);
   const previewRef = useRef<PreviewAnchor | null>(null);
   const pendingAnchorRef = useRef<PreviewAnchor | null>(null);
   const openTimerRef = useRef<number | null>(null);
@@ -466,12 +680,39 @@ export function ThreadMinimap({
     }
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
-      if (!shimRef.current?.contains(document.activeElement)) showPreview(null);
+      if (!shimRef.current?.contains(document.activeElement)) {
+        showPreview(null);
+        setRailActive(false);
+      }
     }, PREVIEW_CLOSE_DELAY_MS);
   }, [cancelClose, showPreview]);
 
   const descriptionJump = description.onJump;
   const subIssuesJump = subIssues?.onJump;
+  const handleJumpToTop = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (event.detail > 0) {
+        event.currentTarget.blur();
+        cancelClose();
+      }
+      descriptionJump();
+    },
+    [cancelClose, descriptionJump],
+  );
+  const handleJumpToBottom = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (event.detail > 0) {
+        event.currentTarget.blur();
+        cancelClose();
+      }
+      if (onJumpToBottom) {
+        onJumpToBottom();
+      } else if (scrollContainerEl) {
+        scrollContainerEl.scrollTop = scrollContainerEl.scrollHeight;
+      }
+    },
+    [cancelClose, onJumpToBottom, scrollContainerEl],
+  );
   const handleJump = useCallback((item: MinimapItem, event: React.MouseEvent<HTMLButtonElement>) => {
     // Mouse clicks must not pin a hover outline through leftover button focus.
     // Keyboard activation keeps focus so the reader can continue navigating.
@@ -535,9 +776,20 @@ export function ThreadMinimap({
   const scheduleWave = useCallback(() => {
     if (!waveRafRef.current) waveRafRef.current = requestAnimationFrame(runWave);
   }, [runWave]);
+  const handleRailEnter = useCallback(() => {
+    cancelClose();
+    setRailActive(true);
+  }, [cancelClose]);
+  const handleCapPointerEnter = useCallback(() => {
+    cancelClose();
+    setRailActive(true);
+    pointerYRef.current = null;
+    scheduleWave();
+  }, [cancelClose, scheduleWave]);
   const handleWaveMove = useCallback(
     (e: React.PointerEvent) => {
       cancelClose();
+      setRailActive(true);
       pointerYRef.current = e.clientY;
       scheduleWave();
     },
@@ -556,6 +808,7 @@ export function ThreadMinimap({
       const btn = (e.target as HTMLElement).closest("button");
       if (!btn) return;
       cancelClose();
+      setRailActive(true);
       const id = btn.dataset.itemId;
       if (!id) return;
       showPreview({ id });
@@ -633,6 +886,7 @@ export function ThreadMinimap({
     // strip never blocks content clicks.
     <div
       ref={shimRef}
+      data-thread-minimap=""
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
@@ -655,48 +909,88 @@ export function ThreadMinimap({
           openTimerRef.current = null;
         }
         showPreview(null);
+        setRailActive(false);
       }}
       // z-30, like the find bar: the outline must paint over every sticky
       // affordance pinned in the timeline (comment headers z-10, resolve
       // collapse bars z-20), which jumping into a resolved thread now pins.
-      className={cn("pointer-events-none z-30 flex flex-col justify-center py-6", className)}
+      // py-10 leaves room above and below a max-height rail for the hover edge
+      // arrow caps without clipping at the header or viewport bottom.
+      className={cn("pointer-events-none z-30 flex flex-col justify-center py-10", className)}
     >
-      <nav
-        ref={navRef}
-        aria-label={t(($) => $.detail.quick_jump_label)}
-        onPointerMove={handleWaveMove}
-        onPointerLeave={handleWaveLeave}
+      <div
+        onPointerEnter={handleRailEnter}
         onFocusCapture={handleFocus}
         onBlurCapture={scheduleClose}
-        // Bounded height + shrinkable ticks: when comments outgrow the rail,
-        // flex compresses the spacing (down to min-h) instead of overflowing.
-        className="pointer-events-auto flex max-h-full flex-col overflow-hidden"
+        className="pointer-events-auto relative flex max-h-full flex-col items-end"
       >
-        {railIndexes.map((i) => {
-          const item = items[i]!;
-          return (
-            <MinimapTick
-              key={item.id}
-              kind={item.kind}
-              itemId={item.id}
-              label={itemLabel(item, i)}
-              inViewport={visibleIds.has(item.anchorId)}
-              isHighlighted={highlightedTick === i}
-              onClick={(event) => handleJump(item, event)}
+        <AnimatePresence initial={false}>
+          {railActive && (
+            <MinimapEdgeCap
+              key="edge-top"
+              direction="top"
+              label={atTop ? t(($) => $.detail.already_at_top) : t(($) => $.detail.scroll_to_top)}
+              disabled={atTop}
+              reducedMotion={reducedMotion}
+              onPointerEnter={handleCapPointerEnter}
+              onPointerLeave={scheduleClose}
+              onClick={handleJumpToTop}
             />
-          );
-        })}
-      </nav>
+          )}
+        </AnimatePresence>
 
-      {previewIndex !== undefined && (
-        <div
-          ref={cardRef}
-          onPointerEnter={cancelClose}
-          onPointerLeave={scheduleClose}
-          onFocusCapture={cancelClose}
-          onBlurCapture={scheduleClose}
-          className="pointer-events-auto absolute right-8 top-1/2 max-h-[calc(100%-3rem)] w-80 max-w-[calc(100vw-4rem)] -translate-y-1/2 overflow-y-auto overscroll-contain rounded-xl bg-popover p-2 text-body text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+        <nav
+          ref={navRef}
+          aria-label={t(($) => $.detail.quick_jump_label)}
+          onPointerMove={handleWaveMove}
+          onPointerLeave={handleWaveLeave}
+          // Bounded height + shrinkable ticks: when comments outgrow the rail,
+          // flex compresses the spacing (down to min-h) instead of overflowing.
+          className="flex max-h-full flex-col overflow-hidden"
         >
+          {railIndexes.map((i) => {
+            const item = items[i]!;
+            return (
+              <MinimapTick
+                key={item.id}
+                kind={item.kind}
+                itemId={item.id}
+                label={itemLabel(item, i)}
+                inViewport={visibleIds.has(item.anchorId)}
+                isHighlighted={highlightedTick === i}
+                onClick={(event) => handleJump(item, event)}
+              />
+            );
+          })}
+        </nav>
+
+        <AnimatePresence initial={false}>
+          {railActive && (
+            <MinimapEdgeCap
+              key="edge-bottom"
+              direction="bottom"
+              label={atBottom ? t(($) => $.detail.already_at_bottom) : t(($) => $.detail.scroll_to_bottom)}
+              disabled={atBottom}
+              reducedMotion={reducedMotion}
+              onPointerEnter={handleCapPointerEnter}
+              onPointerLeave={scheduleClose}
+              onClick={handleJumpToBottom}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {previewIndex !== undefined && (
+          <MinimapOutlineCard
+            key="minimap-outline"
+            cardRef={cardRef}
+            reducedMotion={reducedMotion}
+            onPointerEnter={cancelClose}
+            onPointerLeave={scheduleClose}
+            onFocusCapture={cancelClose}
+            onBlurCapture={scheduleClose}
+          >
           {/* One <li> per item, sections and replies included, so row index === item index. */}
           <ul>
             {items.map((item, index) => {
@@ -851,8 +1145,9 @@ export function ThreadMinimap({
               );
             })}
           </ul>
-        </div>
-      )}
+          </MinimapOutlineCard>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

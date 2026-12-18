@@ -38,12 +38,14 @@ import {
   ISSUE_ROW_LINK_CLASS,
   IssueAgentBadge,
   IssueUnreadDot,
+  IssueWaitingBadge,
   PrivateProjectLock,
   SIDEBAR_SHIMMER_CLASS,
   SidebarIssueStatus,
   issueRowMenuOpenClass,
   unreadIssueHref,
   useIssueAgentState,
+  useIssueWaitingWakeup,
 } from "./sidebar-tree";
 
 // Stable empty default: an inline `= []` on useQuery is a new reference every
@@ -263,7 +265,7 @@ function SortablePinItem({
         {/* Holds the same right-edge slot as a tree row's avatars, and yields
             it to the unpin button on hover. */}
         {trailing && (
-          <span className="flex shrink-0 items-center group-hover/pin:invisible group-focus-within/pin:invisible">
+          <span className="flex shrink-0 items-center transition-opacity duration-150 motion-reduce:transition-none group-hover/pin:opacity-0 group-focus-within/pin:opacity-0">
             {trailing}
           </span>
         )}
@@ -275,7 +277,7 @@ function SortablePinItem({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("group/pin relative", isDragging && "opacity-30")}
+      className={cn("group/pin relative transition-opacity duration-150 ease-ui-out motion-reduce:transition-none", isDragging && "opacity-30")}
       {...attributes}
       {...listeners}
     >
@@ -284,7 +286,7 @@ function SortablePinItem({
         <button
           type="button"
           aria-label={t(($) => $.sidebar.unpin_tooltip)}
-          className="absolute top-1/2 right-1.5 hidden size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground group-hover/pin:flex group-focus-within/pin:flex hover:bg-surface-selected hover:text-foreground"
+          className="pointer-events-none absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.preventDefault();
@@ -323,7 +325,9 @@ function PinRow({
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
+  const inFlight = Boolean(agents || waitingWakeup);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -353,8 +357,16 @@ function PinRow({
         label={issue.title}
         active={active}
         running={!!agents?.running}
-        unread={!agents && !!unread}
-        trailing={agents ? <IssueAgentBadge agents={agents} /> : unread && <IssueUnreadDot unread={unread} />}
+        unread={!inFlight && !!unread}
+        trailing={
+          agents ? (
+            <IssueAgentBadge agents={agents} />
+          ) : waitingWakeup ? (
+            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+          ) : (
+            unread && <IssueUnreadDot unread={unread} />
+          )
+        }
         issue={issue}
         iconNode={
           <SidebarIssueStatus

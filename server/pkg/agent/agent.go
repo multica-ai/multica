@@ -8,6 +8,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -48,8 +49,8 @@ type ExecOptions struct {
 	Timeout                   time.Duration
 	SemanticInactivityTimeout time.Duration
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
-	// no-progress ceiling — the window a turn may stay completely silent after
-	// the app-server reports turn/started before the watchdog fails it. Zero
+	// no-progress ceiling — the window a turn may go without model progress
+	// after the app-server accepts turn/start before the watchdog fails it. Zero
 	// keeps the provider default and the existing behaviour where
 	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
 	// sets it explicitly, upward included. This answers a different question than
@@ -79,6 +80,9 @@ type ExecOptions struct {
 	// HandshakeTimeout; when both are zero Codex uses separate built-in defaults.
 	ThreadHandshakeTimeout time.Duration
 	ResumeSessionID        string // if non-empty, resume a previous agent session
+	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
+	// prepared local worktree before resuming. Other runtimes ignore it.
+	RelocatePiSessionCwd bool
 	// ResumeExpected records that this task intended to continue a prior
 	// conversation, independent of ResumeSessionID (which a fallback retry may
 	// clear). When it is true but the backend ends up on a fresh thread — the
@@ -158,6 +162,9 @@ type ExecOptions struct {
 	// through Claude Code's --settings flag. It currently carries restrictive
 	// runtime-skill overrides only; other providers ignore it.
 	ClaudeSettingsPath string
+	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
+	// otherwise unmanaged run. Claude should still load its native sources.
+	ClaudeMcpOverlayOnly bool
 	// SupplementHookCommand is the argv of the provider's multica hook relay
 	// (the daemon's own binary followed by CursorHookHelperArg or
 	// AntigravityHookHelperArg). The cursor and antigravity backends need it,
@@ -193,6 +200,9 @@ type ExecOptions struct {
 	// piMcpExtensionPath is set by piBackend.Execute after it writes the
 	// temporary MCP extension. The daemon does not fill it.
 	piMcpExtensionPath string
+	// antigravityMcpDir is set by antigravityBackend.Execute after it writes
+	// the run's MCP directory. The daemon does not fill it.
+	antigravityMcpDir string
 }
 
 // runContext derives the execution context for an agent subprocess from the
@@ -207,6 +217,11 @@ func runContext(ctx context.Context, timeout time.Duration) (context.Context, co
 	}
 	return context.WithCancel(ctx)
 }
+
+// ErrSupplementTurnEnded is returned (wrapped) by a Session.Supplement whose
+// target turn finished before the provider accepted the message. The daemon
+// reports it as turn_ended rather than as a provider rejection.
+var ErrSupplementTurnEnded = errors.New("turn ended before the message was accepted")
 
 // Session represents a running agent execution.
 type Session struct {
@@ -232,6 +247,9 @@ type Session struct {
 	// The timestamp is an awakeclock reading (see package awakeclock), the same
 	// clock the idle watchdog measures, so host sleep never counts as silence.
 	ToolActivity func() (int32, time.Duration)
+	// SleepActivity reports explicit backend sleep in awakeclock units.
+	// The last transition remains visible even after an early wake.
+	SleepActivity func() (changed, deadline time.Duration, active bool)
 	// InterruptBackgroundTools stops owned background tools at the daemon's
 	// tool watchdog boundary without cancelling the agent. True means at least
 	// one tool completed/was stopped and released from accounting; the watchdog
@@ -273,6 +291,7 @@ const (
 	MessageStatus     MessageType = "status"
 	MessageError      MessageType = "error"
 	MessageLog        MessageType = "log"
+	MessageNotice     MessageType = "notice" // Transcript guidance, never model output.
 )
 
 // Message is a unified event emitted by an agent during execution.
@@ -323,6 +342,17 @@ type Result struct {
 	DurationMs int64
 	SessionID  string
 	Usage      map[string]TokenUsage // keyed by model name
+	// NoToolCallsStarted is set only for a failed prompt whose complete native
+	// turn history was observed without a tool call. Missing evidence is false.
+	NoToolCallsStarted bool
+	// ResidualProcesses accompanies Status "cleanup_unconfirmed" only when
+	// discovery was complete and the listed processes outlived forced cleanup.
+	// Their verified exit later proves the run left no process behind.
+	ResidualProcesses []ProcessIdentity
+
+	// QuotaRefusedModel identifies the model when the provider refused the
+	// first request before any model work. Empty leaves usage undetermined.
+	QuotaRefusedModel string
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history
@@ -381,6 +411,8 @@ type Config struct {
 	RuntimeID      string
 	DaemonVersion  string
 	CodexVersion   string
+	// CodexInheritUserHooks requests diagnostics for daemon-managed user hooks.
+	CodexInheritUserHooks bool
 	// BuiltinRuntime reports that ExecutablePath is the provider's own
 	// discovered binary rather than a custom runtime profile's command. A
 	// custom profile keeps its protocol family as the provider, so the
@@ -489,6 +521,8 @@ func IsSupportedType(agentType string) bool {
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
 // entry as soon as its backend learns to report rejections.
 var resumeRejectionUndetectable = map[string]bool{
+	// antigravity sets ResumeRejected when the resumed conversation is gone.
+	// Every other startup failure still has no rejection signal.
 	"antigravity": true,
 	"copilot":     true,
 	"cursor":      true,

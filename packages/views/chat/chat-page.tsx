@@ -1,13 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
@@ -48,47 +46,9 @@ import { AgentAccessRevokedBanner } from "./components/agent-access-revoked-bann
 import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
-
-/**
- * Smoothly expands/collapses an optional status strip above the composer so
- * async or session-dependent banners do not snap the message viewport.
- * Keying on `slotKey` keeps height steady when two consecutive sessions both
- * show a banner in the same slot.
- */
-function CollapsibleSlot({
-  slotKey,
-  visible,
-  children,
-}: {
-  slotKey: string;
-  visible: boolean;
-  children: ReactNode;
-}) {
-  const reduceMotion = useReducedMotion();
-  const duration = reduceMotion ? 0 : UI_MOTION_DURATION.fast;
-
-  return (
-    <AnimatePresence initial={false}>
-      {visible && (
-        <motion.div
-          key={slotKey}
-          data-slot={slotKey}
-          initial={{ opacity: 0, height: 0, overflow: "hidden" }}
-          animate={{
-            opacity: 1,
-            height: "auto",
-            transitionEnd: { overflow: "visible" },
-          }}
-          exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration, ease: UI_EASE_OUT }}
-          className="shrink-0"
-        >
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
+import { CollapsibleSlot } from "./components/collapsible-slot";
+import { IssuePeekHost } from "../issues/components/issue-peek";
+import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -111,6 +71,7 @@ function CollapsibleSlot({
  */
 export function ChatPage() {
   const { t } = useT("chat");
+  const { t: tIssues } = useT("issues");
   const { pathname, searchParams, push, replace } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -418,15 +379,14 @@ export function ChatPage() {
   ) : null;
   const hasActiveWakeup =
     !!c.activeSessionId && wakeups.some((w) => w.status === "active");
-  const emptyEnterClass = activeTransition
-    ? reduceMotion
-      ? "animate-chat-enter-fade"
-      : activeTransition === "next"
+  const emptyEnterClass =
+    activeTransition && !reduceMotion
+      ? activeTransition === "next"
         ? "animate-chat-enter-next"
         : activeTransition === "prev"
           ? "animate-chat-enter-prev"
           : "animate-chat-enter-fade"
-    : undefined;
+      : undefined;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -473,6 +433,7 @@ export function ChatPage() {
           isFetchingOlderMessages={c.isFetchingOlderMessages}
           onLoadOlderMessages={() => void c.fetchOlderMessages()}
           onQuickAction={(action) => c.handleSend(action.prompt)}
+          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
           quickActionsDisabled={
             !!c.pendingTaskId ||
             c.isSessionArchived ||
@@ -534,6 +495,8 @@ export function ChatPage() {
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
+        draftInsertRequest={c.draftInsertRequest}
+        onDraftInsertApplied={c.handleDraftInsertApplied}
         onRestoreDraftApplied={c.handleRestoreDraftApplied}
         uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
         onStop={c.handleStop}
@@ -551,6 +514,7 @@ export function ChatPage() {
         agentAccessRevoked={c.isAgentAccessRevoked}
         agentRuntimeRequired={!c.isAgentRuntimeBound}
         agentName={c.activeAgent?.name}
+        slashSkills={c.slashSkills}
         projects={c.projects}
         projectId={c.activeProjectId}
         projectContextUnsupported={c.projectContextUnsupported}
@@ -560,6 +524,19 @@ export function ChatPage() {
         annotations={annotations}
       />
     </div>
+  );
+
+  // Shift+Click on an issue mention, or Preview on its hover card, opens the
+  // issue beside the conversation; the conversation narrows so both stay
+  // whole. On a phone there is no room for two columns, so it floats instead.
+  const conversationWithPeek = (
+    <IssuePeekHost
+      layout={isCompact ? "float" : "dock"}
+      scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+    >
+      <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
+      {conversation}
+    </IssuePeekHost>
   );
 
   // -- Compact: list / conversation toggle -----------------------------------
@@ -582,7 +559,7 @@ export function ChatPage() {
               </Button>
             </div>
           )}
-          {conversation}
+          {conversationWithPeek}
         </div>
       );
     }
@@ -612,14 +589,14 @@ export function ChatPage() {
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
         {hasTarget ? (
-          conversation
+          conversationWithPeek
         ) : noAgentPage ? (
           noAgentState
         ) : (
           <div
             className={cn(
               "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
-              activeTransition && "animate-chat-enter-fade",
+              activeTransition && !reduceMotion && "animate-chat-enter-fade",
             )}
           >
             <MessageSquare className="h-10 w-10 text-faint-foreground" />

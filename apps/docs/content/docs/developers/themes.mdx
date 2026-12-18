@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # a zip, as JSON for CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png and preview/dark.png
 ```
 
-`theme:check` reports manifest errors, blocked CSS, non-public variables, generic font families, and contrast in both modes, each with its line in `theme.css`, and exits with status 1 on an error. Warnings, such as a color it can't resolve, don't fail it.
+`theme:check` reports manifest errors, blocked CSS, non-public variables, generic font families, and contrast in both modes, each with its line in `theme.css`, and exits with status 1 on an error. Warnings, such as a color it can't resolve or an `--accent` too close to `--popover` to show the selected row in pickers, don't fail it.
 
 `theme:preview` renders the screenshots the theme store shows: an issue list next to an open issue, built from the app's own styles, with the theme at its option defaults.
 

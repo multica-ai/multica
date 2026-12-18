@@ -88,7 +88,19 @@
     "toast_failed": "작업에 실패했습니다",
     "create_will_start": "생성 후 {{name}}이(가) 바로 작업을 시작합니다.",
     "create_will_start_squad": "생성 후 {{name}}의 리더가 내용을 평가한 뒤 작업 배분을 시작합니다.",
-    "create_parked": "할당됨 — 백로그에서는 작업을 시작하지 않습니다."
+    "create_parked": "할당됨 — 백로그에서는 작업을 시작하지 않습니다.",
+    "title_assign_parked": "이슈가 {{status}} 상태입니다",
+    "assign_parked_single": "이 이슈를 {{name}}에게 할당합니다. {{status}} 상태에서는 에이전트가 자동으로 시작하지 않습니다.",
+    "keep_parked": "{{status}} 상태로 할당",
+    "move_todo_and_start": "할 일로 이동 후 시작",
+    "title_assign_batch_parked": "선택한 이슈가 보류 상태입니다",
+    "assign_batch_all_parked": "선택한 {{count}}개 이슈가 모두 보류 상태입니다. {{name}}에게 할당해도 자동으로 시작되지 않습니다.",
+    "keep_batch_parked": "보류 상태로 할당",
+    "assign_batch_mixed": "{{count}}개 이슈를 {{name}}에게 할당합니다. 이 중 {{parkedCount}}개는 보류 상태라 자동으로 시작되지 않습니다.",
+    "promote_batch_parked_checkbox": "보류 중인 {{parkedCount}}개 이슈도 할 일로 이동 후 시작",
+    "confirm_assign_and_move": "할당 및 할 일로 이동",
+    "create_parked_status": "{{name}}에게 할당했지만 {{status}} 상태는 보류 중이라 자동 시작되지 않습니다.",
+    "switch_to_todo": "할 일로 변경"
   },
   "create_squad": {
     "title": "스쿼드 만들기",
@@ -104,7 +116,6 @@
     "members_optional": "(선택 사항)",
     "members_hint": "리더가 이 멤버들에게 하위 태스크를 위임할 수 있습니다.",
     "members_placeholder": "에이전트 또는 워크스페이스 멤버 추가",
-    "members_selected_count_other": "{{count}}개 선택됨",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "{{name}} 제거",
     "picker_search_placeholder": "에이전트와 멤버 검색...",
@@ -197,13 +208,14 @@
       "addon_description": "실행 횟수를 추가 구매하면 이번 달에 오토파일럿 실행이 재개됩니다. 한도가 초기화될 때까지 기다릴 수도 있습니다.",
       "contact_addon_description": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매를 요청하거나 한도가 초기화될 때까지 기다리세요.",
       "contact_addon_or_upgrade_description": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매나 플랜 업그레이드를 요청하거나 한도가 초기화될 때까지 기다리세요.",
+      "trial_description": "구독하면 이번 달 사용량이 다시 시작되어 오토파일럿 실행이 바로 재개됩니다. 사용량이 초기화될 때까지 기다릴 수도 있습니다.",
+      "contact_trial_description": "워크스페이스 소유자나 관리자에게 구독을 요청하세요. 구독하면 이번 달 사용량이 다시 시작됩니다. 사용량이 초기화될 때까지 기다릴 수도 있습니다.",
       "addon_action": "실행 횟수 추가 구매",
       "upgrade_business_action": "Business로 업그레이드"
     },
     "toast_link_subissues_all_failed": "하위 태스크를 연결하지 못했습니다",
     "toast_link_subissues_partial": "하위 태스크 {{total}}개 중 {{failed}}개를 연결하지 못했습니다",
     "toast_link_labels_failed": "라벨을 연결하지 못했습니다",
-    "toast_set_properties_failed": "사용자 지정 속성 값 {{count}}개를 설정하지 못했습니다",
     "unavailable_property_removed": "더 이상 사용할 수 없는 사용자 지정 속성이 초안에서 제거되었습니다. 내용을 확인한 후 다시 제출해 주세요.",
     "switch_to_agent": "에이전트로 전환",
     "switch_to_agent_tooltip": "에이전트로 만들기로 전환합니다. 한 줄로 설명하면 에이전트가 태스크를 작성합니다.",
@@ -237,8 +249,9 @@
     },
     "agent": {
       "created_by": "생성자",
-      "select_agent_aria": "에이전트 선택",
       "pick_an_agent": "에이전트 선택...",
+      "all_actors": "모든 에이전트와 스쿼드",
+      "frequent_actors_aria": "자주 사용",
       "no_agents": "사용 가능한 에이전트나 스쿼드가 없습니다.",
       "search_placeholder": "에이전트와 스쿼드 검색...",
       "agents_group": "에이전트",
@@ -264,7 +277,11 @@
       "error_daemon_version": "이 에이전트의 데몬 CLI({{current}})가 필요한 버전 {{min}}보다 낮습니다. 에이전트로 만들기를 사용하려면 데몬을 업그레이드하세요.",
       "error_unknown": "제출하지 못했습니다. 다시 시도하세요.",
       "sub_issue_of": "{{identifier}}의 하위 태스크"
-    }
+    },
+    "submit_parked": "생성 후 보류",
+    "toast_created_parked": "이슈를 생성했습니다 ({{status}}에서 대기 중)",
+    "toast_move_todo_and_start": "할 일로 이동 후 시작",
+    "toast_created_suppressed": "이슈를 생성했습니다 (실행 안 함)"
   },
   "mark_duplicate": {
     "title": "중복으로 표시",

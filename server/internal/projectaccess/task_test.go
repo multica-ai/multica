@@ -72,15 +72,25 @@ func TestTasksProjectsBatchesHistoryAndQuickCreateParents(t *testing.T) {
 	if !slices.Equal(projects[202], []pgtype.UUID{p1, p2}) {
 		t.Fatalf("cross-project quick-create = %v", projects[202])
 	}
-	for i := 203; i < len(tasks); i++ {
+	missingIssue := len(tasks) - 1
+	for i := 203; i < missingIssue; i++ {
 		if len(projects[i]) != 0 {
 			t.Fatalf("run %d should have no projects: %v", i, projects[i])
 		}
+	}
+	if !slices.Equal(projects[missingIssue], []pgtype.UUID{Unresolved}) {
+		t.Fatalf("run whose issue is gone = %v, want Unresolved", projects[missingIssue])
 	}
 	hidden := newHidden()
 	hidden.add([]pgtype.UUID{p2})
 	if hidden.CanSeeProjects(projects[202]) {
 		t.Fatal("membership in target alone must not expose a hidden parent")
+	}
+	if hidden.CanSeeProjects(projects[missingIssue]) {
+		t.Fatal("a viewer with a hidden project must not see a run whose issue is gone")
+	}
+	if !(Hidden{}).CanSeeProjects(projects[missingIssue]) {
+		t.Fatal("a viewer who sees every project must see a run whose issue is gone")
 	}
 }
 

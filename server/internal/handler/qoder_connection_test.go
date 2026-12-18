@@ -7,8 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
@@ -342,5 +345,23 @@ func TestQoderQuickCreateSkipsCLIVersionGate(t *testing.T) {
 		if status, payload := testHandler.checkQuickCreateDaemonVersionAtLeast(context.Background(), "issue", parseUUID(runtimeID), minimum); status != 0 {
 			t.Fatalf("Qoder quick-create should not require a CLI version, got %d: %v", status, payload)
 		}
+	}
+}
+
+// A managed bridge hears the same task wakeups as a daemon's WebSocket, so
+// it can claim on enqueue instead of polling.
+func TestQoderTaskSignalsFollowTaskWakeups(t *testing.T) {
+	if (&Handler{}).qoderTaskSignals() != nil {
+		t.Fatal("task signals offered without a daemon hub")
+	}
+	h := New(testHandler.Queries, testPool, nil, nil, nil, nil, nil, analytics.NoopClient{}, Config{}, daemonws.NewHub())
+	runtimeID := "22222222-2222-4222-8222-222222222222"
+	signals, stop := h.qoderTaskSignals()(runtimeID)
+	defer stop()
+	h.TaskService.NotifyRuntimeMayHaveWork(parseUUID(runtimeID))
+	select {
+	case <-signals:
+	case <-time.After(5 * time.Second):
+		t.Fatal("task wakeup did not reach the bridge subscription")
 	}
 }

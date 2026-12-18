@@ -25,8 +25,7 @@
       "title": "No matches",
       "with_query": "No skills match \"{{query}}\"{{filterSuffix}}.",
       "with_query_filter_suffix": " in this filter",
-      "filter_only": "No skills match this filter.",
-      "try_different": " Try a different query."
+      "filter_only": "No skills match this filter."
     },
     "list_error": {
       "title": "Couldn't load skills",
@@ -44,14 +43,14 @@
     "created": "Created",
     "lock_tooltip": "Read-only — only creator or admin can edit",
     "unused": "— unused",
-    "by_creator": "by {{name}}",
     "source_manual": "Created manually",
     "source_runtime_named": "From {{name}}",
     "source_runtime_provider": "From {{provider}} runtime",
     "source_runtime_unknown": "From a runtime",
     "source_clawhub": "From ClawHub",
     "source_skills_sh": "From Skills.sh",
-    "source_github": "From GitHub"
+    "source_github": "From GitHub",
+    "restricted_tooltip": "Only specific members can view"
   },
   "actions": {
     "row_menu": "Actions",
@@ -130,6 +129,10 @@
       "title": "Skill not found",
       "fallback": "This skill may have been deleted or you lost access.",
       "back": "Back to Skills"
+    },
+    "no_access": {
+      "title": "You don't have access to this skill",
+      "hint": "Ask its creator or a workspace admin to add you."
     },
     "toast_saved": "Skill saved",
     "toast_save_failed": "Failed to save skill",
@@ -250,6 +253,27 @@
       "add_description": "Add description",
       "version": "Version",
       "no_versions": "No versions yet"
+    },
+    "access": {
+      "title": "Access",
+      "group_label": "Who can view this skill",
+      "choice": {
+        "workspace": "Everyone",
+        "members": "Specific members"
+      },
+      "label": {
+        "workspace": "Everyone in the workspace",
+        "members": "Specific members"
+      },
+      "picker_title": "Who can view",
+      "members_empty": "Only the creator and admins",
+      "members_count_one": "{{count}} member",
+      "members_count_other": "{{count}} members",
+      "edit": "Edit",
+      "members_note": "The creator and workspace admins can always view it. Agents keep using it.",
+      "toast_updated": "Access set to {{access}}",
+      "toast_failed": "Failed to update access",
+      "toast_disabled": "Limiting who can view a skill isn't available on this server."
     }
   },
   "create": {
@@ -289,8 +313,6 @@
     "local": {
       "choose_folder": "Choose folder",
       "choose_archive": "Choose .skill / .zip",
-      "folder_label": "Folder",
-      "archive_label": "Archive",
       "files_one": "{{count}} file",
       "files_other": "{{count}} files",
       "missing_skill_md": "This folder is not a skill — it has no SKILL.md.",

@@ -203,7 +203,7 @@ describe("useIssueActions", () => {
     expect(mockUpdateMutateAsync).not.toHaveBeenCalled();
   });
 
-  it("assigning an agent to a backlog issue applies directly — backlog never starts a run", () => {
+  it("assigning an agent to a parked backlog issue routes through assign-parked confirmation", () => {
     const backlogIssue = { ...mockIssue, status: "backlog" } as Issue;
     const { result } = renderHook(() => useIssueActions(backlogIssue), { wrapper });
 
@@ -214,11 +214,14 @@ describe("useIssueActions", () => {
       });
     });
 
-    expect(mockUpdateMutateAsync).toHaveBeenCalledWith(
-      { id: "issue-1", assignee_type: "agent", assignee_id: "agent-1" },
-      expect.any(Object),
-    );
-    expect(mockOpenModal).not.toHaveBeenCalled();
+    expect(mockOpenModal).toHaveBeenCalledWith("issue-run-confirm", {
+      issueIds: ["issue-1"],
+      mode: "assign-parked",
+      status: "backlog",
+      assigneeType: "agent",
+      assigneeId: "agent-1",
+    });
+    expect(mockUpdateMutateAsync).not.toHaveBeenCalled();
   });
 
   // Which writes need confirming is decided by runConfirmIntent, whose matrix
@@ -355,6 +358,20 @@ describe("useIssueActions", () => {
       result.current.openAddChild();
     });
     expect(mockOpenModal).toHaveBeenLastCalledWith("issue-add-child", {
+      issueId: "issue-1",
+    });
+
+    act(() => {
+      result.current.openAddBlocker();
+    });
+    expect(mockOpenModal).toHaveBeenLastCalledWith("issue-add-blocker", {
+      issueId: "issue-1",
+    });
+
+    act(() => {
+      result.current.openAddBlocking();
+    });
+    expect(mockOpenModal).toHaveBeenLastCalledWith("issue-add-blocking", {
       issueId: "issue-1",
     });
 

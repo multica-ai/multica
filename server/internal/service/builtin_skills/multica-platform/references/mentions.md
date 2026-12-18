@@ -1,9 +1,8 @@
 # Mentions and delegation
 
-What a mention link DOES. WHETHER to mention at all — loop avoidance, staying
-silent on acknowledgements — is in your runtime brief's Mentions section; follow
-that and do not re-derive it here.
+Use your runtime brief's Mentions section to decide who needs to act next.
 
+- [Choosing the next agent](#choosing-the-next-agent)
 - [A mention link is built from a real UUID](#a-mention-link-is-built-from-a-real-uuid)
 - [Step 1 — look up the UUID](#step-1--look-up-the-uuid)
 - [Step 2 — the four types and what each enqueues](#step-2--the-four-types-and-what-each-enqueues)
@@ -13,6 +12,38 @@ that and do not re-derive it here.
 - [Who the invoke gate judges](#who-the-invoke-gate-judges)
 - [Steering another agent's running turn](#steering-another-agents-running-turn)
 - [Incorrect to correct](#incorrect-to-correct)
+
+## Choosing the next agent
+
+A workflow handoff (entering a status that hands off) or an assignment to an
+agent can start that agent's run; a squad rule or a wakeup can also cover the
+next step. Read `run_outcome` in the `--output json` result of the status or
+assign write. `deferred` alone does not say whether anything will run, so read
+its `reason_code` too:
+
+- `queued` or `coalesced`: a run is arranged.
+- `deferred`, reason `already_active`: no new run; the assignee's active run on
+  this issue covers the change.
+- `deferred`, reason `deferred`: no run; the issue is in a parked status (such
+  as `backlog` when parking is enabled, or a custom parked status) and nothing
+  starts until it moves to an active status.
+- `deferred`, reason `run_suppressed`: no run; `--no-start` held it back.
+- `blocked`: no run; `reason_code` says why.
+
+When a queued, coalesced or active run covers the next step, do not also
+mention that agent: assignment-triggered and comment-triggered runs queue
+separately, so the step can run twice. Parked statuses, `run_suppressed` and
+`blocked`
+arrange nothing: if the step still needs someone, report the reason instead
+of using a mention to get around it. `run_outcome` belongs to status and
+assign writes; a comment reports each mention in `trigger_outcomes` instead
+(see [What does NOT happen](#what-does-not-happen)).
+
+Suppose the tests passed and none of these covers the next step.
+
+- If the coordinator needs to decide whether to ship, mention the coordinator, e.g. `[@Lead](mention://agent/<lead-id>) Tests passed. Should we ship?`
+- If publishing is the release agent's job, mention the release agent, e.g. `[@Release](mention://agent/<release-id>) Tests passed. Publish the build.`
+- If the report completes the request, post it without an agent mention. Skip courtesy replies.
 
 ## A mention link is built from a real UUID
 
@@ -81,7 +112,7 @@ match, or the link resolves to the wrong entity (or to nothing).
 | -------------------- | -------- | --------------- | -------------------------------------------------------- |
 | trigger an agent     | `agent`  | agent.id        | enqueues a run for that agent                            |
 | hand work to a squad | `squad`  | squad.id        | resolves the squad's `leader_id` and enqueues a run for the LEADER agent |
-| link a person        | `member` | member.user_id  | renders a link; enqueues NOTHING — no agent run          |
+| notify a person      | `member` | member.user_id  | sends that person a `mentioned` inbox notification; enqueues NOTHING — no agent run |
 | reference an issue   | `issue`  | issue.id        | renders a link; enqueues NOTHING — always safe           |
 
 The backend computes the trigger set from two types only: the `squad` branch
@@ -89,9 +120,9 @@ resolves the squad and adds its leader to the set; everything that is not
 `agent` after that is skipped, then the `agent` branch adds that agent. A
 `member` or `issue` mention reaches neither branch, so it enqueues no task.
 
-A `member` mention therefore does NOT make a person "run", and no notification
-is delivered through the comment path. What IS guaranteed is the contract above:
-only `agent` and `squad` mentions enqueue work.
+A `member` mention therefore does NOT make a person "run": it only notifies
+them (never the comment's author; their notification preferences apply). Only
+`agent` and `squad` mentions enqueue work.
 
 ## Preview and per-comment suppression
 
@@ -128,27 +159,60 @@ fallbacks — thread parent / conversation owner. Members can use `@all` to
 announce without requesting work from the assignee.
 
 For AGENT-authored comments, member mentions and `@all` do NOT suppress the
-squad leader fallback. A worker's result on a squad-assigned issue still
-returns to the assigned leader; in a guest squad's delegation thread, it still
-returns to the guest leader. People receive notifications as usual, and the
-existing leader self-trigger protection and pending-run dedup still apply.
+squad leader fallback, with one exception: when a member of a squad in `direct`
+handoff mode comments on that squad's issue and mentions a person but no agent,
+nobody is woken (see `references/squads.md`, Handoff mode). Otherwise a
+worker's result on a squad-assigned issue still returns to the assigned leader;
+in a guest squad's delegation thread, it still returns to the guest leader.
+People receive notifications as usual, and the existing leader self-trigger
+protection and pending-run dedup still apply.
 
 For any author, an EXPLICIT `@agent` / `@squad`
 mention in the same comment still fires normally: a comment reading
 `[@all](mention://all/all) heads up — [@Preflight](mention://agent/<uuid>)
 please take this` enqueues Preflight and nobody else. The explicit-mention
 branch is evaluated BEFORE the member-only suppression, so explicit mentions
-win and there is no additional squad leader fallback.
+win and there is no additional squad leader fallback. If an agent authors the
+comment and every `@agent` / `@squad` in it comes back `blocked`, the comment
+is routed as if it had none of those mentions, following the agent-author rule
+above.
 
 ## What does NOT happen
 
-None of these start a fresh run, and none produce an error response — but they
-are three different things, and the response tells you which. A mention that
-never parsed is a truly silent no-op. One that parsed and was refused comes back
-in `trigger_outcomes` as `status: "blocked"` with a `reason_code`. One whose
-target has a queued task in the same comment thread can come back `coalesced`.
-A claim race can return `deferred`: the input is recorded for a follow-up run,
-not injected into an already running prompt. Different threads queue independently. Read that array after posting — it is the only place any of this shows up.
+Saving an issue comment does not confirm delivery. Check the intended
+target in `trigger_outcomes` when using JSON. Implicit squad routes have
+no entry. Do not re-post queued, coalesced, deferred or steered input.
+Report a blocked handoff and its `reason_code`. The CLI prints
+`Mention not triggered` on stderr for blocked mentions. A squad leader
+may still have received the fallback.
+
+A malformed link can leave the target out of the list entirely. For work
+delegated by another agent, `issue comment add` can return
+`no_agent_route: true` on the worker's issue. The CLI also reports on
+stderr that no mention or squad rule triggered an agent. An absent field
+proves nothing. Leave a finished report alone.
+
+Only investigate a missed handoff if someone still needs to act. Check
+whether a wakeup already covers the step. A correction is only for a link you
+got wrong: a malformed link, or a UUID that does not match the live roster (see
+below). A target blocked for itself (archived, offline runtime, not invocable)
+stays blocked: report its `reason_code` and do not mention it again. When every
+mention in a comment is blocked, a re-post also wakes the squad leader fallback
+again.
+
+Editing the body is a new trigger: it cancels in-flight runs this comment
+started and re-enqueues every agent the body still routes to, including those
+whose runs already finished. So by default leave the comment and post one
+follow-up in the same thread with only the corrected mention; your brief's
+Output rule allows this one extra comment. Edit the mention in place with
+`issue comment update` (see `--help` for the revision check) only when the
+comment provably reached no other agent: no other target in `trigger_outcomes`
+is queued, coalesced, deferred or steered, and no implicit route applies. On a
+squad-assigned issue or in a guest squad's delegation thread, the leader can
+receive your comment with no entry there, and a corrected explicit mention
+replaces that route, so the edit cancels the leader's run. Updates omit
+`no_agent_route`. Either way, use `--output json` and check the corrected
+target in `trigger_outcomes`.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name
@@ -175,10 +239,10 @@ not injected into an already running prompt. Different threads queue independent
   `deferred` means a claim race durably recorded the follow-up obligation.
   Agent concurrency limits still apply, and runs for the same issue and agent
   execute serially. Stopping or retrying one thread does not cancel another
-  thread's queue. Do not re-post a successfully queued/coalesced/deferred input. Edit preview is the only exception:
-  `editing_comment_id` ignores pending tasks from the same comment being edited,
-  because save cancels those old tasks before it re-computes triggers. It is
-  still comment-scoped, not an agent-wide bypass.
+  thread's queue. Only edit preview with `editing_comment_id` bypasses
+  deduplication, and only for this comment's pending tasks (see above). Saving
+  cancels those tasks before routing again. Pending tasks from other comments
+  still dedupe.
 - **A hand-off to the issue assignee because your target is busy.** A reply
   already routed to an agent stays with that agent; an offline or queued target
   is waited for, never swapped for the issue assignee. Mention whoever else you
@@ -278,7 +342,6 @@ Rules:
   comment takes its normal trigger;
 - only runs that are running now and accept additional messages
   (`can_supplement: true` in `multica issue runs <issue-id> --active --output json`);
-- no attachments. The CLI refuses `--steer` with `--attachment`.
 - a CLI that answers `unknown flag: --steer` predates steering: post the
   comment without the flag.
 
@@ -309,7 +372,8 @@ Correct:
 @all broadcast: `[@all](mention://all/all) heads up` — notifies human workspace
 members and runs no specific agent by itself. It suppresses the assignee
 auto-trigger only for member authors; worker-agent comments still return to
-the assigned or guest squad leader as described above.
+the assigned or guest squad leader as described above, except a person handoff
+in a `direct`-mode squad.
 
 Using the wrong `type` for a real UUID still parses — it just resolves to the
 wrong entity, or to nothing. That is why the type must match the id source.

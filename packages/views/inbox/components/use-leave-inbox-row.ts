@@ -13,7 +13,7 @@ import type { InboxItem } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { getInboxDisplayTitle, inboxRowHref } from "./inbox-display";
-import { toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
 
 /** Short label for the Inbox Zero undo line: issue identifier when present, else title. */
 export function clearedLabelForItem(item: InboxItem): string {
@@ -35,36 +35,32 @@ export function collectBatchArchiveIds(
 
 /**
  * Leave the open notification for `next`, as every Inbox action on it does:
- * archiving, snoozing or unsubscribing it from the issue Inbox bar, its
- * sidebar row or that row's card, or a batch archive that takes it. The row
- * leaves its lists for good rather than staying in place (`keepOpenInboxRow`).
- * When nothing is left to open, navigates to the Inbox page to show the
- * Inbox Zero (or filtered-empty) state, carrying the cleared entry for inline
- * undo.
+ * archiving, snoozing or unsubscribing it from the Inbox bar, its sidebar row
+ * or that row's card, or a batch archive that takes it. The row leaves its
+ * lists for good rather than staying in place (`keepOpenInboxRow`). When
+ * nothing is left to open, the Inbox page shows the Inbox Zero (or
+ * filtered-empty) state, carrying the cleared entry for inline undo.
  */
 export function useLeaveInboxRow() {
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const { push } = useNavigation();
   const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
-  const rememberSidebarIssue = useInboxSelectionStore((s) => s.rememberSidebarIssue);
   const recordLastCleared = useInboxSelectionStore((s) => s.recordLastCleared);
   const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
   return useCallback(
     (key: string, next: InboxItem | null, cleared?: LastInboxCleared) => {
       leaveRow(wsId, key);
       if (!next) {
-        rememberSidebarIssue(wsId, null);
         recordTransition(wsId, "", "next");
         if (cleared) recordLastCleared(wsId, cleared);
         push(p.inbox());
         return;
       }
-      rememberSidebarIssue(wsId, next.issue_id ?? null);
       recordTransition(wsId, inboxRowKey(next), "next");
       push(inboxRowHref(p, next));
     },
-    [wsId, p, push, leaveRow, rememberSidebarIssue, recordLastCleared, recordTransition],
+    [wsId, p, push, leaveRow, recordLastCleared, recordTransition],
   );
 }
 
@@ -87,6 +83,7 @@ export function useArchiveInboxWithUndo() {
   const restore = useRestoreInbox();
   return useCallback(
     (id: string, key: string) => {
+      const turn = beginInboxUndoAction();
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
         store.returnRow(wsId, key);
@@ -96,6 +93,7 @@ export function useArchiveInboxWithUndo() {
         () =>
           toastInboxUndo(t(($) => $.toasts.archived), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
               returnRow();
               void restore(id, { quiet: true });
@@ -129,6 +127,7 @@ export function useArchiveInboxBatchWithUndo() {
       failed: string,
       openKey: string | null,
     ) => {
+      const turn = beginInboxUndoAction();
       const takenIds = collectBatchArchiveIds(qc, wsId, archives);
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
@@ -142,6 +141,7 @@ export function useArchiveInboxBatchWithUndo() {
           if (count === 0) return;
           toastInboxUndo(t(($) => $.toasts.archived_many, { count }), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
               returnRow();
               undoArchiveInboxBatch(qc, wsId, takenIds).catch((err: unknown) =>

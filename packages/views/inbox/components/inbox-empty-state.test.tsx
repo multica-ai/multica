@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { inboxKeys, snoozedInboxOptions } from "@multica/core/inbox/queries";
-import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import { useInboxSelectionStore, type InboxTab } from "@multica/core/inbox/selection-store";
 import type { SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { InboxEmptyState } from "./inbox-empty-state";
-import { hasInboxUndo, takeInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, hasInboxUndo, takeInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 
 const spies = vi.hoisted(() => ({
   restoreInbox: vi.fn((..._args: unknown[]) => Promise.resolve(true)),
   unsnoozeAsync: vi.fn(() => Promise.resolve()),
+  undoMarkDone: vi.fn((..._args: unknown[]) => Promise.resolve()),
   undoUnsubscribe: vi.fn((..._args: unknown[]) => Promise.resolve()),
   undoBatch: vi.fn((..._args: unknown[]) => Promise.resolve()),
 }));
@@ -24,6 +26,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
   useUnsnoozeInbox: () => ({ mutateAsync: spies.unsnoozeAsync }),
+  undoMarkDoneArchiveInbox: (...args: unknown[]) => spies.undoMarkDone(...args),
   undoUnsubscribeArchiveInbox: (...args: unknown[]) => spies.undoUnsubscribe(...args),
   undoArchiveInboxBatch: (...args: unknown[]) => spies.undoBatch(...args),
 }));
@@ -46,7 +49,7 @@ const archivedEntry = {
 const pressZ = (target: Element = document.body) => fireEvent.keyDown(target, { key: "z", code: "KeyZ" });
 
 function renderEmpty({
-  isArchivedView = false,
+  tab = "inbox",
   visibleCount = 0,
   totalActiveCount = 0,
   hasActiveFilters = false,
@@ -55,7 +58,7 @@ function renderEmpty({
   snoozed = [],
   onClearFiltersAndContinue = vi.fn(),
 }: {
-  isArchivedView?: boolean;
+  tab?: InboxTab;
   visibleCount?: number;
   totalActiveCount?: number;
   hasActiveFilters?: boolean;
@@ -80,7 +83,7 @@ function renderEmpty({
       <NavigationProvider value={nav}>
         <InboxEmptyState
           wsId="ws"
-          isArchivedView={isArchivedView}
+          tab={tab}
           visibleCount={visibleCount}
           totalActiveCount={totalActiveCount}
           hasActiveFilters={hasActiveFilters}
@@ -99,7 +102,6 @@ beforeEach(() => {
   useInboxSelectionStore.setState({
     lastClearedByWorkspace: {},
     leftRowKeyByWorkspace: {},
-    sidebarIssueByWorkspace: {},
   });
 });
 afterEach(() => {
@@ -124,7 +126,22 @@ describe("InboxEmptyState", () => {
     expect(screen.queryByRole("button", { name: /New issue/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /1 snoozed/ }));
-    expect(nav.push).toHaveBeenCalledWith(expect.stringContaining("/acme/issues?view=snoozed"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=snoozed");
+  });
+
+  it("rises into Inbox Zero, and shows it at once with reduced motion", () => {
+    const card = () => screen.getByRole("heading", { name: "Inbox cleared" }).closest("[class*='max-w-md']");
+    renderEmpty({ inboxZeroRises: true });
+    expect(card()).toHaveClass("animate-inbox-enter-next");
+    cleanup();
+
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    try {
+      renderEmpty({ inboxZeroRises: true });
+      expect(card()?.className).not.toMatch(/animate-inbox-enter/);
+    } finally {
+      useAppearanceStore.getState().reset();
+    }
   });
 
   it("offers inline undo for the just-archived notification and navigates back on click", async () => {
@@ -151,7 +168,6 @@ describe("InboxEmptyState", () => {
     expect(spies.restoreInbox).toHaveBeenCalledWith("n-1", { quiet: true });
     expect(nav.push).toHaveBeenCalledWith("/acme/issues/MUL-9790");
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
-    expect(useInboxSelectionStore.getState().sidebarIssueByWorkspace.ws).toBe("issue-1");
   });
 
   it("opens a restored notification only once it is back in the Inbox list", async () => {
@@ -211,6 +227,38 @@ describe("InboxEmptyState", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
+  it("undoes a done_archived entry by restoring both status and inbox notification", async () => {
+    useInboxSelectionStore.setState({
+      lastClearedByWorkspace: {
+        ws: {
+          kind: "done_archived",
+          itemId: "n-9",
+          issueId: "issue-9",
+          prevStatus: "in_review",
+          doneRevision: 12,
+          key: "issue-9",
+          label: "MUL-9",
+          href: "/acme/inbox?issue=issue-9",
+          clearedAt: Date.now(),
+        },
+      },
+    });
+    const { nav, qc } = renderEmpty();
+    expect(screen.getByText("Marked MUL-9 as done and archived")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    });
+    expect(spies.undoMarkDone).toHaveBeenCalledWith(qc, "ws", {
+      id: "n-9",
+      issueId: "issue-9",
+      prevStatus: "in_review",
+      expectedRevision: 12,
+      unarchive: true,
+    });
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-9");
+  });
+
   it("undoes with Z once the toast is gone, and shows the shortcut beside the undo", async () => {
     useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
     const { nav } = renderEmpty();
@@ -228,7 +276,7 @@ describe("InboxEmptyState", () => {
     useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
     const { nav } = renderEmpty();
     const toastUndo = vi.fn();
-    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo });
+    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo, turn: beginInboxUndoAction() });
 
     await act(async () => pressZ());
     expect(toastUndo).toHaveBeenCalledOnce();
@@ -280,7 +328,7 @@ describe("InboxEmptyState", () => {
 
   it("does not answer Z in the archived view", async () => {
     useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
-    renderEmpty({ isArchivedView: true });
+    renderEmpty({ tab: "archived" });
     await act(async () => pressZ());
     expect(spies.restoreInbox).not.toHaveBeenCalled();
   });
@@ -303,8 +351,17 @@ describe("InboxEmptyState", () => {
   });
 
   it("keeps the archived empty state quiet and separate from Inbox Zero", () => {
-    renderEmpty({ isArchivedView: true });
+    renderEmpty({ tab: "archived" });
     expect(screen.getByText("No archived notifications")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Inbox cleared" })).toBeNull();
+  });
+
+  it("says nothing is snoozed on an empty Snoozed tab, without the Inbox Zero undo", async () => {
+    useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
+    renderEmpty({ tab: "snoozed" });
+    expect(screen.getByText("Nothing snoozed")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Inbox cleared" })).toBeNull();
+    await act(async () => pressZ());
+    expect(spies.restoreInbox).not.toHaveBeenCalled();
   });
 });

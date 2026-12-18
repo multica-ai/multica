@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -189,13 +190,13 @@ func TestUpdateIssueDescriptionGoesThroughTheLiveSession(t *testing.T) {
 
 	var updated IssueResponse
 	putIssueForTest(t, id, map[string]any{
-		"description": "Mine", "description_base_revision": *start.DescriptionRevision, "status": "in_progress",
+		"description": "Mine", "description_base_revision": *start.DescriptionRevision,
 	}).Want(http.StatusOK).JSON(&updated)
 	if got.BaseContent == nil || *got.BaseContent != "Base" || got.Actor.ID != testUserID {
 		t.Fatalf("write must carry the description at its base revision: %+v", got)
 	}
-	if updated.Description == nil || *updated.Description != "Mine" || updated.Status != "in_progress" {
-		t.Fatalf("description and status must both land: %+v", updated)
+	if updated.Description == nil || *updated.Description != "Mine" {
+		t.Fatalf("description must land: %+v", updated)
 	}
 
 	mu.Lock()
@@ -219,6 +220,89 @@ func TestUpdateIssueDescriptionGoesThroughTheLiveSession(t *testing.T) {
 		if p == "/internal/documents/issue:"+id+"/write" {
 			t.Fatalf("expected_revision write must not go through the live session: %v", paths[writes:])
 		}
+	}
+}
+
+// An update that changes the description and other fields commits as one
+// transaction, so a field refused there cannot leave the description changed.
+// The live session takes the result afterwards.
+func TestUpdateIssueDescriptionWithOtherFieldsIsOneTransaction(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	id := dbfx.Issue(t, "mixed", testutil.Cols{"description": "Base"})
+	document := "issue:" + id
+
+	var mu sync.Mutex
+	var calls []string
+	var synced []collab.WriteRequest
+	loaded := false
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.URL.Path)
+		switch r.URL.Path {
+		case "/internal/documents/" + document + "/flush":
+			if loaded {
+				_, _ = w.Write([]byte(`{"loaded":true,"revision":1}`))
+			} else {
+				_, _ = w.Write([]byte(`{"loaded":false}`))
+			}
+		case "/internal/documents/" + document + "/write":
+			var req collab.WriteRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			synced = append(synced, req)
+			_, _ = w.Write([]byte(`{"status":"ok","revision":1,"content":"","title":"","merged":false}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+	reset := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		calls, synced = nil, nil
+	}
+
+	// An older client renames the issue from a title someone has since
+	// changed: the title conflicts, and the description must stay as it was.
+	putIssueForTest(t, id, map[string]any{"title": "Renamed elsewhere"}).Want(http.StatusOK)
+	reset()
+	putIssueForTest(t, id, map[string]any{
+		"title": "Mine", "title_base": "mixed", "description": "Mine", "description_base": "Base",
+	}).Want(http.StatusConflict)
+	if current := getIssueForTest(t, id); current.Description == nil || *current.Description != "Base" || current.Title != "Renamed elsewhere" {
+		t.Fatalf("a refused update must change nothing: %+v", current)
+	}
+	mu.Lock()
+	if len(calls) != 0 {
+		t.Fatalf("a refused update must not reach the live session: %v", calls)
+	}
+	mu.Unlock()
+
+	// Nobody has the description open: both fields land, nothing to sync.
+	var updated IssueResponse
+	putIssueForTest(t, id, map[string]any{"description": "Second", "status": "in_progress"}).Want(http.StatusOK).JSON(&updated)
+	if updated.Description == nil || *updated.Description != "Second" || updated.Status != "in_progress" {
+		t.Fatalf("description and status must both land: %+v", updated)
+	}
+	mu.Lock()
+	if len(synced) != 0 {
+		t.Fatalf("an unopened description must not be loaded to sync it: %v", calls)
+	}
+	loaded = true
+	mu.Unlock()
+
+	// Someone has it open: the session takes the new description, merged
+	// from the one the transaction replaced.
+	putIssueForTest(t, id, map[string]any{"description": "Third", "priority": "high"}).Want(http.StatusOK)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(synced) != 1 || synced[0].BaseContent == nil || *synced[0].BaseContent != "Second" ||
+		synced[0].Content == nil || *synced[0].Content != "Third" || synced[0].Actor.ID != testUserID {
+		t.Fatalf("the open session must take the committed description: %+v", synced)
 	}
 }
 
@@ -284,6 +368,116 @@ func TestIssueCollabTicketFollowsTheFlag(t *testing.T) {
 	}
 }
 
+func TestEditIssueDescriptionChecksExpectedRevision(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	id := dbfx.Issue(t, "edits with a revision", testutil.Cols{"description": "Status: draft"})
+	edit := func(expected int64, oldText, newText string) *http.Request {
+		return withURLParam(newRequest("POST", "/api/issues/"+id+"/description/edits", map[string]any{
+			"expected_revision": expected,
+			"edits":             []collab.TextEdit{{OldText: oldText, NewText: newText}},
+		}), "id", id)
+	}
+	var loaded, updated IssueResponse
+	testutil.Call(t, testHandler.GetIssue, withURLParam(newRequest("GET", "/api/issues/"+id, nil), "id", id)).Want(http.StatusOK).JSON(&loaded)
+	testutil.Call(t, testHandler.EditIssueDescription, edit(loaded.Revision, "draft", "ready")).Want(http.StatusOK).JSON(&updated)
+	if updated.Description == nil || *updated.Description != "Status: ready" {
+		t.Fatalf("edit at the current revision not applied: %+v", updated)
+	}
+	var conflict map[string]any
+	testutil.Call(t, testHandler.EditIssueDescription, edit(loaded.Revision, "ready", "stale")).Want(http.StatusConflict).JSON(&conflict)
+	if conflict["code"] != "revision_conflict" {
+		t.Fatalf("stale revision must be refused: %v", conflict)
+	}
+	testutil.Call(t, testHandler.GetIssue, withURLParam(newRequest("GET", "/api/issues/"+id, nil), "id", id)).Want(http.StatusOK).JSON(&loaded)
+	if loaded.Description == nil || *loaded.Description != "Status: ready" {
+		t.Fatalf("a refused edit changed the description: %+v", loaded)
+	}
+	testutil.Call(t, testHandler.EditIssueDescription, edit(0, "ready", "x")).Want(http.StatusBadRequest)
+}
+
+// With live editing on, edits pinned to expected_revision skip the live
+// session: the revision is checked and the edits written under the row lock,
+// and an open session takes the result afterwards.
+func TestEditIssueDescriptionWithExpectedRevisionSkipsTheLiveSession(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	id := dbfx.Issue(t, "pinned edits", testutil.Cols{"description": "Status: draft"})
+	document := "issue:" + id
+
+	var mu sync.Mutex
+	var calls []string
+	var synced []collab.WriteRequest
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.URL.Path)
+		switch r.URL.Path {
+		case "/internal/documents/" + document + "/flush":
+			_, _ = w.Write([]byte(`{"loaded":true,"revision":1}`))
+		case "/internal/documents/" + document + "/write":
+			var req collab.WriteRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			synced = append(synced, req)
+			_, _ = w.Write([]byte(`{"status":"ok","revision":1,"content":"","title":"","merged":false}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+	edit := func(expected int64, oldText, newText string) *testutil.Response {
+		return testutil.Call(t, testHandler.EditIssueDescription, withURLParam(newRequest("POST", "/api/issues/"+id+"/description/edits", map[string]any{
+			"expected_revision": expected,
+			"edits":             []collab.TextEdit{{OldText: oldText, NewText: newText}},
+		}), "id", id))
+	}
+
+	// Someone changes the status after the caller read the issue: the edits
+	// are refused and nothing reaches the live session.
+	stale := getIssueForTest(t, id)
+	putIssueForTest(t, id, map[string]any{"status": "cancelled"}).Want(http.StatusOK)
+	var conflict map[string]any
+	edit(stale.Revision, "draft", "ready").Want(http.StatusConflict).JSON(&conflict)
+	if conflict["code"] != "revision_conflict" {
+		t.Fatalf("stale revision must be refused: %v", conflict)
+	}
+	if current := getIssueForTest(t, id); current.Description == nil || *current.Description != "Status: draft" {
+		t.Fatalf("a refused edit changed the description: %+v", current)
+	}
+	mu.Lock()
+	if len(calls) != 0 {
+		t.Fatalf("a refused edit must not reach the live session: %v", calls)
+	}
+	mu.Unlock()
+
+	// At the current revision the edits commit directly and the open
+	// session takes the new description.
+	current := getIssueForTest(t, id)
+	var updated IssueResponse
+	edit(current.Revision, "draft", "ready").Want(http.StatusOK).JSON(&updated)
+	if updated.Description == nil || *updated.Description != "Status: ready" || updated.Revision <= current.Revision {
+		t.Fatalf("edit at the current revision not applied: %+v", updated)
+	}
+	if reloaded := getIssueForTest(t, id); reloaded.Revision != updated.Revision {
+		t.Fatalf("response must carry the committed revision: got %d, stored %d", updated.Revision, reloaded.Revision)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range calls {
+		if p == "/internal/documents/"+document+"/edit" {
+			t.Fatalf("expected_revision edits must not go through the live session: %v", calls)
+		}
+	}
+	if len(synced) != 1 || synced[0].BaseContent == nil || *synced[0].BaseContent != "Status: draft" ||
+		synced[0].Content == nil || *synced[0].Content != "Status: ready" {
+		t.Fatalf("the open session must take the committed description: %+v", synced)
+	}
+}
+
 func TestEditIssueDescriptionWithoutLiveEditing(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -303,4 +497,5 @@ func TestEditIssueDescriptionWithoutLiveEditing(t *testing.T) {
 		t.Fatalf("stale quote must fail with the current text: %v", failed)
 	}
 	testutil.Call(t, testHandler.EditIssueDescription, edit()).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.EditIssueDescription, edit(collab.TextEdit{OldText: "e", NewText: strings.Repeat("x", 1<<20), ReplaceAll: true})).Want(http.StatusRequestEntityTooLarge)
 }

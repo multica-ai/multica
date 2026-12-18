@@ -209,7 +209,7 @@ export function SourceContextBadge({
         <DialogContent
           showCloseButton={false}
           className={cn(
-            "flex w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[height,max-width] motion-reduce:transition-none",
+            "flex w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[height,max-width] duration-100 motion-reduce:transition-none",
             viewerExpanded
               ? "h-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
               : "h-[min(82%,56rem)] sm:max-w-4xl",
@@ -273,9 +273,9 @@ export function SourceContextBadge({
             {current.display_state !== "unchanged" && (
               <div
                 data-slot="source-context-change-summary"
-                className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-caption"
+                className="flex gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-caption text-foreground"
               >
-                <AlertTriangle className="size-4 shrink-0" aria-hidden />
+                <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="break-words font-medium" role="status" aria-live="polite">
                     {sourceStateSentence}
