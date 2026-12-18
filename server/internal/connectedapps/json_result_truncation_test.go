@@ -26,6 +26,9 @@ func TestJsonResultOversizedStaysValidJSON(t *testing.T) {
 		"ascii":     map[string]any{"items": strings.Repeat("abcdefgh", 10000)},
 		"escaped":   map[string]any{"items": strings.Repeat("\"\\\n\t", 20000)},
 		"emoji":     map[string]any{"items": strings.Repeat("😀", 20000)},
+		// Every quote doubles when escaped into the preview; the envelope
+		// must still keep about half the budget of real content.
+		"quotes": map[string]any{"items": strings.Repeat("\"", 30000)},
 	}
 	for name, v := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -47,8 +50,13 @@ func TestJsonResultOversizedStaysValidJSON(t *testing.T) {
 			if err := json.Unmarshal([]byte(text), &env); err != nil {
 				t.Fatalf("oversized result is not valid JSON: %v", err)
 			}
-			if !env.Truncated || env.Preview == "" {
-				t.Fatalf("expected truncated envelope with a preview, got truncated=%v preview_len=%d", env.Truncated, len(env.Preview))
+			if !env.Truncated {
+				t.Fatalf("expected truncated envelope")
+			}
+			// Escaping at most doubles a byte for these inputs, so a preview
+			// that fills the budget keeps well over a third of it.
+			if len(env.Preview) < maxResultBytes/3 {
+				t.Fatalf("preview kept only %d bytes of a %d-byte budget", len(env.Preview), maxResultBytes)
 			}
 			raw, _ := json.MarshalIndent(v, "", "  ")
 			if !strings.HasPrefix(string(raw), env.Preview) {

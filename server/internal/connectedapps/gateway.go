@@ -328,26 +328,27 @@ func truncatedJSONResult(text string) string {
 		}{Truncated: true, Preview: preview})
 		return string(out)
 	}
-	limit := min(len(text), maxResultBytes)
-	for limit > 0 && !utf8.RuneStart(text[limit]) {
-		limit--
+	// runeFloor backs n up to the start of a UTF-8 character.
+	runeFloor := func(n int) int {
+		for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		return n
 	}
-	for {
-		out := encode(text[:limit])
-		if len(out) <= maxResultBytes || limit == 0 {
-			return out
+	// The encoded size only grows as the preview gets longer, but escaping
+	// (quotes, backslashes, control characters, <>&) can expand each byte
+	// several times over. Binary-search the longest prefix whose envelope
+	// fits; an empty preview always does.
+	lo, hi := 0, min(len(text), maxResultBytes)
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if len(encode(text[:runeFloor(mid)])) <= maxResultBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
 		}
-		// Escaping can expand the preview (quotes, control characters), so
-		// shrink it in proportion to the overflow and retry.
-		next := limit - (len(out) - maxResultBytes) - 1
-		if next < 0 {
-			next = 0
-		}
-		for next > 0 && !utf8.RuneStart(text[next]) {
-			next--
-		}
-		limit = next
 	}
+	return encode(text[:runeFloor(lo)])
 }
 
 type toolCallParams struct {
