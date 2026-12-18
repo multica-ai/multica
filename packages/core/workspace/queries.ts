@@ -6,6 +6,11 @@ export const workspaceKeys = {
   all: (wsId: string) => ["workspaces", wsId] as const,
   list: () => ["workspaces", "list"] as const,
   members: (wsId: string) => ["workspaces", wsId, "members"] as const,
+  /** Under `members` so a member change (incl. `member:added`) refetches them. */
+  memberImportSources: (wsId: string) =>
+    ["workspaces", wsId, "members", "import-sources"] as const,
+  memberImportCandidates: (wsId: string, sourceWsId: string) =>
+    ["workspaces", wsId, "members", "import-candidates", sourceWsId] as const,
   invitations: (wsId: string) => ["workspaces", wsId, "invitations"] as const,
   shareLinks: (wsId: string) => ["workspaces", wsId, "share-links"] as const,
   myInvitations: () => ["invitations", "mine"] as const,
@@ -221,6 +226,23 @@ export function shareLinkListOptions(wsId: string, enabled = true) {
     queryKey: workspaceKeys.shareLinks(wsId),
     queryFn: () => api.listShareLinks(wsId),
     enabled: enabled && !!wsId,
+  });
+}
+
+/** Owner/admin only: the server refuses other roles. */
+export function memberImportSourcesOptions(wsId: string, enabled = true) {
+  return queryOptions({
+    queryKey: workspaceKeys.memberImportSources(wsId),
+    queryFn: () => api.listMemberImportSources(wsId),
+    enabled: enabled && !!wsId,
+  });
+}
+
+export function memberImportCandidatesOptions(wsId: string, sourceWsId: string | null) {
+  return queryOptions({
+    queryKey: workspaceKeys.memberImportCandidates(wsId, sourceWsId ?? ""),
+    queryFn: () => api.listMemberImportCandidates(wsId, sourceWsId ?? ""),
+    enabled: !!wsId && !!sourceWsId,
   });
 }
 

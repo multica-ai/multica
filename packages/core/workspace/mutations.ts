@@ -42,6 +42,22 @@ export function useCreateWorkspace() {
   });
 }
 
+/**
+ * Adds members of another workspace directly. Not optimistic: the server
+ * decides per user who is added, so the lists refetch once it answers.
+ */
+export function useImportMembers(wsId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { source_workspace_id: string; user_ids: string[] }) =>
+      api.importMembers(wsId, data),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
+      qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
+    },
+  });
+}
+
 export function useLeaveWorkspace() {
   const qc = useQueryClient();
   return useMutation({

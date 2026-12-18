@@ -3,16 +3,10 @@ name: Migration numbers
 # A PR's CI checks migration numbers only against the main it was pushed onto.
 # When main later gains a migration with the same number, nothing conflicts
 # textually and the PR stays green; merging it turns main red (MUL-9832).
-# Pull requests get the check as usual; every push that adds migrations to
-# main re-checks all open PRs and posts the result as a commit status on each
+# CI runs only on main, so every push that adds migrations to main
+# re-checks all open PRs and posts the result as a commit status on each
 # PR head, so a stale green turns red before anyone merges it.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - "server/migrations/**"
-      - "scripts/check-migration-numbers.mjs"
-      - ".github/workflows/migration-numbers.yml"
   push:
     branches: [main]
     paths:

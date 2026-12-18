@@ -170,6 +170,10 @@ func cookieDomain() string {
 // Derived from the scheme of FRONTEND_ORIGIN — browsers silently drop Secure
 // cookies received on a plain-HTTP page, so the flag has to track the actual
 // user-facing scheme rather than a coarser environment name.
+// SecureCookies reports whether cookies set for the browser app must carry
+// the Secure flag, for cookies other packages set themselves.
+func SecureCookies() bool { return isSecureCookie() }
+
 func isSecureCookie() bool {
 	raw := strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	if raw == "" {
