@@ -1825,7 +1825,7 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 }
 
 const lockAutopilotTriggerForUpdate = `-- name: LockAutopilotTriggerForUpdate :one
-SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id FROM autopilot_trigger
+SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at FROM autopilot_trigger
 WHERE id = $1 AND autopilot_id = $2
 FOR NO KEY UPDATE
 `
@@ -1858,6 +1858,7 @@ func (q *Queries) LockAutopilotTriggerForUpdate(ctx context.Context, arg LockAut
 		&i.PublishedByID,
 		&i.CreatedByType,
 		&i.CreatedByID,
+		&i.ScheduleChangedAt,
 	)
 	return i, err
 }
