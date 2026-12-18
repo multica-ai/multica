@@ -85,5 +85,12 @@
     "system": "系統",
     "system_notifications": "系統通知",
     "chat_replies": "包含聊天回覆"
+  },
+  "preferences": {
+    "title": "偏好設定",
+    "auto_fold_agent_handoffs": {
+      "title": "收合小隊內部交接",
+      "hint": "自動收合任務時間軸中 AI 代理之間的過程交接留言。"
+    }
   }
 }

@@ -95,15 +95,44 @@ vi.mock("./issue-header-card", () => ({ IssueHeaderCard: "IssueHeaderCard" }));
 vi.mock("./issue-description", () => ({ IssueDescription: "IssueDescription" }));
 vi.mock("./issue-reaction-row", () => ({ IssueReactionRow: "IssueReactionRow" }));
 vi.mock("./activity-row", () => ({ ActivityRow: "ActivityRow" }));
-vi.mock("./comment-card", () => ({ CommentCard: "CommentCard" }));
+vi.mock("./comment-card", () => ({
+  CommentCard: "CommentCard",
+  MobileTopLevelHandoffFoldBar: "MobileTopLevelHandoffFoldBar",
+  MobileTopLevelHandoffCollapseBar: "MobileTopLevelHandoffCollapseBar",
+}));
 vi.mock("@/data/stores/last-viewed-store", () => ({
   useLastViewedStore: Object.assign(
     (select: (state: unknown) => unknown) => select({ markViewed: vi.fn() }),
     { getState: () => ({ getLastViewed: () => undefined }) },
   ),
 }));
+const mobileHandoffState = vi.hoisted(() => ({
+  autoFoldAgentHandoffs: true,
+  expandedByIssue: {} as Record<string, ReadonlySet<string>>,
+  hydratePreference: vi.fn(),
+  setAutoFoldAgentHandoffs: vi.fn(),
+  setExpanded: vi.fn((issueId: string, commentIds: readonly string[], expand: boolean) => {
+    const next = new Set(mobileHandoffState.expandedByIssue[issueId] ?? []);
+    for (const cid of commentIds) {
+      if (expand) next.add(cid);
+      else next.delete(cid);
+    }
+    mobileHandoffState.expandedByIssue[issueId] = next;
+  }),
+  expandAll: vi.fn(),
+  collapseAll: vi.fn(),
+}));
+vi.mock("@/data/stores/handoff-expand-store", () => ({
+  useMobileHandoffExpandStore: (select: (state: typeof mobileHandoffState) => unknown) =>
+    select(mobileHandoffState),
+  selectMobileExpandedHandoffs: (issueId: string) => (state: typeof mobileHandoffState) =>
+    state.expandedByIssue[issueId] ?? new Set<string>(),
+}));
 vi.mock("@/lib/markdown/image-sequence", () => ({ ImageSequenceProvider: "ImageSequenceProvider" }));
-vi.mock("@/data/queries/issues", () => ({ issueAttachmentsOptions: () => ({}) }));
+vi.mock("@/data/queries/issues", () => ({
+  issueAttachmentsOptions: () => ({}),
+  issueTasksOptions: () => ({}),
+}));
 vi.mock("@/data/workspace-store", () => ({
   useWorkspaceStore: (select: (state: unknown) => unknown) => select({ currentWorkspaceId: "workspace-1" }),
 }));
