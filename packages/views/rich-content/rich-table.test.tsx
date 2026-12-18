@@ -394,6 +394,50 @@ describe("RichTable", () => {
     }
   });
 
+  it("persists layout widths when dragging in a zoomed preview", () => {
+    const { table } = renderTable();
+    const cols = (table: HTMLTableElement) => Array.from(table.querySelectorAll("col"), (col) => col.style.width);
+    table.style.setProperty("--preview-doc-zoom", "2");
+    const rect = vi.spyOn(HTMLTableCellElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 60));
+    try {
+      const handle = screen.getByRole("separator", { name: "Resize Relation column" });
+      fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 });
+      fireEvent.pointerMove(window, { clientX: 148, pointerId: 1 });
+      fireEvent.pointerUp(window, { pointerId: 1 });
+      expect(cols(table)).toEqual(["100px", "124px", "100px"]);
+      fireEvent.doubleClick(handle);
+      expect(cols(table)).toEqual(["100px", "100px", "100px"]);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it.each([0.5, 1, 2, 3])("positions table actions in layout pixels at %sx", (zoom) => {
+    const model = { header: ["Station"], headerText: ["Station"], rows: [], rowText: [] };
+    const { container } = render(
+      <RichTableFrame
+        model={model}
+        getMarkdown={() => ""}
+        rowAction={() => <button>Row</button>}
+        columnAction={() => <button>Column</button>}
+      >
+        <thead><tr><th>Station</th></tr></thead>
+      </RichTableFrame>,
+    );
+    const table = container.querySelector("table")!;
+    table.style.setProperty("--preview-doc-zoom", String(zoom));
+    const cell = table.rows[0]!.cells[0]!;
+    const rect = (x: number, y: number, w: number, h: number) =>
+      new DOMRect(50 + x * zoom, 100 + y * zoom, w * zoom, h * zoom);
+    table.closest(".rich-table")!.getBoundingClientRect = () => rect(0, 0, 200, 80);
+    table.closest(".tableWrapper")!.getBoundingClientRect = () => rect(40, 10, 160, 70);
+    table.rows[0]!.getBoundingClientRect = () => rect(40, 10, 180, 40);
+    cell.getBoundingClientRect = () => rect(40, 10, 180, 40);
+    fireEvent.pointerMove(cell);
+    expect(screen.getByText("Row").parentElement).toHaveStyle({ left: "12px", top: "30px" });
+    expect(screen.getByText("Column").parentElement).toHaveStyle({ left: "172px", top: "14px" });
+  });
+
   it("resizes a column from the keyboard, persists it, and resets", async () => {
     const { table, unmount } = renderTable();
     const handle = screen.getByRole("separator", { name: "Resize Relation column" });
