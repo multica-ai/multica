@@ -147,7 +147,7 @@ handle @auth {
 }
 ```
 
-Also set [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) in `.env` to the trusted proxy address the backend sees (`/32` for one IPv4 address or `/128` for one IPv6 address). Otherwise clients behind the proxy share its limit, even without Redis. The examples route `/collab` to the backend for live editing in Docs.
+Also set [`MULTICA_TRUSTED_PROXIES`](/environment-variables) in `.env` to the trusted proxy address the backend sees (`/32` for one IPv4 address or `/128` for one IPv6 address). Otherwise clients behind the proxy share its limit, even without Redis. The examples route `/collab` to the backend for live editing in Docs.
 
 <Tabs items={["Two domains", "Single origin"]}>
 <Tab value="Two domains">

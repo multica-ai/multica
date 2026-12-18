@@ -197,8 +197,8 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 에이전트 실행이 시간당 보낼 수 있는 API 요청 수. 에이전트 소유자마다 워크스페이스별로 집계합니다. `0`이면 무제한 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 클라이언트 IP 하나에 시간당 허용하는 인증 실패 횟수. 넘으면 API가 `401` 대신 `429`로 응답. `0`이면 무제한 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce`는 `RATE_LIMIT_API_*` 한도를 넘은 요청을 `429`로 거부, `observe`는 메트릭과 `X-RateLimit-*` 헤더로만 보고, `off`는 끔 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 비어 있음 | `X-Forwarded-For`를 제공하도록 허용할 proxy CIDR, 쉼표로 구분 |
-| `MULTICA_TRUSTED_PROXIES` | 비어 있음 | 자동화 webhook과 실시간 연결에서 사용할 신뢰 proxy CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 비어 있음 | `X-Forwarded-For`로 클라이언트 주소를 전달하도록 허용할 proxy CIDR, 쉼표로 구분. 속도 제한, webhook, 실시간 연결, 요청 로그, 감사 기록에서 사용합니다. 리버스 프록시 뒤에서는 필수입니다 |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 비어 있음 | `MULTICA_TRUSTED_PROXIES`의 이전 이름(사용 중단). 둘 다 설정하면 두 목록을 모두 신뢰합니다 |
 
 reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 합니다. 모든 출처를 그대로 신뢰하지 마세요. 클라이언트가 전달 IP를 위조할 수 있습니다.
 
@@ -216,7 +216,7 @@ reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 �
 | `COMPOSE_PROFILES` | Compose | 비어 있음 | `collab`을 추가(`COMPOSE_PROFILES=collab`)해 collab 서비스를 시작합니다 |
 | `COLLAB_INTERNAL_URL` | backend | 비어 있음(Compose는 `COLLAB_SECRET`에서 `http://collab:8095`를 유도) | backend가 collab에 연결하는 URL. 이 값이나 `COLLAB_SECRET` 중 하나라도 비어 있으면 실시간 공동 편집이 꺼집니다 |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | collab이 문서를 불러오고 저장하는 backend 콜백 리스너 주소. 공개 포트나 리버스 프록시로 노출하지 마세요. 공개 리스너는 해당 경로에 `403`을 반환합니다 |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 클라이언트 IP 하나가 `/collab`을 통해 동시에 열 수 있는 WebSocket 상한. 프록시 뒤에서는 `RATE_LIMIT_TRUSTED_PROXIES`를 사용합니다 |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 클라이언트 IP 하나가 `/collab`을 통해 동시에 열 수 있는 WebSocket 상한. 프록시 뒤에서는 `MULTICA_TRUSTED_PROXIES`를 사용합니다 |
 | `MULTICA_API_URL` | collab | 필수(Compose는 `http://backend:8096` 설정) | collab이 backend 콜백 리스너에 연결하는 URL |
 | `COLLAB_PORT` | collab | `8095` | collab 서비스 리스닝 포트 |
 | `MULTICA_CDN_DOMAIN` | collab | 비어 있음 | backend가 반환하는 CDN 도메인과 일치해야 합니다(S3는 `CLOUDFRONT_DOMAIN`, 로컬 업로드는 `LOCAL_UPLOAD_BASE_URL` 호스트명, 미설정 시 빈 값) |

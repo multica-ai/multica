@@ -199,6 +199,12 @@ backend:
     # addresses (alice@example.com) or whole domains (*@example.com).
     # Empty = no restriction. Anyone else gets 403 on every API call.
     accessAllowedEmails: ""
+    # Comma-separated CIDRs of the ingress controller / load balancer in front
+    # of the backend. Only connections from these addresses may supply
+    # X-Forwarded-For; without it every request is attributed to the proxy's
+    # address in rate limits, request logs and audit records. Example: the
+    # pod CIDR of your ingress controller, e.g. "10.0.0.0/8".
+    trustedProxies: ""
     # Set to "1" or "true" to disable first-party anonymous self-host
     # telemetry collection and delivery.
     doNotTrack: ""

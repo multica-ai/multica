@@ -197,8 +197,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | API requests per hour for agent runs, counted per agent owner per workspace; `0` is unlimited |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Failed authentications per hour from one client IP before the API answers `429` instead of `401`; `0` is unlimited |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuses requests past the `RATE_LIMIT_API_*` limits with `429`; `observe` only reports them in metrics and the `X-RateLimit-*` headers; `off` turns them off |
-| `RATE_LIMIT_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to provide `X-Forwarded-For` |
-| `MULTICA_TRUSTED_PROXIES` | empty | Trusted proxy CIDRs for automation webhooks and realtime connections |
+| `MULTICA_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to report the client address through `X-Forwarded-For`. Used by rate limits, webhooks, realtime connections, request logs and audit records. Required behind a reverse proxy |
+| `RATE_LIMIT_TRUSTED_PROXIES` | empty | Deprecated alias of `MULTICA_TRUSTED_PROXIES`; both lists are trusted when both are set |
 
 Deployments behind a reverse proxy must list their real proxy ranges. Do not blanket-trust all sources, or clients can forge forwarded IPs.
 
@@ -216,7 +216,7 @@ The hourly `RATE_LIMIT_API_*` limits require `REDIS_URL`. If Redis is unset, the
 | `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
 | `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `MULTICA_TRUSTED_PROXIES` behind a proxy |
 | `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
 | `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
 | `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |

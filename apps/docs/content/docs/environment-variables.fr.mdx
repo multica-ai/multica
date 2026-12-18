@@ -197,8 +197,8 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requêtes API par heure pour les exécutions d'agents, comptées par propriétaire d'agent et par espace de travail ; `0` signifie illimité |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Échecs d'authentification par heure depuis une même IP cliente avant que l'API réponde `429` au lieu de `401` ; `0` signifie illimité |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuse avec `429` les requêtes au-delà des limites `RATE_LIMIT_API_*` ; `observe` se contente de les signaler dans les métriques et les en-têtes `X-RateLimit-*` ; `off` les désactive |
-| `RATE_LIMIT_TRUSTED_PROXIES` | vide | CIDR des proxys autorisés à fournir `X-Forwarded-For`, séparés par des virgules |
-| `MULTICA_TRUSTED_PROXIES` | vide | CIDR des proxys de confiance pour les webhooks d'automatisation et les connexions en temps réel |
+| `MULTICA_TRUSTED_PROXIES` | vide | CIDR des proxys autorisés à transmettre l'adresse du client via `X-Forwarded-For`, séparés par des virgules. Utilisé par les limites de débit, les webhooks, les connexions en temps réel, les journaux de requêtes et les journaux d'audit. Obligatoire derrière un reverse proxy |
+| `RATE_LIMIT_TRUSTED_PROXIES` | vide | Ancien nom (obsolète) de `MULTICA_TRUSTED_PROXIES` ; si les deux sont définis, les deux listes sont approuvées |
 
 Les déploiements situés derrière un proxy inverse doivent lister les plages d'adresses réelles de leurs proxys. Ne faites pas confiance à toutes les sources sans distinction, sinon les clients peuvent falsifier les IP transmises.
 
@@ -216,7 +216,7 @@ Les [documents de l'espace de travail](/workspace-docs) s'enregistrent d'eux-mê
 | `COMPOSE_PROFILES` | Compose | vide | Ajoutez `collab` (`COMPOSE_PROFILES=collab`) pour démarrer le service collab |
 | `COLLAB_INTERNAL_URL` | backend | vide (Compose déduit `http://collab:8095` depuis `COLLAB_SECRET`) | Adresse où le backend joint collab ; la co-édition en direct est désactivée dès que cette variable ou `COLLAB_SECRET` est vide |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Adresse d'écoute des callbacks collab de chargement et d'enregistrement. Gardez-la hors des ports publiés et des proxies inverses ; le port public répond `403` sur ces chemins |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `RATE_LIMIT_TRUSTED_PROXIES` derrière un proxy |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de co-édition qu'une même IP cliente peut ouvrir simultanément sur `/collab` ; utilise `MULTICA_TRUSTED_PROXIES` derrière un proxy |
 | `MULTICA_API_URL` | collab | requis (Compose définit `http://backend:8096`) | Adresse où collab joint l'écouteur de callbacks du backend |
 | `COLLAB_PORT` | collab | `8095` | Port d'écoute du service collab |
 | `MULTICA_CDN_DOMAIN` | collab | vide | Doit correspondre au domaine CDN renvoyé par le backend (`CLOUDFRONT_DOMAIN` avec S3, ou l'hôte de `LOCAL_UPLOAD_BASE_URL` en stockage local ; vide sinon) |
