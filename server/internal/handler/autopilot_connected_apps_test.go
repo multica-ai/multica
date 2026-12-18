@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,8 +15,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 type autopilotAppsFixture struct {
@@ -550,5 +551,220 @@ func TestAutopilotRunOnly_RequestConnectionWithoutIssueOrChatIsObservableAndClea
 	}
 	if taskCount != 1 {
 		t.Fatalf("task count after resolving non-resumable request = %d, want 1 (only original run_only task %s)", taskCount, uuidToString(run.TaskID))
+	}
+}
+
+func (f *autopilotAppsFixture) gatewayInitialize(t *testing.T, token string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2025-03-26"},
+	})
+	req := httptest.NewRequest(http.MethodPost, connectedapps.GatewayPath, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	f.h.AppsGateway(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("initialize status = %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Result struct {
+			Instructions string `json:"instructions"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode initialize response (%s): %v", w.Body.String(), err)
+	}
+	return resp.Result.Instructions
+}
+
+func TestAutopilotRunOnly_GatewayInitializeMatchesNonResumableBehavior(t *testing.T) {
+	f := newAutopilotAppsFixture(t)
+	ctx := context.Background()
+
+	if w := f.putAgentApps(t, testUserID, []map[string]string{
+		{"toolkit_slug": "notion", "account_scope": "personal", "level": "write"},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("putAgentApps: %d %s", w.Code, w.Body.String())
+	}
+
+	// 1) run_only autopilot task: MCP initialize must NOT promise auto-resume.
+	ap := f.createRunOnlyAutopilot(t, "Silent Check", testUserID)
+	if _, _, err := f.apSvc.DispatchAutopilotManual(ctx, ap, pgtype.UUID{}, nil, parseUUID(testUserID)); err != nil {
+		t.Fatalf("DispatchAutopilotManual: %v", err)
+	}
+	claimed := f.claimNextTask(t)
+	runOnlyInstructions := f.gatewayInitialize(t, extractGatewayBearerToken(t, claimed.Agent.McpConfig))
+	if !strings.Contains(runOnlyInstructions, "this run will not be resumed automatically") || strings.Contains(runOnlyInstructions, "you will be resumed") {
+		t.Fatalf("run_only initialize instructions = %q", runOnlyInstructions)
+	}
+
+	// 2) Issue task: MCP initialize must keep existing auto-resume instructions.
+	issueTaskID := createHandlerTestTaskForAgentOnIssue(t, f.agentID, f.issueID)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET originator_user_id = $1, accountable_user_id = $1, originator_source = 'direct_human', status = 'running' WHERE id = $2`, testUserID, issueTaskID); err != nil {
+		t.Fatalf("prepare issue task: %v", err)
+	}
+	issueToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(issueTaskID))
+	if err != nil {
+		t.Fatalf("MintTaskToken: %v", err)
+	}
+	issueInstructions := f.gatewayInitialize(t, issueToken)
+	if !strings.Contains(issueInstructions, "you will be resumed after it is connected.") {
+		t.Fatalf("issue initialize instructions = %q", issueInstructions)
+	}
+}
+
+func TestConnectedAppsInboxTitle_IsolatesPrivateProjectAutopilotFromOutsideAdmin(t *testing.T) {
+	f := newAutopilotAppsFixture(t)
+	pp := newPrivateProjectFixture(t)
+	ctx := context.Background()
+
+	// Hand the agent to pp.insider (a non-admin member of the private project) on a
+	// dedicated public runtime so readiness passes and a team connect request fans
+	// out to all workspace admins — including pp.outsideAdmin (not in the private
+	// project) and testUserID (member of the private project).
+	publicRT := dbfx.Runtime(t, pp.marker+"-rt", testutil.Cols{"owner_id": testUserID, "visibility": "public"})
+	f.runtimeID = publicRT
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1, runtime_id = $2 WHERE id = $3`, pp.insider, publicRT, f.agentID); err != nil {
+		t.Fatalf("set agent owner/runtime: %v", err)
+	}
+	agent, err := f.h.Queries.GetAgent(ctx, parseUUID(f.agentID))
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{
+		{"toolkit_slug": "notion", "account_scope": "team", "level": "write"},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("putAgentApps: %d %s", w.Code, w.Body.String())
+	}
+
+	secretTitle := pp.marker + " Private Acquisition Autopilot"
+	apID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id":    testWorkspaceID,
+		"title":           secretTitle,
+		"description":     "Confidential review",
+		"assignee_type":   "agent",
+		"assignee_id":     f.agentID,
+		"status":          "active",
+		"execution_mode":  "run_only",
+		"project_id":      pp.projectID,
+		"created_by_type": "member",
+		"created_by_id":   pp.insider,
+	})
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+		testPool.Exec(bg, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
+		testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, apID)
+	})
+
+	// Confirm the outside admin truly cannot read this private-project autopilot.
+	getW := httptest.NewRecorder()
+	f.h.GetAutopilot(getW, withURLParam(appsReqAs(t, pp.outsideAdmin, http.MethodGet, "/api/autopilots/"+apID, nil), "id", apID))
+	if getW.Code != http.StatusNotFound {
+		t.Fatalf("outsideAdmin GetAutopilot = %d, want 404", getW.Code)
+	}
+
+	ap, err := f.h.Queries.GetAutopilot(ctx, parseUUID(apID))
+	if err != nil {
+		t.Fatalf("load autopilot: %v", err)
+	}
+	if _, _, err := f.apSvc.DispatchAutopilotManual(ctx, ap, pgtype.UUID{}, nil, parseUUID(pp.insider)); err != nil {
+		t.Fatalf("DispatchAutopilotManual: %v", err)
+	}
+	claimed := f.claimNextTask(t)
+	mcpToken := extractGatewayBearerToken(t, claimed.Agent.McpConfig)
+
+	code, text, isErr := f.gateway(t, mcpToken, "apps_request_connection", map[string]any{
+		"app": "notion", "summary": "Connect workspace Notion",
+	})
+	if code != http.StatusOK || isErr {
+		t.Fatalf("apps_request_connection(notion team) = %d isErr=%v text=%q", code, isErr, text)
+	}
+
+	// Outside admin MUST NOT see the private-project autopilot title in Inbox — falls back to agent name.
+	var outsideTitle string
+	if err := testPool.QueryRow(ctx, `
+		SELECT title FROM inbox_item
+		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
+		ORDER BY created_at DESC LIMIT 1`,
+		testWorkspaceID, pp.outsideAdmin).Scan(&outsideTitle); err != nil {
+		t.Fatalf("query outsideAdmin inbox: %v", err)
+	}
+	if outsideTitle != agent.Name || strings.Contains(outsideTitle, pp.marker) {
+		t.Fatalf("outsideAdmin inbox title = %q, want agent name %q without secret marker %q", outsideTitle, agent.Name, pp.marker)
+	}
+
+	// Workspace owner (who IS a member of the private project) sees the autopilot title.
+	var insiderAdminTitle string
+	if err := testPool.QueryRow(ctx, `
+		SELECT title FROM inbox_item
+		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
+		ORDER BY created_at DESC LIMIT 1`,
+		testWorkspaceID, testUserID).Scan(&insiderAdminTitle); err != nil {
+		t.Fatalf("query insider admin inbox: %v", err)
+	}
+	if insiderAdminTitle != secretTitle {
+		t.Fatalf("project-member admin inbox title = %q, want %q", insiderAdminTitle, secretTitle)
+	}
+}
+
+func TestConnectedAppsInboxTitle_NeverLeaksPrivateDocTriggerSummary(t *testing.T) {
+	f := newAutopilotAppsFixture(t)
+	pp := newPrivateProjectFixture(t)
+	ctx := context.Background()
+
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET owner_id = $1 WHERE id = $2`, pp.insider, f.agentID); err != nil {
+		t.Fatalf("set agent owner to insider: %v", err)
+	}
+	agent, err := f.h.Queries.GetAgent(ctx, parseUUID(f.agentID))
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{
+		{"toolkit_slug": "notion", "account_scope": "team", "level": "write"},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("putAgentApps: %d %s", w.Code, w.Body.String())
+	}
+
+	// Simulate a private doc comment task (doc_id set, issue_id & chat_session_id NULL)
+	// whose trigger_summary holds the private comment excerpt.
+	secretComment := pp.marker + " private doc comment body"
+	docID := dbid.NewV7()
+	threadID := dbid.NewV7()
+	commentID := dbid.NewV7()
+	taskID := dbfx.Task(t, f.agentID, testutil.Cols{
+		"runtime_id":          f.runtimeID,
+		"status":              "running",
+		"doc_id":              uuidToString(docID),
+		"doc_thread_id":       uuidToString(threadID),
+		"doc_comment_id":      uuidToString(commentID),
+		"trigger_summary":     secretComment,
+		"originator_user_id":  pp.insider,
+		"accountable_user_id": pp.insider,
+		"originator_source":   "direct_human",
+	})
+	tok, err := f.h.ConnectedApps.MintTaskToken(parseUUID(taskID))
+	if err != nil {
+		t.Fatalf("MintTaskToken: %v", err)
+	}
+
+	code, text, isErr := f.gateway(t, tok, "apps_request_connection", map[string]any{
+		"app": "notion", "summary": "Connect workspace Notion",
+	})
+	if code != http.StatusOK || isErr {
+		t.Fatalf("apps_request_connection(notion team) = %d isErr=%v text=%q", code, isErr, text)
+	}
+
+	var outsideTitle string
+	if err := testPool.QueryRow(ctx, `
+		SELECT title FROM inbox_item
+		WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'app_connect_requested'
+		ORDER BY created_at DESC LIMIT 1`,
+		testWorkspaceID, pp.outsideAdmin).Scan(&outsideTitle); err != nil {
+		t.Fatalf("query outsideAdmin inbox: %v", err)
+	}
+	if outsideTitle != agent.Name || strings.Contains(outsideTitle, pp.marker) {
+		t.Fatalf("outsideAdmin inbox title = %q, want agent name %q without secret comment %q", outsideTitle, agent.Name, pp.marker)
 	}
 }

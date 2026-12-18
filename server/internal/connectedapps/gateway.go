@@ -209,7 +209,7 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "multica-apps", "version": "1"},
-			"instructions":    gatewayInstructions,
+			"instructions":    gatewayInstructionsFor(rn),
 		}
 	case "ping":
 		resp.Result = map[string]any{}
@@ -231,11 +231,21 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 	return resp, notification
 }
 
-const gatewayInstructions = "Multica apps. Use apps_list to see your apps, apps_search_tools to find a tool, apps_get_tool for its input schema, then apps_run_tool. " +
-	"Allowed calls run immediately and return their result. Never work around a blocked call. " +
-	"If the task needs an account that is not connected, use apps_request_connection and end your turn; you will be resumed after it is connected. " +
-	"If you need an app that apps_list does not show, call apps_request_connection with its slug (e.g. googlecalendar) and end your turn: " +
-	"the person who started the run may add it to you and connect their account."
+func (rn *run) resumable() bool {
+	return rn != nil && (rn.task.IssueID.Valid || rn.task.ChatSessionID.Valid)
+}
+
+func gatewayInstructionsFor(rn *run) string {
+	followUp := "you will be resumed after it is connected. "
+	if !rn.resumable() {
+		followUp = "this run will not be resumed automatically; future runs will use it once connected. "
+	}
+	return "Multica apps. Use apps_list to see your apps, apps_search_tools to find a tool, apps_get_tool for its input schema, then apps_run_tool. " +
+		"Allowed calls run immediately and return their result. Never work around a blocked call. " +
+		"If the task needs an account that is not connected, use apps_request_connection and end your turn; " + followUp +
+		"If you need an app that apps_list does not show, call apps_request_connection with its slug (e.g. googlecalendar) and end your turn: " +
+		"the person who started the run may add it to you and connect their account."
+}
 
 func gatewayTools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
@@ -692,7 +702,7 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 	if app.AccountScope == ScopeTeam {
 		who = "the workspace admins are"
 	}
-	resumable := rn.task.IssueID.Valid || rn.task.ChatSessionID.Valid
+	resumable := rn.resumable()
 	if isIncrementalScopes {
 		followUp := "you will be resumed after authorization."
 		if !resumable {
@@ -737,7 +747,7 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 		return textResult("could not send the request", true)
 	}
 	followUp := "you will be resumed after they do."
-	if !rn.task.IssueID.Valid && !rn.task.ChatSessionID.Valid {
+	if !rn.resumable() {
 		followUp = "this run will not be resumed automatically; future runs will use the app once added and connected."
 	}
 	return textResult(fmt.Sprintf("requested: the person who triggered this run is asked to add %s to you and connect their account (request %s). "+

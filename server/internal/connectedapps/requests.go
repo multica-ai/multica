@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -911,8 +912,8 @@ func (s *Service) deliver(ctx context.Context, req db.AppActionRequest, notifTyp
 		}
 	} else if !req.TaskID.Valid {
 		title = appLabel(req.ToolkitSlug)
-	} else if task, err := s.q.GetAgentTask(ctx, req.TaskID); err == nil && task.TriggerSummary.Valid && strings.TrimSpace(task.TriggerSummary.String) != "" {
-		title = strings.TrimSpace(task.TriggerSummary.String)
+	} else if apTitle := s.visibleAutopilotTitle(ctx, req.WorkspaceID, req.TaskID, recipient); apTitle != "" {
+		title = apTitle
 	}
 	var body string
 	severity := "action_required"
@@ -979,6 +980,47 @@ func (s *Service) deliver(ctx context.Context, req db.AppActionRequest, notifTyp
 	if err != nil {
 		slog.Warn("connectedapps: create inbox item failed", "request_id", util.UUIDToString(req.ID), "error", err)
 	}
+}
+
+// visibleAutopilotTitle returns the autopilot's title for an autopilot-backed
+// task when recipient is permitted to see that autopilot, or "" otherwise.
+// Non-autopilot tasks (such as private doc comments or quick-create runs)
+// always return "" so task.TriggerSummary never leaks private content into
+// another member's Inbox. Any lookup error fails closed.
+func (s *Service) visibleAutopilotTitle(ctx context.Context, workspaceID, taskID, recipient pgtype.UUID) string {
+	if !recipient.Valid {
+		return ""
+	}
+	task, err := s.q.GetAgentTask(ctx, taskID)
+	if err != nil || !task.AutopilotRunID.Valid {
+		return ""
+	}
+	run, err := s.q.GetAutopilotRun(ctx, task.AutopilotRunID)
+	if err != nil {
+		return ""
+	}
+	ap, err := s.q.GetAutopilotInWorkspace(ctx, db.GetAutopilotInWorkspaceParams{
+		ID:          run.AutopilotID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return ""
+	}
+	member, err := s.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      recipient,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return ""
+	}
+	hidden, err := projectaccess.ForMember(ctx, s.q, member)
+	if err != nil || !hidden.CanSeeProject(ap.ProjectID) {
+		return ""
+	}
+	if summary := strings.TrimSpace(task.TriggerSummary.String); task.TriggerSummary.Valid && summary != "" {
+		return summary
+	}
+	return strings.TrimSpace(ap.Title)
 }
 
 // RunSweeper runs Sweep every minute until ctx ends. Safe on every replica:
