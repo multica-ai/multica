@@ -484,6 +484,14 @@
         "label": "Discussion suivante",
         "description": "Ouvre la discussion située en dessous de celle ouverte dans la liste, sur la page Discussion, dans la fenêtre de discussion et dans la liste Discussion de la barre latérale."
       },
+      "previousTopic": {
+        "label": "Sujet précédent",
+        "description": "Affiche le sujet situé au-dessus de celui ouvert dans le panneau des sujets de la discussion ouverte, sur la page Discussion."
+      },
+      "nextTopic": {
+        "label": "Sujet suivant",
+        "description": "Affiche le sujet situé en dessous de celui ouvert dans le panneau des sujets de la discussion ouverte, sur la page Discussion."
+      },
       "findInIssue": {
         "label": "Rechercher dans la tâche",
         "description": "Rechercher dans la tâche ouverte."

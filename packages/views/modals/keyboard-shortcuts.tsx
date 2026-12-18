@@ -76,7 +76,12 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
   },
   {
     id: "chat",
-    rows: [action("previousChat"), action("nextChat")],
+    rows: [
+      action("previousChat"),
+      action("nextChat"),
+      action("previousTopic"),
+      action("nextTopic"),
+    ],
   },
   {
     id: "navigation",

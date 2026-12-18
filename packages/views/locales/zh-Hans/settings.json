@@ -478,6 +478,14 @@
         "label": "下一个聊天",
         "description": "在聊天页、聊天窗和侧栏的聊天列表中，打开列表里当前聊天下方的聊天。"
       },
+      "previousTopic": {
+        "label": "上一个话题",
+        "description": "在聊天页中，显示当前聊天话题栏里所选话题上方的话题。"
+      },
+      "nextTopic": {
+        "label": "下一个话题",
+        "description": "在聊天页中，显示当前聊天话题栏里所选话题下方的话题。"
+      },
       "findInIssue": {
         "label": "在任务中查找",
         "description": "搜索当前打开的任务详情。"

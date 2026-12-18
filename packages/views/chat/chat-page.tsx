@@ -37,7 +37,11 @@ import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
 import { useComposerFocusRequest } from "./components/use-chat-input-focus";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
-import { stepChat, useChatSwitchShortcuts } from "./components/use-chat-switch-shortcuts";
+import {
+  stepChat,
+  TOPIC_STEP_ACTIONS,
+  useChatSwitchShortcuts,
+} from "./components/use-chat-switch-shortcuts";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
@@ -51,8 +55,10 @@ import {
 import { ChatTopicComposerChip } from "./components/chat-topic-composer-chip";
 import {
   sendTopicIdForTarget,
+  topicRailFilters,
   topicTargetForFilter,
   useChatTopicMerges,
+  useChatTopics,
   type ChatTopicFilter,
   type ChatTopicTarget,
 } from "./components/use-chat-topics";
@@ -353,6 +359,34 @@ export function ChatPage() {
       const targetId = stepChat(ordered.map((s) => s.id), c.activeSessionId, step);
       const target = ordered.find((s) => s.id === targetId);
       if (target) openSession(target, step === "next" ? "next" : "prev", true);
+    },
+  });
+
+  // Previous / Next topic: the open chat's topics in the rail's order (All
+  // messages, General, the open topics), whether or not the rail is showing.
+  // From a closed topic, Next goes to All messages and Previous to the last
+  // open topic. The cursor stays in, or moves to, the compose box.
+  const { open: openTopics } = useChatTopics(c.activeSessionId, topicsEnabled);
+  // Where the last step went, until the URL and the filter read from it catch
+  // up: a quick second press counts from there, not from the topic still shown.
+  const steppedToRef = useRef<{ filter: ChatTopicFilter } | null>(null);
+  useEffect(() => {
+    steppedToRef.current = null;
+  }, [topicFilter, c.activeSessionId]);
+  useChatSwitchShortcuts({
+    scope: "page",
+    enabled: isSurfaceActive && topicsEnabled && !!c.activeSessionId,
+    actions: TOPIC_STEP_ACTIONS,
+    onStep: (step) => {
+      if (!c.activeSessionId) return;
+      // stepChat takes ids; All messages (null) goes in as "".
+      const ids = topicRailFilters(openTopics).map((filter) => filter ?? "");
+      const from = steppedToRef.current ? steppedToRef.current.filter : topicFilter;
+      const target = stepChat(ids, from ?? "", step);
+      if (target === null) return;
+      steppedToRef.current = { filter: target || null };
+      requestComposerFocus(c.activeSessionId, "page", { fromKeyboard: true });
+      setTopicFilter(target || null);
     },
   });
 

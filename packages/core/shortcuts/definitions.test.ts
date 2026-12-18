@@ -4,6 +4,7 @@ import {
   createShortcutChord,
   createShortcutSequence,
   formatShortcut,
+  getDefaultShortcut,
   isShortcutAllowedForAction,
   isShortcutSafeInEditable,
   isReservedShortcut,
@@ -52,37 +53,36 @@ afterEach(() => {
 
 describe("keyboard shortcut definitions", () => {
   it("keeps every shipped default inside the action safety policy", () => {
-    for (const action of SHORTCUT_ACTIONS) {
-      if (!action.defaultShortcut) continue;
-      expect(
-        isShortcutAllowedForAction(
-          action.id,
-          action.defaultShortcut,
-          "macos",
-        ),
-      ).toBe(true);
-      expect(
-        isShortcutAllowedForAction(
-          action.id,
-          action.defaultShortcut,
-          "windows",
-        ),
-      ).toBe(true);
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        for (const action of SHORTCUT_ACTIONS) {
+          const shortcut = getDefaultShortcut(action.id, platform, runtime);
+          if (!shortcut) continue;
+          expect(
+            isShortcutAllowedForAction(action.id, shortcut, platform, runtime),
+            `${action.id} default on ${platform}/${runtime}`,
+          ).toBe(true);
+        }
+      }
     }
   });
 
   it("ships at most one action per default binding", () => {
-    const seen: { id: ShortcutActionId; shortcut: ReturnType<typeof createShortcutChord> }[] = [];
-    for (const action of SHORTCUT_ACTIONS) {
-      const shortcut = action.defaultShortcut;
-      if (!shortcut) continue;
-      const clash = seen.find(
-        (other) =>
-          shortcutChordEquals(other.shortcut, shortcut) &&
-          !shortcutActionsShareKey(other.id, action.id),
-      );
-      expect(clash?.id, `${action.id} duplicates ${clash?.id}`).toBeUndefined();
-      seen.push({ id: action.id, shortcut });
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        const seen: { id: ShortcutActionId; shortcut: ReturnType<typeof createShortcutChord> }[] = [];
+        for (const action of SHORTCUT_ACTIONS) {
+          const shortcut = getDefaultShortcut(action.id, platform, runtime);
+          if (!shortcut) continue;
+          const clash = seen.find(
+            (other) =>
+              shortcutChordEquals(other.shortcut, shortcut) &&
+              !shortcutActionsShareKey(other.id, action.id),
+          );
+          expect(clash?.id, `${action.id} duplicates ${clash?.id} on ${platform}/${runtime}`).toBeUndefined();
+          seen.push({ id: action.id, shortcut });
+        }
+      }
     }
   });
 
@@ -164,6 +164,45 @@ describe("keyboard shortcut definitions", () => {
     expect(shortcutMatchesEvent(previous, keyEvent("{", { metaKey: true, shiftKey: true }), "macos")).toBe(false);
     expect(formatShortcut(previous, "macos")).toBe("⌘[");
     expect(formatShortcut(SHORTCUT_ACTION_BY_ID.nextChat.defaultShortcut, "linux")).toBe("Ctrl+]");
+  });
+
+  it("binds Previous / Next topic to Shift on the chat keys, with Option in macOS browsers", () => {
+    const shiftChord = (key: string) => createShortcutChord(key, { primary: true, shift: true });
+    const optionChord = (key: string) => createShortcutChord(key, { primary: true, alt: true });
+    // macOS browsers switch their own tabs on ⇧⌘[ / ⇧⌘] and never pass them on.
+    expect(getDefaultShortcut("previousTopic", "macos", "web")).toEqual(optionChord("["));
+    expect(getDefaultShortcut("nextTopic", "macos", "web")).toEqual(optionChord("]"));
+    expect(getDefaultShortcut("previousTopic", "macos", "desktop")).toEqual(shiftChord("{"));
+    expect(getDefaultShortcut("nextTopic", "macos", "desktop")).toEqual(shiftChord("}"));
+    for (const platform of ["windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        expect(getDefaultShortcut("previousTopic", platform, runtime)).toEqual(shiftChord("{"));
+        expect(getDefaultShortcut("nextTopic", platform, runtime)).toEqual(shiftChord("}"));
+      }
+    }
+    // Every other action's default is the same everywhere.
+    for (const action of SHORTCUT_ACTIONS) {
+      if (action.id === "previousTopic" || action.id === "nextTopic") continue;
+      expect(getDefaultShortcut(action.id, "macos", "web")).toEqual(action.defaultShortcut);
+    }
+    expect(SHORTCUT_ACTION_BY_ID.previousTopic.allowInEditable).toBe(true);
+    expect(isReservedShortcut(shiftChord("{"), "macos", "web")).toBe(true);
+    expect(isReservedShortcut(shiftChord("]"), "macos", "web")).toBe(true);
+    expect(isReservedShortcut(shiftChord("{"), "macos", "desktop")).toBe(false);
+    expect(isReservedShortcut(shiftChord("{"), "windows", "web")).toBe(false);
+    expect(isReservedShortcut(optionChord("["), "macos", "web")).toBe(false);
+    // The keys as they arrive: Shift+[ types "{"; Option+[ composes "“", named by its key.
+    expect(shortcutMatchesEvent(shiftChord("{"), keyEvent("{", { metaKey: true, shiftKey: true }), "macos")).toBe(true);
+    expect(shortcutMatchesEvent(shiftChord("}"), keyEvent("}", { ctrlKey: true, shiftKey: true }), "windows")).toBe(true);
+    expect(
+      shortcutMatchesEvent(optionChord("["), keyEvent("\u201c", { code: "BracketLeft", metaKey: true, altKey: true }), "macos"),
+    ).toBe(true);
+    expect(shortcutMatchesEvent(shiftChord("{"), keyEvent("[", { metaKey: true }), "macos")).toBe(false);
+    expect(formatShortcut(shiftChord("{"), "macos")).toBe("⇧⌘[");
+    expect(formatShortcut(shiftChord("}"), "windows")).toBe("Ctrl+Shift+]");
+    expect(formatShortcut(optionChord("["), "macos")).toBe("⌥⌘[");
+    // A "{" without Shift (another layout) keeps its own name.
+    expect(formatShortcut(createShortcutChord("{", { primary: true }), "macos")).toBe("⌘{");
   });
 
   it("ships defaults for Copy issue link (⇧L) and Copy issue ID (⌘.) on every platform/runtime", () => {
@@ -698,7 +737,8 @@ describe("shortcut sequences", () => {
     expect(SHORTCUT_ACTION_BY_ID.goSettings.defaultShortcut).toBeNull();
     expect(SHORTCUT_ACTION_BY_ID.showShortcuts.defaultShortcut).toEqual(createShortcutChord("?", { shift: true }));
     for (const action of SHORTCUT_ACTIONS) {
-      if (action.defaultShortcut) expect(isShortcutAllowedForAction(action.id, action.defaultShortcut)).toBe(true);
+      const shortcut = getDefaultShortcut(action.id);
+      if (shortcut) expect(isShortcutAllowedForAction(action.id, shortcut)).toBe(true);
     }
   });
 

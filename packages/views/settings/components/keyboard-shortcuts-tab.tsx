@@ -322,6 +322,8 @@ function ShortcutRow({
     "cyclePageWidth",
     "previousChat",
     "nextChat",
+    "previousTopic",
+    "nextTopic",
     "unsubscribeArchiveInboxItem",
     "runIssueQuickAction",
     "replyToIssue",

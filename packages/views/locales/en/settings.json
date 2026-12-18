@@ -484,6 +484,14 @@
         "label": "Next chat",
         "description": "Open the chat below the open one in the list, on the Chat page, in the chat window and in the sidebar's Chat list."
       },
+      "previousTopic": {
+        "label": "Previous topic",
+        "description": "Show the topic above the open one in the topics rail of the open chat, on the Chat page."
+      },
+      "nextTopic": {
+        "label": "Next topic",
+        "description": "Show the topic below the open one in the topics rail of the open chat, on the Chat page."
+      },
       "findInIssue": {
         "label": "Find in issue",
         "description": "Search within the open issue detail."

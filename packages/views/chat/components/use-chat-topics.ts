@@ -38,6 +38,15 @@ export function useChatTopics(sessionId: string | null | undefined, enabled: boo
   return { topics, ...split, isLoading: enabled && isLoading };
 }
 
+/**
+ * The filters the rail lists before its Closed group, in its order: All
+ * messages (null), General, then the open topics. Previous / Next topic step
+ * through these.
+ */
+export function topicRailFilters(open: readonly ChatTopic[]): ChatTopicFilter[] {
+  return [null, GENERAL_TOPIC, ...open.map((topic) => topic.id)];
+}
+
 const NO_MERGES: ChatTopicMerges = {};
 
 /**

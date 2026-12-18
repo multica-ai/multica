@@ -121,6 +121,29 @@ describe("shortcut store", () => {
     expect(findShortcutConflict("nextChat", createShortcutChord("K", { primary: true }))).toBe("openSearch");
   });
 
+  it("resolves Previous / Next topic to the platform's default, and keeps no override for it", () => {
+    const option = createShortcutChord("[", { primary: true, alt: true });
+    const shift = createShortcutChord("{", { primary: true, shift: true });
+    configureShortcutPlatform("macos");
+    configureShortcutRuntime("web");
+    expect(getShortcut("previousTopic")).toEqual(option);
+    expect(getShortcut("nextTopic")).toEqual(createShortcutChord("]", { primary: true, alt: true }));
+    // Re-recording the default is not an override.
+    useShortcutStore.getState().setShortcut("previousTopic", option);
+    expect(useShortcutStore.getState().overrides).toEqual({});
+    // A browser on macOS never passes ⇧⌘[ on, so it can't be recorded there.
+    useShortcutStore.getState().setShortcut("previousTopic", shift);
+    expect(getShortcut("previousTopic")).toEqual(option);
+    // The topic keys are taken for other actions.
+    expect(findShortcutConflict("createIssue", option)).toBe("previousTopic");
+    configureShortcutRuntime("desktop");
+    expect(getShortcut("previousTopic")).toEqual(shift);
+    configureShortcutPlatform("windows");
+    configureShortcutRuntime("web");
+    expect(getShortcut("nextTopic")).toEqual(createShortcutChord("}", { primary: true, shift: true }));
+    expect(findShortcutConflict("previousChat", shift)).toBe("previousTopic");
+  });
+
   it("treats an Option chord saved under its glyph as taken by the same keypress", () => {
     configureShortcutPlatform("macos");
     useShortcutStore.getState().setShortcut(

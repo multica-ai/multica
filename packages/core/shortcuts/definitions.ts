@@ -15,6 +15,8 @@ export type ShortcutActionId =
   | "newChat"
   | "previousChat"
   | "nextChat"
+  | "previousTopic"
+  | "nextTopic"
   | "findInIssue"
   | "archiveInboxItem"
   | "markDoneArchiveInboxItem"
@@ -89,6 +91,11 @@ export interface ShortcutActionDefinition {
    * chat, and Go back everywhere else.
    */
   sharesKeyWith?: readonly ShortcutActionId[];
+  /**
+   * The default where it differs by platform or runtime; `defaultShortcut`
+   * is the default everywhere else. Read it through `getDefaultShortcut`.
+   */
+  platformDefault?: (platform: ShortcutPlatform, runtime: ShortcutRuntime) => ShortcutChord | null;
 }
 
 export function createShortcutChord(
@@ -118,6 +125,22 @@ export function createShortcutSequence(
 
 const primary = (key: string) =>
   createShortcutChord(key, { primary: true });
+
+// Previous / Next topic: Shift on the Previous / Next chat keys. Shift+[
+// types "{" on US layouts, and that is the key the event carries. Browsers on
+// macOS keep ⇧⌘[ / ⇧⌘] for switching their own tabs and never pass them to
+// the page, so there Option takes Shift's place (⌥⌘[ / ⌥⌘]). Elsewhere, and
+// in the desktop app, Shift it is.
+const topicKey = (bracket: "[" | "]") => {
+  const shifted = createShortcutChord(bracket === "[" ? "{" : "}", { primary: true, shift: true });
+  return {
+    defaultShortcut: shifted,
+    platformDefault: (platform: ShortcutPlatform, runtime: ShortcutRuntime) =>
+      platform === "macos" && runtime === "web"
+        ? createShortcutChord(bracket, { primary: true, alt: true })
+        : shifted,
+  };
+};
 
 const go = (key: string) => createShortcutSequence("G", createShortcutChord(key));
 
@@ -175,6 +198,10 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     allowInEditable: true,
     sharesKeyWith: ["goForward"],
   },
+  // The open chat's topics, in the rail's order: All messages, General, then
+  // the open topics. Chat page only; see `topicKey` for the keys.
+  { id: "previousTopic", category: "general", ...topicKey("["), allowInEditable: true },
+  { id: "nextTopic", category: "general", ...topicKey("]"), allowInEditable: true },
   { id: "findInIssue", category: "general", defaultShortcut: primary("F"), allowInEditable: true },
   {
     id: "archiveInboxItem",
@@ -313,6 +340,19 @@ export function shortcutActionsShareKey(left: ShortcutActionId, right: ShortcutA
     !!SHORTCUT_ACTION_BY_ID[left].sharesKeyWith?.includes(right) ||
     !!SHORTCUT_ACTION_BY_ID[right].sharesKeyWith?.includes(left)
   );
+}
+
+/**
+ * An action's default on `platform` and `runtime`: its `platformDefault` when
+ * it has one, else `defaultShortcut`.
+ */
+export function getDefaultShortcut(
+  actionId: ShortcutActionId,
+  platform: ShortcutPlatform = getShortcutPlatform(),
+  runtime: ShortcutRuntime = getShortcutRuntime(),
+): ShortcutChord | null {
+  const action = SHORTCUT_ACTION_BY_ID[actionId];
+  return action.platformDefault ? action.platformDefault(platform, runtime) : action.defaultShortcut;
 }
 
 export type FixedShortcutConflictId =
@@ -544,7 +584,12 @@ export function formatShortcut(
     Underscore: "_",
     Space: "Space",
   };
-  const key = keyLabels[shortcut.key] ?? shortcut.key;
+  // Shift+[ arrives as "{" on US layouts; with Shift shown, name the key.
+  const shiftedBrackets: Record<string, string> = { "{": "[", "}": "]" };
+  const key =
+    keyLabels[shortcut.key] ??
+    (modifiers.shift ? shiftedBrackets[shortcut.key] : undefined) ??
+    shortcut.key;
 
   if (platform === "macos") {
     return [
@@ -647,6 +692,13 @@ const MACOS_PRIMARY_RESERVED_VARIANTS: Record<string, ReservedVariants> = {
   F: ["control"],
 };
 
+// Browsers on macOS switch to the previous / next tab on ⇧⌘[ / ⇧⌘] (the
+// event carries "{" / "}" on US layouts) and don't pass them to the page.
+// The desktop app has no such menu item, so it can use them.
+const MACOS_BROWSER_PRIMARY_RESERVED_VARIANTS: Record<string, ReservedVariants> = {
+  "[": ["shift"], "]": ["shift"], "{": ["shift"], "}": ["shift"],
+};
+
 // Toggle Developer Tools in Electron's default menu, whose accelerators fire
 // even when the page handles the keydown. Browsers let a page claim the same
 // chord, so these stay recordable on web.
@@ -700,6 +752,9 @@ export function isReservedShortcut(
     }
     const mac = platform === "macos";
     if (mac && isReservedIn(MACOS_PRIMARY_RESERVED_VARIANTS, shortcut)) return true;
+    if (mac && runtime !== "desktop" && isReservedIn(MACOS_BROWSER_PRIMARY_RESERVED_VARIANTS, shortcut)) {
+      return true;
+    }
     if (runtime === "desktop") {
       const desktopVariants = mac
         ? MACOS_DESKTOP_PRIMARY_RESERVED_VARIANTS

@@ -6,7 +6,7 @@ import { defaultStorage } from "../platform/storage";
 import {
   FIXED_CONFLICT_SHORTCUTS,
   SHORTCUT_ACTIONS,
-  SHORTCUT_ACTION_BY_ID,
+  getDefaultShortcut,
   isShortcutAllowedForAction,
   parseLegacyShortcut,
   shortcutActionsShareKey,
@@ -127,7 +127,7 @@ export const useShortcutStore = create<ShortcutState>()(
             return state;
           }
           const next = { ...state.overrides };
-          if (shortcutChordEquals(shortcut, SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut)) {
+          if (shortcutChordEquals(shortcut, getDefaultShortcut(actionId))) {
             delete next[actionId];
           } else {
             next[actionId] = shortcut;
@@ -167,7 +167,7 @@ export function resolveShortcut(
 ): ShortcutChord | null {
   return Object.prototype.hasOwnProperty.call(overrides, actionId)
     ? overrides[actionId] ?? null
-    : SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
+    : getDefaultShortcut(actionId);
 }
 
 export function useShortcut(actionId: ShortcutActionId): ShortcutChord | null {

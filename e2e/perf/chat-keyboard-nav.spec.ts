@@ -42,13 +42,27 @@ const sessions = rows.map(([title, pinned, archived, unread], i) => ({
   updated_at: new Date(Date.parse(at) - i * 60_000).toISOString(),
 }));
 const idOf = (title: string) => sessions.find((s) => s.title === title)!.id;
+// Topics of "Release plan", in the order the server lists them: the rail
+// shows All messages, General, then the open ones; the closed one is apart.
+const topics = [
+  ["Pricing", "open"],
+  ["Old idea", "closed"],
+  ["Launch checklist", "open"],
+].map(([title, status], i) => ({
+  id: `cccc000${i}-5555-4555-8555-555555555555`,
+  chat_session_id: idOf("Release plan"), number: i + 1, ref: `T${i + 1}`, title, status,
+  merged_into_id: null, open_question_count: 0, status_line: "",
+  last_activity_at: at, created_at: at, updated_at: at,
+  created_by_type: "member", created_by_id: userId, restarted_at: null,
+}));
+const topicId = (title: string) => topics.find((t) => t.title === title)!.id;
 const listOrder = ["Pinned brief", "Release plan", "Billing export", "Weekly report", "Onboarding notes"];
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: "en-US", serviceWorkers: "block" });
 
-function responseFor(path: string, method: string): unknown {
+function responseFor(path: string, method: string, withTopics = false): unknown {
   switch (path) {
-    case "/api/config": return { feature_flags: {}, allow_signup: true };
+    case "/api/config": return { feature_flags: withTopics ? { chat_topics: true } : {}, allow_signup: true };
     case "/api/me": return {
       id: userId, name: "Keys User", email: "keys@example.test", avatar_url: null,
       language: "en", onboarded_at: at, onboarding_questionnaire: { source: "other" },
@@ -95,7 +109,17 @@ function responseFor(path: string, method: string): unknown {
     case "/draft-restores": return { restores: [] };
     case "/wakeups": return [];
     case "": return session;
-    default: return undefined;
+    case "/topics": return { topics: withTopics && session.title === "Release plan" ? topics : [] };
+    default: {
+      const note = /^\/topics\/([^/]+)\/note$/.exec(match[2]);
+      if (withTopics && note) {
+        return {
+          topic_id: note[1], revision: 0, summary: "", status: "", decisions: [], open_questions: [],
+          links: [], updated_at: null, updated_by_type: null, updated_by_id: null,
+        };
+      }
+      return undefined;
+    }
   }
 }
 
@@ -106,7 +130,12 @@ const WINDOWS_UA =
 
 type Platform = "macos" | "windows" | "linux";
 
-async function setup(page: Page, baseURL: string, platform: Platform, { windowOpen = false } = {}) {
+async function setup(
+  page: Page,
+  baseURL: string,
+  platform: Platform,
+  { windowOpen = false, withTopics = false } = {},
+) {
   const origin = new URL(baseURL).origin;
   const errors: string[] = [];
   const unexpected: string[] = [];
@@ -134,7 +163,7 @@ async function setup(page: Page, baseURL: string, platform: Platform, { windowOp
       return route.abort();
     }
     if (!url.pathname.startsWith("/api/")) return route.continue();
-    const body = responseFor(url.pathname, route.request().method());
+    const body = responseFor(url.pathname, route.request().method(), withTopics);
     if (url.pathname === "/api/chat/sessions" && body !== undefined) sessionLists += 1;
     if (body === undefined) {
       if (url.pathname.startsWith("/api/chat")) {
@@ -300,6 +329,58 @@ for (const platform of ["macos", "windows", "linux"] as const) {
       // On the Chat page now, the page takes the next press.
       await page.keyboard.press(`${mod}+BracketRight`);
       await sessionInUrl(page, "Release plan");
+      await expectComposerFocused(page);
+      expect(state.errors).toEqual([]);
+      expect(state.unexpected).toEqual([]);
+    });
+
+    // ⌥⌘[ / ⌥⌘] in a browser on macOS, which keeps ⇧⌘[ / ⇧⌘] for its tabs;
+    // Ctrl+Shift+[ / Ctrl+Shift+] on Windows and Linux.
+    const topicKey = (bracket: "BracketLeft" | "BracketRight") =>
+      platform === "macos" ? `Meta+Alt+${bracket}` : `Control+Shift+${bracket}`;
+
+    test("Chat page: steps through the open chat's topics, keeps the cursor in the compose box and stops at the ends", async ({ page, baseURL }) => {
+      const state = await setup(page, baseURL!, platform, { withTopics: true });
+      await page.goto(`/keys/chat?session=${idOf("Release plan")}`);
+      await ready(page);
+      await page.locator('[data-mc="chat-input"] [contenteditable="true"]').first().click();
+      await expectComposerFocused(page);
+      const topicInUrl = (title: string) => expect(page).toHaveURL(new RegExp(`topic=${title === "General" ? "general" : topicId(title)}`));
+
+      // All messages has nothing above it.
+      await page.keyboard.press(topicKey("BracketLeft"));
+      await page.waitForTimeout(300);
+      await expect(page).not.toHaveURL(/topic=/);
+
+      await page.keyboard.press(topicKey("BracketRight"));
+      await topicInUrl("General");
+      await expectComposerFocused(page);
+      await page.keyboard.type("For general");
+      expect(await composerText(page)).toContain("For general");
+
+      // The open topics in the server's order; the closed one is never a stop.
+      for (const title of ["Pricing", "Launch checklist"]) {
+        await page.keyboard.press(topicKey("BracketRight"));
+        await topicInUrl(title);
+        await expectComposerFocused(page);
+      }
+      await page.keyboard.press(topicKey("BracketRight"));
+      await page.waitForTimeout(300);
+      await topicInUrl("Launch checklist");
+
+      for (const title of ["Pricing", "General"]) {
+        await page.keyboard.press(topicKey("BracketLeft"));
+        await topicInUrl(title);
+        await expectComposerFocused(page);
+      }
+      await page.keyboard.press(topicKey("BracketLeft"));
+      await expect(page).not.toHaveURL(/topic=/);
+      await sessionInUrl(page, "Release plan");
+      await expectComposerFocused(page);
+
+      // Quick presses each count: three from All messages reach the last topic.
+      for (let i = 0; i < 3; i++) await page.keyboard.press(topicKey("BracketRight"));
+      await topicInUrl("Launch checklist");
       await expectComposerFocused(page);
       expect(state.errors).toEqual([]);
       expect(state.unexpected).toEqual([]);

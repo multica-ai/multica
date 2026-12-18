@@ -484,6 +484,14 @@
         "label": "Chat siguiente",
         "description": "Abre el chat que está debajo del abierto en la lista, en la página Chat, en la ventana de chat y en la lista de Chat de la barra lateral."
       },
+      "previousTopic": {
+        "label": "Tema anterior",
+        "description": "Muestra el tema que está encima del abierto en el panel de temas del chat abierto, en la página Chat."
+      },
+      "nextTopic": {
+        "label": "Tema siguiente",
+        "description": "Muestra el tema que está debajo del abierto en el panel de temas del chat abierto, en la página Chat."
+      },
       "findInIssue": {
         "label": "Buscar en la tarea",
         "description": "Busca dentro del detalle de la tarea abierta."

@@ -9,6 +9,7 @@ export {
   shortcutFirstStep,
   shortcutFromEvent,
   shortcutActionsShareKey,
+  getDefaultShortcut,
   shortcutChordEquals,
   shortcutMatchesEvent,
   shortcutModifiersMatchEvent,

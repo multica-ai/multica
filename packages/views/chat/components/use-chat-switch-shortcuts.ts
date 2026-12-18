@@ -8,6 +8,7 @@ import {
   isPortalLayerShortcutTarget,
   isShortcutRecorderTarget,
   shortcutMatchesEvent,
+  type ShortcutActionId,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 
@@ -42,10 +43,19 @@ export function stepChat(
   return orderedIds[index + (step === "next" ? 1 : -1)] ?? null;
 }
 
+/** The actions a surface steps with: [previous, next]. */
+export type ChatStepActions = readonly [ShortcutActionId, ShortcutActionId];
+
+export const CHAT_STEP_ACTIONS: ChatStepActions = ["previousChat", "nextChat"];
+export const TOPIC_STEP_ACTIONS: ChatStepActions = ["previousTopic", "nextTopic"];
+
 /** Which way a key event steps, by the bindings in Settings › Shortcuts. */
-export function chatStepFromEvent(event: KeyboardEvent): ChatStep | null {
-  if (shortcutMatchesEvent(getShortcut("previousChat"), event)) return "previous";
-  if (shortcutMatchesEvent(getShortcut("nextChat"), event)) return "next";
+export function chatStepFromEvent(
+  event: KeyboardEvent,
+  [previous, next]: ChatStepActions = CHAT_STEP_ACTIONS,
+): ChatStep | null {
+  if (shortcutMatchesEvent(getShortcut(previous), event)) return "previous";
+  if (shortcutMatchesEvent(getShortcut(next), event)) return "next";
   return null;
 }
 
@@ -73,8 +83,8 @@ export function isChatSwitchTarget(
 }
 
 /**
- * Previous / Next chat (⌘[ / ⌘] by default, Ctrl on Windows and Linux) on one
- * chat surface. Listens on the window in the capture phase so it runs before
+ * Previous / Next chat (⌘[ / ⌘] by default, Ctrl on Windows and Linux), or
+ * with `TOPIC_STEP_ACTIONS` Previous / Next topic, on one chat surface. Listens on the window in the capture phase so it runs before
  * the app-wide Go back / Go forward, which share the keys outside a chat.
  *
  * A key is left alone when it belongs to something else: an input other than
@@ -87,10 +97,13 @@ export function useChatSwitchShortcuts({
   scope,
   enabled,
   rootRef,
+  actions = CHAT_STEP_ACTIONS,
   onStep,
 }: {
   scope: ChatSwitchScope;
   enabled: boolean;
+  /** Previous / Next chat by default; the Chat page passes the topic pair too. */
+  actions?: ChatStepActions;
   /** The surface's root, marked with `CHAT_SWITCH_SCOPE_ATTR`; unused by the page. */
   rootRef?: RefObject<Element | null>;
   onStep: (step: ChatStep) => void;
@@ -102,7 +115,7 @@ export function useChatSwitchShortcuts({
     if (!enabled) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return;
-      const step = chatStepFromEvent(event);
+      const step = chatStepFromEvent(event, actions);
       if (!step) return;
       const { target } = event;
       if (!isChatSwitchTarget(target, scope, rootRef?.current ?? null)) return;
@@ -120,5 +133,5 @@ export function useChatSwitchShortcuts({
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [enabled, scope, rootRef]);
+  }, [enabled, scope, rootRef, actions]);
 }

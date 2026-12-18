@@ -55,6 +55,10 @@ window they step through the bottom bar's chips; from the sidebar's Chat list
 they open the next chat in Chat. After every step `document.activeElement` must
 be the compose editor. Caret and selection keys in the compose box must still
 edit the text, and outside a chat the keys must stay Go back and Go forward.
+With the chat topics flag on, Previous topic and Next topic (`⌥⌘[` / `⌥⌘]` in a
+browser on macOS, `Ctrl+Shift+[` / `Ctrl+Shift+]` on Windows and Linux) step
+through All messages, General and the open topics, skip the closed topic, stop
+at either end and keep the cursor in the compose box.
 Same synthetic boundaries as the chat session lists.
 
 ```bash
