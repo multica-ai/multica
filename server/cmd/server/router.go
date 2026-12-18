@@ -617,6 +617,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
+		h.GithubStarRelayStore = handler.NewRedisGithubStarRelayStore(rdb)
 		h.LivenessStore = handler.NewRedisLivenessStore(rdb)
 		h.QoderRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.WebhookRateLimit{Limit: 6, Window: time.Minute})
 		h.WebhookRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.DefaultWebhookRateLimit())
@@ -1883,6 +1884,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
 		r.Post("/runtimes/{runtimeId}/environment-commands/{commandId}/result", h.ReportEnvironmentCommandResult)
+		r.Post("/runtimes/{runtimeId}/github-star/claim", h.ClaimDaemonGithubStarRequest)
+		r.Post("/runtimes/{runtimeId}/github-star/{requestId}/complete", h.CompleteDaemonGithubStarRequest)
 
 		r.Get("/tasks/{taskId}/status", h.GetTaskStatus)
 		r.Post("/tasks/{taskId}/start", h.StartTask)
@@ -1900,6 +1903,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/messages", h.ReportTaskMessages)
 		r.Get("/tasks/{taskId}/messages", h.ListTaskMessages)
 		r.Post("/tasks/{taskId}/cancel-ack", h.AckTaskCancelled)
+		r.Post("/tasks/{taskId}/process-cleanup-confirmed", h.ConfirmTaskProcessCleanup)
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
@@ -2032,6 +2036,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/check", h.CheckStarPromptGithubStar)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/star", h.StarStarPromptGithubStar)
 		// Account deletion (MUL-10578) is for the person themselves, signed in
 		// through a session: the handlers also refuse personal access tokens.
 		r.With(handler.RequireHumanActor).Get("/api/me/deletion/preflight", h.GetAccountDeletionPreflight)
@@ -2816,6 +2823,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/resolve", h.ResolveComment)
 				r.Delete("/resolve", h.UnresolveComment)
 				r.Post("/pin", h.PinComment)
+				// Agent questions (MUL-7067): a member answers the card.
+				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -3280,6 +3289,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 				r.Put("/", h.UpdateIssue)
 				r.Post("/description/edits", h.EditIssueDescription)
 				r.Get("/comments", h.ListComments)
+				r.Get("/comments/{commentId}", h.GetIssueComment)
 				r.Get("/pinned-comments", h.ListPinnedComments)
 				r.Post("/comments", h.CreateComment)
 			})

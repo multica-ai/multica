@@ -75,14 +75,25 @@
       "in_review": "Delivered, waiting on human review. Finalizes the autopilot run.",
       "blocked": "Stalled on an external dependency.",
       "done": "Completed.",
-      "cancelled": "Decided not to do."
+      "cancelled": "Decided not to do.",
+      "backlog_auto_start": "Unstarted. Assigning an agent or squad here starts work right away."
     },
     "pr_auto_complete_badge": "Set when PRs merge",
     "built_in_locked": "Built-in statuses drive system behavior, so they can't be edited or archived. You can still reorder them.",
     "builtin_badge": "Built-in",
     "workflow_usage_one": "{{count}} workflow uses it",
     "workflow_usage_other": "{{count}} workflows use it",
-    "workflow_usage_none": "In no workflow"
+    "workflow_usage_none": "In no workflow",
+    "auto_start_column": "Auto-start",
+    "auto_start_label": "Auto-start agents",
+    "auto_start_on_hint": "Assigning an agent or squad starts a run right away.",
+    "auto_start_off_hint": "Parked. Assigning an agent or squad here will not auto-start a run.",
+    "auto_start_safety_note": "Changes apply only to future assignments and status moves. Existing issues are never triggered.",
+    "auto_start_locked_todo": "Default workflow start status; always auto-starts.",
+    "auto_start_locked_builtin": "Built-in status keeps default execution behavior.",
+    "auto_start_locked_terminal": "Terminal statuses never start agent runs.",
+    "auto_start_toggle_aria": "Auto-start agents for {{name}}",
+    "auto_start_update_failed": "Failed to update auto-start setting"
   },
   "quick_actions": {
     "title": "Quick actions",
@@ -357,9 +368,17 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "content_width": {
+      "title": "Page width",
+      "description": "Reading width on issues, docs, chat, and detail pages. Narrow panes tighten automatically.",
+      "standard": "Standard",
+      "wide": "Wide",
+      "full": "Full",
+      "switched_toast": "Page width: {{width}}"
+    },
     "density": {
       "title": "Density",
-      "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
+      "description": "Row height in lists, search, and sidebar, plus board and detail-page spacing.",
       "compact": "Compact",
       "default": "Default",
       "comfortable": "Comfortable"
@@ -425,6 +444,10 @@
         "label": "Toggle right sidebar",
         "description": "Available on pages with a right sidebar."
       },
+      "cyclePageWidth": {
+        "label": "Cycle page width",
+        "description": "Switch reading width between Standard, Wide, and Full across detail pages."
+      },
       "toggleChat": {
         "label": "Toggle chat window",
         "description": "Open or close the floating chat window. Opening it focuses the message input."
@@ -440,6 +463,10 @@
       "archiveInboxItem": {
         "label": "Archive notification",
         "description": "Archive the open inbox notification, or restore it while reading the archive."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Mark as done & archive",
+        "description": "Mark the open inbox notification’s issue as Done and archive it."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Unsubscribe & archive",
@@ -1638,6 +1665,7 @@
       "restarting": "Restarting daemon",
       "restarting_description": "Runtimes will be back online in a few seconds.",
       "view_logs": "View logs",
+      "start_local": "Start local daemon",
       "managed_externally": "Managed outside the app",
       "restart": "Restart",
       "stop": "Stop",

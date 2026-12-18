@@ -121,6 +121,7 @@ services:
       MULTICA_DATABASE_CONNECT_TIMEOUT: ${MULTICA_DATABASE_CONNECT_TIMEOUT:-5s}
       MULTICA_SHUTDOWN_HOLD_DURATION: ${MULTICA_SHUTDOWN_HOLD_DURATION:-}
       MULTICA_RUNTIME_RECONNECT_GRACE: ${MULTICA_RUNTIME_RECONNECT_GRACE:-}
+      MULTICA_AUTOPILOT_SCHEDULE_JITTER: ${MULTICA_AUTOPILOT_SCHEDULE_JITTER:-}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
       ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
@@ -271,11 +272,12 @@ services:
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
       # default. Live issue descriptions are off until
-      # FF_ISSUE_DESCRIPTION_LIVE=true; the other two are kill switches for
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
       # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
+      FF_AGENT_QUESTIONS:
       # Live co-editing for Workspace Docs, served by the optional collab
       # service below. Setting COLLAB_SECRET turns it on and points the API at
       # that service; enable the service with COMPOSE_PROFILES=collab.

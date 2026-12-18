@@ -54,7 +54,7 @@ Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **
 | **Agente** | Uma execução é criada para esse agente. |
 | **Squad** | O líder do squad recebe a tarefa e decide quem vai executá-la. |
 
-Quando atribuída a um agente ou squad, a tarefa entra na fila imediatamente, a menos que esteja em `backlog` (Backlog); se o runtime estiver offline, a execução aguarda na fila. Agentes e squads arquivados não podem ser atribuídos.
+Quando atribuída a um agente ou squad, a tarefa entra na fila imediatamente, a menos que tenha [bloqueios](#relations) pendentes, esteja com o início automático desativado ou em um status terminal (categoria `done` ou `closed`). Se o runtime estiver offline, a execução aguarda na fila. Agentes e squads arquivados não podem ser atribuídos.
 
 A atribuição não contorna o controle de Acesso de um agente; ao atribuir a um squad, o Acesso verificado é o do líder. Consulte [Atribuir tarefas a agentes](/assigning-issues).
 
@@ -79,7 +79,7 @@ As categorias indicam apenas em qual etapa do ciclo de vida a tarefa está. Quad
 
 | Status | Significado |
 |---|---|
-| `backlog` (Backlog) | Ainda não vai começar. Uma tarefa atribuída a um agente só cria uma execução depois de sair de `backlog`. |
+| `backlog` (Backlog) | Trabalho ainda não iniciado. Configurável por espaço de trabalho em **Configurações → Fluxos de trabalho → Biblioteca de status**: início automático por padrão em novos espaços, ou estacionado até sair do status. |
 | `todo` (A fazer) | Definida e aguardando início. |
 | `in_progress` (Em andamento) | Em execução no momento. |
 | `in_review` (Em revisão) | Tem um resultado aguardando revisão. |
@@ -109,7 +109,7 @@ Duas mudanças são feitas pelo próprio sistema:
 
 Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho pode adicionar status como **Revisão de código**, **QA** ou **Retrabalho** na biblioteca de status em **Configurações → Fluxos de trabalho**.
 
-Ao criar um status, escolha sua categoria — **Não iniciado**, **Iniciado**, **Concluído** ou **Fechado**. A categoria não pode ser alterada depois. Um status personalizado não herda automaticamente o comportamento especial de um status integrado: por exemplo, chamar um status de "Aguardando" não pausa um agente.
+Ao criar um status, escolha sua categoria — **Não iniciada**, **Iniciada**, **Concluída** ou **Fechada**. A categoria não pode ser alterada depois. Um status personalizado não herda automaticamente o comportamento especial de um status integrado, mas administradores podem desativar **Iniciar agentes automaticamente** em qualquer status personalizado não terminal para torná-lo estacionado.
 
 - Status integrados não podem ser renomeados, ter a cor alterada nem ser arquivados.
 - Nomes de status personalizados aparecem exatamente como você digitou. Alterar nome ou cor atualiza todos os lugares em que esse status é usado.
@@ -149,7 +149,7 @@ As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descr
 
 Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. Na criação manual, **Copiar campos da tarefa pai** permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status. Etiquetas, data de início e propriedades personalizadas continuam no rascunho manual ao alternar para Criar com agente.
 
-Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas criadas em `todo` (A fazer) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas estacionadas em `backlog` (Backlog) permanecem estacionadas e despertam o responsável da tarefa pai para revisá-las e promovê-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
+Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas atribuídas em status de início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas deixadas em um status estacionado ou sem responsável (em um status sem transferência de fluxo) aguardam e despertam o responsável da tarefa pai para revisá-las e promovê-las ou atribuí-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
 
 Ao criar ou editar uma subtarefa, abra **Etapa** e escolha de 1 a 10 ou digite um número inteiro de 1 a 2147483647 e pressione Enter. A lista se expande conforme as etapas usadas e pula grandes intervalos. Em ações em lote, só é possível escolher entre as opções da lista.
 
@@ -193,8 +193,8 @@ As etiquetas mostram se estão presentes em todas, algumas ou nenhuma das tarefa
 Se algumas tarefas não puderem receber uma alteração, as demais ainda são atualizadas. O resultado lista as tarefas ignoradas e seus motivos, com uma ação para selecionar apenas essas tarefas para correção e nova tentativa.
 
 - Quando a seleção abrange vários projetos, o menu de status oferece apenas status permitidos pelo fluxo de trabalho de todas as tarefas selecionadas. Uma tarefa que não suporta uma mudança mantém seu valor, e as demais são atualizadas.
-- Mudanças de status em lote são aplicadas diretamente. Tarefas atribuídas a agentes que saem de `backlog` começam a rodar normalmente.
-- Atribuir em lote a um agente ou squad pede confirmação antes das execuções que serão iniciadas; se todas as tarefas selecionadas estiverem em `backlog`, a atribuição é aplicada diretamente.
+- Mudanças de status em lote são aplicadas diretamente. Ao mover tarefas de um status estacionado para um com início automático, como `todo`, os agentes ou squads responsáveis começam a trabalhar assim que não houver bloqueios.
+- Atribuir em lote a um agente ou squad abre a confirmação e permite mover tarefas estacionadas para A fazer e iniciar ou mantê-las estacionadas.
 
 Alterações reversíveis em uma tarefa (status, responsável, prioridade, projeto), movimentações por arrastar e soltar em listas e quadros e edições em lote exibem um aviso **Desfazer** por 8 segundos. Fora de campos de texto e diálogos, pressionar `⌘Z` (`Ctrl+Z` no Windows e Linux) ou `Z` também reverte a última alteração sem iniciar execuções de agente.
 
@@ -207,8 +207,8 @@ A seção **Relações** na barra lateral da tarefa agrupa bloqueios não conclu
 Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa terminar antes de esta tarefa começar, ou **Bloquear outra tarefa** para fazer outra tarefa aguardar esta. Subtarefas em uma etapa posterior também listam irmãs não concluídas de etapas anteriores. Bloqueios de etapa acompanham as etapas da tarefa pai, então não têm botão de remover: a linha oferece **Alterar etapa**, que mostra a etapa da outra tarefa e muda a etapa desta. Em telas sensíveis ao toque, esses botões da linha ficam sempre visíveis. Criar um ciclo ou bloquear uma tarefa em si mesma é recusado.
 
 - Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
-- Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de `backlog`) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
-- Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em `backlog`, nada começa até que ela saia de `backlog`.
+- Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de um status estacionado) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
+- Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em um status estacionado, nada começa até que ela saia desse status.
 - Tarefas não concluídas com bloqueios abertos mostram uma bandeira vermelha e a contagem em listas, quadros e tabelas; passe o mouse sobre a bandeira para ver os bloqueios e se o responsável começará automaticamente ou será notificado. Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
 
 ### Marcar como duplicada

@@ -136,14 +136,19 @@
     "group_current": "當前頁面",
     "group_recent": "最近瀏覽",
     "group_search": "搜尋結果",
-    "group_cancelled": "已取消"
+    "group_cancelled": "已取消",
+    "tab_all": "全部",
+    "tab_people": "協作者",
+    "tab_objects": "任務/文件"
   },
   "slash_command": {
     "no_skills_configured": "暫無配置的技能",
     "no_results": "沒有匹配的技能",
     "commands": {
       "note": "新增備註——不觸發任何 AI 代理"
-    }
+    },
+    "group_quick_actions": "快捷指令",
+    "group_commands": "控制指令"
   },
   "code_block": {
     "html_preview": "HTML 預覽",
@@ -326,5 +331,10 @@
     "created_from_doc": "建立自文件 {{doc}}。",
     "create_failed": "建立任務失敗，請重試。",
     "create_failed_with_reason": "建立任務失敗：{{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "目前智能體已啟用",
+    "group_workspace": "工作區 skill（雙方有權限時本次掛載）",
+    "group_workspace_reference": "工作區 skill（僅引用）"
   }
 }

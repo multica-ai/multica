@@ -16,6 +16,8 @@ Type into the issue's activity area and send, and a comment is created. Comments
 
 An `html` or `mermaid` code block renders in place as a chart or diagram, with a switch to its source. Attached files show as cards that open in the viewer; that includes HTML files.
 
+On the web and in Desktop, open an attachment to read Word documents (`.docx`), switch sheets in Excel workbooks (`.xlsx`, `.xls`), or browse files inside `.zip`, `.tar`, `.tar.gz`, and `.tgz` archives. The viewer also shows changes in `.diff` and `.patch` files, renders Mermaid diagrams (`.mmd`, `.mermaid`), and displays Jupyter notebooks (`.ipynb`) with their saved outputs. If a file is too large to preview, download it to open locally.
+
 Replying to a comment starts a thread. Replies can nest further, but they all stay under the same top-level thread.
 
 Click the **Open full log** icon in the header of an agent’s comment to see the [run](/tasks) that produced it. If the agent posts several comments during one run, you can open the same transcript from an earlier comment or reply.
@@ -108,7 +110,7 @@ Context that is too large cannot be captured: up to 256 comments from the thread
 
 Use [Quick Actions](/quick-actions) to save who to ask and what to say. Click one in the issue sidebar to send it immediately, or type `/` in the comment box to insert it as a draft you can edit before sending.
 
-To request a [skill](/skills) in an issue comment or reply, type `/` followed by part of its name or description. The menu shows matching skills enabled for the agents your draft will reach. Choose a skill to insert its link, then send the comment when ready.
+To request a [skill](/skills) in an issue comment or reply, type `$` followed by part of its name or description. The menu lists skills enabled for the agents your draft will reach first, followed by other workspace skills you can view (mounted for that run only when both you and the run have access). Choose a skill to insert its `$skill` link, then send the comment when ready.
 
 ## @-mentions
 
@@ -116,7 +118,7 @@ Type `@` and pick a target from the list:
 
 | Target | Effect |
 |---|---|
-| **Member** | Gets a mention notification in the inbox; an @ in a comment does not create a subscription. |
+| **Member** | Gets a mention notification in the inbox and is automatically subscribed to the issue. |
 | **Agent** | Creates a run for that agent; agents have no inbox. |
 | **Squad** | Triggers the squad leader; squad members are not notified. |
 | **Doc** | Inserts a link to a [workspace doc](/workspace-docs) — private (**Only me**) docs are excluded from `@` suggestions; no notification, no agent trigger. |
@@ -131,6 +133,14 @@ Typing plain-text `@name` does not create a mention; pick from the editor's sugg
 <Callout type="info">
 @-mentioning an agent in a comment does not change the issue's assignee or status. For the trigger preview, automatic routing of plain replies, and how consecutive comments merge, see [@-mention agents in comments](/mentioning-agents).
 </Callout>
+
+## Answer an agent's question
+
+When an agent needs a decision only a person can make, it stops and asks instead of guessing. The question appears in the thread as a card: each question with its options, the option the agent recommends, and **Other** for an answer of your own. A card can hold a few related questions; answer each one, then click **Submit answer**. Press an option's number key to pick it, and Enter to move on.
+
+Your answer is posted as your reply under the question and starts the agent that asked, which continues with it. The first answer counts: once someone answers, the card collapses to what was chosen. A normal reply in the thread is part of the discussion: it neither answers the card nor starts the agent. Only someone who may start the agent can answer, and deleting the answer opens the question again.
+
+The person the agent is working for gets **Waiting for your answer** in the inbox, and the issue header shows **Waiting for answer** with the number of open questions; click it to jump to the oldest. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text.
 
 ## Subscriptions and the inbox
 

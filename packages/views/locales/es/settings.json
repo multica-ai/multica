@@ -75,14 +75,25 @@
       "in_review": "Entregada, a la espera de revisión humana. Finaliza la ejecución de la automatización.",
       "blocked": "Detenido por una dependencia externa.",
       "done": "Completado.",
-      "cancelled": "Se decidió no hacerlo."
+      "cancelled": "Se decidió no hacerlo.",
+      "backlog_auto_start": "Sin iniciar. Asignar un agente o escuadrón inicia el trabajo de inmediato."
     },
     "pr_auto_complete_badge": "Se establece al fusionar los PR",
     "built_in_locked": "Los estados integrados controlan el comportamiento del sistema, así que no se pueden editar ni archivar. Sí puedes reordenarlos.",
     "builtin_badge": "Integrado",
     "workflow_usage_one": "{{count}} flujo de trabajo lo usa",
     "workflow_usage_other": "{{count}} flujos de trabajo lo usan",
-    "workflow_usage_none": "En ningún flujo de trabajo"
+    "workflow_usage_none": "En ningún flujo de trabajo",
+    "auto_start_column": "Inicio auto",
+    "auto_start_label": "Iniciar agentes automáticamente",
+    "auto_start_on_hint": "Asignar un agente o escuadrón inicia una ejecución de inmediato.",
+    "auto_start_off_hint": "En pausa. Asignar un agente o escuadrón aquí no inicia automáticamente.",
+    "auto_start_safety_note": "Solo afecta a futuras asignaciones y cambios de estado. No activa tareas existentes.",
+    "auto_start_locked_todo": "Estado inicial predeterminado; siempre inicia automáticamente.",
+    "auto_start_locked_builtin": "Los estados integrados mantienen su comportamiento predeterminado.",
+    "auto_start_locked_terminal": "Los estados finales nunca inician ejecuciones.",
+    "auto_start_toggle_aria": "Inicio automático de agentes para {{name}}",
+    "auto_start_update_failed": "No se pudo actualizar el inicio automático"
   },
   "quick_actions": {
     "title": "Acciones rápidas",
@@ -357,9 +368,17 @@
     "layout": {
       "title": "Diseño y accesibilidad"
     },
+    "content_width": {
+      "title": "Ancho de página",
+      "description": "Ancho de lectura en tareas, documentos, chat y páginas de detalle. Se ajusta automáticamente en paneles estrechos.",
+      "standard": "Estándar",
+      "wide": "Ancho",
+      "full": "Completo",
+      "switched_toast": "Ancho de página: {{width}}"
+    },
     "density": {
       "title": "Densidad",
-      "description": "Altura de las filas en listas de incidencias, búsqueda y la barra lateral, y espaciado en el tablero.",
+      "description": "Altura de filas en listas, búsqueda y barra lateral, además del espaciado en tableros y páginas de detalle.",
       "compact": "Compacta",
       "default": "Predeterminada",
       "comfortable": "Amplia"
@@ -425,6 +444,10 @@
         "label": "Mostrar u ocultar la barra lateral derecha",
         "description": "Disponible en páginas con barra lateral derecha."
       },
+      "cyclePageWidth": {
+        "label": "Cambiar ancho de página",
+        "description": "Alterna el ancho de lectura entre Estándar, Ancho y Completo."
+      },
       "toggleChat": {
         "label": "Mostrar u ocultar la ventana de chat",
         "description": "Abre o cierra la ventana de chat flotante. Al abrirla, el foco va al campo de mensaje."
@@ -440,6 +463,10 @@
       "archiveInboxItem": {
         "label": "Archivar notificación",
         "description": "Archiva la notificación de la bandeja abierta, o restaúrala mientras lees el archivo."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como completado y archivar",
+        "description": "Marca el asunto de la notificación abierta como completado y la archiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Darse de baja y archivar",
@@ -1638,6 +1665,7 @@
       "restarting": "Reiniciando el daemon",
       "restarting_description": "Los runtimes volverán a estar en línea en unos segundos.",
       "view_logs": "Ver logs",
+      "start_local": "Iniciar daemon local",
       "managed_externally": "Gestionado fuera de la app",
       "restart": "Reiniciar",
       "stop": "Detener",

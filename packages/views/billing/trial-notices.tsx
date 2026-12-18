@@ -194,6 +194,7 @@ function TrialWelcomeCard({
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const corner = useSessionPromptStore((s) => s.corner);
+  const updatePending = useSessionPromptStore((s) => s.updatePending);
   const launcherVisible =
     floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
 
@@ -202,8 +203,8 @@ function TrialWelcomeCard({
   useEffect(() => {
     const store = useSessionPromptStore.getState();
     if (seen) store.releaseCorner("trial");
-    else if (corner === null) store.claimCorner("trial");
-  }, [corner, seen]);
+    else if (corner === null && !updatePending) store.claimCorner("trial");
+  }, [corner, seen, updatePending]);
   useEffect(() => () => useSessionPromptStore.getState().releaseCorner("trial"), []);
 
   // Another card holds the corner, or the chat window covers it.

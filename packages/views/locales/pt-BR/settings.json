@@ -75,14 +75,25 @@
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",
-      "cancelled": "Decidido não fazer."
+      "cancelled": "Decidido não fazer.",
+      "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
     "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
-    "workflow_usage_none": "Em nenhum fluxo de trabalho"
+    "workflow_usage_none": "Em nenhum fluxo de trabalho",
+    "auto_start_column": "Início auto",
+    "auto_start_label": "Iniciar agentes automaticamente",
+    "auto_start_on_hint": "Atribuir um agente ou squad inicia uma execução imediatamente.",
+    "auto_start_off_hint": "Pausado. Atribuir um agente ou squad aqui não inicia automaticamente.",
+    "auto_start_safety_note": "Aplica-se apenas a atribuições e mudanças de status futuras. Tarefas existentes não são disparadas.",
+    "auto_start_locked_todo": "Status inicial padrão do fluxo; sempre inicia automaticamente.",
+    "auto_start_locked_builtin": "Status integrados mantêm o comportamento padrão.",
+    "auto_start_locked_terminal": "Status finais nunca iniciam execuções.",
+    "auto_start_toggle_aria": "Início automático de agentes para {{name}}",
+    "auto_start_update_failed": "Falha ao atualizar o início automático"
   },
   "quick_actions": {
     "title": "Ações rápidas",
@@ -357,9 +368,17 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
@@ -425,6 +444,10 @@
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
       },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
+      },
       "toggleChat": {
         "label": "Alternar janela de chat",
         "description": "Abrir ou fechar a janela de chat flutuante. Ao abrir, o foco vai para o campo de mensagem."
@@ -440,6 +463,10 @@
       "archiveInboxItem": {
         "label": "Arquivar notificação",
         "description": "Arquivar a notificação aberta na Caixa de entrada ou restaurá-la ao visualizar os arquivados."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como concluído e arquivar",
+        "description": "Marca o item da notificação aberta como concluído e o arquiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Cancelar inscrição e arquivar",
@@ -1671,7 +1698,8 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local"
     },
     "errors": {
       "not_found_title": "Esta página não existe",

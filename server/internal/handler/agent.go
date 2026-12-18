@@ -365,6 +365,7 @@ type TaskIssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // TaskProjectWorkflowData is the workflow of the project a task's issue
@@ -448,6 +449,11 @@ type AgentTaskResponse struct {
 	// the cap, so the brief can say the list is incomplete instead of
 	// presenting a truncated catalog as the whole one.
 	IssueStatusesOmitted int `json:"issue_statuses_omitted,omitempty"`
+	// ParkedStatusKeys lists active status keys in this workspace configured
+	// with parks_agent=true (MUL-11419). Non-nil empty slice means no status
+	// parks agents (e.g. new workspaces where backlog auto-starts); nil means
+	// an older server that did not send this field (legacy backlog parking).
+	ParkedStatusKeys *[]string `json:"parked_status_keys,omitempty"`
 	// ProjectWorkflow is the issue's project workflow, when it has one other
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
 	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
@@ -468,6 +474,7 @@ type AgentTaskResponse struct {
 	IsLeaderTask       bool                     `json:"is_leader_task,omitempty"`
 	LeaderRoleResolved bool                     `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
 	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
+	AgentQuestionsEnabled bool `json:"agent_questions_enabled,omitempty"` // the agent can ask a structured question with `multica issue question ask` (MUL-7067); the daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
 	Agent              *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
@@ -1333,15 +1340,16 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
+	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+		return
+	}
 	skillMap := map[string][]AgentSkillSummary{}
 	for _, row := range skillRows {
 		agentID := uuidToString(row.AgentID)
-		skillMap[agentID] = append(skillMap[agentID], AgentSkillSummary{
-			ID:          uuidToString(row.ID),
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     row.Enabled,
-		})
+		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -1452,7 +1460,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	// AgentSkillSummary only needs id/name/description, and reading large
 	// SKILL.md bodies just to discard them is the exact regression we fixed
 	// in #2174.
-	if err := h.attachAgentSkills(r.Context(), &resp, agent.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, agent.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
@@ -1801,13 +1809,21 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, skillID := range skillUUIDs {
-		if _, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
-			ID:          skillID,
-			WorkspaceID: wsUUID,
-		}); err != nil {
-			writeError(w, http.StatusBadRequest, "skill does not belong to this workspace")
+	if len(skillUUIDs) > 0 {
+		viewer, err := h.skillViewerFor(r, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
 			return
+		}
+		for _, skillID := range skillUUIDs {
+			skill, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
+				ID:          skillID,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil || !viewer.canViewSkill(skillAccessOf(skill)) {
+				writeError(w, http.StatusBadRequest, "skill does not belong to this workspace")
+				return
+			}
 		}
 	}
 
@@ -1922,7 +1938,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := h.agentToResponse(created)
-	if err := h.attachAgentSkills(r.Context(), &resp, created.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, created.ID); err != nil {
 		slog.Warn("create agent: load skills for response failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(created.ID))...)
 	}
 	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, created.ID); err != nil {
@@ -2060,6 +2076,9 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 // broadcast copy.
 func broadcastAgentResponse(resp AgentResponse) AgentResponse {
 	out := resp
+	// Every member receives the broadcast, so members-only skills show only
+	// their names.
+	out.Skills = publicAgentSkills(resp.Skills)
 	redactMcpConfig(&out)
 	redactComposioToolkitAllowlist(&out)
 	// Belt-and-suspenders: agentToResponse already masks gateway.token on
@@ -2868,7 +2887,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// response (and the broadcast that mirrors it) in sync with reality.
 	// Without this, callers see "skills": [] after every metadata-only
 	// update and assume their bindings were cleared — see #3459.
-	if err := h.attachAgentSkills(r.Context(), &resp, updated.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, updated.ID); err != nil {
 		slog.Warn("load agent skills after update failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -2889,25 +2908,26 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // attachAgentSkills populates resp.Skills from the agent_skill junction
-// table for the given agent. agentToResponse zeros the field; mutation
-// handlers that don't refresh it would otherwise serve a misleading
+// table for the given agent, as the request may see them (see
+// agentSkillSummaryFor). agentToResponse zeros the field;
+// mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
-func (h *Handler) attachAgentSkills(ctx context.Context, resp *AgentResponse, agentID pgtype.UUID) error {
-	skills, err := h.Queries.ListAgentSkillSummaries(ctx, agentID)
+func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
 	}
 	if len(skills) == 0 {
 		return nil
 	}
+	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	if err != nil {
+		return err
+	}
 	out := make([]AgentSkillSummary, len(skills))
 	for i, s := range skills {
-		out[i] = AgentSkillSummary{
-			ID:          uuidToString(s.ID),
-			Name:        s.Name,
-			Description: s.Description,
-			Enabled:     s.Enabled,
-		}
+		access := skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)
+		out[i] = agentSkillSummaryFor(viewer, access, s.Name, s.Description, s.Enabled)
 	}
 	resp.Skills = out
 	return nil
@@ -3161,7 +3181,7 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 	wsID := uuidToString(archived.WorkspaceID)
 	slog.Info("agent archived", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", wsID)...)
 	resp := h.agentToResponse(archived)
-	if err := h.attachAgentSkills(r.Context(), &resp, archived.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, archived.ID); err != nil {
 		slog.Warn("load agent skills after archive failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -3201,7 +3221,7 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 	wsID := uuidToString(restored.WorkspaceID)
 	slog.Info("agent restored", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", wsID)...)
 	resp := h.agentToResponse(restored)
-	if err := h.attachAgentSkills(r.Context(), &resp, restored.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, restored.ID); err != nil {
 		slog.Warn("load agent skills after restore failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return

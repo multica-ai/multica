@@ -484,3 +484,75 @@ func TestPollIntervalRoundTripThroughDuration(t *testing.T) {
 		t.Fatalf("parsed = %v, want %v", got, want)
 	}
 }
+
+func TestConfigSetHelpMatchesDaemonStartFlags(t *testing.T) {
+	configSetHelp := renderHelp(t, configSetCmd)
+	daemonStartHelp := renderHelp(t, daemonStartCmd)
+
+	supportedPrefix := "Supported keys: "
+	supportedStart := strings.Index(configSetHelp, supportedPrefix)
+	if supportedStart < 0 {
+		t.Fatalf("config set --help missing %q:\n%s", supportedPrefix, configSetHelp)
+	}
+	supportedRest := configSetHelp[supportedStart+len(supportedPrefix):]
+	supportedEnd := strings.Index(supportedRest, ".\n")
+	if supportedEnd < 0 {
+		t.Fatalf("config set --help missing end of supported keys list:\n%s", configSetHelp)
+	}
+	supportedKeys := strings.Split(supportedRest[:supportedEnd], ",")
+	foundCodexHooksSupported := false
+	for _, k := range supportedKeys {
+		if strings.TrimSpace(k) == "codex_inherit_user_hooks" {
+			foundCodexHooksSupported = true
+			break
+		}
+	}
+	if !foundCodexHooksSupported {
+		t.Fatalf("codex_inherit_user_hooks missing from Supported keys:\n%s", supportedRest[:supportedEnd])
+	}
+
+	daemonKeysPrefix := "The daemon keys ("
+	daemonKeysStart := strings.Index(configSetHelp, daemonKeysPrefix)
+	if daemonKeysStart < 0 {
+		t.Fatalf("config set --help missing %q:\n%s", daemonKeysPrefix, configSetHelp)
+	}
+	daemonKeysRest := configSetHelp[daemonKeysStart+len(daemonKeysPrefix):]
+	daemonKeysEnd := strings.Index(daemonKeysRest, ")")
+	if daemonKeysEnd < 0 {
+		t.Fatalf("config set --help missing closing paren for daemon keys:\n%s", configSetHelp)
+	}
+
+	flagOverrides := map[string]string{
+		"disable_auto_update":        "no-auto-update",
+		"auto_update_check_interval": "auto-update-interval",
+		"disable_auto_reload":        "no-auto-reload",
+	}
+	for _, rawKey := range strings.Split(daemonKeysRest[:daemonKeysEnd], ",") {
+		key := strings.TrimSpace(rawKey)
+		if key == "codex_inherit_user_hooks" {
+			t.Fatalf("codex_inherit_user_hooks must not be listed under flag-backed daemon keys:\n%s", daemonKeysRest[:daemonKeysEnd])
+		}
+		flagName, ok := flagOverrides[key]
+		if !ok {
+			flagName = strings.ReplaceAll(key, "_", "-")
+		}
+		if daemonStartCmd.Flags().Lookup(flagName) == nil {
+			t.Errorf("daemon key %q listed in config set --help has no --%s flag on daemon start", key, flagName)
+		}
+		if !strings.Contains(daemonStartHelp, "--"+flagName) {
+			t.Errorf("daemon start --help missing --%s for daemon key %q", flagName, key)
+		}
+		if daemonRestartCmd.Flags().Lookup(flagName) == nil {
+			t.Errorf("daemon key %q listed in config set --help has no --%s flag on daemon restart", key, flagName)
+		}
+	}
+
+	if daemonStartCmd.Flags().Lookup("codex-inherit-user-hooks") != nil || strings.Contains(daemonStartHelp, "--codex-inherit-user-hooks") {
+		t.Fatalf("daemon start unexpectedly defines --codex-inherit-user-hooks:\n%s", daemonStartHelp)
+	}
+
+	wantHooksHelp := "codex_inherit_user_hooks accepts true or false (default false). MULTICA_CODEX_INHERIT_USER_HOOKS overrides the profile. There is no startup flag. Restart the daemon to apply changes."
+	if !strings.Contains(configSetHelp, wantHooksHelp) {
+		t.Fatalf("config set --help missing expected codex_inherit_user_hooks guidance %q:\n%s", wantHooksHelp, configSetHelp)
+	}
+}

@@ -316,7 +316,9 @@ function ShortcutRow({
   const description = [
     "openSearch",
     "toggleRightSidebar",
+    "cyclePageWidth",
     "archiveInboxItem",
+    "markDoneArchiveInboxItem",
     "unsubscribeArchiveInboxItem",
     "snoozeInboxItem",
     "markInboxUnread",

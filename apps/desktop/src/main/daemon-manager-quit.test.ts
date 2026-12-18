@@ -186,6 +186,31 @@ describe("desktop daemon lifecycle", () => {
     }
   });
 
+  it("remembers a lost external daemon without locking local controls", async () => {
+    context.health.mockResolvedValue({ status: "running", os: process.platform === "linux" ? "windows" : "linux" });
+    vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "");
+    try {
+      await setup();
+      const getStatus = context.handlers.get("daemon:get-status")!;
+      expect(await getStatus({})).toMatchObject({ state: "running", externallyManaged: true });
+
+      context.health.mockResolvedValue(null);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const status = await getStatus({});
+      expect(status).toMatchObject({ state: "stopped", externalDaemonObserved: true });
+      // Settings, tray, and Codex hooks read this as "can't control a running
+      // daemon"; it must stay off once the external daemon is gone.
+      expect(status).not.toHaveProperty("externallyManaged");
+      await expect(context.handlers.get("daemon:codex-hooks")!({}, "desktop-example.test"))
+        .resolves.toEqual({ enabled: false, managed: false });
+
+      await context.handlers.get("daemon:set-target-api-url")!({}, "https://other.test");
+      expect(await getStatus({})).toMatchObject({ state: "stopped", externalDaemonObserved: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("leaves an already prevented quit to the Windows updater", async () => {
     await setup();
     const event = { defaultPrevented: true, preventDefault: vi.fn() };

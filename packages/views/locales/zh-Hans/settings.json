@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工审核。会结束自动化运行。",
       "blocked": "被外部依赖阻塞。",
       "done": "已完成。",
-      "cancelled": "决定不做。"
+      "cancelled": "决定不做。",
+      "backlog_auto_start": "未开始。指派智能体或小队后会立即开始处理。"
     },
     "pr_auto_complete_badge": "PR 合并后自动进入",
     "built_in_locked": "内置状态驱动系统行为，不能编辑或归档，但可以调整顺序。",
     "builtin_badge": "内置",
     "workflow_usage_other": "{{count}} 个工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自动触发",
+    "auto_start_label": "自动触发智能体",
+    "auto_start_on_hint": "指派智能体或小队后会立即开始处理。",
+    "auto_start_off_hint": "暂存状态。指派智能体或小队不会自动开始。",
+    "auto_start_safety_note": "仅对后续指派与状态流转生效，不会批量触发已有任务。",
+    "auto_start_locked_todo": "工作流默认入口状态，始终自动触发。",
+    "auto_start_locked_builtin": "内置状态保持默认执行规则。",
+    "auto_start_locked_terminal": "终态永不触发智能体。",
+    "auto_start_toggle_aria": "为 {{name}} 开启智能体自动触发",
+    "auto_start_update_failed": "更新自动触发设置失败"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -351,9 +362,17 @@
     "layout": {
       "title": "布局与辅助功能"
     },
+    "content_width": {
+      "title": "页面宽度",
+      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "standard": "标准",
+      "wide": "宽屏",
+      "full": "铺满",
+      "switched_toast": "页面宽度：{{width}}"
+    },
     "density": {
       "title": "信息密度",
-      "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
+      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
       "compact": "紧凑",
       "default": "标准",
       "comfortable": "宽松"
@@ -419,6 +438,10 @@
         "label": "显示或隐藏右侧边栏",
         "description": "仅在有右侧边栏的页面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切换页面宽度",
+        "description": "在标准、宽屏和铺满之间循环切换阅读页面宽度。"
+      },
       "toggleChat": {
         "label": "显示或隐藏聊天窗",
         "description": "打开或关闭悬浮聊天窗，打开时自动聚焦输入框。"
@@ -434,6 +457,10 @@
       "archiveInboxItem": {
         "label": "归档通知",
         "description": "归档当前打开的收件箱通知；在归档列表中则取消归档。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "标为完成并归档",
+        "description": "将当前打开通知对应的任务设为已完成，并归档进入下一条。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消订阅并归档",
@@ -1626,6 +1653,7 @@
       "restarting": "正在重启守护进程",
       "restarting_description": "运行时将在几秒后恢复在线。",
       "view_logs": "查看日志",
+      "start_local": "启动本地守护进程",
       "managed_externally": "由应用外部管理",
       "restart": "重启",
       "stop": "停止",

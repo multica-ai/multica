@@ -75,13 +75,24 @@
       "in_review": "전달 완료, 리뷰 대기. 오토파일럿 실행을 마무리합니다.",
       "blocked": "외부 의존성으로 중단됨.",
       "done": "완료.",
-      "cancelled": "진행하지 않기로 함."
+      "cancelled": "진행하지 않기로 함.",
+      "backlog_auto_start": "시작 전. 에이전트나 스쿼드를 할당하면 즉시 작업을 시작합니다."
     },
     "pr_auto_complete_badge": "PR 병합 시 자동 설정",
     "built_in_locked": "기본 상태는 시스템 동작에 쓰이므로 편집하거나 보관할 수 없습니다. 순서는 바꿀 수 있습니다.",
     "builtin_badge": "기본 제공",
     "workflow_usage_other": "워크플로 {{count}}개에서 사용 중",
-    "workflow_usage_none": "사용하는 워크플로 없음"
+    "workflow_usage_none": "사용하는 워크플로 없음",
+    "auto_start_column": "자동 시작",
+    "auto_start_label": "에이전트 자동 시작",
+    "auto_start_on_hint": "에이전트나 스쿼드를 할당하면 즉시 실행을 시작합니다.",
+    "auto_start_off_hint": "보류 상태. 에이전트나 스쿼드를 할당해도 자동으로 시작하지 않습니다.",
+    "auto_start_safety_note": "변경 사항은 이후 할당 및 상태 이동에만 적용되며 기존 이슈는 트리거되지 않습니다.",
+    "auto_start_locked_todo": "기본 워크플로 시작 상태로 항상 자동 시작됩니다.",
+    "auto_start_locked_builtin": "기본 제공 상태는 기본 실행 동작을 유지합니다.",
+    "auto_start_locked_terminal": "종료 상태에서는 에이전트가 실행되지 않습니다.",
+    "auto_start_toggle_aria": "{{name}} 에이전트 자동 시작 전환",
+    "auto_start_update_failed": "자동 시작 설정을 업데이트하지 못했습니다"
   },
   "quick_actions": {
     "title": "퀵 액션",
@@ -351,9 +362,17 @@
     "layout": {
       "title": "레이아웃 및 접근성"
     },
+    "content_width": {
+      "title": "페이지 너비",
+      "description": "태스크, 문서, 채팅 및 상세 페이지의 본문 너비입니다. 좁은 화면에서는 여백이 자동으로 줄어듭니다.",
+      "standard": "표준",
+      "wide": "넓게",
+      "full": "전체",
+      "switched_toast": "페이지 너비: {{width}}"
+    },
     "density": {
       "title": "밀도",
-      "description": "이슈 목록, 검색 결과, 사이드바의 행 높이와 보드의 간격.",
+      "description": "목록, 검색, 사이드바의 행 높이와 보드 및 상세 페이지의 여백.",
       "compact": "좁게",
       "default": "기본",
       "comfortable": "넓게"
@@ -419,6 +438,10 @@
         "label": "오른쪽 사이드바 전환",
         "description": "오른쪽 사이드바가 있는 페이지에서 사용할 수 있습니다."
       },
+      "cyclePageWidth": {
+        "label": "페이지 너비 전환",
+        "description": "상세 페이지의 본문 너비를 표준, 넓게, 전체 순으로 전환합니다."
+      },
       "toggleChat": {
         "label": "채팅 창 전환",
         "description": "플로팅 채팅 창을 열거나 닫습니다. 열면 메시지 입력란에 포커스합니다."
@@ -434,6 +457,10 @@
       "archiveInboxItem": {
         "label": "알림 보관",
         "description": "열린 인박스 알림을 보관합니다. 보관함을 보는 중에는 보관을 해제합니다."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "완료로 표시하고 보관",
+        "description": "열려 있는 받은편지함 알림의 이슈를 완료로 표시하고 보관합니다."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "구독 해제 후 보관",
@@ -1462,6 +1489,7 @@
       "restarting": "데몬을 다시 시작하는 중",
       "restarting_description": "런타임이 몇 초 후 다시 온라인 상태가 됩니다.",
       "view_logs": "로그 보기",
+      "start_local": "로컬 데몬 시작",
       "managed_externally": "앱 외부에서 관리됨",
       "restart": "다시 시작",
       "stop": "중지",

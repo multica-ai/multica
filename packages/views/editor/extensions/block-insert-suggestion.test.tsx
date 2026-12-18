@@ -1,7 +1,14 @@
 import { act, render, screen } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { Editor, Extension } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Suggestion from "@tiptap/suggestion";
 import { I18nProvider } from "@multica/core/i18n/react";
+import {
+  armSuggestionTrigger,
+  SuggestionTriggerArmingExtension,
+} from "./suggestion-trigger-arming";
 import enEditor from "../../locales/en/editor.json";
 import zhEditor from "../../locales/zh-Hans/editor.json";
 import {
@@ -121,5 +128,32 @@ describe("createBlockInsertSuggestion", () => {
       );
     expect(items(undefined)).not.toContain("image");
     expect(items(vi.fn())).toEqual(expect.arrayContaining(["image", "file"]));
+  });
+
+  it("evaluates shouldShow against transaction.doc when inserting / after the last paragraph", () => {
+    const suggestion = createBlockInsertSuggestion({ current: undefined });
+    const BlockInsertExtension = Extension.create({
+      name: "testBlockInsert",
+      addProseMirrorPlugins() {
+        return [Suggestion({ editor: this.editor, ...suggestion })];
+      },
+    });
+    const editor = new Editor({
+      extensions: [StarterKit, SuggestionTriggerArmingExtension, BlockInsertExtension],
+      content: "<p>hello</p>",
+    });
+    // Simulate clicking "+" on the last paragraph: appends a new paragraph with "/"
+    // whose start position exceeds the pre-transaction editor.state.doc.content.size.
+    const triggerFrom = editor.state.doc.content.size + 1;
+    expect(triggerFrom).toBeGreaterThan(editor.state.doc.content.size);
+    const tr = armSuggestionTrigger(
+      editor.state.tr.insert(
+        editor.state.doc.content.size,
+        editor.state.schema.nodes.paragraph!.create(null, editor.state.schema.text("/")),
+      ),
+      triggerFrom,
+    );
+    expect(() => editor.view.dispatch(tr)).not.toThrow();
+    editor.destroy();
   });
 });

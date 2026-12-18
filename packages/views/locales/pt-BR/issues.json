@@ -617,6 +617,10 @@
     "agents_group": "Agentes",
     "archive_tooltip": "Arquivar",
     "quick_jump_label": "Navegação rápida",
+    "scroll_to_top": "Voltar ao topo",
+    "scroll_to_bottom": "Ir para o final",
+    "already_at_top": "Já está no topo",
+    "already_at_bottom": "Já está no final",
     "description_nav_label": "Descrição da tarefa",
     "sub_issues_nav_progress": "{{done}}/{{total}} concluídas",
     "thread_nav_label": "Ir para a thread de comentários",
@@ -812,6 +816,26 @@
     "replied_preview": "respondeu: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Escolha uma ou mais.",
+      "other": "Outra",
+      "other_placeholder": "Escreva sua resposta",
+      "recommended": "Recomendada",
+      "continues": "{{name}} continua quando você responder",
+      "previous": "Voltar",
+      "next": "Próxima",
+      "submit": "Enviar resposta",
+      "submit_failed": "Não foi possível enviar sua resposta. Tente novamente.",
+      "already_answered": "Alguém já respondeu esta pergunta.",
+      "saved_not_started": "Sua resposta foi salva, mas {{name}} não iniciou. Responda na discussão para iniciá-lo.",
+      "not_allowed": "Você não pode iniciar {{name}}, então não pode responder a esta pergunta. Peça a alguém que possa.",
+      "agent_unavailable": "{{name}} não pode continuar agora, então a resposta não foi salva.",
+      "answered": "Respondida",
+      "answered_by": "Respondida por {{name}}",
+      "answered_question_of": "Respondeu à pergunta de {{name}}",
+      "list_separator": ", ",
+      "header_chip": "Aguardando resposta · {{count}}"
+    },
     "add_reaction": "Adicionar reação",
     "collapse_thread": "Recolher thread",
     "expand_thread": "Expandir thread",
@@ -1598,7 +1622,7 @@
       "progress": "{{done}}/{{total}} concluídas",
       "waiting_on": "aguardando {{ids}}",
       "skip_title": "Ignorada quando",
-      "skip": "A tarefa está no backlog; ela é retomada assim que sair do backlog",
+      "skip": "A tarefa está em um status estacionado; ela é retomada assim que sair dele",
       "source": "Regra do sistema · ativa para tarefas com subtarefas",
       "enable": "Ativada para esta tarefa",
       "toggle": "Acionar o responsável quando as subtarefas terminarem",
@@ -1616,7 +1640,7 @@
       "chip_notify": "Notifica {{name}} quando todas terminarem",
       "chip_assignee": "Aciona o responsável quando todas terminarem",
       "chip_off": "Retomada de subtarefas desativada",
-      "blocked_backlog": "A tarefa está no backlog; sem retomada por enquanto",
+      "blocked_backlog": "A tarefa está em {{status}}; sem retomada por enquanto",
       "blocked_none": "Nenhum agente responsável; ninguém é acionado"
     },
     "cond": {
@@ -2275,7 +2299,7 @@
     "remove": "Remover {{identifier}}",
     "count": "Aguardando {{count}} tarefas",
     "hint": "Depois que estas tarefas terminarem, o responsável inicia automaticamente ou recebe uma notificação.",
-    "hint_backlog": "Não inicia automaticamente enquanto estiver no Backlog.",
+    "hint_backlog": "Não inicia automaticamente enquanto estiver em {{status}}.",
     "picker_hint": "Selecione uma tarefa que deve terminar antes que esta possa começar.",
     "restricted": "{{count}} pré-requisitos restritos",
     "ended": "As tarefas aguardadas terminaram",
@@ -2302,5 +2326,16 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sem início auto",
+    "heading_tooltip": "Status pausado: agentes atribuídos ficam aguardando até a tarefa ir para um status ativo.",
+    "paused_badge": "Pausado",
+    "paused_tooltip": "{{name}} está pausado em {{status}} — mova para A fazer para iniciar",
+    "banner_agent": "{{name}} está pausado · Tarefas em {{status}} não iniciam automaticamente",
+    "banner_blocked": "{{name}} está pausado · Remova bloqueios e saia de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está pausado em {{status}} (runtime indisponível)",
+    "banner_move_and_start": "Mover para A fazer e iniciar",
+    "banner_move_to_todo": "Mover para A fazer"
   }
 }

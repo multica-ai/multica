@@ -400,6 +400,9 @@ func issueUpdateOnlyDescription(raw map[string]json.RawMessage) bool {
 
 type EditIssueDescriptionRequest struct {
 	Edits []collab.TextEdit `json:"edits"`
+	// ExpectedRevision is the issue revision the caller read. When set, the
+	// edits are refused if anything on the issue changed since.
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
 }
 
 // EditIssueDescription applies find-and-replace edits to the description.
@@ -430,12 +433,26 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ExpectedRevision != nil {
+		if *req.ExpectedRevision < 1 {
+			writeError(w, http.StatusBadRequest, "expected_revision must be a positive integer")
+			return
+		}
+		if issue.Revision != *req.ExpectedRevision {
+			writeRevisionConflict(w, "issue", issue.ID, *req.ExpectedRevision, issue.Revision)
+			return
+		}
+	}
 	ctx := r.Context()
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	sourceTask := h.wakeupSourceTaskID(r)
 
-	if client := h.issueCollab(ctx); client != nil {
+	// An edit pinned to expected_revision skips the live session and commits
+	// below under the row lock, so the revision check and the write cannot be
+	// split by a concurrent change; the live session takes the result after.
+	client := h.issueCollab(ctx)
+	if client != nil && req.ExpectedRevision == nil {
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)
@@ -477,6 +494,10 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if req.ExpectedRevision != nil && current.Revision != *req.ExpectedRevision {
+		writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
+		return
+	}
 	content, failure, err := applyIssueDescriptionEdits(current.Description.String, req.Edits)
 	if failure != nil {
 		writeIssueDescriptionEditFailed(w, failure, current.DescriptionRevision, current.Description.String)
@@ -500,6 +521,9 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		slog.Error("edit issue description failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to edit issue description")
 		return
+	}
+	if client != nil && req.ExpectedRevision != nil {
+		h.syncIssueDescriptionCollab(r, client, current, updated, actorType, actorID)
 	}
 	h.publishIssueDescriptionUpdated(ctx, current, updated, actorType, actorID, nil)
 	h.writeIssueForCaller(w, r, updated)

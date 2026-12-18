@@ -605,6 +605,10 @@
     "agents_group": "智能体",
     "archive_tooltip": "归档",
     "quick_jump_label": "快捷跳转",
+    "scroll_to_top": "回到顶部",
+    "scroll_to_bottom": "跳到底部",
+    "already_at_top": "已在顶部",
+    "already_at_bottom": "已在底部",
     "description_nav_label": "任务描述",
     "sub_issues_nav_progress": "已完成 {{done}}/{{total}}",
     "thread_nav_label": "快速跳转到讨论",
@@ -790,6 +794,26 @@
     "replied_preview": "回复了：{{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "可多选。",
+      "other": "其他",
+      "other_placeholder": "写下你的回答",
+      "recommended": "推荐",
+      "continues": "回答后 {{name}} 会接着做",
+      "previous": "上一题",
+      "next": "下一题",
+      "submit": "提交回答",
+      "submit_failed": "回答没有发出，请重试。",
+      "already_answered": "这个问题已经有人回答了。",
+      "saved_not_started": "回答已保存，但 {{name}} 没能启动。在讨论里回复即可启动它。",
+      "not_allowed": "你没有启动 {{name}} 的权限，所以不能回答这个问题。请让有权限的人来回答。",
+      "agent_unavailable": "{{name}} 现在无法继续工作，回答没有保存。",
+      "answered": "已回答",
+      "answered_by": "已由 {{name}} 回答",
+      "answered_question_of": "回答了 {{name}} 的提问",
+      "list_separator": "、",
+      "header_chip": "待回答 {{count}}"
+    },
     "add_reaction": "添加表情回应",
     "collapse_thread": "收起讨论",
     "expand_thread": "展开讨论",
@@ -1536,7 +1560,7 @@
       "progress": "{{done}}/{{total}} 已结束",
       "waiting_on": "还差 {{ids}}",
       "skip_title": "不会触发",
-      "skip": "任务在待规划中；移出后会补一次",
+      "skip": "任务处于暂存状态时跳过，移出后补一次",
       "source": "系统规则 · 有子任务时自动生效",
       "enable": "在此任务上启用",
       "toggle": "子任务结束时唤醒负责人",
@@ -1554,7 +1578,7 @@
       "chip_notify": "结束后通知 {{name}}",
       "chip_assignee": "结束后唤醒负责人",
       "chip_off": "结束后唤醒已关闭",
-      "blocked_backlog": "任务在待规划中，暂不唤醒",
+      "blocked_backlog": "任务在{{status}}中，暂不唤醒",
       "blocked_none": "没有智能体负责人，不会唤醒"
     },
     "cond": {
@@ -2184,7 +2208,7 @@
     "count": "等待 {{count}} 个任务",
     "count_other": "等待 {{count}} 个任务",
     "hint": "全部结束后，负责人将自动开工或收到通知。",
-    "hint_backlog": "在待规划中，不会自动开始。",
+    "hint_backlog": "在{{status}}中，不会自动开始。",
     "picker_hint": "选择一个必须先结束的任务。",
     "restricted": "{{count}} 个无权查看的前置任务",
     "ended": "等待的任务已结束",
@@ -2207,5 +2231,16 @@
     "project_updated": "项目已更新",
     "issue_moved": "任务已移动",
     "issue_updated": "任务已更新"
+  },
+  "parked_status": {
+    "picker_hint": "不自动执行",
+    "heading_tooltip": "暂存状态：指派的智能体在此保持待命，移至活跃状态后开始。",
+    "paused_badge": "待命",
+    "paused_tooltip": "{{name}} 处于待命状态（{{status}} 不会自动开始，移至待办后启动）",
+    "banner_agent": "{{name}} 处于待命状态 · {{status}} 中的任务不会自动开始",
+    "banner_blocked": "{{name}} 处于待命状态 · 需先解除前置阻塞并移出 {{status}} 后开始",
+    "banner_unavailable": "{{name}} 在 {{status}} 中处于待命状态（当前无可用运行时）",
+    "banner_move_and_start": "移至待办并开始",
+    "banner_move_to_todo": "移至待办"
   }
 }

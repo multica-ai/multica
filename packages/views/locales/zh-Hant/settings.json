@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工審查。會結束自動化執行。",
       "blocked": "被外部依賴阻塞。",
       "done": "已完成。",
-      "cancelled": "決定不做。"
+      "cancelled": "決定不做。",
+      "backlog_auto_start": "未開始。指派智能體或小隊後會立即開始處理。"
     },
     "pr_auto_complete_badge": "PR 合併後自動進入",
     "built_in_locked": "內建狀態驅動系統行為，不能編輯或歸檔，但可以調整順序。",
     "builtin_badge": "內建",
     "workflow_usage_other": "{{count}} 個工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自動觸發",
+    "auto_start_label": "自動觸發智能體",
+    "auto_start_on_hint": "指派智能體或小隊後會立即開始處理。",
+    "auto_start_off_hint": "暫存狀態。指派智能體或小隊不會自動開始。",
+    "auto_start_safety_note": "僅對後續指派與狀態流轉生效，不會批次觸發已有任務。",
+    "auto_start_locked_todo": "工作流程預設入口狀態，始終自動觸發。",
+    "auto_start_locked_builtin": "內建狀態維持預設執行規則。",
+    "auto_start_locked_terminal": "終態永不觸發智能體。",
+    "auto_start_toggle_aria": "為 {{name}} 開啟智能體自動觸發",
+    "auto_start_update_failed": "更新自動觸發設定失敗"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -351,9 +362,17 @@
     "layout": {
       "title": "版面與輔助功能"
     },
+    "content_width": {
+      "title": "頁面寬度",
+      "description": "任務、文件、對話與詳細頁面的內容寬度；窄分欄下會自動收緊留白。",
+      "standard": "標準",
+      "wide": "寬螢幕",
+      "full": "鋪滿",
+      "switched_toast": "頁面寬度：{{width}}"
+    },
     "density": {
       "title": "資訊密度",
-      "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",
+      "description": "清單、搜尋結果與側邊欄的行高，以及看板與詳細頁面的間距。",
       "compact": "緊湊",
       "default": "標準",
       "comfortable": "寬鬆"
@@ -419,6 +438,10 @@
         "label": "顯示或隱藏右側邊欄",
         "description": "僅在有右側欄的頁面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切換頁面寬度",
+        "description": "在標準、寬螢幕與鋪滿之間循環切換閱讀頁面寬度。"
+      },
       "toggleChat": {
         "label": "顯示或隱藏聊天窗",
         "description": "開啟或關閉懸浮聊天窗，開啟時自動聚焦輸入框。"
@@ -434,6 +457,10 @@
       "archiveInboxItem": {
         "label": "歸檔通知",
         "description": "歸檔當前開啟的收件箱通知；在歸檔列表中則取消歸檔。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "標為完成並封存",
+        "description": "將目前開啟通知對應的任務設為已完成，並封存進入下一則。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消訂閱並歸檔",
@@ -1626,6 +1653,7 @@
       "restarting": "正在重啟守護程序",
       "restarting_description": "執行時將在幾秒後恢復線上。",
       "view_logs": "檢視日誌",
+      "start_local": "啟動本機守護程序",
       "managed_externally": "由應用外部管理",
       "restart": "重啟",
       "stop": "停止",

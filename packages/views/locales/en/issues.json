@@ -617,6 +617,10 @@
     "agents_group": "Agents",
     "archive_tooltip": "Archive",
     "quick_jump_label": "Quick navigation",
+    "scroll_to_top": "Back to top",
+    "scroll_to_bottom": "Jump to bottom",
+    "already_at_top": "Already at top",
+    "already_at_bottom": "Already at bottom",
     "description_nav_label": "Issue description",
     "sub_issues_nav_progress": "{{done}}/{{total}} completed",
     "thread_nav_label": "Jump to comment thread",
@@ -812,6 +816,26 @@
     "replied_preview": "replied: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Choose one or more.",
+      "other": "Other",
+      "other_placeholder": "Write your answer",
+      "recommended": "Recommended",
+      "continues": "{{name}} continues once you answer",
+      "previous": "Back",
+      "next": "Next",
+      "submit": "Submit answer",
+      "submit_failed": "Couldn't send your answer. Try again.",
+      "already_answered": "This question was already answered.",
+      "saved_not_started": "Your answer is saved, but {{name}} didn't start. Reply in the thread to start it.",
+      "not_allowed": "You can't start {{name}}, so you can't answer this question. Ask someone who can.",
+      "agent_unavailable": "{{name}} can't continue right now, so the answer wasn't saved.",
+      "answered": "Answered",
+      "answered_by": "Answered by {{name}}",
+      "answered_question_of": "Answered {{name}}'s question",
+      "list_separator": ", ",
+      "header_chip": "Waiting for answer · {{count}}"
+    },
     "add_reaction": "Add reaction",
     "collapse_thread": "Collapse thread",
     "expand_thread": "Expand thread",
@@ -1598,7 +1622,7 @@
       "progress": "{{done}}/{{total}} finished",
       "waiting_on": "waiting on {{ids}}",
       "skip_title": "Skipped when",
-      "skip": "The issue is in backlog; it catches up once the issue leaves backlog",
+      "skip": "The issue is in a parked status; it catches up once the issue leaves it",
       "source": "System rule · on for issues with sub-issues",
       "enable": "On for this issue",
       "toggle": "Wake the assignee when sub-issues finish",
@@ -1616,7 +1640,7 @@
       "chip_notify": "Notifies {{name}} when all finish",
       "chip_assignee": "Wakes the assignee when all finish",
       "chip_off": "Sub-issue wakeup off",
-      "blocked_backlog": "Issue is in backlog; no wakeup for now",
+      "blocked_backlog": "Issue is in {{status}}; no wakeup for now",
       "blocked_none": "No agent assignee; nobody is woken"
     },
     "cond": {
@@ -2275,7 +2299,7 @@
     "remove": "Remove {{identifier}}",
     "count": "Waiting for {{count}} tasks",
     "hint": "After these tasks end, the assignee starts automatically or receives a notification.",
-    "hint_backlog": "Won't auto-start while in Backlog.",
+    "hint_backlog": "Won't auto-start while in {{status}}.",
     "picker_hint": "Select a task that must end before this one can start.",
     "restricted": "{{count}} restricted prerequisites",
     "ended": "Waiting tasks ended",
@@ -2302,5 +2326,16 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "parked_status": {
+    "picker_hint": "No auto-run",
+    "heading_tooltip": "Parked status: assigned agents stay paused here until moved to an active status.",
+    "paused_badge": "Paused",
+    "paused_tooltip": "{{name}} is paused in {{status}} — move to Todo to start",
+    "banner_agent": "{{name}} is paused · Issues in {{status}} do not auto-start",
+    "banner_blocked": "{{name}} is paused · Unblock dependencies and leave {{status}} to start",
+    "banner_unavailable": "{{name}} is paused in {{status}} (runtime unavailable)",
+    "banner_move_and_start": "Move to Todo & start",
+    "banner_move_to_todo": "Move to Todo"
   }
 }
