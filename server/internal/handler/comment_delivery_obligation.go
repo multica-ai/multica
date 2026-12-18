@@ -145,9 +145,16 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	// Request routing deliberately fails closed on read errors. A durable
 	// replay must also distinguish those errors from a permanently lost route.
 	reader, reads := h.commentDeliveryReader()
-	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, uuidToString(obligation.ActorID), commentTriggerComputeOptions{
+	actorID := uuidToString(obligation.ActorID)
+	opts := commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: comment.ID, AuthoringTaskID: obligation.AuthoringTaskID, OriginatorUserID: uuidToString(obligation.OriginatorUserID),
-	})
+	}
+	// Route like the other replays of accepted input: an answer keeps its
+	// asker, and an agent hand-off accepted through the fallback route keeps
+	// that route.
+	answerOpts := opts
+	answerOpts.QuestionAnswer = comment.QuestionAnswer != nil
+	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, answerOpts)
 	if reads.err != nil {
 		return reads.err
 	}
@@ -156,6 +163,14 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 			return nil
 		}
+	}
+	fallback := reader.replayAcceptedAgentFallback(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts, uuidToString(obligation.AgentID))
+	if reads.err != nil {
+		return reads.err
+	}
+	if len(fallback) > 0 {
+		h.dispatchClaimedCommentDelivery(ctx, obligation, issue, fallback[0])
+		return nil
 	}
 	return settle()
 }
