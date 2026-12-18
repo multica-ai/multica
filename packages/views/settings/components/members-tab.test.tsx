@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { configStore } from "@multica/core/config";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  BULK_MEMBER_PROVISIONING_FLAG,
   WORKSPACE_GUESTS_FLAG,
 } from "@multica/core/feature-flags";
 import { renderWithI18n } from "../../test/i18n";
@@ -12,6 +13,7 @@ import { renderWithI18n } from "../../test/i18n";
 const mockCreateMember = vi.hoisted(() => vi.fn());
 const mockRevokeInvitation = vi.hoisted(() => vi.fn());
 const mockUpdateMember = vi.hoisted(() => vi.fn());
+const mockProvisionMembers = vi.hoisted(() => vi.fn());
 // The URL the settings router holds; `setSearch` stands in for navigation.
 const url = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -81,6 +83,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
     createMember: mockCreateMember,
     revokeInvitation: mockRevokeInvitation,
     updateMember: mockUpdateMember,
+    provisionMembers: mockProvisionMembers,
   },
 }));
 vi.mock("@multica/core/auth", () => {
@@ -166,6 +169,41 @@ beforeEach(() => {
 });
 
 describe("MembersTab", () => {
+  it.each(["member", "admin", "owner"])("only exposes provisioning to a flagged owner, not %s by default", async (role) => {
+    data.members[0] = member("user-1", "Ada Lovelace", role);
+    const { rerender } = renderWithI18n(<MembersTab />);
+    expect(screen.queryByRole("button", { name: "Provision members" })).toBeNull();
+    act(() => configStore.getState().setFeatureFlags({ [BULK_MEMBER_PROVISIONING_FLAG]: true }));
+    rerender(<MembersTab />);
+    if (role === "owner") {
+      await userEvent.click(screen.getByRole("button", { name: "Provision members" }));
+      expect(screen.getByRole("dialog", { name: "Provision seed members" })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("button", { name: "Provision members" })).toBeNull();
+    }
+  });
+
+  it("refreshes the member limit after provisioning", async () => {
+    data.members[0] = member("user-1", "Ada Lovelace", "owner");
+    configStore.getState().setFeatureFlags({ [BULK_MEMBER_PROVISIONING_FLAG]: true });
+    mockProvisionMembers.mockResolvedValue({
+      summary: { total: 1, created: 1, added: 0, already_member: 0, duplicate: 0, invalid: 0, failed: 0 },
+      results: [{ email: "seed@example.test", role: "member", status: "created" }],
+    });
+    renderWithI18n(<MembersTab />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Provision members" }));
+    const dialog = screen.getByRole("dialog", { name: "Provision seed members" });
+    await userEvent.type(within(dialog).getByRole("textbox"), "seed@example.test");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Provision members" }));
+
+    await waitFor(() =>
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["workspaces", "ws-1", "members", "limit"],
+      }),
+    );
+  });
+
   it("lists members with their role and marks the current user", () => {
     renderWithI18n(<MembersTab />);
 
