@@ -82,6 +82,18 @@ html[lang="zh-TW"] {
   );
 }
 
+/* The same width, published for full-window overlays in shared views (the
+   attachment viewer, the deliverables overview). They portal to <body>, so
+   they read it from <html>, which useWindowControlsRootMarker marks while
+   the caption buttons are drawn. Unset (so 0) on macOS, Linux, the web app,
+   and in Windows fullscreen. */
+html[data-titlebar-overlay="true"] {
+  --window-controls-inset-end: max(
+    0px,
+    calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px))
+  );
+}
+
 @source "../../../../../packages/ui/**/*.tsx";
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";

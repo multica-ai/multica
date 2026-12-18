@@ -158,6 +158,19 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The explicit session is already visible in the creator's chat list, but
+	// only the creating client refetches that list itself. Tell the creator's
+	// other tabs and devices so they refresh it now instead of waiting for a
+	// later chat:done (#12305). Same event the channel /new path publishes.
+	resolvedSessionID := uuidToString(session.ID)
+	h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionCreatedPayload{
+		WorkspaceID:   workspaceID,
+		ChatSessionID: resolvedSessionID,
+		AgentID:       uuidToString(session.AgentID),
+		CreatorID:     uuidToString(session.CreatorID),
+		Title:         session.Title,
+	})
+
 	writeJSON(w, http.StatusCreated, chatSessionToResponse(session))
 }
 
@@ -784,6 +797,9 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	// cancelled and returned before the delete, so they still carry its id, but
 	// the row they would be resolved through is gone by now.
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelled(r.Context(), deleted.CancelledAppRequests...)
+	}
 
 	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
@@ -809,8 +825,9 @@ func (e chatDeleteStepError) Unwrap() error { return e.err }
 // chatSessionDeletion is what deleteChatSessionRows cancelled, for the
 // broadcasts that follow the commit.
 type chatSessionDeletion struct {
-	Cancelled       []db.AgentTaskQueue
-	ReactionTargets map[string]*events.ChannelReactionTarget
+	Cancelled            []db.AgentTaskQueue
+	ReactionTargets      map[string]*events.ChannelReactionTarget
+	CancelledAppRequests []db.AppActionRequest
 }
 
 // deleteChatSessionRows deletes a chat session and everything keyed by it in
@@ -906,6 +923,15 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	if err := qtx.DeleteAgentBuilderDraft(ctx, session.ID); err != nil {
 		return out, chatDeleteStepError{"failed to delete agent builder draft", err}
 	}
+	// An app request outlives the run that made it, but not its chat:
+	// approving it later would run the call for a conversation that is gone.
+	cancelledAppRequests, err := qtx.CancelPendingAppActionRequestsForChatSession(ctx, db.CancelPendingAppActionRequestsForChatSessionParams{
+		WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
+	})
+	if err != nil {
+		return out, chatDeleteStepError{"failed to cancel chat session app requests", err}
+	}
+	out.CancelledAppRequests = cancelledAppRequests
 
 	if err := qtx.DeleteChatSession(ctx, db.DeleteChatSessionParams{
 		ID:          session.ID,
@@ -1115,7 +1141,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	msg := sent.Message
 	task := sent.Task
 	if sent.Steered {
-		h.notifyTaskSupplementAvailable(task)
+		h.notifyTaskSupplementAvailable(r.Context(), task)
 	}
 	currentTitle := session.Title
 	if sent.InitialTitle != "" {

@@ -29,6 +29,18 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+// The run a mounted dialog holds a subscription for, with its ack callback.
+const subscription = vi.hoisted(() => ({
+  taskId: null as string | null | undefined,
+  onSubscribed: () => {},
+}));
+vi.mock("@multica/core/realtime", () => ({
+  useTaskMessageSubscription: (taskId: string | null | undefined, onSubscribed: () => void) => {
+    subscription.taskId = taskId;
+    subscription.onSubscribed = onSubscribed;
+  },
+}));
+
 // Render the timeline items so tests can assert the dialog grows in place.
 // `tool_use` / `tool_result` entries don't coalesce, so each message stays a
 // distinct row — unlike adjacent text/thinking, which buildTimeline merges.
@@ -170,6 +182,33 @@ describe("TranscriptButton", () => {
     await waitFor(() =>
       expect(listTaskMessages).toHaveBeenCalledWith(LIVE_TASK_ID),
     );
+  });
+
+  it("live mode: subscribes to an issue run and backfills once the subscription is confirmed", async () => {
+    const qc = newClient();
+    listTaskMessages.mockResolvedValue([msg(1, "Bash")]);
+
+    renderWith(qc, <TranscriptButton task={baseTask} agentName="Codex" isLive />);
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
+    expect(subscription.taskId).toBe(LIVE_TASK_ID);
+
+    // Written before the subscription took effect, so never sent here.
+    listTaskMessages.mockResolvedValue([msg(1, "Bash"), msg(2, "Read")]);
+    act(() => subscription.onSubscribed());
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(2));
+    expect(listTaskMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("live mode: leaves a run without an issue unsubscribed", async () => {
+    const qc = newClient();
+    renderWith(
+      qc,
+      <TranscriptButton task={{ ...baseTask, issue_id: "" }} agentName="Codex" isLive />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(listTaskMessages).toHaveBeenCalledTimes(1));
+    expect(subscription.taskId).toBeNull();
   });
 
   it("terminal mode: fetches once on open and does not subscribe to the cache", async () => {

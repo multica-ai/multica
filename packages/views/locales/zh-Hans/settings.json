@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工审核。会结束自动化运行。",
       "blocked": "被外部依赖阻塞。",
       "done": "已完成。",
-      "cancelled": "决定不做。"
+      "cancelled": "决定不做。",
+      "backlog_auto_start": "未开始。指派智能体或小队后会立即开始处理。"
     },
     "pr_auto_complete_badge": "PR 合并后自动进入",
     "built_in_locked": "内置状态驱动系统行为，不能编辑或归档，但可以调整顺序。",
     "builtin_badge": "内置",
     "workflow_usage_other": "{{count}} 个工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自动触发",
+    "auto_start_label": "自动触发智能体",
+    "auto_start_on_hint": "指派智能体或小队后会立即开始处理。",
+    "auto_start_off_hint": "暂存状态。指派智能体或小队不会自动开始。",
+    "auto_start_safety_note": "仅对后续指派与状态流转生效，不会批量触发已有任务。",
+    "auto_start_locked_todo": "工作流默认入口状态，始终自动触发。",
+    "auto_start_locked_builtin": "内置状态保持默认执行规则。",
+    "auto_start_locked_terminal": "终态永不触发智能体。",
+    "auto_start_toggle_aria": "为 {{name}} 开启智能体自动触发",
+    "auto_start_update_failed": "更新自动触发设置失败"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -180,11 +191,6 @@
       "hint": "折叠较早的超长评论以保持时间线紧凑；最新、置顶和链接直达的评论保持展开。"
     },
     "comments_title": "评论与聊天",
-    "inbox_title": "收件箱",
-    "inbox_bar": {
-      "title": "快捷操作栏",
-      "hint": "在收件箱打开的任务底部显示状态、负责人、延后和归档。关闭后，状态和负责人回到页头，快捷键照常可用。"
-    },
     "region_title": "语言与地区",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {
@@ -356,9 +362,17 @@
     "layout": {
       "title": "布局与辅助功能"
     },
+    "content_width": {
+      "title": "页面宽度",
+      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "standard": "标准",
+      "wide": "宽屏",
+      "full": "铺满",
+      "switched_toast": "页面宽度：{{width}}"
+    },
     "density": {
       "title": "信息密度",
-      "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
+      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
       "compact": "紧凑",
       "default": "标准",
       "comfortable": "宽松"
@@ -424,6 +438,10 @@
         "label": "显示或隐藏右侧边栏",
         "description": "仅在有右侧边栏的页面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切换页面宽度",
+        "description": "在标准、宽屏和铺满之间循环切换阅读页面宽度。"
+      },
       "toggleChat": {
         "label": "显示或隐藏聊天窗",
         "description": "打开或关闭悬浮聊天窗，打开时自动聚焦输入框。"
@@ -439,6 +457,10 @@
       "archiveInboxItem": {
         "label": "归档通知",
         "description": "归档当前打开的收件箱通知；在归档列表中则取消归档。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "标为完成并归档",
+        "description": "将当前打开通知对应的任务设为已完成，并归档进入下一条。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消订阅并归档",
@@ -1580,6 +1602,7 @@
       "banner_title": "更新已就绪",
       "banner_body": "v{{version}} 将在下次启动时应用。",
       "banner_changelog": "查看更新日志",
+      "banner_later": "稍后",
       "banner_restart": "立即重启"
     },
     "daemon": {
@@ -1591,6 +1614,12 @@
       "signin_again": "重新登录",
       "external_description_before": "此设备的守护进程在应用之外运行（例如 WSL2 中），因此应用无法启动或停止它。请在相应环境中运行",
       "external_description_after": "。",
+      "codex_hooks": "继承 Codex 用户级 Hooks",
+      "codex_hooks_description": "此守护进程上的所有 Codex 任务都可能触发已授权的本地命令，包括其他成员发起的任务。脚本必须在本机可用。",
+      "codex_hooks_pending": "已保存，待守护进程空闲后重启生效。",
+      "codex_hooks_override": "由环境变量管理",
+      "codex_hooks_external": "请在守护进程所在机器上配置并重启。",
+      "codex_hooks_unavailable": "设置不可用，请检查守护进程版本和配置档案。",
       "auto_start_title": "启动应用时自动运行",
       "auto_start_description": "打开桌面端时自动启动守护进程。",
       "auto_stop_title": "退出应用时自动停止",
@@ -1624,6 +1653,7 @@
       "restarting": "正在重启守护进程",
       "restarting_description": "运行时将在几秒后恢复在线。",
       "view_logs": "查看日志",
+      "start_local": "启动本地守护进程",
       "managed_externally": "由应用外部管理",
       "restart": "重启",
       "stop": "停止",
@@ -1698,6 +1728,8 @@
       "offline_notice": "本地守护进程未运行，启动后可执行清理。",
       "loading": "正在计算存储占用...",
       "load_failed": "无法读取存储信息",
+      "error_daemon_unavailable": "本地守护进程未运行，启动后可查看存储占用。",
+      "error_reveal_failed": "无法打开此文件夹。",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1812,9 +1844,12 @@
     "toast_invitation_pending": "已经有一封发给 {{email}} 的待接受邀请。",
     "toast_invite_check_unavailable": "暂时无法核对现有成员和邀请，请稍后再试。",
     "member_limit_full_description_billing": "工作区的订阅需要处理。到\"账单与套餐\"恢复订阅后才能加人，也可以先移除一位成员。",
+    "member_limit_over_description": "已占用 {{used}} / {{limit}} 个成员名额（含待接受的邀请）。升级到 Pro 后成员不限（每位成员占一个付费席位，这次升级会为这份邀请多买一个）；或者移除成员、撤回邀请，直到占用少于 {{limit}} 个。",
+    "member_limit_over_description_no_upgrade": "已占用 {{used}} / {{limit}} 个成员名额（含待接受的邀请）。移除成员或撤回邀请，直到占用少于 {{limit}} 个，才能邀请新成员。",
+    "member_limit_over_description_billing": "工作区的订阅需要处理。到\"账单与套餐\"恢复订阅后才能加人；或者移除成员、撤回邀请，直到占用的成员名额少于 {{limit}} 个（当前 {{used}} 个）。",
     "open_billing": "打开账单与套餐",
     "guest_free_tag": "免费 · 不占席位",
-    "guest_paid_tag": "Pro 和 Business",
+    "guest_paid_tag": "Business",
     "guest_projects_label": "可以访问的项目",
     "guest_projects_add": "添加项目...",
     "guest_projects_remove": "移除 {{project}}",
@@ -1825,9 +1860,8 @@
     "guest_count": "{{count}} 位访客",
     "guest_limit_usage": "{{used}} / {{limit}} 位访客",
     "guest_limit_full_title": "访客数量已达上限",
-    "guest_limit_full_description": "上限为 {{limit}} 位访客（含待接受的访客邀请）。增加席位或升级后可继续邀请。",
-    "guest_limit_full_description_no_billing": "上限为 {{limit}} 位访客（含待接受的访客邀请）。撤回待接受的访客邀请或移除访客后，才能邀请新访客。",
-    "toast_guest_limit_reached": "访客数量已达上限，增加席位或升级后可继续添加访客。",
+    "guest_limit_full_description": "上限为 {{limit}} 位访客（含待接受的访客邀请）。撤回待接受的访客邀请或移除访客后，才能邀请新访客。",
+    "toast_guest_limit_reached": "访客数量已达上限。请先撤回待接受的访客邀请或移除访客。",
     "list_separator": "、",
     "takes_seat": "占 1 个席位",
     "frees_seat": "释放 1 个席位",
@@ -1896,7 +1930,7 @@
   },
   "channels": {
     "breadcrumb": "路径",
-    "add": "添加消息渠道",
+    "empty": "尚未连接消息渠道",
     "connect": "连接",
     "disconnect": "断开连接",
     "open": "打开",
@@ -2284,6 +2318,86 @@
       "resumes": "连接一次即可回应这里的所有请求，等待中的运行会从中断处继续。",
       "decline_all": "全部拒绝",
       "open_app": "打开应用"
+    },
+    "lark_connect": {
+      "region_label": "服务区域",
+      "region_feishu": "飞书（中国大陆）",
+      "region_lark": "Lark（国际版）",
+      "manual_toggle": "已有企业自建应用？展开手动填写 App ID / Secret",
+      "manual_required": "请同时填写 App ID 和 App Secret。",
+      "register_title_feishu": "连接飞书（中国大陆）",
+      "register_title_lark": "连接 Lark（国际版）",
+      "register_description": "首次连接需在你的飞书租户下创建一个个人助手应用（无需 IT 审批）。",
+      "step_create_app": "创建应用",
+      "step_authorize": "授权",
+      "scan_create_hint": "使用手机飞书 / Lark 扫一扫创建应用",
+      "cross_brand_hint": "若你使用另一区域账号扫码，系统会自动切换至对应区域。",
+      "open_in_browser": "在浏览器中打开确认页",
+      "waiting_scan": "等待扫码确认中...",
+      "qr_expired": "二维码已过期或已取消授权，请刷新重试。",
+      "back": "上一步",
+      "refresh_qr": "刷新二维码",
+      "auth_title": "授权飞书 / Lark 访问权限",
+      "auth_description": "应用已就绪（{{appId}}）。请选择授权域并扫码完成个人登录。",
+      "selected_domains": "已选业务域（{{count}} 项）",
+      "incremental_scopes_badge": "增量权限",
+      "scan_auth_hint": "扫码同意授权",
+      "token_managed_note": "授权后凭证加密托管在 Multica 服务端并自动续期；后续缺域可按需增量补授。",
+      "auto_resume_note": "完成后自动恢复等待中的智能体。",
+      "manage_scopes": "管理授权域",
+      "granted_domains_summary": "已授权 {{count}} 个业务域",
+      "team_coming_soon_badge": "即将支持",
+      "team_coming_soon_hint": "飞书 / Lark 目前仅支持个人账号。",
+      "capabilities_note": "通过飞书 / Lark 授权域与 Multica 代理路径规则双重约束。支持直接读写工作区本地文件；默认禁用事件长连接与本地配置命令。",
+      "grant_scopes_cta": "去补充授权",
+      "domains": {
+        "docs": "云文档 Docs",
+        "drive": "云盘 Drive",
+        "calendar": "日历 Calendar",
+        "im": "消息 IM",
+        "base": "多维表格 Base",
+        "sheets": "表格 Sheets",
+        "task": "任务 Tasks",
+        "wiki": "知识库 Wiki",
+        "contact": "通讯录",
+        "mail": "邮件 Mail",
+        "approval": "审批 Approval",
+        "minutes": "会议纪要 Minutes",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
+    },
+    "lark_cli": {
+      "preparing": "正在准备 lark-cli...",
+      "downloading_mirror": "下载官方包 ({{mirror}})...",
+      "verifying": "校验官方 SHA256...",
+      "offline_queued": "离线 · 首个任务时自动安装",
+      "install_failed": "lark-cli 安装失败",
+      "retry": "重试",
+      "retry_all": "一键重试",
+      "retry_install": "重试自动安装",
+      "install_now": "自动安装",
+      "manual_command": "手动命令",
+      "copied": "已复制",
+      "show_details": "查看详情",
+      "hide_details": "收起",
+      "banner_title": "{{count}} 台运行时自动安装 lark-cli 失败",
+      "banner_hint": "下载源可能受限，请重试或使用镜像手动安装。",
+      "agent_failed_hint": "{{machine}} 自动拉取 lark-cli 受限，请重试或手动安装。",
+      "ready": "已就绪",
+      "download_restricted": "下载受限",
+      "source_managed": "托管于 ~/.multica/bin",
+      "source_managed_verified": "托管于 ~/.multica/bin · 官方包 SHA256 已校验",
+      "source_host": "已复用宿主机官方 lark-cli",
+      "source_explicit": "使用 MULTICA_LARK_CLI_PATH 指定路径",
+      "mirror_hint": "可配置企业镜像或在宿主机执行：",
+      "toast_retry_sent": "已向 {{machine}} 发送自动安装指令",
+      "toast_retry_failed": "触发自动安装失败。",
+      "toast_copied": "已复制手动安装命令。",
+      "toast_copy_failed": "无法写入剪贴板，请手动复制下方命令。"
     }
   },
   "voice_input": {
@@ -2514,6 +2628,7 @@
         "list_docs": "列出文档",
         "get_doc": "读取文档",
         "list_agents_and_squads": "列出智能体与小队",
+        "list_members": "列出成员",
         "create_issue": "创建任务",
         "update_issue": "更新任务",
         "add_comment": "写入评论",

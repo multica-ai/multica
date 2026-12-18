@@ -51,6 +51,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { useStatusLabel } from "../utils/status-label";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { isImeComposing } from "@multica/core/utils";
 import { StatusIcon } from "../components/status-icon";
 import { PriorityIcon } from "../components/priority-icon";
 import { selectIssueTasks } from "../surface/activity";
@@ -64,6 +65,7 @@ import {
 } from "../../common/menu-primitives";
 import type { UseIssueActionsResult } from "./use-issue-actions";
 import { InboxRestoreMenuItem } from "./inbox-restore";
+import { IssueSnoozeMenuItem } from "./issue-snooze-menu";
 import { PluginHookMenuItems, PluginModalMenuItems } from "../../plugins";
 import { useLocale, useT } from "../../i18n";
 
@@ -425,6 +427,7 @@ export function IssueActionsMenuItems({
         )}
         {isPinned ? t(($) => $.actions.unpin_from_sidebar) : t(($) => $.actions.pin_to_sidebar)}
       </P.Item>
+      <IssueSnoozeMenuItem issue={issue} primitives={P} onClose={onClose} />
       {onShowInSidebar && (
         <P.Item onClick={onShowInSidebar}>
           <LocateFixed className="h-3.5 w-3.5" />
@@ -574,7 +577,7 @@ export function SubmenuPanel({ children }: { children: ReactNode }) {
         // search box while the user types in it.
         const el = ref.current;
         if (el && !el.style.minHeight) el.style.minHeight = `${el.offsetHeight}px`;
-        if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
+        if (isImeComposing(e) || (e.key !== "Escape" && e.key !== "Tab")) e.stopPropagation();
       }}
     >
       {children}

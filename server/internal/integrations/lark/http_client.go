@@ -415,11 +415,19 @@ func (c *httpAPIClient) SendTextMessage(ctx context.Context, p SendTextParams) (
 	return resp.Data.MessageID, nil
 }
 
-func markdownCardContent(markdown, summary string) (string, error) {
-	return markdownCardJSON(markdownImageLinks(markdown), summary)
+// Fence excess tables before resolving images on both the initial send and
+// each patch. References inside fences cannot display an image, so the patch
+// must still append those attachments outside the code block.
+func markdownCardContent(markdown, summary string, images []uploadedCardImage) (string, error) {
+	markdown = downgradeExcessMarkdownTables(markdown)
+	if len(images) == 0 {
+		return markdownCardJSON(markdownImageLinks(markdown), summary)
+	}
+	return markdownCardJSON(mixedMediaMarkdown(markdown, images), summary)
 }
 
-// Only callers holding uploaded image keys may bypass URL-image degradation.
+// markdownCardJSON encodes prepared card content. Only uploaded image keys
+// may appear as image destinations.
 func markdownCardJSON(markdown, summary string) (string, error) {
 	card := map[string]any{
 		"schema": "2.0",
@@ -462,7 +470,7 @@ func (c *httpAPIClient) SendMarkdownCard(ctx context.Context, p SendMarkdownCard
 	if p.Markdown == "" {
 		return "", errors.New("lark http client: missing markdown body")
 	}
-	content, err := markdownCardContent(p.Markdown, p.Summary)
+	content, err := markdownCardContent(p.Markdown, p.Summary, nil)
 	if err != nil {
 		return "", err
 	}

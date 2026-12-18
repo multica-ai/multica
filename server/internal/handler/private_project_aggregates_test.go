@@ -191,16 +191,16 @@ func TestPrivateProjectSearchIndexManifestLeavesOutHiddenRows(t *testing.T) {
 	}
 }
 
-// An oversized unit in a private project declines the local index only for
-// those who can see it; everyone else still gets a copy without it.
-func TestPrivateProjectSearchIndexOversizedUnitDeclinesOnlyMembers(t *testing.T) {
+// An oversized unit in a private project reaches only those who can see it,
+// and them without its comments; everyone else never sees the issue at all.
+func TestPrivateProjectSearchIndexOversizedUnitReachesOnlyMembers(t *testing.T) {
 	f := newPrivateProjectFixture(t)
 	withSearchIndexSnapshotBounds(t, searchIndexSnapshotPageBytes, 256<<10)
-	dbfx.Comment(t, f.secretIssue, strings.Repeat("z", 300<<10))
+	huge := dbfx.Comment(t, f.secretIssue, strings.Repeat("z", 300<<10))
 	call := func(handler http.HandlerFunc, path, userID string) *testutil.Response {
 		return testutil.Call(t, handler, asUser(searchIndexRequest(http.MethodGet, path, testWorkspaceID, nil), userID))
 	}
-	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.insider).Want(http.StatusNotFound)
+	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.insider).Want(http.StatusOK)
 	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.outsider).Want(http.StatusOK)
 
 	// The fixture numbers the secret issue just before the public one.
@@ -209,8 +209,15 @@ func TestPrivateProjectSearchIndexOversizedUnitDeclinesOnlyMembers(t *testing.T)
 		t.Fatalf("read secret issue number: %v", err)
 	}
 	path := fmt.Sprintf("/api/search-index/snapshot?after_number=%d&limit=2", secretNumber-1)
-	call(testHandler.GetSearchIndexSnapshot, path, f.insider).Want(http.StatusNotFound)
 	var page SearchIndexSnapshotResponse
+	call(testHandler.GetSearchIndexSnapshot, path, f.insider).Want(http.StatusOK).JSON(&page)
+	assertIDs(t, "insider page issues", issueIDs(page.Issues), []string{f.secretIssue, f.publicIssue})
+	for _, c := range page.Comments {
+		if c.ID == huge {
+			t.Fatal("insider page carries the comment that made its unit oversized")
+		}
+	}
+	page = SearchIndexSnapshotResponse{}
 	call(testHandler.GetSearchIndexSnapshot, path, f.outsider).Want(http.StatusOK).JSON(&page)
 	assertIDs(t, "outsider page issues", issueIDs(page.Issues), []string{f.publicIssue})
 }

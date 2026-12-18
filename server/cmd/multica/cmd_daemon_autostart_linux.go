@@ -30,18 +30,22 @@ func platformAutostartRefreshAllowed(profile string) bool {
 	return runningUnderOwnSystemdUnit(profile)
 }
 
-// platformDaemonUnderOwnSystemdUnit reports whether THIS process was started
+// platformDaemonUnderOwnSupervisor reports whether THIS process was started
 // by the user unit Multica itself generates. Used by the foreground daemon's
 // binary-update handoff: under our unit it exits with
-// daemonSystemdHandoffExitStatus instead of spawning a successor, because
+// daemonHandoffExitStatus instead of spawning a successor, because
 // systemd's cgroup cleanup would kill a successor spawned before a clean
 // exit 0 (see runDaemonForeground).
-func platformDaemonUnderOwnSystemdUnit(profile string) bool {
+func platformDaemonUnderOwnSupervisor(profile string) bool {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return false
 	}
 	return runningUnderOwnSystemdUnit(profile)
 }
+
+// platformPreventSupervisorRestart leaves systemd alone: a forced stop on
+// Linux keeps its existing behavior.
+func platformPreventSupervisorRestart(string) {}
 
 // runningUnderOwnSystemdUnit matches the unit name against this process's
 // cgroup path — systemd puts the unit name there for user services, so a
@@ -52,7 +56,19 @@ func runningUnderOwnSystemdUnit(profile string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(data), systemdUnitName(profile))
+	unit := systemdUnitName(profile)
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || (parts[1] != "" && parts[1] != "name=systemd") {
+			continue
+		}
+		for _, component := range strings.Split(parts[2], "/") {
+			if component == unit {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // systemdAvailable reports whether registration should target a systemd user

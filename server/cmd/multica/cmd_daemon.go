@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var daemonCmd = &cobra.Command{
@@ -62,6 +63,12 @@ var daemonProbeRuntimesCmd = &cobra.Command{
 	Short:  "Probe locally configured runtimes for the Desktop app",
 	Hidden: true,
 	RunE:   runDaemonProbeRuntimes,
+}
+
+var daemonEnsureLarkCLICmd = &cobra.Command{
+	Use:   "ensure-lark-cli",
+	Short: "Install or verify the official lark-cli binary for Feishu / Lark apps",
+	RunE:  runDaemonEnsureLarkCLI,
 }
 
 var daemonRestartCmd = &cobra.Command{
@@ -161,6 +168,26 @@ func init() {
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
 	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
+}
+
+func runDaemonEnsureLarkCLI(cmd *cobra.Command, _ []string) error {
+	if err := requireHumanLocalDaemonCommand(cmd, "daemon ensure-lark-cli"); err != nil {
+		return err
+	}
+	path, version, err := daemon.EnsureLarkCLI(cmd.Context(), func(st protocol.CLIToolStatus) {
+		switch st.Status {
+		case protocol.CLIToolStatusDownloading:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Downloading official lark-cli %s (%s)...\n", st.Version, st.Step)
+		case protocol.CLIToolStatusVerifying:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Verifying SHA256 checksum...\n")
+		}
+	}, slog.Default())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "lark-cli ready: %s (%s)\n", path, version)
+	return nil
 }
 
 type daemonRuntimeProbe struct {
@@ -726,6 +753,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	return nil
 }
 
+// daemonStartupPollInterval spaces the launcher's health probes while a newly
+// spawned daemon starts. Tests shorten it.
+var daemonStartupPollInterval = 500 * time.Millisecond
+
 func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupTimeout time.Duration, logs daemonStartupLogs, serverURL string) (bool, error) {
 	// Poll the health endpoint until the daemon reports ready ("running") or we
 	// time out. The daemon binds the health port almost immediately but reports
@@ -739,7 +770,7 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		select {
 		case waitErr := <-waitCh:
 			return false, daemonStartupFailureError(logs, waitErr, profile, serverURL)
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(daemonStartupPollInterval):
 		}
 		// The child publishes the port only after it has bound the listener.
 		// Ignore a stale record from a previous daemon, even if its port works.
@@ -1145,6 +1176,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	if handshakeOverride > 0 {
 		overrides.CodexHandshakeTimeout = handshakeOverride
 	}
+	overrides.CodexInheritUserHooks = fileCfg.CodexInheritUserHooks
 	maxFlag, _ := cmd.Flags().GetInt("max-concurrent-tasks")
 	if n := resolveDaemonIntOverride(maxFlag, "MULTICA_DAEMON_MAX_CONCURRENT_TASKS", fileCfg.MaxConcurrentTasks); n > 0 {
 		overrides.MaxConcurrentTasks = n
@@ -1248,20 +1280,21 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			_ = logRotator.Close()
 		}
 
-		// Under OUR OWN systemd unit, spawning a successor and exiting 0
-		// loses it: systemd sees a clean stop of Type=simple and kills
-		// everything left in the cgroup — successor included (Setsid escapes
-		// a session, not a cgroup) — while Restart=on-failure never fires
-		// for exit 0. The first auto-update after a boot-autostarted start
-		// would leave the runtime offline until the next reboot. Exit with
-		// the dedicated handoff status instead; the generated unit carries
-		// RestartForceExitStatus for it, so systemd restarts the new binary.
-		// Any other supervisor (launchd's process-group kill, no supervisor
-		// at all) keeps the portable spawn handoff below.
-		if daemonUnderOwnSystemdUnit(profile) {
-			logger.Info("handing off to systemd for the updated binary",
-				"path", restartBin, "exit_code", daemonSystemdHandoffExitStatus)
-			os.Exit(daemonSystemdHandoffExitStatus)
+		// Under OUR OWN systemd unit or LaunchAgent, spawning a successor and
+		// exiting 0 can lose it. systemd sees a clean stop of Type=simple and
+		// kills everything left in the cgroup — successor included (Setsid
+		// escapes a session, not a cgroup). On macOS the successor is forked
+		// from a binary `brew cleanup` may already have deleted, and macOS
+		// can kill it before it runs (#11993). Either way the supervisor sees
+		// exit 0 and never restarts, leaving the runtime offline until
+		// someone starts it again. Exit with the dedicated handoff status
+		// instead; both generated entries restart on it, from the registered
+		// stable path. Anything else (no supervisor, someone else's) keeps
+		// the portable spawn handoff below.
+		if daemonUnderOwnSupervisor(profile) {
+			logger.Info("handing off to the autostart supervisor for the updated binary",
+				"path", restartBin, "exit_code", daemonHandoffExitStatus)
+			os.Exit(daemonHandoffExitStatus)
 		}
 
 		args := buildDaemonStartArgs(cmd)
@@ -1405,6 +1438,7 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(os.Stderr, "Stopping daemon (pid %d)...\n", int(pid))
 			if err := requestDaemonShutdown(healthPort); err != nil {
 				if p, perr := os.FindProcess(int(pid)); perr == nil {
+					preventSupervisorRestart(profile)
 					_ = p.Kill()
 				}
 			}
@@ -1420,6 +1454,11 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 				}
 			}
 		}
+	} else {
+		// Nothing answers, but launchd may be between restart attempts of a
+		// job that keeps failing. Release it, or it would keep trying to
+		// start next to the daemon started below.
+		preventSupervisorRestart(profile)
 	}
 
 	// Start fresh.
@@ -1457,6 +1496,9 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
+		// launchd may be between restart attempts of a job that keeps
+		// failing; release it so this stop holds.
+		preventSupervisorRestart(profile)
 		label := "Daemon"
 		if profile != "" {
 			label = fmt.Sprintf("Daemon [%s]", profile)
@@ -1488,7 +1530,9 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	// already uses for self-restart.
 	if err := requestDaemonShutdown(healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
-		if kerr := process.Kill(); kerr != nil {
+		preventSupervisorRestart(profile)
+		// bootout's SIGTERM may already have ended it.
+		if kerr := process.Kill(); kerr != nil && !errors.Is(kerr, os.ErrProcessDone) {
 			return fmt.Errorf("kill daemon (pid %d): %w", int(pid), kerr)
 		}
 	}

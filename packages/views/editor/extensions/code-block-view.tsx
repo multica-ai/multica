@@ -22,6 +22,7 @@ import { MermaidBlock } from "../mermaid-block";
 import { codeLowlight } from "../syntax-highlight";
 import { parseFenceTitle, withFenceTitle } from "../utils/fence-title";
 import { OPEN_BLOCK_SOURCE_META, isDynamicBlockLanguage } from "./code-block";
+import { isImeComposing } from "@multica/core/utils";
 
 // Coalesces fast keystrokes before re-rendering live previews.
 // `mermaid.initialize()` mutates a process-global config, so back-to-back
@@ -306,6 +307,7 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
                   onChange={(event) => setSearch(event.target.value)}
                   onKeyDown={(event) => {
                     event.stopPropagation();
+                    if (isImeComposing(event)) return;
                     if (event.key === "ArrowDown") {
                       event.preventDefault();
                       setActiveIndex((i) =>

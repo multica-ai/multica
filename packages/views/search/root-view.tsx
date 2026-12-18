@@ -43,8 +43,8 @@ const TYPE_ORDER = [
   "agents",
   "squads",
   "members",
-  "projects",
   "docs",
+  "projects",
   "issues",
   "autopilots",
   "chats",
@@ -354,7 +354,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
     groups.push({
       key: "docs",
       type: "docs",
-      score: objects.docs[0]!.score,
+      score: objects.docs.slice(0, 3).reduce((max, entry) => Math.max(max, entry.score), 0),
       node: (
         <PaletteGroup key="docs" heading={t(($) => $.groups.docs)}>
           {objects.docs.map(({ item: { doc, folder, snippet, stale } }) => {

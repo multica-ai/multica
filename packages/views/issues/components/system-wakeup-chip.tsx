@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SystemWakeup } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -22,6 +23,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
+import { useStatusLabel } from "../utils/status-label";
 import { useWakeupText } from "./wakeup-presentation";
 
 const MAX_INSTRUCTION_BYTES = 4000;
@@ -33,16 +35,24 @@ const MAX_INSTRUCTION_BYTES = 4000;
 export function SystemWakeupChips({
   workspaceId,
   issueId,
+  issueStatus = "backlog",
 }: {
   workspaceId: string;
   issueId: string;
+  issueStatus?: string;
 }) {
   const { data: rules = [] } = useQuery(issueSystemWakeupsOptions(workspaceId, issueId));
   if (rules.length === 0) return null;
   return (
     <>
       {rules.map((rule) => (
-        <SystemWakeupChip key={rule.rule} rule={rule} workspaceId={workspaceId} issueId={issueId} />
+        <SystemWakeupChip
+          key={rule.rule}
+          rule={rule}
+          workspaceId={workspaceId}
+          issueId={issueId}
+          issueStatus={issueStatus}
+        />
       ))}
     </>
   );
@@ -52,12 +62,15 @@ function SystemWakeupChip({
   rule,
   workspaceId,
   issueId,
+  issueStatus,
 }: {
   rule: SystemWakeup;
   workspaceId: string;
   issueId: string;
+  issueStatus: string;
 }) {
   const { t } = useT("issues");
+  const statusLabel = useStatusLabel(workspaceId);
   const text = useWakeupText();
   const paths = useWorkspacePaths();
   const update = useUpdateIssueSystemWakeup(workspaceId, issueId);
@@ -74,7 +87,7 @@ function SystemWakeupChip({
   // already named on the chip ("Notifies …").
   const blocked = rule.enabled && !paused
     ? rule.blocked === "backlog"
-      ? t(($) => $.wakeups.system.blocked_backlog)
+      ? t(($) => $.wakeups.system.blocked_backlog, { status: statusLabel(issueStatus) })
       : rule.blocked === "no_assignee"
         ? t(($) => $.wakeups.system.blocked_none)
         : null
@@ -256,7 +269,7 @@ function InstructionEditor({
           setError("");
         }}
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isImeComposing(event)) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }

@@ -38,6 +38,7 @@ export type WSEventType =
   | "task:progress"
   | "task:usage"
   | "task:completed"
+  | "task:owner_completed"
   | "task:failed"
   | "task:message"
   | "task:cancelled"
@@ -56,6 +57,7 @@ export type WSEventType =
   | "member:removed"
   | "daemon:heartbeat"
   | "daemon:register"
+  | "runtime:rate_limits_updated"
   | "skill:created"
   | "skill:updated"
   | "skill:deleted"
@@ -298,17 +300,26 @@ export interface InboxBatchArchivedPayload {
   trigger?: string;
 }
 
-export interface CommentCreatedPayload {
+/**
+ * The issue's `updated_at` / `last_activity_at` after a comment write, sent
+ * beside `issue_revision`. Absent from older servers.
+ */
+export interface CommentIssueTouch {
+  issue_updated_at?: string;
+  issue_last_activity_at?: string;
+}
+
+export interface CommentCreatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentUpdatedPayload {
+export interface CommentUpdatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentDeletedPayload {
+export interface CommentDeletedPayload extends CommentIssueTouch {
   comment_id: string;
   issue_id: string;
   issue_revision?: number;
@@ -462,6 +473,15 @@ export interface TaskCompletedPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
+}
+
+/** Member-private completion signal delivered only to authorized issue owners. */
+export interface TaskOwnerCompletedPayload {
+  task_id: string;
+  agent_id: string;
+  issue_id: string;
 }
 
 export interface TaskFailedPayload {
@@ -472,6 +492,8 @@ export interface TaskFailedPayload {
   status: string;
   failure_reason?: string;
   retry_pending?: boolean;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskCancelledPayload {
@@ -480,6 +502,8 @@ export interface TaskCancelledPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface ReactionAddedPayload {
@@ -738,6 +762,7 @@ export interface WSEventPayloadMap {
   "task:running": TaskRunningPayload;
   "task:waiting_local_directory": TaskWaitingLocalDirectoryPayload;
   "task:completed": TaskCompletedPayload;
+  "task:owner_completed": TaskOwnerCompletedPayload;
   "task:failed": TaskFailedPayload;
   "task:message": TaskMessagePayload;
   "task:cancelled": TaskCancelledPayload;
@@ -783,6 +808,7 @@ export interface WSEventPayloadMap {
   // currently consume as opaque triggers (refetch on receipt).
   "daemon:heartbeat": unknown;
   "daemon:register": unknown;
+  "runtime:rate_limits_updated": { runtime_id?: string };
   "skill:created": unknown;
   "skill:updated": unknown;
   "skill:deleted": unknown;
