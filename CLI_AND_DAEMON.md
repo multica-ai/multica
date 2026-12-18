@@ -318,6 +318,7 @@ The daemon auto-detects these AI CLIs on your PATH:
 | [Amp](https://ampcode.com/docs/cli) | `amp` | Local `amp --execute --stream-json`; requires an access token in `AMP_API_KEY` for unattended execution. Model configuration selects an Amp mode. Managed MCP and live supplements are unsupported. |
 | [Factory Droid](https://docs.factory.com/droid-exec/overview) | `droid` | Native CLI 1.8.0+, `droid exec` with stream-json; sign in or set `FACTORY_API_KEY`. Uses `--auto high`; Multica-managed MCP and live supplements are unsupported. |
 | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) | `qwenpaw` | QwenPaw ACP coding agent (ACP via `qwenpaw acp`; model is fixed by its own configuration) |
+| [AReaL Harness](https://github.com/areal-project/AReaL-Harness/releases) | `areal` | ACP via `areal acp` (0.1.30+). Supports session resume, model selection, reasoning effort and turn usage. |
 | [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) | `mcode` | MiniMax Code ACP coding agent (ACP via `mcode acp`; supports model/thinking-effort selection and run steering on 0.7.4+) |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | `dsh` | DeepSeek Harness (`dsh --profile multica --stdio`; requires the Multica runtime profile to be installed; reads AGENTS.md and .dsh/skills/) |
 
@@ -528,6 +529,7 @@ Agent-specific overrides:
 | `MULTICA_DROID_ARGS` | Daemon-wide Droid arguments, e.g. `--reasoning-effort high`; managed protocol, prompt, session, and working-directory flags are filtered |
 | `MULTICA_QWENPAW_PATH` | Custom path to the `qwenpaw` binary |
 | `MULTICA_QWENPAW_ARGS` | Daemon-wide extra QwenPaw arguments (POSIX shellword parsing; managed protocol flags are filtered) |
+| `MULTICA_AREAL_PATH` | Custom path to the `areal` binary |
 | `MULTICA_MCODE_PATH` | Custom path to the `mcode` binary |
 | `MULTICA_DSH_PATH` | Custom path to the `dsh` binary |
 | `MULTICA_DSH_MODEL` | Override the DeepSeek Harness model used (a model id from the dsh catalog, e.g. `deepseek-official/deepseek-chat`) |
@@ -539,7 +541,7 @@ The daemon launches Qwen Code as `qwen -p <prompt> --output-format stream-json`.
 
 #### `mcp_config` on ACP runtimes
 
-ACP-family runtimes — Hermes, Kimi, Kiro, Grok, Qoder, Reasonix, Trae, QwenPaw, MiniMax Code, Dim, and any custom runtime profile whose `protocol_family` is one of them — receive MCP servers **over the ACP session protocol**, not through a config file. The daemon translates the agent's `mcp_config` into ACP's `McpServer` array and sends it with `session/new`, and again with that runtime's resume request (`session/resume` on Hermes, Kimi, Qoder and Reasonix; `session/load` on Kiro, Grok, Trae, QwenPaw, Dim and MiniMax Code) so a resumed task keeps the same tools. MiniMax Code loads the prior session with `session/load`; a CLI that advertises no session-loading capability falls back to a fresh session.
+ACP-family runtimes — Hermes, Kimi, Kiro, Grok, Qoder, Reasonix, Trae, QwenPaw, AReaL Harness, MiniMax Code, Dim, and any custom runtime profile whose `protocol_family` is one of them — receive MCP servers **over the ACP session protocol**, not through a config file. The daemon translates the agent's `mcp_config` into ACP's `McpServer` array and sends it with `session/new`, and again with that runtime's resume request (`session/resume` on Hermes, Kimi, Qoder, Reasonix and AReaL Harness; `session/load` on Kiro, Grok, Trae, QwenPaw, Dim and MiniMax Code) so a resumed task keeps the same tools. MiniMax Code loads the prior session with `session/load`; a CLI that advertises no session-loading capability falls back to a fresh session.
 
 Nothing is written to the runtime's own config file, and the runtime's own file is not read or merged. `~/.hermes/…`, `~/.jcode/mcp.json` and the like stay untouched; an agent's servers travel with its tasks instead of being installed per machine.
 
@@ -552,6 +554,8 @@ If a configured server produces no tools, check the daemon log for those warning
 
 
 The daemon launches QwenPaw as `qwenpaw acp --workspace <per-task dir>`. It writes the task brief to `AGENTS.md`, and materialises the run's bound skills into `<per-task dir>/skills/` plus a `skill.json` manifest, so QwenPaw discovers them through its own workspace skill discovery. `acp` and `--workspace` are reserved: `custom_args` cannot override them. QwenPaw is the one runtime with no `MULTICA_QWENPAW_MODEL`: its `session/set_model` writes to a shared, persistent agent config rather than the session, so Multica never sends it a model and leaves that choice to QwenPaw's own configuration.
+
+The daemon starts `areal acp` with a private `--data-dir` under the task config root and grants `--task-credential-command` only to its own Multica executable. Use `run_command` with an argument array for Multica commands. Shells, plugins and MCP servers do not inherit the task credential. AReaL reads `AGENTS.md` and `.agents/skills/`. The picker uses available models from `areal models --json` and their reasoning levels. HTTP MCP accepts no headers or one Bearer authorization header. Live steering is unavailable. A request for interactive clarification can end the turn as cancelled.
 
 The daemon launches MiniMax Code as `mcode acp`, writes the task brief to `AGENTS.md`, and injects bound skills under `.minimax/skills/`. The model picker lists the models and `thinkingEffort` levels reported by `mcode acp` (verified on 0.7.4; an older CLI that advertises neither leaves the picker empty) and applies the selected model and thinking level to the session. Run steering uses `mcode/session/steer` on MCode 0.7.4+. MCode advertises `loadSession` from 0.1.3, so a later run loads the prior session; a CLI that does not advertise it falls back to a fresh session.
 

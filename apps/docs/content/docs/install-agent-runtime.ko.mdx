@@ -34,6 +34,7 @@ Multica는 현재 다음 명령을 감지합니다.
 | Hermes Agent | `hermes` | [Hermes 빠른 시작](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [Kiro CLI 설치](https://kiro.dev/docs/cli/installation/) |
+| AReaL Harness | `areal` | [AReaL Harness CLI](https://github.com/areal-project/AReaL-Harness/releases) |
 | MiniMax Code | `mcode` | [MiniMax Code CLI 설치](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [Muse Code 설치](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -75,6 +76,7 @@ Multica는 현재 다음 명령을 감지합니다.
 | Grok | 0.2.89 |
 | Qwen Code | 0.20.0 |
 | Factory Droid | 1.8.0 |
+| AReaL Harness | 0.1.30 |
 | MiniMax Code | 0.1.2 |
 | Muse Code | 1.4.10 |
 | OpenCode | 1.1.54 |
@@ -143,6 +145,12 @@ Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행한 뒤 M
 Devin은 클라우드 Devin VM이 아니라 `devin acp`를 통해 로컬에서 실행됩니다. 먼저 `devin auth login`을 실행하세요. Multica는 ACP의 `agentInfo.version`(`0.0.0-dev`일 수 있음)이 아니라 바이너리 자체의 버전을 확인합니다.
 
 </Accordion>
+<Accordion title="AReaL Harness" id="areal-harness">
+
+데몬을 실행하는 사용자로 `areal acp --setup`을 실행한 뒤 `areal models --json`으로 사용 가능한 모델을 확인하세요. 전체 `provider:model` ID를 사용하세요. HTTP MCP에서는 Bearer 인증 헤더 하나만 지정하거나 헤더를 생략할 수 있습니다.
+
+</Accordion>
+
 <Accordion title="MiniMax Code" id="minimax-code">
 
 지원되는 Node.js 버전(`>=22.19 <23` 또는 `>=24 <27`)을 설치한 뒤 `npm install --global @minimax-ai/code@latest`를 실행하세요. npm 전역 설치는 `mcode`를 npm의 전역 실행 파일 디렉터리에 추가합니다. `command -v mcode` 또는 `Get-Command mcode`에서 찾지 못하면 해당 디렉터리를 `PATH`에 추가하세요. 그다음 `mcode login`을 실행합니다. 모델 선택기는 로컬 MCode CLI가 보고하는 모델과 사고 effort 단계를 표시하고, Multica는 선택한 값을 세션에 적용합니다. 이 선택기는 0.7.4에서 검증되었습니다. 해당 옵션을 보고하지 않는 CLI에서는 목록이 비어 있으며, 런타임 등록에 필요한 버전은 여전히 0.1.2입니다.

@@ -539,6 +539,7 @@ var launchPrefixBlockedArgs = map[string]map[string]blockedArgMode{
 	"hermes":      hermesBlockedArgs,
 	"kimi":        kimiBlockedArgs,
 	"kiro":        kiroBlockedArgs,
+	"areal":       arealBlockedArgs,
 	"mcode":       mcodeBlockedArgs,
 	"muse":        museBlockedArgs,
 	"opencode":    opencodeBlockedArgs,

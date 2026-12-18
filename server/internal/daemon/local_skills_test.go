@@ -121,6 +121,18 @@ func TestListRuntimeLocalSkills_Claude(t *testing.T) {
 	}
 }
 
+func TestListRuntimeLocalSkills_Areal(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	writeTestLocalSkill(t, filepath.Join(home, ".agents", "skills"), "review", map[string]string{
+		"SKILL.md": "---\nname: Review\ndescription: Review code\n---\n",
+	})
+	skills, supported, err := listRuntimeLocalSkills("areal")
+	if err != nil || !supported || len(skills) != 1 || skills[0].SourcePath != "~/.agents/skills/review" {
+		t.Fatalf("supported=%v skills=%#v err=%v", supported, skills, err)
+	}
+}
+
 func TestListRuntimeLocalSkills_Mcode(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)

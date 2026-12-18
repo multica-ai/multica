@@ -2815,12 +2815,23 @@ func TestSessionHomeReachable(t *testing.T) {
 		wantReturn bool
 	}{
 		{
-			// Every non-Hermes backend keys its sessions by cwd (or resolves
-			// its own store), so this predicate must not narrow their gate.
 			name:       "cwd-keyed provider is always reachable",
 			provider:   "claude",
 			env:        &execenv.Environment{},
 			wantReturn: true,
+		},
+		{
+			name:       "areal in the prior task's config root",
+			provider:   "areal",
+			env:        &execenv.Environment{},
+			envReused:  true,
+			wantReturn: true,
+		},
+		{
+			name:       "areal with a fresh config root in the same workdir",
+			provider:   "areal",
+			env:        &execenv.Environment{},
+			wantReturn: false,
 		},
 		{
 			name:     "hermes with a mounted store holding history",
