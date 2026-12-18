@@ -61,9 +61,11 @@ vi.mock("./use-chat-resize", () => ({
 vi.mock("./use-chat-context-items", () => ({ useChatContextItems: () => [] }));
 vi.mock("./chat-window-messages", () => ({ ChatWindowMessages: () => null }));
 vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null }));
-const chatInputProps = vi.hoisted(() => ({ last: null as { hidden?: boolean } | null }));
+const chatInputProps = vi.hoisted(() => ({
+  last: null as { hidden?: boolean; focusRequest?: number } | null,
+}));
 vi.mock("./chat-input", () => ({
-  ChatInput: (props: { hidden?: boolean }) => {
+  ChatInput: (props: { hidden?: boolean; focusRequest?: number }) => {
     chatInputProps.last = props;
     return null;
   },
@@ -180,5 +182,51 @@ describe("ChatWindow minimize and close", () => {
     fireEvent.click(screen.getByRole("button", { name: enChat.window.minimize_tooltip }));
 
     expect(chatInputProps.last?.hidden).toBe(true);
+  });
+});
+
+describe("ChatWindow composer focus on a chip switch", () => {
+  const other: ChatSession = { ...session, id: "session-2", title: "Billing" };
+
+  it("focuses the compose box once a chip switches the open window to its chat", () => {
+    renderWindow();
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+
+    act(() => {
+      useChatStore.getState().requestComposerFocus(other.id, "window");
+    });
+    // Still on the old chat: the intent waits for its own chat.
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+
+    act(() => {
+      useChatStore.getState().setActiveSession(other.id);
+    });
+
+    expect(chatInputProps.last?.focusRequest).toBeGreaterThan(0);
+    expect(useChatStore.getState().composerFocusIntent).toBeNull();
+  });
+
+  it("leaves an intent for the Chat page to the page", () => {
+    renderWindow();
+
+    act(() => {
+      useChatStore.getState().requestComposerFocus(session.id, "page");
+    });
+
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+    expect(useChatStore.getState().composerFocusIntent).not.toBeNull();
+    act(() => {
+      useChatStore.setState({ composerFocusIntent: null });
+    });
+  });
+
+  it("leaves focus alone when the open chat changes without a pick", () => {
+    renderWindow();
+
+    act(() => {
+      useChatStore.getState().setActiveSession(other.id);
+    });
+
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
   });
 });

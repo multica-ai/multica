@@ -105,6 +105,16 @@ export function ChatWindow() {
   const newChatRequest = useChatStore((s) => s.newChatRequest);
   const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
   const inputFocus = useFocusRequestAck(c.focusInputRequest + openFocusRequest);
+  // A bottom-bar chip that switches the open window to another chat leaves a
+  // composer focus intent for the window; take it once that chat is shown.
+  const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
+  useEffect(() => {
+    if (!isOpen) return;
+    if (useChatStore.getState().takeComposerFocusIntent(activeSessionId, "window")) {
+      c.focusComposerAfterSwitch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the open chat or the intent changes
+  }, [isOpen, activeSessionId, composerFocusIntent]);
 
   const annotations = useChatAnnotations({
     sessionId: activeSessionId,

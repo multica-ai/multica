@@ -517,6 +517,46 @@ describe("useChatController project context", () => {
     expect(result.current.focusInputRequest).toBe(before + 1);
   });
 
+  it("leaves focus alone when a history chat is picked on a touch screen", () => {
+    const session = makeSession({ id: "picked", agent_id: "agent-a" });
+    h.store.activeSessionId = null;
+    h.sessions = [session];
+    h.agents = [agentA];
+    const matchMedia = vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" }));
+    vi.stubGlobal("matchMedia", matchMedia);
+    try {
+      const { result } = renderHook(() => useChatController());
+      const before = result.current.focusInputRequest;
+
+      act(() => result.current.handleSelectSession(session));
+      act(() => result.current.focusComposerAfterSwitch());
+
+      expect(h.store.setActiveSession).toHaveBeenCalledWith("picked");
+      expect(matchMedia).toHaveBeenCalledWith("(pointer: coarse)");
+      expect(result.current.focusInputRequest).toBe(before);
+
+      // A new chat still focuses: nothing to cover, and typing is next.
+      act(() => result.current.handleNewChat());
+      expect(result.current.focusInputRequest).toBe(before + 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("focuses after a switch with a mouse, however narrow the window", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
+    try {
+      const { result } = renderHook(() => useChatController());
+      const before = result.current.focusInputRequest;
+
+      act(() => result.current.focusComposerAfterSwitch());
+
+      expect(result.current.focusInputRequest).toBe(before + 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("ignores picking the agent that is already active", () => {
     h.store.activeSessionId = null;
     h.store.selectedAgentId = agentA.id;

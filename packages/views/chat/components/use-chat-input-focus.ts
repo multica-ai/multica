@@ -60,6 +60,19 @@ export function useChatInputFocus(
 }
 
 /**
+ * True when the primary pointer is touch. There, moving focus into the
+ * compose box opens the on-screen keyboard, which covers the conversation the
+ * person just switched to, so a switch to an existing chat leaves focus alone
+ * and the keyboard comes up when they tap the box. Starting a new chat still
+ * focuses: there is no conversation to cover, and typing is the next step.
+ * A narrow window with a mouse and a hardware keyboard is not touch.
+ */
+export function prefersTouchInput(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+
+/**
  * Remembers which focus request the composer has already handled, so the
  * nonce handed to ChatInput only stays non-zero while it is pending.
  *

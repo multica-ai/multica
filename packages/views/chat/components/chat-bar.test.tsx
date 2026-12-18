@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
     startNewChat: vi.fn(),
     keepChatInBar: vi.fn(),
     dismissChatFromBar: vi.fn(),
+    requestComposerFocus: vi.fn(),
   },
 }));
 
@@ -129,6 +130,8 @@ describe("ChatBar", () => {
     expect(h.chat.setSelectedAgentId).toHaveBeenCalledWith("agent-1");
     expect(h.chat.setActiveSession).toHaveBeenCalledWith("Weekly report");
     expect(h.chat.setOpen).toHaveBeenCalledWith(true);
+    // The window is already open, so only this puts the cursor in its composer.
+    expect(h.chat.requestComposerFocus).toHaveBeenCalledWith("Weekly report", "window");
   });
 
   it("closes the window from the chip it is open on", () => {
@@ -236,6 +239,7 @@ describe("ChatBar", () => {
       fireEvent.click(screen.getByRole("button", { name: /From this week/ }));
 
       expect(h.chat.keepChatInBar).toHaveBeenCalledWith("From this week");
+      expect(h.chat.requestComposerFocus).toHaveBeenCalledWith("From this week", "window");
       expect(h.chat.setActiveSession).toHaveBeenCalledWith("From this week");
       expect(h.chat.setOpen).toHaveBeenCalledWith(true);
     } finally {

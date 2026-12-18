@@ -43,6 +43,7 @@ import {
   hideQueuedChatMessages,
 } from "@multica/core/chat/pending";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
+import { prefersTouchInput } from "./use-chat-input-focus";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import { createLogger } from "@multica/core/logger";
@@ -268,13 +269,19 @@ export function useChatController(opts?: { isActive?: boolean }) {
   } = useChatTaskActions(activeSessionId, enqueueLocalRestore);
   // Nonce handed to ChatInput to pull focus into the compose box when the user
   // is about to type: a new chat starts (new chat, agent switch, project
-  // change, conversation starter) or they pick a chat from the history. A deep
-  // link or the archive auto-advance never steals focus.
+  // change, conversation starter) or they switch to a chat (the history, or an
+  // in-app pick that leaves a composer focus intent). A deep link, Back/Forward
+  // or the archive auto-advance never steals focus.
   const [focusInputRequest, setFocusInputRequest] = useState(0);
   const requestInputFocus = useCallback(
     () => setFocusInputRequest((n) => n + 1),
     [],
   );
+  // Switching to an existing chat focuses only where it won't raise an
+  // on-screen keyboard over the conversation (see prefersTouchInput).
+  const focusComposerAfterSwitch = useCallback(() => {
+    if (!prefersTouchInput()) requestInputFocus();
+  }, [requestInputFocus]);
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
     content: string;
@@ -838,9 +845,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const handleSelectSession = useCallback(
     (session: { id: string; agent_id: string; project_id?: string | null }) => {
       selectSession(session);
-      requestInputFocus();
+      focusComposerAfterSwitch();
     },
-    [selectSession, requestInputFocus],
+    [selectSession, focusComposerAfterSwitch],
   );
 
   const handleProjectChange = useCallback(
@@ -960,8 +967,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // draft restore
     restoreDraftRequest,
     handleRestoreDraftApplied,
-    // compose-box focus nonce (bumped on new chat and history pick)
+    // compose-box focus nonce (bumped on new chat and chat switches)
     focusInputRequest,
+    focusComposerAfterSwitch,
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,

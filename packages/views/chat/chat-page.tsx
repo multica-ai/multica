@@ -161,6 +161,20 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
 
+  // An in-app pick that brought the person here (the command palette, the
+  // sidebar's Chat peek) left a composer focus intent. It is taken once the URL shows that chat, so the
+  // composer focuses for those picks but not for a page load, a reload,
+  // Back/Forward or a link from outside the app. Watching the intent too
+  // covers a pick of the chat that is already open.
+  const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (useChatStore.getState().takeComposerFocusIntent(urlSession, "page")) {
+      c.focusComposerAfterSwitch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the URL or the intent changes
+  }, [isCurrentChatRoute, workspaceSlug, urlSession, composerFocusIntent]);
+
   const listCollapsed = useListColumnCollapsed();
 
   // `?agent=` intent bookkeeping. The ref holds the param value already
