@@ -4505,6 +4505,63 @@ describe("IssueDetail (shared)", () => {
       await waitFor(() => expect(scroller.scrollTop).toBe(284));
     });
 
+    it("hands the outline from the right-edge rail to the header popover below 576px and restores it when widened", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([]);
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [subIssue({ id: "child-1", title: "Child destination" })],
+      });
+
+      let width = 520;
+      const callbacks = new Set<ResizeObserverCallback>();
+      const OriginalResizeObserver = globalThis.ResizeObserver;
+      class MockResizeObserver {
+        cb: ResizeObserverCallback;
+        constructor(cb: ResizeObserverCallback) {
+          this.cb = cb;
+        }
+        observe() {
+          callbacks.add(this.cb);
+        }
+        unobserve() {}
+        disconnect() {
+          callbacks.delete(this.cb);
+        }
+      }
+      globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+      const clientWidthSpy = vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return this.hasAttribute("data-tab-scroll-root") ? width : 0;
+        });
+
+      try {
+        const { container } = renderIssueDetail();
+        await findInlineChild("Child destination");
+
+        // Narrow desktop pane (<576px): right-edge rail yields to header button.
+        expect(container.querySelector("[data-thread-minimap]")).toBeNull();
+        const headerBtn = container.querySelector<HTMLButtonElement>("[data-thread-outline-trigger]");
+        expect(headerBtn).toBeTruthy();
+
+        fireEvent.click(headerBtn!);
+        const nav = await screen.findByRole("navigation", { name: "Quick navigation" });
+        expect(within(nav).getByRole("button", { name: "Sub-issues" })).toBeInTheDocument();
+
+        // Widen pane to >=576px: rail returns, header button unmounts.
+        width = 730;
+        act(() => {
+          callbacks.forEach((cb) => cb([], {} as ResizeObserver));
+        });
+        await waitFor(() => {
+          expect(container.querySelector("[data-thread-minimap]")).toBeTruthy();
+        });
+        expect(container.querySelector("[data-thread-outline-trigger]")).toBeNull();
+      } finally {
+        clientWidthSpy.mockRestore();
+        globalThis.ResizeObserver = OriginalResizeObserver;
+      }
+    });
+
     it("renders priority, labels, due date and nested progress on rows", async () => {
       mockApiObj.listChildIssues.mockResolvedValue({
         issues: [

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
-import { MAX_RAIL_TICKS, ThreadMinimap, commentPreview, waveScale } from "./thread-minimap";
+import { MAX_RAIL_TICKS, ThreadMinimap, ThreadOutlineButton, commentPreview, waveScale } from "./thread-minimap";
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -60,7 +60,7 @@ describe("commentPreview", () => {
 
 describe("waveScale", () => {
   it("peaks under the cursor and settles to 1 at the radius", () => {
-    expect(waveScale(0)).toBeCloseTo(1.7, 5);
+    expect(waveScale(0)).toBeCloseTo(1.5, 5);
     expect(waveScale(56)).toBe(1);
     expect(waveScale(200)).toBe(1);
   });
@@ -862,5 +862,103 @@ describe("ThreadMinimap", () => {
     } finally {
       scrollContainer.remove();
     }
+  });
+});
+
+describe("ThreadOutlineButton", () => {
+  const outlineDescription = { targetId: "desc", title: "Symmetric layout issue", onJump: vi.fn() };
+  const subIssues = { targetId: "subs", done: 2, total: 3, onJump: vi.fn() };
+  const outlineThreads = [
+    {
+      id: "t1",
+      entry: comment("t1", "First discussion"),
+      resolved: false,
+      participants: [comment("t1", "First discussion")],
+      replies: [],
+      resolutionReplyId: null,
+    },
+    {
+      id: "t2",
+      entry: comment("t2", "Resolved discussion"),
+      resolved: true,
+      participants: [comment("t2", "Resolved discussion")],
+      replies: [comment("r1", "Reply inside resolved thread")],
+      resolutionReplyId: null,
+    },
+  ];
+
+  it("renders nothing when there are neither threads nor sub-issues", () => {
+    const { container } = renderWithI18n(
+      <ThreadOutlineButton description={outlineDescription} threads={[]} onJump={vi.fn()} />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("opens the shared outline popover, toggles resolved replies without closing, and jumps cleanly", async () => {
+    const onJump = vi.fn();
+    const onDescJump = vi.fn();
+    const onSubJump = vi.fn();
+
+    renderWithI18n(
+      <ThreadOutlineButton
+        description={{ ...outlineDescription, onJump: onDescJump }}
+        subIssues={{ ...subIssues, onJump: onSubJump }}
+        threads={outlineThreads}
+        onJump={onJump}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Quick navigation" });
+    fireEvent.click(trigger);
+
+    const nav = await screen.findByRole("navigation", { name: "Quick navigation" });
+    expect(within(nav).getByRole("button", { name: "Issue description" })).toBeInTheDocument();
+    expect(within(nav).getByRole("progressbar", { name: "Sub-issues" })).toHaveAttribute(
+      "aria-valuenow",
+      "2",
+    );
+    expect(within(nav).queryByRole("button", { name: /Reply inside resolved thread/ })).toBeNull();
+
+    // Expanding a resolved thread reveals its replies inside the same popover.
+    fireEvent.click(within(nav).getByRole("button", { name: "Show 1 reply" }));
+    const replyBtn = within(nav).getByRole("button", { name: /Reply inside resolved thread/ });
+    expect(replyBtn).toBeInTheDocument();
+
+    // Clicking a destination jumps and closes the popover.
+    fireEvent.click(replyBtn);
+    expect(onJump).toHaveBeenCalledWith("r1");
+    expect(screen.queryByRole("navigation", { name: "Quick navigation" })).toBeNull();
+
+    // Clicking sub-issues jumps to sub-issues.
+    fireEvent.click(trigger);
+    const nav2 = await screen.findByRole("navigation", { name: "Quick navigation" });
+    fireEvent.click(within(nav2).getByRole("button", { name: "Sub-issues" }));
+    expect(onSubJump).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("navigation", { name: "Quick navigation" })).toBeNull();
+
+    // Clicking description jumps to description.
+    fireEvent.click(trigger);
+    const nav3 = await screen.findByRole("navigation", { name: "Quick navigation" });
+    fireEvent.click(within(nav3).getByRole("button", { name: "Issue description" }));
+    expect(onDescJump).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape and returns focus to the trigger button", async () => {
+    renderWithI18n(
+      <ThreadOutlineButton description={outlineDescription} threads={outlineThreads} onJump={vi.fn()} />,
+    );
+    const trigger = screen.getByRole("button", { name: "Quick navigation" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const nav = await screen.findByRole("navigation", { name: "Quick navigation" });
+    const firstRow = within(nav).getByRole("button", { name: "Issue description" });
+    firstRow.focus();
+    fireEvent.keyDown(firstRow, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("navigation", { name: "Quick navigation" })).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
   });
 });

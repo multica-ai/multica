@@ -5,14 +5,19 @@ import { OBJECT_PAGE_BODY } from "./object-page";
 import { CHAT_GUTTER } from "../chat/components/chat-column";
 
 describe("reading column & gutter invariants", () => {
-  it("always reserves desktop right-edge minimap clearance across every issue container tier", () => {
-    expect(ISSUE_READING_GUTTER).toContain("md:[--issue-minimap-clearance:2.25rem]");
-    // Base (<576px narrow desktop split), @xl (~730px split), and @4xl (wide) all enforce the right clearance floor.
-    const prTokens = ISSUE_READING_GUTTER.split(" ").filter((cls) => /(^|:)pr-/.test(cls));
-    expect(prTokens).toHaveLength(3);
-    for (const token of prTokens) {
-      expect(token).toContain("max(var(--issue-minimap-clearance,0px),");
-    }
+  it("keeps issue detail side gutters strictly symmetric and compensates for scrollbar gutter", () => {
+    expect(ISSUE_READING_GUTTER).toContain(
+      "md:[--issue-minimap-clearance:max(0px,calc(2.125rem-var(--sb-gutter,0px)))]",
+    );
+    const tokens = ISSUE_READING_GUTTER.split(/\s+/).filter(Boolean);
+    // No one-sided pl-/pr- overrides: left and right margins must always match.
+    expect(tokens.filter((cls) => /(^|:)(pl|pr)-/.test(cls))).toHaveLength(0);
+    // Base (<@xl, where the rail hides for the header button) + @xl + @4xl.
+    const pxTokens = tokens.filter((cls) => /(^|:)px-/.test(cls));
+    expect(pxTokens).toHaveLength(3);
+    expect(pxTokens[0]).toBe("px-[var(--space-sm,0.75rem)]");
+    expect(pxTokens[1]).toContain("@xl:px-[max(var(--issue-minimap-clearance,0px),");
+    expect(pxTokens[2]).toContain("@4xl:px-[max(var(--issue-minimap-clearance,0px),");
   });
 
   it("exposes --reading-gutter-compact on narrow panes across Issue, Docs, Chat, and Object pages", () => {
