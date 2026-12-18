@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -216,16 +218,13 @@ func chatRuntimePrompt(task Task, source memberSkillText, selected map[string]st
 // Hit links are replaced in the human member comments embedded in the
 // comment prompt, and UserMessage carries every member ask of the run —
 // including coalesced member comments that carried no skill link — for
-// Claude's trailing slash-command block. PlatformPrompt equals the complete
-// comment prompt: unlike chat there is no separate user-message section to
-// omit, and the issue context, thread metadata and --parent reply routing
-// must survive intact.
+// Claude's trailing slash-command block.
 func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]string, invocation *agent.SkillInvocation, provider string, options ...PromptOption) (string, *agent.SkillInvocation) {
 	// texts pairs every member comment of this run — coalesced comments
 	// oldest first, then the trigger comment — with the matches
 	// memberSkillTexts already found in it, so each comment is rewritten
 	// exactly once.
-	var user []string
+	user := make([]string, 0, len(texts))
 	next := 0
 	rewritten := func(content string) string {
 		var matches []slashSkillMatch
@@ -235,6 +234,16 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 		}
 		text := replaceSelectedSkillLinks(content, matches, selected)
 		if message := strings.TrimSpace(text); message != "" {
+			// Claude supplies the first command. Only remove its leading
+			// capsule, never a literal slash command or a later selection.
+			if provider == "claude" && len(user) == 0 && len(matches) != 0 {
+				first := matches[0]
+				name := selected[first.ref.ID]
+				if name == invocation.Skills[0].Name && strings.TrimSpace(content[:first.start]) == "" &&
+					strings.IndexFunc(content[first.end:], unicode.IsSpace) == 0 {
+					message = strings.TrimSpace(strings.TrimPrefix(message, "/"+name))
+				}
+			}
 			user = append(user, message)
 		}
 		return text
@@ -261,9 +270,36 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 		}
 		task.TriggerCommentContent = content
 	}
-	invocation.UserMessage = strings.Join(user, "\n\n")
 	invocation.Prompt = BuildPrompt(task, provider, options...)
 	invocation.PlatformPrompt = invocation.Prompt
+	if provider == "claude" && len(user) > 0 {
+		// The native command carries the requests. Replace only their quotes
+		// on the local task, keeping the complete prompt for capability fallback.
+		// Number multiple requests so each still maps to its original thread.
+		index := 0
+		reference := func(content string) string {
+			if strings.TrimSpace(content) == "" {
+				return content
+			}
+			if len(user) == 1 {
+				return "[see command]"
+			}
+			label := "[ask " + strconv.Itoa(index+1) + "]"
+			user[index] = label + " " + user[index]
+			index++
+			return label
+		}
+		for i, cc := range task.CoalescedComments {
+			if cc.AuthorType == "member" {
+				task.CoalescedComments[i].Content = reference(cc.Content)
+			}
+		}
+		if task.TriggerAuthorType == "member" {
+			task.TriggerCommentContent = reference(task.TriggerCommentContent)
+		}
+		invocation.PlatformPrompt = BuildPrompt(task, provider, options...)
+	}
+	invocation.UserMessage = strings.Join(user, "\n\n")
 	return invocation.FallbackPrompt(), invocation
 }
 
