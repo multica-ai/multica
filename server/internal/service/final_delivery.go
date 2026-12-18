@@ -8,9 +8,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+// FinalDeliveryEligible identifies delegated issue work from the claim row.
+// Recovery runs cannot recursively wake their own coordinator.
+func FinalDeliveryEligible(task db.AgentTaskQueue) bool {
+	return task.IssueID.Valid && task.DelegatedFromTaskID.Valid &&
+		!task.AutopilotRunID.Valid && !task.ChatSessionID.Valid && !task.DocID.Valid &&
+		!(task.TriggerEvidenceKind.Valid && task.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure))
+}
 
 // The task row scopes the receipt to a single execution. Carrying context
 // into another attempt cannot transfer ownership of the original comment.

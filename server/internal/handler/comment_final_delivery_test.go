@@ -1,8 +1,12 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -152,6 +156,50 @@ func TestFinalDeliveryRequiresActiveDelegation(t *testing.T) {
 			testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", tc.target)).Want(tc.want)
 			if dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", id) != 0 {
 				t.Fatal("rejected delivery left a comment")
+			}
+		})
+	}
+}
+
+// Exercise the server claim wire format through
+// the same task type and prompt builder the daemon uses.
+func TestFinalDeliveryClaimPrompt(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, tc := range []struct {
+		name                      string
+		delegated, recovery, want bool
+	}{
+		{"assignment", false, false, false},
+		{"delegated", true, false, true},
+		{"recovery", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := createClaimReclaimRuntime(t, context.Background(), "claim")
+			worker, issue := createClaimReclaimAgentAndIssue(t, context.Background(), rt, "reviewer")
+			cols := testutil.Cols{"issue_id": issue, "runtime_id": rt, "status": "queued", "accountable_user_id": testUserID, "originator_user_id": testUserID}
+			if tc.delegated {
+				lead := dbfx.Agent(t, "lead", rt)
+				source := dbfx.Task(t, lead, testutil.Cols{"issue_id": issue, "runtime_id": rt, "status": "completed"})
+				cols["delegated_from_task_id"] = source
+				cols["originator_source"] = "delegation"
+				if tc.recovery {
+					cols["trigger_evidence_kind"] = "delegated_failure"
+					cols["trigger_evidence_ref_id"] = source
+				}
+			}
+			id := dbfx.Task(t, worker, cols)
+			w := postBatchClaim(t, testWorkspaceID, []string{rt}, 1)
+			var payload struct {
+				Tasks []daemon.Task `json:"tasks"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || len(payload.Tasks) != 1 || payload.Tasks[0].ID != id {
+				t.Fatalf("claim returned %d tasks, HTTP %d, err %v", len(payload.Tasks), w.Code, err)
+			}
+			prompt := daemon.BuildPrompt(payload.Tasks[0], "codex")
+			if strings.Contains(prompt, "--final-delivery") != tc.want {
+				t.Fatalf("expected delivery instructions: %t", tc.want)
 			}
 		})
 	}
