@@ -133,20 +133,20 @@ func escapeMarkdownLabel(s string) string {
 	).Replace(s)
 }
 
-// Treat missing, zero, or invalid sizes as unknown. JSON numbers decode
-// to float64, and some responses encode the byte count as a string.
-func attachmentSizeBytes(value any) int64 {
+// attachmentSizeBytes reports the declared byte count, including zero.
+// Missing or invalid sizes are unknown.
+func attachmentSizeBytes(value any) (int64, bool) {
 	switch v := value.(type) {
 	case float64:
-		if n := int64(v); n > 0 && float64(n) == v {
-			return n
+		if n := int64(v); n >= 0 && float64(n) == v {
+			return n, true
 		}
 	case string:
-		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
-			return n
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= 0 {
+			return n, true
 		}
 	}
-	return 0
+	return 0, false
 }
 
 func runAttachmentDownload(cmd *cobra.Command, args []string) error {
@@ -179,7 +179,7 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("download file: %w", err)
 	}
-	if size := attachmentSizeBytes(att["size_bytes"]); size > 0 && int64(len(data)) != size {
+	if size, ok := attachmentSizeBytes(att["size_bytes"]); ok && int64(len(data)) != size {
 		return fmt.Errorf("download file: expected %d bytes, got %d", size, len(data))
 	}
 

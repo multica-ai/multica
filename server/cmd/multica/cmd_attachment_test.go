@@ -71,9 +71,11 @@ func TestRunAttachmentDownloadIntegrity(t *testing.T) {
 		{"no content", nil, http.StatusNoContent, "", true},
 		{"complete", 4, http.StatusOK, "abcd", false},
 		{"empty file", 0, http.StatusOK, "", false},
+		{"empty file string size", "0", http.StatusOK, "", false},
+		{"nonempty with zero size", 0, http.StatusOK, "abcd", true},
+		{"nonempty with zero string size", "0", http.StatusOK, "abcd", true},
 		{"missing size", nil, http.StatusOK, "abcd", false},
 		{"unknown size", "unknown", http.StatusOK, "abcd", false},
-		{"zero size hint", 0, http.StatusOK, "abcd", false},
 		{"negative size", -1, http.StatusOK, "abcd", false},
 		{"fractional size", 2.5, http.StatusOK, "abcd", false},
 	} {
@@ -123,6 +125,11 @@ func TestRunAttachmentDownloadIntegrity(t *testing.T) {
 			want := tc.body
 			if tc.wantErr {
 				want = "original"
+				empty := t.TempDir()
+				download(empty)
+				if _, err := os.Stat(filepath.Join(empty, "report.txt")); !os.IsNotExist(err) {
+					t.Errorf("expected no new file, stat error = %v", err)
+				}
 				missing := filepath.Join(dir, "missing")
 				download(missing)
 				if _, err := os.Stat(missing); !os.IsNotExist(err) {
