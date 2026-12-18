@@ -4447,20 +4447,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		epochID := taskContextResetID(task.Context)
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid && epochID == "" {
-			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. Turns belonging to a
-			// post-/clear or post-/compact reset epoch (epochID != "") resolve
-			// strictly from epoch-scoped task history below so an un-scoped
-			// chat_session pointer can never cross a reset boundary.
-			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
-				resp.PriorSessionID = cs.SessionID.String
-			}
-			if cs.WorkDir.Valid {
-				resp.PriorWorkDir = cs.WorkDir.String
-			}
-		}
 		// Resolve the user-message input batch for this run. A task-owned
 		// task (chat_input_task_id set) reads exactly the user messages
 		// tagged with its own input owner, so a message that arrived after
@@ -4504,17 +4490,41 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
 		if !task.ForceFreshSession {
+			epochID := taskContextResetID(task.Context)
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
+			}
+			// Direct-chat global chat_session.session_id is only safe to read
+			// directly when no context_reset divider exists in this chat yet.
+			// Once any /clear or /compact divider exists, even a pre-reset turn
+			// (epochID == "", e.g. queued before /clear and overtaken by a
+			// prioritized post-clear turn) must resolve strictly from its own
+			// epoch in GetLastChatTaskSession so it can never inherit a newer
+			// epoch's session pointer.
+			hasSessionReset := epochID != ""
+			if !hasSessionReset && !task.ChannelContextRevision.Valid {
+				_, resetErr := h.Queries.GetLatestChatContextReset(r.Context(), db.GetLatestChatContextResetParams{
+					ChatSessionID: cs.ID,
+				})
+				hasSessionReset = !errors.Is(resetErr, pgx.ErrNoRows)
+			}
+			if !task.ChannelContextRevision.Valid && !hasSessionReset {
+				if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
+					resp.PriorSessionID = cs.SessionID.String
+				}
+				if cs.WorkDir.Valid {
+					resp.PriorWorkDir = cs.WorkDir.String
+				}
 			}
 			contextResetFilter := pgtype.Text{String: epochID, Valid: true}
 			// GetLastChatTaskSession currently has exactly two consumers: the
 			// prior session and prior workdir fields. Keep this guard coupled to
 			// both so adding a third consumer cannot silently skip its fallback.
-			// Context-scoped channel tasks and reset-epoch direct tasks always
-			// resolve both fields strictly from rows in their own generation/epoch.
-			if task.ChannelContextRevision.Valid || epochID != "" || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
+			// Context-scoped channel tasks and any direct chat with a reset
+			// divider always resolve both fields strictly from rows in their
+			// own generation/epoch.
+			if task.ChannelContextRevision.Valid || hasSessionReset || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
 				h.Metrics.RecordChatClaimSessionFallbackNeeded()
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{

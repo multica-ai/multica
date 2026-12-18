@@ -82,7 +82,12 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	}
 
 	var wakeupContext []byte
-	if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, session.ID); rerr == nil {
+	if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, db.GetLatestChatContextResetParams{
+		ChatSessionID: session.ID,
+		ChannelContextRevision: pgtype.Int8{
+			Int64: contextRevision, Valid: contextRevision > 0,
+		},
+	}); rerr == nil {
 		wakeupContext = mergeTaskContextKey(nil, "context_reset_id", util.UUIDToString(latestReset.ID))
 	} else if !errors.Is(rerr, pgx.ErrNoRows) {
 		return db.AgentTaskQueue{}, fmt.Errorf("check latest chat context reset for wakeup: %w", rerr)

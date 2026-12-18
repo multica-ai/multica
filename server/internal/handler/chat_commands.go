@@ -615,6 +615,7 @@ func (h *Handler) applyChatCommandPromptContext(
 				if divider, err := h.Queries.GetChatMessage(ctx, resetID); err == nil &&
 					divider.ChatSessionID == chatSessionID &&
 					divider.MessageKind == protocol.ChatMessageKindContextReset &&
+					divider.ChannelContextRevision == task.ChannelContextRevision &&
 					divider.TaskID.Valid {
 					srcTaskID = divider.TaskID
 				}
@@ -622,8 +623,9 @@ func (h *Handler) applyChatCommandPromptContext(
 		}
 		if srcTaskID.Valid {
 			if summary, err := h.Queries.GetChatAssistantReplyByTask(ctx, db.GetChatAssistantReplyByTaskParams{
-				ChatSessionID: chatSessionID,
-				TaskID:        srcTaskID,
+				ChatSessionID:          chatSessionID,
+				TaskID:                 srcTaskID,
+				ChannelContextRevision: task.ChannelContextRevision,
 			}); err == nil && strings.TrimSpace(summary) != "" {
 				out = "[Compacted context from earlier in this conversation]\n" +
 					strings.TrimSpace(summary) +

@@ -1155,22 +1155,28 @@ ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
 
 -- name: GetLatestChatContextReset :one
--- Returns the newest context_reset divider in a chat session (the active reset
--- epoch boundary). Every logical direct-chat turn created after this divider
--- records context->>'context_reset_id' = id so session resume, retries, queue
--- edits/reordering, and live steering all enforce the exact same epoch boundary.
+-- Returns the newest context_reset divider in a chat session within the same
+-- channel_context_revision (NULL for direct chat; exact revision for IM
+-- channels). Every logical turn created after this divider records
+-- context->>'context_reset_id' = id so session resume, retries, queue
+-- edits/reordering, wakeups, and live steering all enforce the exact same
+-- epoch boundary without ever leaking across IM /clear revisions.
 SELECT id, task_id, created_at
 FROM chat_message
-WHERE chat_session_id = $1
+WHERE chat_session_id = @chat_session_id
   AND message_kind = 'context_reset'
+  AND (
+    (sqlc.narg('channel_context_revision')::bigint IS NULL AND channel_context_revision IS NULL)
+    OR channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+  )
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: GetEarliestPostTaskManualClear :one
 -- Finds the earliest manual /clear (context_reset divider with task_id IS NULL
--- or non-retry force_fresh_session task) created after a running /compact task.
--- When present, the user's explicit /clear supersedes the in-flight compaction
--- for every turn after that clear.
+-- or non-retry force_fresh_session task) created after a running turn in the
+-- same channel_context_revision. When present, the user's explicit /clear
+-- supersedes an in-flight compaction for every turn after that clear.
 SELECT created_at, id
 FROM (
   SELECT m.created_at, m.id
@@ -1178,6 +1184,10 @@ FROM (
   WHERE m.chat_session_id = @chat_session_id
     AND m.message_kind = 'context_reset'
     AND m.task_id IS NULL
+    AND (
+      (sqlc.narg('channel_context_revision')::bigint IS NULL AND m.channel_context_revision IS NULL)
+      OR m.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+    )
     AND (m.created_at > @after_created_at OR (m.created_at = @after_created_at AND m.id > @after_id))
   UNION ALL
   SELECT q.created_at, q.id
@@ -1187,45 +1197,40 @@ FROM (
     AND q.status != 'cancelled'
     AND q.force_fresh_session = true
     AND q.retry_of_task_id IS NULL
+    AND (
+      (sqlc.narg('channel_context_revision')::bigint IS NULL AND q.channel_context_revision IS NULL)
+      OR q.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+    )
     AND (q.created_at > @after_created_at OR (q.created_at = @after_created_at AND q.id > @after_id))
 ) clears
 ORDER BY created_at ASC, id ASC
 LIMIT 1;
 
--- name: GetEarliestQueuedChatTaskAfter :one
--- Finds the earliest queued/deferred non-retry chat task created after a
--- completing /compact task (and strictly before any intervening manual /clear)
--- so CompleteTask can promote it to a fresh session carrying the summary.
-SELECT id, context
-FROM agent_task_queue
-WHERE chat_session_id = @chat_session_id
-  AND id != @after_id
-  AND status IN ('queued', 'deferred')
-  AND retry_of_task_id IS NULL
-  AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR created_at < sqlc.narg('before_created_at')::timestamptz
-    OR (
-      created_at = sqlc.narg('before_created_at')::timestamptz
-      AND id < sqlc.narg('before_id')::uuid
-    )
-  )
-ORDER BY created_at ASC, id ASC
-LIMIT 1
-FOR UPDATE;
-
 -- name: PromoteQueuedChatTasksAfterCompact :exec
--- Moves every queued/deferred non-retry chat turn created after a completing
--- /compact turn (and strictly before any later manual /clear) into the new
--- compaction context_reset epoch so every queued turn (A, B, ...) shares the
--- boundary across retries, queue removals, prioritization, and live steering.
+-- Moves every queued/deferred non-retry chat turn in the same channel revision
+-- created after a completing /compact turn (and strictly before any later
+-- manual /clear) into the new compaction context_reset epoch so every queued
+-- turn (A, B, ...) shares the boundary across retries, queue removals,
+-- prioritization, and live steering. When a later manual /clear superseded
+-- the visible divider (compacted_from_task_id != ''), the synthetic epoch id
+-- plus compacted_from_task_id still isolates all turns between /compact and
+-- /clear without emitting a duplicate divider or touching post-/clear turns.
 UPDATE agent_task_queue
-SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('context_reset_id', @context_reset_id::text)
+SET context = COALESCE(context, '{}'::jsonb)
+  || jsonb_build_object('context_reset_id', @context_reset_id::text)
+  || CASE
+       WHEN COALESCE(sqlc.narg('compacted_from_task_id')::text, '') != ''
+       THEN jsonb_build_object('compacted_from_task_id', sqlc.narg('compacted_from_task_id')::text)
+       ELSE '{}'::jsonb
+     END
 WHERE chat_session_id = @chat_session_id
   AND id != @after_id
   AND status IN ('queued', 'deferred')
   AND retry_of_task_id IS NULL
+  AND (
+    (sqlc.narg('channel_context_revision')::bigint IS NULL AND channel_context_revision IS NULL)
+    OR channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+  )
   AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
   AND (
     sqlc.narg('before_created_at')::timestamptz IS NULL
@@ -1236,23 +1241,22 @@ WHERE chat_session_id = @chat_session_id
     )
   );
 
--- name: PromoteQueuedChatTaskAfterCompact :exec
-UPDATE agent_task_queue
-SET force_fresh_session = true,
-    context = $2
-WHERE id = $1
-  AND status IN ('queued', 'deferred');
-
 -- name: GetChatAssistantReplyByTask :one
 -- Loads the assistant reply produced by a specific task inside this chat
--- session (scoped to chat_session_id so a cross-session task id cannot leak).
-SELECT content
-FROM chat_message
-WHERE chat_session_id = $1
-  AND task_id = $2
-  AND role = 'assistant'
-  AND message_kind = 'message'
-ORDER BY created_at DESC, id DESC
+-- session (scoped to chat_session_id and channel_context_revision so neither
+-- a cross-session nor a cross-revision compact summary can leak).
+SELECT m.content
+FROM chat_message m
+JOIN agent_task_queue t ON t.id = m.task_id
+WHERE m.chat_session_id = @chat_session_id
+  AND m.task_id = @task_id
+  AND m.role = 'assistant'
+  AND m.message_kind = 'message'
+  AND (
+    (sqlc.narg('channel_context_revision')::bigint IS NULL AND t.channel_context_revision IS NULL)
+    OR t.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+  )
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1;
 
 -- name: GetChatMessage :one

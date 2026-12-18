@@ -873,25 +873,32 @@ func (q *Queries) GetChannelMediaPendingUntil(ctx context.Context, arg GetChanne
 }
 
 const getChatAssistantReplyByTask = `-- name: GetChatAssistantReplyByTask :one
-SELECT content
-FROM chat_message
-WHERE chat_session_id = $1
-  AND task_id = $2
-  AND role = 'assistant'
-  AND message_kind = 'message'
-ORDER BY created_at DESC, id DESC
+SELECT m.content
+FROM chat_message m
+JOIN agent_task_queue t ON t.id = m.task_id
+WHERE m.chat_session_id = $1
+  AND m.task_id = $2
+  AND m.role = 'assistant'
+  AND m.message_kind = 'message'
+  AND (
+    ($3::bigint IS NULL AND t.channel_context_revision IS NULL)
+    OR t.channel_context_revision = $3::bigint
+  )
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1
 `
 
 type GetChatAssistantReplyByTaskParams struct {
-	ChatSessionID pgtype.UUID `json:"chat_session_id"`
-	TaskID        pgtype.UUID `json:"task_id"`
+	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	TaskID                 pgtype.UUID `json:"task_id"`
+	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
 }
 
 // Loads the assistant reply produced by a specific task inside this chat
-// session (scoped to chat_session_id so a cross-session task id cannot leak).
+// session (scoped to chat_session_id and channel_context_revision so neither
+// a cross-session nor a cross-revision compact summary can leak).
 func (q *Queries) GetChatAssistantReplyByTask(ctx context.Context, arg GetChatAssistantReplyByTaskParams) (string, error) {
-	row := q.db.QueryRow(ctx, getChatAssistantReplyByTask, arg.ChatSessionID, arg.TaskID)
+	row := q.db.QueryRow(ctx, getChatAssistantReplyByTask, arg.ChatSessionID, arg.TaskID, arg.ChannelContextRevision)
 	var content string
 	err := row.Scan(&content)
 	return content, err
@@ -1038,25 +1045,34 @@ FROM (
   WHERE m.chat_session_id = $1
     AND m.message_kind = 'context_reset'
     AND m.task_id IS NULL
-    AND (m.created_at > $2 OR (m.created_at = $2 AND m.id > $3))
+    AND (
+      ($2::bigint IS NULL AND m.channel_context_revision IS NULL)
+      OR m.channel_context_revision = $2::bigint
+    )
+    AND (m.created_at > $3 OR (m.created_at = $3 AND m.id > $4))
   UNION ALL
   SELECT q.created_at, q.id
   FROM agent_task_queue q
   WHERE q.chat_session_id = $1
-    AND q.id != $3
+    AND q.id != $4
     AND q.status != 'cancelled'
     AND q.force_fresh_session = true
     AND q.retry_of_task_id IS NULL
-    AND (q.created_at > $2 OR (q.created_at = $2 AND q.id > $3))
+    AND (
+      ($2::bigint IS NULL AND q.channel_context_revision IS NULL)
+      OR q.channel_context_revision = $2::bigint
+    )
+    AND (q.created_at > $3 OR (q.created_at = $3 AND q.id > $4))
 ) clears
 ORDER BY created_at ASC, id ASC
 LIMIT 1
 `
 
 type GetEarliestPostTaskManualClearParams struct {
-	ChatSessionID  pgtype.UUID        `json:"chat_session_id"`
-	AfterCreatedAt pgtype.Timestamptz `json:"after_created_at"`
-	AfterID        pgtype.UUID        `json:"after_id"`
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	ChannelContextRevision pgtype.Int8        `json:"channel_context_revision"`
+	AfterCreatedAt         pgtype.Timestamptz `json:"after_created_at"`
+	AfterID                pgtype.UUID        `json:"after_id"`
 }
 
 type GetEarliestPostTaskManualClearRow struct {
@@ -1065,63 +1081,18 @@ type GetEarliestPostTaskManualClearRow struct {
 }
 
 // Finds the earliest manual /clear (context_reset divider with task_id IS NULL
-// or non-retry force_fresh_session task) created after a running /compact task.
-// When present, the user's explicit /clear supersedes the in-flight compaction
-// for every turn after that clear.
+// or non-retry force_fresh_session task) created after a running turn in the
+// same channel_context_revision. When present, the user's explicit /clear
+// supersedes an in-flight compaction for every turn after that clear.
 func (q *Queries) GetEarliestPostTaskManualClear(ctx context.Context, arg GetEarliestPostTaskManualClearParams) (GetEarliestPostTaskManualClearRow, error) {
-	row := q.db.QueryRow(ctx, getEarliestPostTaskManualClear, arg.ChatSessionID, arg.AfterCreatedAt, arg.AfterID)
+	row := q.db.QueryRow(ctx, getEarliestPostTaskManualClear,
+		arg.ChatSessionID,
+		arg.ChannelContextRevision,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+	)
 	var i GetEarliestPostTaskManualClearRow
 	err := row.Scan(&i.CreatedAt, &i.ID)
-	return i, err
-}
-
-const getEarliestQueuedChatTaskAfter = `-- name: GetEarliestQueuedChatTaskAfter :one
-SELECT id, context
-FROM agent_task_queue
-WHERE chat_session_id = $1
-  AND id != $2
-  AND status IN ('queued', 'deferred')
-  AND retry_of_task_id IS NULL
-  AND (created_at > $3 OR (created_at = $3 AND id > $2))
-  AND (
-    $4::timestamptz IS NULL
-    OR created_at < $4::timestamptz
-    OR (
-      created_at = $4::timestamptz
-      AND id < $5::uuid
-    )
-  )
-ORDER BY created_at ASC, id ASC
-LIMIT 1
-FOR UPDATE
-`
-
-type GetEarliestQueuedChatTaskAfterParams struct {
-	ChatSessionID   pgtype.UUID        `json:"chat_session_id"`
-	AfterID         pgtype.UUID        `json:"after_id"`
-	AfterCreatedAt  pgtype.Timestamptz `json:"after_created_at"`
-	BeforeCreatedAt pgtype.Timestamptz `json:"before_created_at"`
-	BeforeID        pgtype.UUID        `json:"before_id"`
-}
-
-type GetEarliestQueuedChatTaskAfterRow struct {
-	ID      pgtype.UUID `json:"id"`
-	Context []byte      `json:"context"`
-}
-
-// Finds the earliest queued/deferred non-retry chat task created after a
-// completing /compact task (and strictly before any intervening manual /clear)
-// so CompleteTask can promote it to a fresh session carrying the summary.
-func (q *Queries) GetEarliestQueuedChatTaskAfter(ctx context.Context, arg GetEarliestQueuedChatTaskAfterParams) (GetEarliestQueuedChatTaskAfterRow, error) {
-	row := q.db.QueryRow(ctx, getEarliestQueuedChatTaskAfter,
-		arg.ChatSessionID,
-		arg.AfterID,
-		arg.AfterCreatedAt,
-		arg.BeforeCreatedAt,
-		arg.BeforeID,
-	)
-	var i GetEarliestQueuedChatTaskAfterRow
-	err := row.Scan(&i.ID, &i.Context)
 	return i, err
 }
 
@@ -1335,9 +1306,18 @@ SELECT id, task_id, created_at
 FROM chat_message
 WHERE chat_session_id = $1
   AND message_kind = 'context_reset'
+  AND (
+    ($2::bigint IS NULL AND channel_context_revision IS NULL)
+    OR channel_context_revision = $2::bigint
+  )
 ORDER BY created_at DESC, id DESC
 LIMIT 1
 `
+
+type GetLatestChatContextResetParams struct {
+	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+}
 
 type GetLatestChatContextResetRow struct {
 	ID        pgtype.UUID        `json:"id"`
@@ -1345,12 +1325,14 @@ type GetLatestChatContextResetRow struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-// Returns the newest context_reset divider in a chat session (the active reset
-// epoch boundary). Every logical direct-chat turn created after this divider
-// records context->>'context_reset_id' = id so session resume, retries, queue
-// edits/reordering, and live steering all enforce the exact same epoch boundary.
-func (q *Queries) GetLatestChatContextReset(ctx context.Context, chatSessionID pgtype.UUID) (GetLatestChatContextResetRow, error) {
-	row := q.db.QueryRow(ctx, getLatestChatContextReset, chatSessionID)
+// Returns the newest context_reset divider in a chat session within the same
+// channel_context_revision (NULL for direct chat; exact revision for IM
+// channels). Every logical turn created after this divider records
+// context->>'context_reset_id' = id so session resume, retries, queue
+// edits/reordering, wakeups, and live steering all enforce the exact same
+// epoch boundary without ever leaking across IM /clear revisions.
+func (q *Queries) GetLatestChatContextReset(ctx context.Context, arg GetLatestChatContextResetParams) (GetLatestChatContextResetRow, error) {
+	row := q.db.QueryRow(ctx, getLatestChatContextReset, arg.ChatSessionID, arg.ChannelContextRevision)
 	var i GetLatestChatContextResetRow
 	err := row.Scan(&i.ID, &i.TaskID, &i.CreatedAt)
 	return i, err
@@ -3395,60 +3377,60 @@ func (q *Queries) PromoteChannelChatTasksIfMediaReady(ctx context.Context, chatS
 	return items, nil
 }
 
-const promoteQueuedChatTaskAfterCompact = `-- name: PromoteQueuedChatTaskAfterCompact :exec
-UPDATE agent_task_queue
-SET force_fresh_session = true,
-    context = $2
-WHERE id = $1
-  AND status IN ('queued', 'deferred')
-`
-
-type PromoteQueuedChatTaskAfterCompactParams struct {
-	ID      pgtype.UUID `json:"id"`
-	Context []byte      `json:"context"`
-}
-
-func (q *Queries) PromoteQueuedChatTaskAfterCompact(ctx context.Context, arg PromoteQueuedChatTaskAfterCompactParams) error {
-	_, err := q.db.Exec(ctx, promoteQueuedChatTaskAfterCompact, arg.ID, arg.Context)
-	return err
-}
-
 const promoteQueuedChatTasksAfterCompact = `-- name: PromoteQueuedChatTasksAfterCompact :exec
 UPDATE agent_task_queue
-SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('context_reset_id', $1::text)
-WHERE chat_session_id = $2
-  AND id != $3
+SET context = COALESCE(context, '{}'::jsonb)
+  || jsonb_build_object('context_reset_id', $1::text)
+  || CASE
+       WHEN COALESCE($2::text, '') != ''
+       THEN jsonb_build_object('compacted_from_task_id', $2::text)
+       ELSE '{}'::jsonb
+     END
+WHERE chat_session_id = $3
+  AND id != $4
   AND status IN ('queued', 'deferred')
   AND retry_of_task_id IS NULL
-  AND (created_at > $4 OR (created_at = $4 AND id > $3))
   AND (
-    $5::timestamptz IS NULL
-    OR created_at < $5::timestamptz
+    ($5::bigint IS NULL AND channel_context_revision IS NULL)
+    OR channel_context_revision = $5::bigint
+  )
+  AND (created_at > $6 OR (created_at = $6 AND id > $4))
+  AND (
+    $7::timestamptz IS NULL
+    OR created_at < $7::timestamptz
     OR (
-      created_at = $5::timestamptz
-      AND id < $6::uuid
+      created_at = $7::timestamptz
+      AND id < $8::uuid
     )
   )
 `
 
 type PromoteQueuedChatTasksAfterCompactParams struct {
-	ContextResetID  string             `json:"context_reset_id"`
-	ChatSessionID   pgtype.UUID        `json:"chat_session_id"`
-	AfterID         pgtype.UUID        `json:"after_id"`
-	AfterCreatedAt  pgtype.Timestamptz `json:"after_created_at"`
-	BeforeCreatedAt pgtype.Timestamptz `json:"before_created_at"`
-	BeforeID        pgtype.UUID        `json:"before_id"`
+	ContextResetID         string             `json:"context_reset_id"`
+	CompactedFromTaskID    pgtype.Text        `json:"compacted_from_task_id"`
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	AfterID                pgtype.UUID        `json:"after_id"`
+	ChannelContextRevision pgtype.Int8        `json:"channel_context_revision"`
+	AfterCreatedAt         pgtype.Timestamptz `json:"after_created_at"`
+	BeforeCreatedAt        pgtype.Timestamptz `json:"before_created_at"`
+	BeforeID               pgtype.UUID        `json:"before_id"`
 }
 
-// Moves every queued/deferred non-retry chat turn created after a completing
-// /compact turn (and strictly before any later manual /clear) into the new
-// compaction context_reset epoch so every queued turn (A, B, ...) shares the
-// boundary across retries, queue removals, prioritization, and live steering.
+// Moves every queued/deferred non-retry chat turn in the same channel revision
+// created after a completing /compact turn (and strictly before any later
+// manual /clear) into the new compaction context_reset epoch so every queued
+// turn (A, B, ...) shares the boundary across retries, queue removals,
+// prioritization, and live steering. When a later manual /clear superseded
+// the visible divider (compacted_from_task_id != ”), the synthetic epoch id
+// plus compacted_from_task_id still isolates all turns between /compact and
+// /clear without emitting a duplicate divider or touching post-/clear turns.
 func (q *Queries) PromoteQueuedChatTasksAfterCompact(ctx context.Context, arg PromoteQueuedChatTasksAfterCompactParams) error {
 	_, err := q.db.Exec(ctx, promoteQueuedChatTasksAfterCompact,
 		arg.ContextResetID,
+		arg.CompactedFromTaskID,
 		arg.ChatSessionID,
 		arg.AfterID,
+		arg.ChannelContextRevision,
 		arg.AfterCreatedAt,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,

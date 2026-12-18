@@ -19,6 +19,7 @@ WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
       FROM chat_message m
       WHERE m.chat_session_id = t.chat_session_id
         AND m.message_kind = 'context_reset'
+        AND m.channel_context_revision IS NULL
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT 1
     ),
@@ -47,6 +48,7 @@ SELECT EXISTS (
           FROM chat_message m
           WHERE m.chat_session_id = t.chat_session_id
             AND m.message_kind = 'context_reset'
+            AND m.channel_context_revision IS NULL
           ORDER BY m.created_at DESC, m.id DESC
           LIMIT 1
         ),
