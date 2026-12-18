@@ -1740,7 +1740,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		proc.endTurn()
 		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
-			len(c.openCommands) == 0 && len(c.openCollabCalls) == 0 && len(c.activeAgents) == 0 &&
+			!c.hasUnfinishedBackgroundWork() &&
 			finalStatus == "completed" &&
 			finalError == "" &&
 			!guardianRateLimitTripped.Load() &&
@@ -2627,7 +2627,14 @@ type codexClient struct {
 	usageTotal    codexRawTokenUsage
 	usageTotalSet bool
 
-	openCommands, openCollabCalls, activeAgents map[string]bool
+	// Per-turn background work, reset in attachTurnHooks. openCommands holds
+	// commands (v2 item id or legacy call_id) that started without finishing;
+	// turnUsedSubagents records any subagent spawn or interaction this turn.
+	// A finished child turn does not prove the child's own background commands
+	// have exited, and those run on threads this client filters out, so any
+	// subagent use keeps the process out of the warm pool.
+	openCommands      map[string]bool
+	turnUsedSubagents bool
 
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
@@ -3611,10 +3618,29 @@ func pluralizeFiles(n int) string {
 	return fmt.Sprintf("%d files", n)
 }
 
+// markCommandOpen records a command that has started in this turn. A command
+// that never reports its end (a yielded unified_exec PTY) is still running.
+func (c *codexClient) markCommandOpen(id string) {
+	if c.openCommands == nil {
+		c.openCommands = make(map[string]bool)
+	}
+	c.openCommands[id] = true
+}
+
+// hasUnfinishedBackgroundWork reports whether this turn may have left work
+// running inside the app-server tree. Read only after detachTurnHooks, which
+// stops the reader goroutine from mutating this state.
+func (c *codexClient) hasUnfinishedBackgroundWork() bool {
+	return len(c.openCommands) > 0 || c.turnUsedSubagents
+}
+
 func (c *codexClient) handleEvent(msg map[string]any) {
 	msgType, _ := msg["type"].(string)
 	if msgType == "task_started" {
 		c.legacyTurnID, _ = msg["turn_id"].(string)
+	}
+	if strings.HasPrefix(msgType, "collab_") || msgType == "sub_agent_activity" {
+		c.turnUsedSubagents = true
 	}
 	c.reportLegacyToolActivity(msgType, msg)
 
@@ -3639,6 +3665,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 		}
 	case "exec_command_begin":
 		callID, _ := msg["call_id"].(string)
+		c.markCommandOpen(callID)
 		command, _ := msg["command"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -3650,6 +3677,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 		}
 	case "exec_command_end":
 		callID, _ := msg["call_id"].(string)
+		delete(c.openCommands, callID)
 		output, _ := msg["output"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -4035,34 +4063,13 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		delta, _ := params["delta"].(string)
 		c.handleAgentMessageDelta(itemID, delta)
 
-	case method == "item/started" && itemType == "collabAgentToolCall":
-		if c.openCollabCalls == nil {
-			c.openCollabCalls = make(map[string]bool)
-		}
-		c.openCollabCalls[itemID] = true
-
-	case method == "item/completed" && itemType == "collabAgentToolCall":
-		delete(c.openCollabCalls, itemID)
-		// spawnAgent can complete while its child is still pendingInit.
-		// Later calls (e.g. wait) report updated states keyed by thread ID.
-		states, _ := item["agentsStates"].(map[string]any)
-		for id := range states {
-			switch extractNestedString(states, id, "status") {
-			case "pendingInit", "running":
-				if c.activeAgents == nil {
-					c.activeAgents = make(map[string]bool)
-				}
-				c.activeAgents[id] = true
-			default:
-				delete(c.activeAgents, id)
-			}
-		}
+	case itemType == "collabAgentToolCall" || itemType == "subAgentActivity":
+		// v1 collab tools report collabAgentToolCall; multi-agent v2 reports
+		// spawn/message/interrupt/completion as subAgentActivity.
+		c.turnUsedSubagents = true
 
 	case method == "item/started" && itemType == "commandExecution":
-		if c.openCommands == nil {
-			c.openCommands = make(map[string]bool)
-		}
-		c.openCommands[itemID] = true
+		c.markCommandOpen(itemID)
 		command, _ := item["command"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
