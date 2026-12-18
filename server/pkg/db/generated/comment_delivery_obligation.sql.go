@@ -120,7 +120,7 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = $1 AND c.workspace_id = $2
         WHERE t.issue_id = c.issue_id AND t.agent_id = $3
-          AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+          AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
           AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
     ) AS planned
 `

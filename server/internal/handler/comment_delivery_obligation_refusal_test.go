@@ -8,6 +8,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // A comment that the issue's open blockers refuse is dropped as before durable
@@ -96,5 +97,28 @@ func TestCommentDeliveryEnqueueFailureKeepsOnlyTransientInput(t *testing.T) {
 		if reason != tc.reason || retry != tc.retry {
 			t.Errorf("%v: got (%s, %v), want (%s, %v)", tc.err, reason, retry, tc.reason, tc.retry)
 		}
+	}
+}
+
+// A retry task waiting out its backoff already carries the input. The drainer
+// must leave it to that task instead of queuing a second run around the delay.
+func TestCommentDeliveryObligationWaitsForDeferredRetry(t *testing.T) {
+	runtime, agent, issue, comment := reviewObligationFixture(t)
+	dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "issue_id": issue, "status": "deferred",
+		"fire_at":               testutil.Raw("now() + interval '1 hour'"),
+		"coalesced_comment_ids": testutil.Raw(fmt.Sprintf("ARRAY['%s']::uuid[]", comment)),
+	})
+	dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1`, comment)
+	if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+		t.Fatal(err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1`, issue); n != 1 {
+		t.Fatalf("drainer queued around a deferred retry: %d runs, want 1", n)
+	}
+	if _, err := testHandler.Queries.GetCommentDeliveryObligation(t.Context(), db.GetCommentDeliveryObligationParams{
+		WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(comment), AgentID: parseUUID(agent),
+	}); err != nil {
+		t.Fatalf("input waiting on the retry was dropped: %v", err)
 	}
 }

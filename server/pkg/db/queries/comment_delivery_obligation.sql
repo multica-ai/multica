@@ -161,7 +161,7 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = @comment_id AND c.workspace_id = @workspace_id
         WHERE t.issue_id = c.issue_id AND t.agent_id = @agent_id
-          AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+          AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
           AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
     ) AS planned;
 
