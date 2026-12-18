@@ -1746,7 +1746,7 @@
     "source_auto": "Liée automatiquement",
     "unlink": "Retirer de la tâche",
     "unlinked": "{{pr}} retirée",
-    "unlinked_moved": "{{pr}} retirée. Toutes les PR restantes sont fusionnées, la tâche est passée à {{status}}.",
+    "unlinked_moved": "{{pr}} retirée · passée à {{status}}",
     "unlink_failed": "Impossible de retirer la pull request.",
     "undo": "Annuler",
     "disable": "Garder le statut à la fusion des PR",

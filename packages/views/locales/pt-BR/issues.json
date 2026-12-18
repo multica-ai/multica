@@ -1746,7 +1746,7 @@
     "source_auto": "Vinculado automaticamente",
     "unlink": "Remover da tarefa",
     "unlinked": "{{pr}} removido",
-    "unlinked_moved": "{{pr}} removido. Todos os PRs restantes foram mesclados, então a tarefa passou para {{status}}.",
+    "unlinked_moved": "{{pr}} removido · movido para {{status}}",
     "unlink_failed": "Não foi possível remover o pull request.",
     "undo": "Desfazer",
     "disable": "Manter status quando os PRs forem mesclados",

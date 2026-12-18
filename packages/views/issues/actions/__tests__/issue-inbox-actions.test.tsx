@@ -852,7 +852,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-1",
         issueId: "issue-1",
         prevStatus: "in_progress",
-        label: "Issue title",
         returnHref: "/acme/inbox?issue=issue-1",
       }),
     );
@@ -868,7 +867,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-2",
         issueId: "issue-2",
         prevStatus: "in_progress",
-        label: "Issue title",
         returnHref: "/acme/inbox?issue=issue-2",
       }),
     );
@@ -925,7 +923,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-1",
         issueId: "issue-1",
         prevStatus: "in_progress",
-        label: "Issue title",
       }),
     );
   });

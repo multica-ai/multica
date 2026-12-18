@@ -1682,7 +1682,7 @@
     "source_auto": "自動で関連付け",
     "unlink": "タスクから外す",
     "unlinked": "{{pr}} を外しました",
-    "unlinked_moved": "{{pr}} を外しました。残りの PR はすべてマージ済みのため、タスクを {{status}} に変更しました。",
+    "unlinked_moved": "{{pr}} を外し、{{status}} に変更しました",
     "unlink_failed": "PR を外せませんでした。",
     "undo": "元に戻す",
     "disable": "PR マージ後もステータスを変えない",

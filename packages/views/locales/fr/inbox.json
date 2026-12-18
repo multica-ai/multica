@@ -153,12 +153,9 @@
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",
-    "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
-    "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
+    "unsubscribed_archived_subtree": "Désabonné avec sous-tâches",
     "undo": "Annuler",
-    "done_archived": "{{label}} marqué comme terminé et archivé",
-    "done_archived_undo_hint": "Annuler rétablit le statut {{status}} et le remet dans la boîte de réception",
-    "done_archived_partial_undo_hint": "Annuler rétablit le statut {{status}}"
+    "done_archived": "Terminé et archivé"
   },
   "kept": {
     "archived": "Archivée",
@@ -197,7 +194,7 @@
     "done_archive_failed": "Impossible de marquer comme terminé",
     "undo_done_archive_failed": "Impossible d’annuler",
     "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
-    "done_archived_partial": "{{label}} marqué comme terminé, mais l’archivage a échoué"
+    "done_archived_partial": "Terminé, échec de l'archivage"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -285,6 +282,6 @@
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}",
-    "just_done_archived": "{{label}} marqué comme terminé et archivé"
+    "just_done_archived": "Terminé et archivé : {{label}}"
   }
 }

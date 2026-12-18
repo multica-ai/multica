@@ -450,8 +450,6 @@ export interface MarkDoneArchiveVariables {
   issueId: string;
   /** Status before the write, captured so Undo restores it faithfully. */
   prevStatus: IssueStatus;
-  /** Display label (identifier or title) for the confirmation toast. */
-  label: string;
   /** Target terminal status key; defaults to built-in "done". */
   targetStatus?: IssueStatus;
   /** Route to return to on Undo when the actioned row was open. */
