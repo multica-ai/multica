@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -447,14 +448,25 @@ func resolveMCPOAuthAccessToken(w http.ResponseWriter, r *http.Request, queries 
 		_ = queries.TouchMCPOAuthGrantLastUsed(ctx, grantID)
 	}(row.GrantID)
 
+	var allowedWorkspaceIDs []string
+	if len(row.WorkspaceIds) > 0 {
+		_ = json.Unmarshal(row.WorkspaceIds, &allowedWorkspaceIDs)
+	}
 	return PATAuth{
 		UserID:      userID,
 		TokenPrefix: row.TokenPrefix,
 		Scopes:      row.Scopes,
-		WorkspaceID: uuidToString(row.WorkspaceID),
-		AuthType:    "oauth",
-		GrantID:     uuidToString(row.GrantID),
-		ClientName:  row.ClientName,
+		WorkspaceID: func() string {
+			if row.AllWorkspaces || len(row.WorkspaceIds) > 0 {
+				return ""
+			}
+			return uuidToString(row.WorkspaceID)
+		}(),
+		AuthType:            "oauth",
+		GrantID:             uuidToString(row.GrantID),
+		ClientName:          row.ClientName,
+		AllowedWorkspaceIDs: allowedWorkspaceIDs,
+		AllWorkspaces:       row.AllWorkspaces,
 	}, true
 }
 

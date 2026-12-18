@@ -1761,6 +1761,8 @@ type McpOauthAuthCode struct {
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
 }
 
 type McpOauthClient struct {
@@ -1775,30 +1777,34 @@ type McpOauthClient struct {
 }
 
 type McpOauthGrant struct {
-	ID          pgtype.UUID        `json:"id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	ClientID    string             `json:"client_id"`
-	ClientName  string             `json:"client_name"`
-	Scopes      []string           `json:"scopes"`
-	Resource    string             `json:"resource"`
-	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	ID            pgtype.UUID        `json:"id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	ClientID      string             `json:"client_id"`
+	ClientName    string             `json:"client_name"`
+	Scopes        []string           `json:"scopes"`
+	Resource      string             `json:"resource"`
+	LastUsedAt    pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
 }
 
 type McpOauthToken struct {
-	ID          pgtype.UUID        `json:"id"`
-	GrantID     pgtype.UUID        `json:"grant_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	TokenHash   string             `json:"token_hash"`
-	TokenPrefix string             `json:"token_prefix"`
-	TokenType   string             `json:"token_type"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	RotatedAt   pgtype.Timestamptz `json:"rotated_at"`
-	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	GrantID       pgtype.UUID        `json:"grant_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	TokenHash     string             `json:"token_hash"`
+	TokenPrefix   string             `json:"token_prefix"`
+	TokenType     string             `json:"token_type"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	RotatedAt     pgtype.Timestamptz `json:"rotated_at"`
+	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
 }
 
 type Member struct {

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
@@ -120,6 +121,37 @@ describe("McpOAuthAuthorizePage", () => {
     expect(onRedirect).toHaveBeenCalledWith(
       buildDenyRedirectUrl(BASE_PARAMS.redirectUri, BASE_PARAMS.state),
     );
+  });
+
+  it("submits the selected workspace for the global MCP endpoint", async () => {
+    apiMocks.getMcpOAuthClientInfo.mockResolvedValueOnce({
+      client_id: "moc_test_client",
+      client_name: "Gemini",
+      client_uri: "",
+      redirect_uri: BASE_PARAMS.redirectUri,
+      redirect_host: BASE_PARAMS.redirectUri,
+      locked_workspace_slug: "",
+      requested_scopes: ["mcp:read"],
+    });
+    apiMocks.authorizeMcpOAuth.mockResolvedValueOnce({ redirect_to: "https://callback.test/?code=ok" });
+
+    renderPage({ resource: "https://api.multica.ai/mcp" });
+    await screen.findByText("Authorize Gemini to access Multica");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Workspace" }));
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveTextContent("Beta"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
+
+    await waitFor(() => {
+      expect(apiMocks.authorizeMcpOAuth).toHaveBeenCalledWith(expect.objectContaining({
+        workspace_ids: ["ws-2"],
+        all_workspaces: false,
+      }));
+    });
   });
 
   it("shows an error without fetching when PKCE S256 is missing", async () => {

@@ -720,7 +720,9 @@ export interface AuthorizeMcpOAuthRequest {
   code_challenge: string;
   code_challenge_method: string;
   state?: string;
-  workspace_id: string;
+  workspace_id?: string;
+  workspace_ids?: string[];
+  all_workspaces?: boolean;
   access: "rw" | "ro";
   resource?: string;
 }

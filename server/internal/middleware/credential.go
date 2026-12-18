@@ -9,15 +9,17 @@ type mcpClientLabelContextKey struct{}
 // access token or moa_ MCP OAuth 2.1 access token authenticated on the current
 // request.
 type PATAuth struct {
-	UserID      string
-	TokenID     string
-	TokenName   string
-	TokenPrefix string
-	Scopes      []string
-	WorkspaceID string
-	AuthType    string // "pat" or "oauth"
-	GrantID     string
-	ClientName  string
+	UserID              string
+	TokenID             string
+	TokenName           string
+	TokenPrefix         string
+	Scopes              []string
+	WorkspaceID         string
+	AllowedWorkspaceIDs []string
+	AllWorkspaces       bool
+	AuthType            string // "pat" or "oauth"
+	GrantID             string
+	ClientName          string
 }
 
 // WithPersonalAccessToken marks a request authenticated by a mul_ personal
