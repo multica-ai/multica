@@ -136,14 +136,19 @@
     "group_current": "当前页面",
     "group_recent": "最近浏览",
     "group_search": "搜索结果",
-    "group_cancelled": "已取消"
+    "group_cancelled": "已取消",
+    "tab_all": "全部",
+    "tab_people": "协作者",
+    "tab_objects": "任务/文档"
   },
   "slash_command": {
     "no_skills_configured": "暂无配置的 skill",
     "no_results": "没有匹配的 skill",
     "commands": {
       "note": "添加备注——不触发任何智能体"
-    }
+    },
+    "group_quick_actions": "快捷指令",
+    "group_commands": "控制指令"
   },
   "code_block": {
     "html_preview": "HTML 预览",
@@ -326,5 +331,10 @@
     "created_from_doc": "创建自文档 {{doc}}。",
     "create_failed": "创建任务失败，请重试。",
     "create_failed_with_reason": "创建任务失败：{{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "当前智能体已启用",
+    "group_workspace": "工作区 skill（双方有权限时本次挂载）",
+    "group_workspace_reference": "工作区 skill（仅引用）"
   }
 }

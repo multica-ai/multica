@@ -22,6 +22,7 @@ import {
   setupDaemonManager,
 } from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
+import { setupGithubStar } from "./github-star";
 import { setupThemeFolder } from "./theme-folder";
 import { setupVoiceInput } from "./voice";
 import { configureLinuxFileDialogs } from "./linux-file-dialog";
@@ -1525,6 +1526,7 @@ if (!gotTheLock) {
     });
 
     setupLocalDirectory(() => mainWindows.mostRecent());
+    setupGithubStar();
     setupThemeFolder();
     setupVoiceInput();
 

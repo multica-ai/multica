@@ -259,6 +259,7 @@ type Handler struct {
 	ModelListStore        ModelListStore
 	LocalSkillListStore   LocalSkillListStore
 	LocalSkillImportStore LocalSkillImportStore
+	GithubStarRelayStore  GithubStarRelayStore
 	FeatureFlags          *featureflag.Service
 	// Collab is the live co-editing service for docs. Nil turns live editing
 	// off: docs save through the REST autosave path.
@@ -587,6 +588,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		ModelCatalogCache:            NewInMemoryModelCatalogCache(),
 		LocalSkillListStore:          NewInMemoryLocalSkillListStore(),
 		LocalSkillImportStore:        NewInMemoryLocalSkillImportStore(),
+		GithubStarRelayStore:         NewInMemoryGithubStarRelayStore(),
 		LivenessStore:                NewNoopLivenessStore(),
 		HeartbeatScheduler:           NewPassthroughHeartbeatScheduler(queries),
 		Storage:                      store,
@@ -1193,6 +1195,14 @@ func (h *Handler) isWorkspaceEntity(ctx context.Context, userType, userID, works
 }
 
 func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
+	return h.loadIssueForUserWithDescription(w, r, issueID, true)
+}
+
+// loadIssueForUserWithDescription is loadIssueForUser for callers that
+// project description out: includeDescription=false reads the row through a
+// query that selects NULL for the (up to 64k-char) description column, so the
+// large value is never read from storage.
+func (h *Handler) loadIssueForUserWithDescription(w http.ResponseWriter, r *http.Request, issueID string, includeDescription bool) (db.Issue, bool) {
 	if _, ok := requireUserID(w, r); !ok {
 		return db.Issue{}, false
 	}
@@ -1206,7 +1216,7 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 	// Try identifier format first (e.g., "JIA-42"). resolveIssueByIdentifier
 	// silently returns false for non-identifier strings, falling through to
 	// the UUID path below.
-	issue, found, err := h.resolveIssueByIdentifier(r.Context(), issueID, workspaceID)
+	issue, found, err := h.resolveIssueByIdentifierWithDescription(r.Context(), issueID, workspaceID, includeDescription)
 	if writeQueryCancellation(w, r, err) {
 		return db.Issue{}, false
 	}
@@ -1229,10 +1239,21 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "invalid workspace_id")
 		return db.Issue{}, false
 	}
-	issue, err = h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
-		ID:          issueUUID,
-		WorkspaceID: wsUUID,
-	})
+	if includeDescription {
+		issue, err = h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          issueUUID,
+			WorkspaceID: wsUUID,
+		})
+	} else {
+		var row db.GetIssueInWorkspaceWithoutDescriptionRow
+		row, err = h.Queries.GetIssueInWorkspaceWithoutDescription(r.Context(), db.GetIssueInWorkspaceWithoutDescriptionParams{
+			ID:          issueUUID,
+			WorkspaceID: wsUUID,
+		})
+		if err == nil {
+			issue = issueFromWorkspaceWithoutDescriptionRow(row)
+		}
+	}
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return db.Issue{}, false
@@ -1256,6 +1277,10 @@ func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issue
 // interchangeable — which makes the identifier URL `/{ws}/issues/{key}`
 // unusable as a canonical link.
 func (h *Handler) resolveIssueByIdentifier(ctx context.Context, id, workspaceID string) (db.Issue, bool, error) {
+	return h.resolveIssueByIdentifierWithDescription(ctx, id, workspaceID, true)
+}
+
+func (h *Handler) resolveIssueByIdentifierWithDescription(ctx context.Context, id, workspaceID string, includeDescription bool) (db.Issue, bool, error) {
 	parts := splitIdentifier(id)
 	if parts == nil {
 		return db.Issue{}, false, nil
@@ -1276,6 +1301,16 @@ func (h *Handler) resolveIssueByIdentifier(ctx context.Context, id, workspaceID 
 	if prefix == "" || !strings.EqualFold(parts.prefix, prefix) {
 		return db.Issue{}, false, nil
 	}
+	if !includeDescription {
+		row, err := h.Queries.GetIssueByNumberWithoutDescription(ctx, db.GetIssueByNumberWithoutDescriptionParams{
+			WorkspaceID: wsUUID,
+			Number:      parts.number,
+		})
+		if err != nil {
+			return db.Issue{}, false, err
+		}
+		return issueFromByNumberWithoutDescriptionRow(row), true, nil
+	}
 	issue, err := h.Queries.GetIssueByNumber(ctx, db.GetIssueByNumberParams{
 		WorkspaceID: wsUUID,
 		Number:      parts.number,
@@ -1284,6 +1319,41 @@ func (h *Handler) resolveIssueByIdentifier(ctx context.Context, id, workspaceID 
 		return db.Issue{}, false, err
 	}
 	return issue, true, nil
+}
+
+// issueFromWorkspaceWithoutDescriptionRow converts the lean
+// GetIssueInWorkspaceWithoutDescription row back into the db.Issue shape
+// handlers use. Description stays invalid/NULL and the caller projects it out.
+func issueFromWorkspaceWithoutDescriptionRow(r db.GetIssueInWorkspaceWithoutDescriptionRow) db.Issue {
+	return db.Issue{
+		ID: r.ID, WorkspaceID: r.WorkspaceID, Title: r.Title, Description: r.Description,
+		Status: r.Status, Priority: r.Priority, AssigneeType: r.AssigneeType, AssigneeID: r.AssigneeID,
+		CreatorType: r.CreatorType, CreatorID: r.CreatorID, ParentIssueID: r.ParentIssueID,
+		AcceptanceCriteria: r.AcceptanceCriteria, ContextRefs: r.ContextRefs, Position: r.Position,
+		DueDate: r.DueDate, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Number: r.Number,
+		ProjectID: r.ProjectID, OriginType: r.OriginType, OriginID: r.OriginID,
+		FirstExecutedAt: r.FirstExecutedAt, StartDate: r.StartDate, Metadata: r.Metadata,
+		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
+		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
+		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+	}
+}
+
+// issueFromByNumberWithoutDescriptionRow is
+// issueFromWorkspaceWithoutDescriptionRow for the identifier lookup.
+func issueFromByNumberWithoutDescriptionRow(r db.GetIssueByNumberWithoutDescriptionRow) db.Issue {
+	return db.Issue{
+		ID: r.ID, WorkspaceID: r.WorkspaceID, Title: r.Title, Description: r.Description,
+		Status: r.Status, Priority: r.Priority, AssigneeType: r.AssigneeType, AssigneeID: r.AssigneeID,
+		CreatorType: r.CreatorType, CreatorID: r.CreatorID, ParentIssueID: r.ParentIssueID,
+		AcceptanceCriteria: r.AcceptanceCriteria, ContextRefs: r.ContextRefs, Position: r.Position,
+		DueDate: r.DueDate, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Number: r.Number,
+		ProjectID: r.ProjectID, OriginType: r.OriginType, OriginID: r.OriginID,
+		FirstExecutedAt: r.FirstExecutedAt, StartDate: r.StartDate, Metadata: r.Metadata,
+		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
+		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
+		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+	}
 }
 
 type identifierParts struct {

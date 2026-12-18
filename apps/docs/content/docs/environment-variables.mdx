@@ -47,10 +47,9 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `LOG_LEVEL` | application default | Log level |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | How long to wait after a termination signal before graceful shutdown begins |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | How long an offline runtime may reconnect before its in-flight runs fail; values below `150s` are clamped |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (off) | Spreads out autopilot schedules whose minute field includes 0 or 30 (such as `0 9 * * *` or `*/30 * * * *`), so they do not all start at once. Each schedule runs a fixed delay after its scheduled time, between `0` and this value, taken from its trigger ID; schedules on other minutes run on time. Accepts a Go duration such as `4m` |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (off) | For schedules whose cron minute field includes 0 or 30, delays every occurrence by the same offset derived from the trigger ID. The offset is at least zero and less than the configured Go duration (e.g. `4m`). Other schedules get no delay. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace. An issue whose comments total more than 16 MiB is indexed without them, so local search does not match text in those comments. Set to `off` to make clients search through the server instead |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Enables the 365-day range on the Analytics page; set to `off` if year-long dashboard queries are too slow for your database |
-| `FF_AGENT_QUESTIONS` | `on` | Adds instructions for posting question cards with `multica issue question ask` to new issue briefs. Setting `off` removes the instructions. Agents can still post questions and members can still answer them. |
 
 When setting a shutdown hold on Kubernetes, `terminationGracePeriodSeconds` must exceed the hold plus the time the actual shutdown needs.
 

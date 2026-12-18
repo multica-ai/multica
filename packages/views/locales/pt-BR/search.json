@@ -42,6 +42,7 @@
     "new_autopilot": "Nova automação",
     "chat_with_agent": "Conversar com um agente",
     "change_theme": "Alterar tema...",
+    "cycle_page_width": "Alternar largura da página",
     "send_feedback": "Enviar feedback",
     "copy_issue_link": "Copiar link da tarefa",
     "copy_identifier": "Copiar identificador ({{identifier}})",

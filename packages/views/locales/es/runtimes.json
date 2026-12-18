@@ -643,10 +643,10 @@
   },
   "rate_limits": {
     "title": "Límites",
-    "caption": "Los informa la CLI mientras se ejecutan tareas",
+    "caption": "Recopilado del CLI durante ejecuciones y comprobaciones periódicas",
     "updated": "Actualizado {{ago}}",
     "empty_title": "Aún no hay datos de límites",
-    "empty_hint": "Se registran la próxima vez que este runtime ejecute una tarea. Las cuentas con clave de API no tienen límites de plan.",
+    "empty_hint": "Se registra automáticamente cuando este entorno informa sus límites. Las cuentas con clave API no tienen límites de plan.",
     "window_session": "Sesión",
     "window_session_hours": "Sesión de {{hours}} h",
     "window_weekly": "Semanal",
@@ -672,6 +672,21 @@
     "credits_none": "Ninguno",
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
-    "duration_days": "{{days}} d {{hours}} h"
+    "duration_days": "{{days}} d {{hours}} h",
+    "window_monthly": "Mensual",
+    "short_monthly": "Mes",
+    "remaining": "{{pct}}% restante",
+    "remaining_short": "{{pct}}% rest.",
+    "reset_short": "Reiniciado",
+    "bar_trigger": "Cuota",
+    "bar_aria": "Cuota restante del entorno",
+    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
+    "bar_provider_limited": "{{provider}} al límite",
+    "tab_my_online": "Mis en línea",
+    "tab_others": "Otros",
+    "group_my_offline": "Mis entornos sin conexión",
+    "group_shared": "Compartidos en el espacio",
+    "empty_my_online": "No hay entornos personales en línea",
+    "manage_runtimes": "Gestionar entornos"
   }
 }

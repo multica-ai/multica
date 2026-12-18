@@ -135,7 +135,7 @@ import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
-import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
+import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
@@ -222,7 +222,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
-import { READING_COLUMN } from "../../layout/reading-column";
+import { ISSUE_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { useShowInSidebar } from "../../layout/panels/show-in-sidebar";
 
 import { ProgressRing } from "./progress-ring";
@@ -1185,7 +1185,7 @@ export function IssueDetailSkeleton({
           {/* Width and gutters match the loaded column exactly (see its
               comment), so the skeleton doesn't reflow sideways when real
               content mounts. */}
-          <div className={cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[max(3.5rem,var(--space-xl,2rem))] md:py-[var(--space-xl,2rem)]")}>
+          <div className={cn(READING_COLUMN, ISSUE_READING_GUTTER, "py-[var(--space-lg,1.5rem)] space-y-6 md:py-[var(--detail-page-padding-y,var(--space-xl,2rem))]")}>
             {inboxItem?.title ? (
               <div className={cn("w-full leading-snug text-foreground", ISSUE_PAGE_TITLE_CLASS)}>
                 {inboxItem.title}
@@ -1343,6 +1343,49 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Read once when the container attaches, for the timeline's row height
   // estimates; 0 while it is not laid out (a hidden desktop tab).
   const [scrollContainerWidth, setScrollContainerWidth] = useState(0);
+  // Matches `@xl` (36rem) on the scroll container (`@container`) using the exact
+  // fractional content-box inline size — never rounded integer `clientWidth` —
+  // so sub-pixel widths like 575.64px stay consistent with CSS container queries
+  // and never mount the right-edge rail while the column is still in its narrow
+  // gutter tier. Unmeasured (`0`, e.g. SSR/jsdom) stays false until measured.
+  const [isNarrowDesktopPane, setIsNarrowDesktopPane] = useState(false);
+  useLayoutEffect(() => {
+    if (isMobile || isPeek || !scrollContainerEl) {
+      setIsNarrowDesktopPane(false);
+      return;
+    }
+    const readContentInlineWidth = (entry?: ResizeObserverEntry): number => {
+      const boxInline = entry?.contentBoxSize?.[0]?.inlineSize;
+      if (typeof boxInline === "number" && boxInline > 0) return boxInline;
+      const rectWidth = entry?.contentRect?.width;
+      if (typeof rectWidth === "number" && rectWidth > 0) return rectWidth;
+      const rect = scrollContainerEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        const cs = getComputedStyle(scrollContainerEl);
+        const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+        const scrollbarX = Math.max(
+          0,
+          scrollContainerEl.offsetWidth - scrollContainerEl.clientWidth - Math.round(borderX),
+        );
+        return Math.max(0, rect.width - borderX - scrollbarX);
+      }
+      return scrollContainerEl.clientWidth;
+    };
+    const measure = (entries?: ResizeObserverEntry[]) => {
+      const width = readContentInlineWidth(entries?.[0]);
+      if (width === 0) {
+        setIsNarrowDesktopPane(false);
+        return;
+      }
+      const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setIsNarrowDesktopPane(width < 36 * rootFontSize);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => measure(entries));
+    ro.observe(scrollContainerEl);
+    return () => ro.disconnect();
+  }, [isMobile, isPeek, scrollContainerEl]);
   // Bottom comment composer. Measured when scrolling a freshly posted comment
   // into view so its bottom lands above the composer rather than behind it.
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -2112,12 +2155,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
   }, [id]);
+  const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
   const jumpToLatest = useJumpToLatest(scrollContainerEl, {
     nearTopOnly: isMobile,
-    tailPending: timelineTail.issueId === id && timelineTail.pending,
+    tailPending: timelineTailPending,
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
@@ -2602,12 +2646,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     enabled: !!issue,
   });
   // Whether this issue has sub-issues, as opposed to "we have not looked yet".
-  // childIssuesOptions sets refetchOnMount: "always", so a cached snapshot is
-  // re-fetched on every mount and isSuccess alone still describes the previous
-  // visit. The unsubscribe control below picks a different server write from
-  // this answer, so a defaulted or stale empty array must not count as "no
-  // sub-issues" (MUL-5714). Nor may a list that a sub-issue created
-  // elsewhere marked stale while it waits for the coalesced refresh.
+  // childIssuesOptions refetches on its first active mount, so a cached
+  // snapshot is re-fetched when the issue is opened again and isSuccess alone
+  // still describes the previous visit. The unsubscribe control below picks a
+  // different server write from this answer, so a defaulted or stale empty
+  // array must not count as "no sub-issues" (MUL-5714). Nor may a list that a
+  // sub-issue created elsewhere marked stale while it waits for the coalesced
+  // refresh.
   const childCountKnown = childIssuesLoaded && !childIssuesFetching && !childIssuesOutdated;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
@@ -3896,6 +3941,28 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
   const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showDesktopOutline = !isMobile && !isPeek && !landingChromeHeld;
+  const minimapDescription = {
+    targetId: descriptionSectionId,
+    title: issue.title,
+    onJump: () => {
+      jumpToLatest.cancel();
+      if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
+    },
+  };
+  const minimapSubIssues = childIssues.length > 0 ? {
+    targetId: subIssuesSectionId,
+    done: doneChildCount,
+    total: childIssues.length,
+    onJump: () => {
+      jumpToLatest.cancel();
+      jumpToSubIssues();
+    },
+  } : undefined;
+  const handleMinimapJump = (commentId: string) => {
+    jumpToLatest.cancel();
+    jumpToMinimapTarget(commentId);
+  };
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3912,15 +3979,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             z-30: must beat every sticky affordance pinned at the timeline's
             top-0 (comment headers z-10, resolve collapse bars z-20) — at equal
             z the later-in-DOM sticky bar paints over the find bar and orphans
-            its close button (MUL-4414). On desktop it also steps inside the
-            thread rail's right-edge strip, so an open find bar can't cover
-            the topmost ticks. */}
+            its close button (MUL-4414). When the right-edge thread rail is
+            visible, step inside its strip so an open find bar never covers the
+            topmost ticks. */}
         <AnimatePresence initial={false}>
           {find.open && (
             <FindBar
               key="find-bar"
               find={find}
-              className={cn("absolute top-14 z-30", isMobile ? "right-4" : "right-10")}
+              className={cn("absolute top-14 z-30", isMobile || isNarrowDesktopPane ? "right-4" : "right-10")}
             />
           )}
         </AnimatePresence>
@@ -4035,6 +4102,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueSnoozeBar issue={issue} />
               </div>
             )}
+            {showDesktopOutline && isNarrowDesktopPane && (
+              <ThreadOutlineButton
+                threads={minimapThreads}
+                description={minimapDescription}
+                subIssues={minimapSubIssues}
+                scrollContainerEl={scrollContainerEl}
+                onJump={handleMinimapJump}
+                onJumpToBottom={jumpToLatest.jump}
+                tailPending={timelineTailPending}
+              />
+            )}
             {!guest ? (
               <IssueDetailActionsDropdown
                 issue={issue}
@@ -4102,7 +4180,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             // and never reaches the chat launcher's corner (see IssuePeekHost).
             isPeek
               ? "mx-auto w-full px-6 py-5"
-              : cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:px-[max(3.5rem,var(--space-xl,2rem))] md:py-[var(--space-xl,2rem)]"),
+              : cn(READING_COLUMN, ISSUE_READING_GUTTER, "py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:py-[var(--detail-page-padding-y,var(--space-xl,2rem))]"),
             // A sticky box only pins once the content overflows; on a short
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
@@ -4611,7 +4689,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             );
           })()}
 
-          <div className="my-8 border-t" />
+          <div className="my-[var(--detail-section-gap,2rem)] border-t" />
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
@@ -4904,7 +4982,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Mirrors the column's bottom padding; the composer is never sticky below `md`.
-              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--space-xl,2rem)]"),
+              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--detail-page-padding-y,var(--space-xl,2rem))]"),
             )}
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
@@ -4936,32 +5014,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
         {/* Thread quick-jump rail — rides the scroll container's right edge,
             next to the scrollbar, where the pointer already is while
-            scrolling (MUL-4522). right-3 is the inset that works in both
-            scrollbar modes: it clears a classic scrollbar's ~11px gutter,
-            and the rail's own 20px width lands it exactly on the content
-            column's px-8 padding when the gutter is 0 (overlay scrollbars),
-            so it covers neither the scrollbar nor body text. It also clears
-            the resize handle's 4px drag strip at the panel edge. Hover
-            opens the outline; clicking jumps to a section or comment. Hidden on mobile: no
-            hover, and the gutter is too tight. */}
-        {!isMobile && !isPeek && !landingChromeHeld && (
+            scrolling (MUL-4522). right-3 (12px) clears a classic scrollbar's
+            10px track on one side, and the 18px hit strip / peak wave stays
+            within 12–30px of the panel edge — leaving 10px resting and 4px
+            active clearance against the reading column's 34px symmetric visual
+            margin in both classic and overlay scrollbar modes. Below `@xl`
+            (576px) the rail hides and yields to `ThreadOutlineButton` in the
+            header so narrow split panes stay symmetrically compact. */}
+        {showDesktopOutline && !isNarrowDesktopPane && (
           <ThreadMinimap
             threads={minimapThreads}
-            description={{
-              targetId: descriptionSectionId,
-              title: issue.title,
-              onJump: () => {
-                if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
-              },
-            }}
-            subIssues={childIssues.length > 0 ? {
-              targetId: subIssuesSectionId,
-              done: doneChildCount,
-              total: childIssues.length,
-              onJump: jumpToSubIssues,
-            } : undefined}
+            description={minimapDescription}
+            subIssues={minimapSubIssues}
             scrollContainerEl={scrollContainerEl}
-            onJump={jumpToMinimapTarget}
+            onJump={handleMinimapJump}
+            onJumpToBottom={jumpToLatest.jump}
+            tailPending={timelineTailPending}
             className="absolute bottom-0 right-3 top-12"
           />
         )}

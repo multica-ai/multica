@@ -133,6 +133,12 @@ export class WorkspaceIndex {
    */
   private declinedUntil: number | null = null;
   private failures = 0;
+  /**
+   * Set when a 410 dropped the copy, cleared by the next catch-up that
+   * succeeds. Another 410 before then means the server expires even a fresh
+   * copy, and downloading the workspace again at once would repeat endlessly.
+   */
+  private rebuiltAfterExpiry = false;
   private running: Promise<void> | null = null;
   private rerun = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -282,6 +288,7 @@ export class WorkspaceIndex {
       await this.catchUp(meta);
       this.lastSyncOkAt = this.options.now();
       this.failures = 0;
+      this.rebuiltAfterExpiry = false;
       this.options.onChange?.();
     } catch (err) {
       const code = declineCode(err);
@@ -407,17 +414,20 @@ export class WorkspaceIndex {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
     const status = err instanceof IndexFetchError ? err.status : undefined;
-    if (status === 410) {
-      // Retention pruning passed our snapshot: rebuild from a fresh manifest.
+    if (status === 410 && !this.rebuiltAfterExpiry) {
+      // The server expired our cursor (retention pruning passed it, access
+      // changed, or the database was restored): rebuild from a fresh manifest.
+      this.rebuiltAfterExpiry = true;
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("loading");
       this.scheduleRetry(0);
       return;
     }
-    if (status === 403 || status === 404) {
+    if (status === 403 || status === 404 || status === 410) {
       // Membership was lost, the workspace is gone, or the server turned the
-      // index off. Keep nothing on disk; try again much later.
+      // index off; or it expired the copy just rebuilt too. Keep nothing on
+      // disk; try again much later.
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("unavailable");
