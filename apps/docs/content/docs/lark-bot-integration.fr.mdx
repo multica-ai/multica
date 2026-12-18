@@ -67,6 +67,8 @@ En message direct comme en groupe, le prompt de chaque exécution indique aussi 
 
 Lorsque plusieurs messages sont regroupés dans une seule exécution, `message_id` désigne le dernier message de ce lot et `sender_open_id` son expéditeur. Lors de la récupération d'une ancienne exécution dans un sujet, `thread_id` peut être présent sans `message_id`.
 
+Pour retrouver le message Feishu qui a déclenché une exécution, appelez `GET /api/tasks/{taskId}/feishu-source` avec l’en-tête `X-Workspace-ID`. Vous devez être membre authentifié de l’espace de travail, avoir créé la session de discussion d’origine et avoir le droit de consulter l’exécution. La réponse contient `chat_id`, `chat_type`, `message_id`, `sender_open_id`, `task_id`, `chat_session_id`, `installation_id`, `route_revision` et, si disponible, `thread_id`. L’API renvoie `404` si la route n’est plus active ou si l’expéditeur ne peut pas être identifié, notamment en cas de regroupement de messages de groupe ou de réveil automatique.
+
 ### Créer une tâche
 
 Envoyez :

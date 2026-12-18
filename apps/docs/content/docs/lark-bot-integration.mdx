@@ -67,6 +67,8 @@ In both direct messages and group chats, each run's prompt also lists the Feishu
 
 When several messages are combined into one run, `message_id` identifies the last message in that batch and `sender_open_id` identifies that message's sender. A recovered older topic run may include `thread_id` without `message_id`.
 
+To look up the Feishu message that triggered a run, call `GET /api/tasks/{taskId}/feishu-source` with the `X-Workspace-ID` header. You must be an authenticated workspace member who created the original chat session and can read the run. The response includes `chat_id`, `chat_type`, `message_id`, `sender_open_id`, `task_id`, `chat_session_id`, `installation_id`, `route_revision` and, when available, `thread_id`. An inactive route or an unverifiable sender returns `404`. This includes runs triggered by merged group messages or automatic wake-ups.
+
 ### Create an issue
 
 Send:
