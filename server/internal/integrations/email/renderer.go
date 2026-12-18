@@ -116,6 +116,8 @@ func actionVerb(notifType string) string {
 		return "Agent blocked"
 	case "agent_completed":
 		return "Agent completed"
+	case "agent_question":
+		return "Agent asked a question"
 	case "issue_subscribed":
 		return "Subscribed"
 	case "review_requested":
