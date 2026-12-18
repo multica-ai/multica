@@ -108,6 +108,19 @@ describe("shortcut store", () => {
     expect(findShortcutConflict("goChat", custom)).toBe("goInbox");
   });
 
+  it("lets Previous / Next chat share Go back / Go forward's keys, and nothing else", () => {
+    const back = createShortcutChord("[", { primary: true });
+    const forward = createShortcutChord("]", { primary: true });
+    expect(findShortcutConflict("previousChat", back)).toBeNull();
+    expect(findShortcutConflict("goBack", back)).toBeNull();
+    expect(findShortcutConflict("nextChat", forward)).toBeNull();
+    // Crossed over, or on any other action, the key is taken.
+    expect(findShortcutConflict("previousChat", forward)).toBe("nextChat");
+    expect(findShortcutConflict("goBack", forward)).toBe("nextChat");
+    expect(findShortcutConflict("createIssue", back)).toBe("previousChat");
+    expect(findShortcutConflict("nextChat", createShortcutChord("K", { primary: true }))).toBe("openSearch");
+  });
+
   it("treats an Option chord saved under its glyph as taken by the same keypress", () => {
     configureShortcutPlatform("macos");
     useShortcutStore.getState().setShortcut(

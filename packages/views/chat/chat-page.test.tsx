@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useAppearanceStore } from "@multica/core/appearance";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
@@ -35,6 +36,17 @@ const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
 );
 const mockArchiveSession = vi.hoisted(() => vi.fn());
 const mockSelectSession = vi.hoisted(() => vi.fn());
+const mockSessions = vi.hoisted(() => ({
+  current: [] as {
+    id: string;
+    agent_id: string;
+    status: string;
+    pinned: boolean;
+    updated_at: string;
+    last_message: null;
+  }[],
+}));
+const mockSelectFromKeyboard = vi.hoisted(() => vi.fn());
 
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
 // the conversation internals are stubbed and the controller is replaced with
@@ -169,7 +181,12 @@ vi.mock("@multica/core/platform", async (importOriginal) => ({
 // committing the post-effect re-render (no React state changed), leaving the
 // DOM frozen on the first commit — which silently hides exactly the class of
 // bug the StrictMode regression below exists to catch.
-type FocusIntent = { sessionId: string; surface: "page" | "window"; at: number };
+type FocusIntent = {
+  sessionId: string;
+  surface: "page" | "window";
+  at: number;
+  fromKeyboard?: boolean;
+};
 const storeRef = vi.hoisted(() => ({
   current: {
     activeSessionId: null as string | null,
@@ -182,9 +199,9 @@ const mockFocusAfterSwitch = vi.hoisted(() => vi.fn());
 const mockTakeComposerFocusIntent = vi.hoisted(() =>
   vi.fn((sessionId: string | null, surface: "page" | "window") => {
     const intent = storeRef.current.composerFocusIntent;
-    if (!intent || intent.surface !== surface || intent.sessionId !== sessionId) return false;
+    if (!intent || intent.surface !== surface || intent.sessionId !== sessionId) return null;
     storeRef.current = { ...storeRef.current, composerFocusIntent: null };
-    return true;
+    return intent;
   }),
 );
 const storeListeners = vi.hoisted(() => new Set<() => void>());
@@ -229,7 +246,7 @@ vi.mock("./components/use-chat-controller", async () => {
       agents: availableAgentsRef.current,
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
-      sessions: [],
+      sessions: mockSessions.current,
       activeSessionId: useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
@@ -261,6 +278,7 @@ vi.mock("./components/use-chat-controller", async () => {
       handleNewChat: vi.fn(),
       handleStartNewChat: mockStartNewChat,
       handleSelectSession: mockSelectSession,
+      handleSelectSessionFromKeyboard: mockSelectFromKeyboard,
       advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
       archiveSession: mockArchiveSession,
       setActiveSession: mockSetActiveSession,
@@ -355,6 +373,10 @@ beforeEach(() => {
   mockArchiveOutcome.current = { moved: false };
   mockHasMessages.current = false;
   mockCurrentSession.current = null;
+  mockSessions.current = [];
+  mockSelectFromKeyboard.mockImplementation((session: { id: string }) => {
+    mockSetActiveSession(session.id);
+  });
 });
 
 describe("ChatPage URL synchronization", () => {
@@ -785,5 +807,96 @@ describe("ChatPage composer focus on in-app picks", () => {
 
     expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
     expect(storeRef.current.composerFocusIntent).not.toBeNull();
+  });
+});
+
+describe("ChatPage Previous / Next chat keys", () => {
+  const chat = (id: string, minutesAgo: number, extra: { pinned?: boolean; archived?: boolean } = {}) => ({
+    id,
+    agent_id: "agent-1",
+    status: extra.archived ? "archived" : "active",
+    pinned: extra.pinned ?? false,
+    updated_at: new Date(Date.parse("2026-12-18T12:00:00Z") - minutesAgo * 60_000).toISOString(),
+    last_message: null,
+  });
+  // As the list shows them: pinned first, then the most recent; archived left out.
+  const sessions = () => [
+    chat("older", 30),
+    chat("archived", 5, { archived: true }),
+    chat("recent", 10),
+    chat("pinned", 60, { pinned: true }),
+  ];
+  const press = (key: "[" | "]", target: EventTarget = document.body) => {
+    const event = new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  beforeEach(() => {
+    configureShortcutPlatform("macos");
+    mockSessions.current = sessions();
+    mockHasMessages.current = true;
+  });
+
+  afterEach(() => {
+    configureShortcutPlatform(null);
+  });
+
+  it("opens the chat below with ⌘] and the one above with ⌘[, in list order, skipping archived chats", () => {
+    storeRef.current = { activeSessionId: "recent" };
+    renderPage("session=recent");
+
+    const next = press("]");
+    expect(next.defaultPrevented).toBe(true);
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "older" }));
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-enter-transition", "next");
+
+    press("[");
+    press("[");
+    expect(mockSelectFromKeyboard.mock.calls.map(([s]) => s.id)).toEqual(["older", "recent", "pinned"]);
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-enter-transition", "prev");
+    expect(mockSelectSession).not.toHaveBeenCalled();
+  });
+
+  it("stops at the top and the bottom of the list", () => {
+    storeRef.current = { activeSessionId: "pinned" };
+    renderPage("session=pinned");
+    press("[");
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+
+    act(() => mockSetActiveSession("older"));
+    press("]");
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+  });
+
+  it("starts at the top from a new chat or an archived one", () => {
+    renderPage("");
+    press("]");
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "pinned" }));
+
+    act(() => mockSetActiveSession("archived"));
+    press("[");
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "older" }));
+  });
+
+  it("does nothing once another route is current", () => {
+    storeRef.current = { activeSessionId: "recent" };
+    const { rerender } = renderPage("session=recent");
+    rerender({ pathname: "/acme/issues", search: "" });
+
+    const event = press("]");
+    expect(event.defaultPrevented).toBe(false);
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+  });
+
+  it("hands a keyboard pick from elsewhere its keyboard focus", () => {
+    storeRef.current = {
+      activeSessionId: null,
+      composerFocusIntent: { sessionId: "recent", surface: "page", at: Date.now(), fromKeyboard: true },
+    };
+    renderPage("session=recent");
+    expect(mockFocusAfterSwitch).toHaveBeenCalledWith({ fromKeyboard: true });
   });
 });

@@ -60,7 +60,8 @@ import { ChatAppRequests } from "../../common/app-requests";
 import { EmptyState } from "./chat-empty-state";
 import { SessionRenameInput } from "./session-rename-input";
 import { SessionHistoryList } from "./session-history-list";
-import { chatActivity } from "./chat-bar-sessions";
+import { chatActivity, chatBarOrder } from "./chat-bar-sessions";
+import { stepChat, useChatSwitchShortcuts } from "./use-chat-switch-shortcuts";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
 import { useChatResize } from "./use-chat-resize";
@@ -110,11 +111,33 @@ export function ChatWindow() {
   const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
   useEffect(() => {
     if (!isOpen) return;
-    if (useChatStore.getState().takeComposerFocusIntent(activeSessionId, "window")) {
-      c.focusComposerAfterSwitch();
-    }
+    const intent = useChatStore.getState().takeComposerFocusIntent(activeSessionId, "window");
+    if (intent) c.focusComposerAfterSwitch({ fromKeyboard: intent.fromKeyboard });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the open chat or the intent changes
   }, [isOpen, activeSessionId, composerFocusIntent]);
+
+  // Previous / Next chat: the chips in the bottom bar, in their order, the
+  // overflow included. Only while the window is open and has focus.
+  const chatBarKept = useChatStore((s) => s.chatBarKept);
+  const chatBarDismissed = useChatStore((s) => s.chatBarDismissed);
+  const { data: pendingTasks } = useQuery(pendingChatTasksOptions(wsId));
+  useChatSwitchShortcuts({
+    scope: "window",
+    enabled: isOpen,
+    rootRef: windowRef,
+    onStep: (step) => {
+      const order = chatBarOrder({
+        sessions: c.sessions,
+        runningSessionIds: new Set((pendingTasks?.tasks ?? []).map((task) => task.chat_session_id)),
+        openSessionId: activeSessionId,
+        kept: chatBarKept,
+        dismissed: chatBarDismissed,
+      });
+      const targetId = stepChat(order.map((session) => session.id), activeSessionId, step);
+      const target = order.find((session) => session.id === targetId);
+      if (target) c.handleSelectSessionFromKeyboard(target);
+    },
+  });
 
   const annotations = useChatAnnotations({
     sessionId: activeSessionId,
@@ -273,6 +296,7 @@ export function ChatWindow() {
   return (
     <motion.div
       data-mc="chat-window"
+      data-chat-switch-scope="window"
       ref={windowRef}
       inert={!isOpen}
       aria-hidden={!isOpen}

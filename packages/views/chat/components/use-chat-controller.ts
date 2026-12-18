@@ -278,10 +278,14 @@ export function useChatController(opts?: { isActive?: boolean }) {
     [],
   );
   // Switching to an existing chat focuses only where it won't raise an
-  // on-screen keyboard over the conversation (see prefersTouchInput).
-  const focusComposerAfterSwitch = useCallback(() => {
-    if (!prefersTouchInput()) requestInputFocus();
-  }, [requestInputFocus]);
+  // on-screen keyboard over the conversation (see prefersTouchInput). A switch
+  // made from the keyboard always focuses: a hardware keyboard raises none.
+  const focusComposerAfterSwitch = useCallback(
+    (options?: { fromKeyboard?: boolean }) => {
+      if (options?.fromKeyboard || !prefersTouchInput()) requestInputFocus();
+    },
+    [requestInputFocus],
+  );
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
     content: string;
@@ -850,6 +854,16 @@ export function useChatController(opts?: { isActive?: boolean }) {
     [selectSession, focusComposerAfterSwitch],
   );
 
+  // Previous / Next chat from the keyboard: the same switch, and the cursor
+  // goes to the compose box so typing carries on in the chat that opened.
+  const handleSelectSessionFromKeyboard = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      selectSession(session);
+      focusComposerAfterSwitch({ fromKeyboard: true });
+    },
+    [selectSession, focusComposerAfterSwitch],
+  );
+
   const handleProjectChange = useCallback(
     (projectId: string | null) => {
       if (projectId === activeProjectId) return;
@@ -988,6 +1002,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleStartNewChat,
     handleSelectAgent,
     handleSelectSession,
+    handleSelectSessionFromKeyboard,
     handleProjectChange,
     advanceSelectionAfterArchive,
     archiveSession,

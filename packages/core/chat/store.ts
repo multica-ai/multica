@@ -398,14 +398,22 @@ export interface ChatState {
   /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
   startNewChat: () => void;
   /** Ask `surface` to focus its compose box when `sessionId` opens there. */
-  requestComposerFocus: (sessionId: string, surface: ComposerFocusSurface) => void;
+  requestComposerFocus: (
+    sessionId: string,
+    surface: ComposerFocusSurface,
+    options?: { fromKeyboard?: boolean },
+  ) => void;
   /**
-   * Called by `surface` with the chat it shows. Returns true, and clears the
-   * intent, when the intent is for this surface and this chat. An intent for
-   * this surface that is older than `COMPOSER_FOCUS_INTENT_TTL_MS` is cleared
-   * without a match, so a pick whose navigation never landed cannot fire later.
+   * Called by `surface` with the chat it shows. Returns the intent, and clears
+   * it, when it is for this surface and this chat; null otherwise. An intent
+   * for this surface that is older than `COMPOSER_FOCUS_INTENT_TTL_MS` is
+   * cleared without a match, so a pick whose navigation never landed cannot
+   * fire later.
    */
-  takeComposerFocusIntent: (sessionId: string | null, surface: ComposerFocusSurface) => boolean;
+  takeComposerFocusIntent: (
+    sessionId: string | null,
+    surface: ComposerFocusSurface,
+  ) => ComposerFocusIntent | null;
   /** Give a chat a chip in the bottom bar. No-op when it already has one. */
   keepChatInBar: (sessionId: string) => void;
   /** Close a chat's chip until the chat moves past `activity`. */
@@ -447,6 +455,11 @@ export interface ComposerFocusIntent {
   surface: ComposerFocusSurface;
   /** `Date.now()` when the pick happened. */
   at: number;
+  /**
+   * The pick was a keyboard shortcut. Someone typing on a keyboard gets the
+   * cursor even on a touch screen: a hardware keyboard raises no on-screen one.
+   */
+  fromKeyboard?: boolean;
 }
 
 /** How long a pick may take to land on its chat before its focus intent lapses. */
@@ -557,16 +570,23 @@ export function createChatStore(options: ChatStoreOptions) {
       setOpen(true);
       set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
     },
-    requestComposerFocus: (sessionId, surface) => {
-      set({ composerFocusIntent: { sessionId, surface, at: Date.now() } });
+    requestComposerFocus: (sessionId, surface, options) => {
+      set({
+        composerFocusIntent: {
+          sessionId,
+          surface,
+          at: Date.now(),
+          ...(options?.fromKeyboard ? { fromKeyboard: true } : {}),
+        },
+      });
     },
     takeComposerFocusIntent: (sessionId, surface) => {
       const intent = get().composerFocusIntent;
-      if (!intent || intent.surface !== surface) return false;
+      if (!intent || intent.surface !== surface) return null;
       const fresh = Date.now() - intent.at <= COMPOSER_FOCUS_INTENT_TTL_MS;
-      if (fresh && intent.sessionId !== sessionId) return false;
+      if (fresh && intent.sessionId !== sessionId) return null;
       set({ composerFocusIntent: null });
-      return fresh;
+      return fresh ? intent : null;
     },
     keepChatInBar: (sessionId) => {
       const { chatBarKept, chatBarDismissed } = get();

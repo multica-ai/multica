@@ -317,6 +317,8 @@ function ShortcutRow({
     "openSearch",
     "toggleRightSidebar",
     "cyclePageWidth",
+    "previousChat",
+    "nextChat",
     "archiveInboxItem",
     "markDoneArchiveInboxItem",
     "unsubscribeArchiveInboxItem",

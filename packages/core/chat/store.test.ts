@@ -372,11 +372,11 @@ describe("chat store — composer focus intent", () => {
 
     s().requestComposerFocus("session-1", "page");
 
-    expect(s().takeComposerFocusIntent("session-1", "window")).toBe(false);
+    expect(s().takeComposerFocusIntent("session-1", "window")).toBeNull();
     expect(s().composerFocusIntent).not.toBeNull();
-    expect(s().takeComposerFocusIntent("session-1", "page")).toBe(true);
+    expect(s().takeComposerFocusIntent("session-1", "page")).not.toBeNull();
     expect(s().composerFocusIntent).toBeNull();
-    expect(s().takeComposerFocusIntent("session-1", "page")).toBe(false);
+    expect(s().takeComposerFocusIntent("session-1", "page")).toBeNull();
   });
 
   it("waits while the surface still shows another chat", () => {
@@ -384,9 +384,9 @@ describe("chat store — composer focus intent", () => {
     const s = () => store.getState();
     s().requestComposerFocus("session-2", "page");
 
-    expect(s().takeComposerFocusIntent("session-1", "page")).toBe(false);
-    expect(s().takeComposerFocusIntent(null, "page")).toBe(false);
-    expect(s().takeComposerFocusIntent("session-2", "page")).toBe(true);
+    expect(s().takeComposerFocusIntent("session-1", "page")).toBeNull();
+    expect(s().takeComposerFocusIntent(null, "page")).toBeNull();
+    expect(s().takeComposerFocusIntent("session-2", "page")).not.toBeNull();
   });
 
   it("lapses when its chat never opened in time", () => {
@@ -398,8 +398,22 @@ describe("chat store — composer focus intent", () => {
 
     vi.setSystemTime(Date.now() + COMPOSER_FOCUS_INTENT_TTL_MS + 1);
 
-    expect(s().takeComposerFocusIntent("session-2", "page")).toBe(false);
+    expect(s().takeComposerFocusIntent("session-2", "page")).toBeNull();
     expect(s().composerFocusIntent).toBeNull();
+  });
+
+  it("says when a keyboard shortcut made the pick", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().requestComposerFocus("session-1", "window", { fromKeyboard: true });
+    expect(s().takeComposerFocusIntent("session-1", "window")).toMatchObject({
+      sessionId: "session-1",
+      surface: "window",
+      fromKeyboard: true,
+    });
+
+    s().requestComposerFocus("session-1", "window");
+    expect(s().takeComposerFocusIntent("session-1", "window")?.fromKeyboard).toBeUndefined();
   });
 
   it("is not persisted, so a reload starts without one", () => {
