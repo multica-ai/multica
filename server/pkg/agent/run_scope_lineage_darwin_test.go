@@ -19,28 +19,42 @@ import (
 // runs in is led by a shell that is already gone. This is MUL-11349's
 // reproduction, run the way Claude Code's Bash tool runs every command: in a
 // session of its own. The lineage tracker saw the shell lead that session.
+//
+// The shell exits as soon as it has detached the job. While another run keeps
+// the tracker busy, that used to happen before the tracker looked at the
+// shell's fork.
 func TestWaitOwnedProcessTreeStopsDetachedSystemBinaries(t *testing.T) {
 	t.Parallel()
 
-	cmd, pidFile := startRunScopeFixture(t, context.Background(), `/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec "/bin/sh", "-c", shift' '
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	busy := NewCommand("/bin/sh", nil).exec(context.Background(), "-c", `while :; do /usr/bin/true; done`)
+	if err := startOwnedProcessTree(busy, logger); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		signalProcessGroup(busy, syscall.SIGKILL)
+		_ = waitOwnedProcessTree(busy)
+	}()
+	for i := range 3 {
+		cmd, pidFile := startRunScopeFixture(t, context.Background(), `/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec "/bin/sh", "-c", shift' '
 (sleep 99994 | tail -n 5) &
 echo $! >> "$SCOPE_PID_FILE"
 /bin/sh -c "while :; do sleep 1; done" </dev/null >/dev/null 2>&1 &
 echo $! >> "$SCOPE_PID_FILE"
-sleep 0.2
 exit 144
 ' </dev/null >/dev/null 2>&1 &
 sleep 0.5
 exit 0
 `)
-	if err := waitOwnedProcessTree(cmd); err != nil {
-		t.Fatalf("err = %v", err)
+		if err := waitOwnedProcessTree(cmd); err != nil {
+			t.Fatalf("run %d: err = %v", i, err)
+		}
+		pids := readRunScopePIDs(t, pidFile)
+		if len(pids) != 2 {
+			t.Fatalf("run %d: pids = %v, want the pipeline's subshell and the loop", i, pids)
+		}
+		waitRunScopeProcessesGone(t, pids, time.Second)
 	}
-	pids := readRunScopePIDs(t, pidFile)
-	if len(pids) != 2 {
-		t.Fatalf("pids = %v, want the pipeline's subshell and the loop", pids)
-	}
-	waitRunScopeProcessesGone(t, pids, time.Second)
 }
 
 // BenchmarkRunScopeLineage measures what following a fork-heavy run costs

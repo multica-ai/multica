@@ -19,14 +19,14 @@ import (
 // read it, and once its parent exits nothing links it to the run. The lineage
 // tracker records that link while the run goes on. Every followed process is
 // watched with a kqueue NOTE_FORK; when one forks, the tracker lists the
-// processes it has not seen yet and follows those whose parent it follows. A
-// process that leads a process group of its own (a detached tool command) also
-// has its group recorded on the scope, so the group still counts after it
-// exits.
+// processes it has not seen yet and follows those whose parent it follows, or
+// whose process group a followed process created (a tool command in a session
+// of its own). The followed process can have exited by then: it is dropped
+// only after the listing.
 //
 // The tracker only follows what it sees: a process that forks and exits
-// before the next listing loses its children, unless they stay in a group
-// whose leader was seen leading it.
+// before the next listing loses its children, unless they stay in a group a
+// followed process created and has not yet been dropped.
 type lineageTracker struct {
 	once sync.Once
 	kq   int
@@ -45,8 +45,6 @@ type lineageTracker struct {
 type lineageEntry struct {
 	start uint64
 	scope *runScope
-	// grouped is set once the process's own group was recorded.
-	grouped bool
 }
 
 // lineageBatch is the shortest interval between two listings. A build that
@@ -132,7 +130,6 @@ func (l *lineageTracker) run() {
 			pid := int(ev.Ident)
 			if ev.Fflags&unix.NOTE_FORK != 0 {
 				list = true
-				l.recordGroupOf(pid)
 			}
 			if ev.Fflags&unix.NOTE_EXIT != 0 {
 				exited = append(exited, pid)
@@ -154,9 +151,11 @@ func (l *lineageTracker) run() {
 }
 
 // adoptNew lists the processes that appeared since the last listing and
-// follows those whose parent is followed, oldest first so a new child of a
-// new process is followed in the same pass. It reports whether it followed
-// anything.
+// follows those whose parent is followed, or whose group a followed process
+// created, oldest first so a new child of a new process is followed in the
+// same pass. A shell that detached a job and exited has left the job with
+// launchd as its parent, but in the shell's group. It reports whether it
+// followed anything.
 func (l *lineageTracker) adoptNew() bool {
 	pids, err := listLineagePIDs(procAllPIDs, 0)
 	if err != nil {
@@ -185,6 +184,11 @@ func (l *lineageTracker) adoptNew() bool {
 	for _, info := range fresh {
 		l.mu.Lock()
 		parent, ok := l.procs[info.ppid]
+		if !ok || info.start < parent.start {
+			// A group's ID is the PID of the process that created it, and
+			// cannot be reused while the group has members.
+			parent, ok = l.procs[info.pgid]
+		}
 		l.mu.Unlock()
 		if ok && info.start >= parent.start && l.follow(parent.scope, info) {
 			followed = true
@@ -203,7 +207,6 @@ func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) bool {
 	}
 	l.procs[info.pid] = lineageEntry{start: info.start, scope: s}
 	l.mu.Unlock()
-	l.recordGroup(info)
 	watch := unix.Kevent_t{
 		Ident:  uint64(info.pid),
 		Filter: unix.EVFILT_PROC,
@@ -215,39 +218,6 @@ func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) bool {
 		l.forget(info.pid)
 	}
 	return true
-}
-
-// recordGroupOf records the group a followed process that just forked leads.
-// A shell that forks its last job and exits is usually still an unreaped
-// zombie here, and still names the group the job runs in.
-func (l *lineageTracker) recordGroupOf(pid int) {
-	l.mu.Lock()
-	e, ok := l.procs[pid]
-	l.mu.Unlock()
-	if !ok || e.grouped {
-		return
-	}
-	if info, err := readLineageInfo(pid); err == nil && info.start == e.start {
-		l.recordGroup(info)
-	}
-}
-
-// recordGroup records the group a followed process leads, once. A process
-// that calls setsid after it was first seen is caught on its next fork.
-func (l *lineageTracker) recordGroup(info cursorUnixProcessInfo) {
-	if info.pgid != info.pid {
-		return
-	}
-	l.mu.Lock()
-	e, ok := l.procs[info.pid]
-	if !ok || e.start != info.start || e.grouped || info.pid == e.scope.leader.PID {
-		l.mu.Unlock()
-		return
-	}
-	e.grouped = true
-	l.procs[info.pid] = e
-	l.mu.Unlock()
-	e.scope.addLineageGroup(ProcessIdentity{PID: info.pid, Start: info.start})
 }
 
 // forget drops a process once it is gone. The PID may already name a newer

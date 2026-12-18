@@ -44,9 +44,6 @@ type runScope struct {
 	// joined are the scopes of processes the daemon started on the runtime's
 	// behalf (ACP terminals). Their process groups belong to this scope.
 	joined []*runScope
-	// lineageGroups are the process groups led by processes the lineage
-	// tracker saw this scope start (macOS only).
-	lineageGroups []ProcessIdentity
 	// owner is the scope this one joined, if any.
 	owner atomic.Pointer[runScope]
 	// stopCtx ends a stop early; only a scope rebuilt from a crash record,
@@ -122,12 +119,6 @@ func (s *runScope) attach() {
 	if s.token != "" {
 		trackRunScopeLineage(s)
 	}
-}
-
-func (s *runScope) addLineageGroup(id ProcessIdentity) {
-	s.mu.Lock()
-	s.lineageGroups = append(s.lineageGroups, id)
-	s.mu.Unlock()
 }
 
 // waitOwnedProcessTree replaces cmd.Wait for a runtime process: it waits for
@@ -484,12 +475,11 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 		case leaderGroup && info.pgid == s.leader.PID, marker == markerPresent, s.startedByLineage(info):
 			proven[info.pid] = true
 		case joined[info.pgid] && marker != markerAbsent:
-			// The group ID is only reused once the group is empty, so
-			// a member that is not visibly someone else's is ours.
+			// The group's leader still holds its ID, so a member that
+			// is not visibly someone else's is ours.
 			proven[info.pid] = true
 		}
 	}
-	s.pruneLineageGroups(all)
 	// The rest of a proven process's group goes too, unless the group is led
 	// by a live process that is provably someone else's.
 	groups := make(map[int]bool)
@@ -517,49 +507,21 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	return targets, nil
 }
 
-// joinedGroups returns the IDs of the groups the scope took in that can still
-// only be those groups: their leader still holds the ID, or nothing does.
+// joinedGroups returns the IDs of the groups of the processes that joined the
+// scope (ACP terminals) whose leader still holds the ID, so the ID can only
+// name that group. Once a leader is gone, what it left in its group is proven
+// like any other process of the run.
 func (s *runScope) joinedGroups() map[int]bool {
 	s.mu.Lock()
-	ids := append([]ProcessIdentity(nil), s.lineageGroups...)
 	members := append([]*runScope(nil), s.joined...)
 	s.mu.Unlock()
+	groups := make(map[int]bool, len(members))
 	for _, m := range members {
-		m.mu.Lock()
-		ids = append(ids, m.leader)
-		ids = append(ids, m.lineageGroups...)
-		m.mu.Unlock()
-	}
-	groups := make(map[int]bool, len(ids))
-	for _, id := range ids {
-		info, err := readCursorUnixProcessInfo(id.PID)
-		if (err != nil && piProcessMissing(id.PID, err)) || (err == nil && info.start == id.Start) {
-			groups[id.PID] = true
+		if info, err := readCursorUnixProcessInfo(m.leader.PID); err == nil && info.start == m.leader.Start {
+			groups[m.leader.PID] = true
 		}
 	}
 	return groups
-}
-
-// pruneLineageGroups drops the recorded groups that no process is in any
-// more. An empty group is gone for good: its ID can only come back as a new
-// group, which is not ours.
-func (s *runScope) pruneLineageGroups(all []cursorUnixProcessInfo) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.lineageGroups) == 0 {
-		return
-	}
-	live := make(map[int]bool)
-	for _, info := range all {
-		live[info.pgid] = true
-	}
-	kept := s.lineageGroups[:0]
-	for _, id := range s.lineageGroups {
-		if live[id.PID] {
-			kept = append(kept, id)
-		}
-	}
-	s.lineageGroups = kept
 }
 
 // startedByLineage reports whether the lineage tracker saw this scope, or a

@@ -532,6 +532,18 @@ printf '%s %s\n' "$child" "$(cat "$SCOPE_PID_FILE.orphan")" > "$SCOPE_PID_FILE"
 	waitRunScopeProcessesGone(t, []int{child}, 0)
 }
 
+// Once a joined terminal's leader is gone, its PID, and with it the group ID,
+// can be reused once the group is empty, so the ID proves nothing any more.
+func TestJoinedGroupsNeedTheirLeader(t *testing.T) {
+	gone := &runScope{leader: exitedProcess(t)}
+	live := &runScope{leader: identify(t, os.Getpid())}
+	s := &runScope{joined: []*runScope{gone, live}}
+	groups := s.joinedGroups()
+	if groups[gone.leader.PID] || !groups[live.leader.PID] {
+		t.Fatalf("joinedGroups = %v, want only %d", groups, live.leader.PID)
+	}
+}
+
 // An ACP terminal is the daemon's child, run for the agent. Its own exit stops
 // nothing, so the agent can read output from what it left; the session's end
 // stops what the agent never released.
