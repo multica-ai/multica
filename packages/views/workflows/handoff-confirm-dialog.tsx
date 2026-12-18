@@ -66,6 +66,7 @@ export function WorkflowHandoffConfirmDialog({
   toProject,
   onCancel,
   onConfirm,
+  onNoHandoff,
   onOpenChangeComplete,
 }: {
   /** Override open state while keeping issue data mounted for exit animation. */
@@ -77,6 +78,13 @@ export function WorkflowHandoffConfirmDialog({
   toProject?: { id: string; title: string } | null;
   onCancel: () => void;
   onConfirm: (options: { stopPreviousRuns: boolean }) => void;
+  /**
+   * Called instead of `onConfirm` when the server preview reports no handoff
+   * (`preview.handoff === false`). Lets callers distinguish an already-confirmed
+   * handoff from an ordinary status change that still needs normal run-confirm
+   * gating.
+   */
+  onNoHandoff?: () => void;
   onOpenChangeComplete?: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
@@ -103,7 +111,10 @@ export function WorkflowHandoffConfirmDialog({
 
   // Nothing to confirm: apply as an ordinary status change.
   useEffect(() => {
-    if (open && preview && !preview.handoff) onConfirm({ stopPreviousRuns: false });
+    if (open && preview && !preview.handoff) {
+      if (onNoHandoff) onNoHandoff();
+      else onConfirm({ stopPreviousRuns: false });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, preview]);
 

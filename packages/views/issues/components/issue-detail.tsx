@@ -569,7 +569,7 @@ const RESOLVE_ANCHOR_TTL_MS = 5000;
 
 // SubIssueRow — sub-issue list item with inline status & assignee editing
 
-const SubIssueRow = memo(function SubIssueRow({
+export const SubIssueRow = memo(function SubIssueRow({
   child,
   childProgress,
   rowProps,
@@ -605,12 +605,17 @@ const SubIssueRow = memo(function SubIssueRow({
   );
 
   const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
       if (guest) return;
-      const intent = runConfirmIntent(child, updates, { entryOf: childStatusCatalog.entryOf });
-      if (intent) {
-        openModal("issue-run-confirm", intent);
-        return;
+      if (!options?.skipRunConfirm) {
+        const intent = runConfirmIntent(child, updates, { entryOf: childStatusCatalog.entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", intent);
+          return;
+        }
       }
       const undoSnapshot = captureSingleIssueUndoSnapshot(
         qc,
@@ -699,6 +704,7 @@ const SubIssueRow = memo(function SubIssueRow({
         actorType={child.assignee_type}
         actorId={child.assignee_id}
         size="sm"
+        profileLink={false}
         className="shrink-0"
       />
     ) : (

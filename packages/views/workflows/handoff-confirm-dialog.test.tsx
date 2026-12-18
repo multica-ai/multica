@@ -108,4 +108,24 @@ describe("WorkflowHandoffConfirmDialog (MUL-7420)", () => {
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: false }));
     expect(screen.queryByText(/Move MUL-8121/)).toBeNull();
   });
+
+  it("calls onNoHandoff instead of onConfirm when the server finds no handoff", async () => {
+    previewWorkflowHandoff.mockResolvedValue({ ...handoff, handoff: false, handler_type: null, handler_id: null });
+    const onConfirm = vi.fn();
+    const onNoHandoff = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkflowHandoffConfirmDialog
+          issue={{ id: "issue-1", identifier: "MUL-8121" }}
+          toStatus="code_review"
+          onCancel={vi.fn()}
+          onConfirm={onConfirm}
+          onNoHandoff={onNoHandoff}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(onNoHandoff).toHaveBeenCalledTimes(1));
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
 });

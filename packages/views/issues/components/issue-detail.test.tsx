@@ -322,8 +322,11 @@ vi.mock("../../editor", async () => ({
 
 // Mock common components
 vi.mock("../../common/actor-avatar", () => ({
-  ActorAvatar: ({ actorType, actorId }: any) => (
-    <span data-testid="actor-avatar">
+  ActorAvatar: ({ actorType, actorId, profileLink }: any) => (
+    <span
+      data-testid="actor-avatar"
+      data-profile-link={profileLink === undefined ? undefined : String(profileLink)}
+    >
       {actorType}:{actorId}
     </span>
   ),
@@ -4956,7 +4959,9 @@ describe("IssueDetail (shared)", () => {
       // Read-only facts stay visible: identifier, due date, and avatar.
       expect(within(row).getByText("TES-11")).toBeInTheDocument();
       expect(within(row).getByText("Jun 15")).toBeInTheDocument();
-      expect(within(row).getByTestId("actor-avatar")).toHaveTextContent("member:user-1");
+      const avatar = within(row).getByTestId("actor-avatar");
+      expect(avatar).toHaveTextContent("member:user-1");
+      expect(avatar).toHaveAttribute("data-profile-link", "false");
 
       // Guests get no checkboxes or inline picker triggers on sub-issue rows.
       await waitFor(() => {
