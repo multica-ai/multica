@@ -454,7 +454,7 @@ describe("IssueStatusesTab", () => {
     await user.click(trigger);
     const edit = await screen.findByRole("menuitem", { name: en.issue_statuses.actions.edit });
     const archive = screen.getByRole("menuitem", { name: en.issue_statuses.actions.archive });
-    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(edit).not.toHaveAttribute("aria-disabled", "true");
     expect(archive).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText(en.issue_statuses.built_in_locked)).toBeInTheDocument();
     // Reordering stays available for built-ins.
@@ -462,8 +462,55 @@ describe("IssueStatusesTab", () => {
       screen.getByRole("menuitem", { name: en.issue_statuses.actions.move_down }),
     ).not.toHaveAttribute("aria-disabled", "true");
     await user.click(edit);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Only the description is editable; the rest of the definition is locked.
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText(en.issue_statuses.editor.name)).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: en.issue_statuses.editor.color })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: en.issue_statuses.editor.icon_shapes.check })).toBeDisabled();
+    const description = within(dialog).getByLabelText(en.issue_statuses.editor.description);
+    expect(description).toBeEnabled();
+    fireEvent.change(description, { target: { value: "Exit: a reviewer approved." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: en.issue_statuses.editor.save }));
+    expect(updateMutate).toHaveBeenCalledWith(
+      { id: "in_review", description: "Exit: a reviewer approved." },
+      expect.any(Object),
+    );
+  });
+
+  it("shows an admin-written built-in description instead of the localized default", () => {
+    catalog = [{ ...BUILT_IN_IN_REVIEW, description: "Exit: a reviewer approved." }];
+    render(<IssueStatusesTab />);
+    expect(screen.getByText("Exit: a reviewer approved.")).toBeInTheDocument();
+    expect(screen.queryByText(en.issue_statuses.built_in_descriptions.in_review)).toBeNull();
+  });
+
+  it("keeps the auto-start switch only for built-in backlog in the editor", async () => {
+    const user = userEvent.setup();
+    catalog = [
+      entry({ key: "backlog", name: "Backlog", category: "unstarted", is_system: true, parks_agent: true, position: 0 }),
+      entry({ key: "todo", name: "Todo", category: "unstarted", is_system: true, parks_agent: false, position: 1 }),
+    ];
+    render(<IssueStatusesTab />);
+    const openEditor = async (name: string) => {
+      await user.click(screen.getByLabelText(en.issue_statuses.actions.open.replace("{{name}}", name)));
+      await user.click(await screen.findByRole("menuitem", { name: en.issue_statuses.actions.edit }));
+      return screen.findByRole("dialog");
+    };
+
+    let dialog = await openEditor("todo");
+    expect(within(dialog).queryByRole("switch", { name: en.issue_statuses.auto_start_label })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: en.issue_statuses.editor.cancel }));
+
+    dialog = await openEditor("backlog");
+    fireEvent.click(within(dialog).getByRole("switch", { name: en.issue_statuses.auto_start_label }));
+    fireEvent.change(within(dialog).getByLabelText(en.issue_statuses.editor.description), {
+      target: { value: "Exit: triaged." },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: en.issue_statuses.editor.save }));
+    expect(updateMutate).toHaveBeenCalledWith(
+      { id: "backlog", description: "Exit: triaged.", parks_agent: false },
+      expect.any(Object),
+    );
   });
 
   it("allows toggling auto-start on backlog and custom non-terminal statuses while locking todo and done", () => {

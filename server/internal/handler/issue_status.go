@@ -307,8 +307,9 @@ func createIssueStatusEntryLocked(ctx context.Context, qtx *db.Queries, workspac
 }
 
 // UpdateIssueStatus edits a custom status's presentation and per-status agent
-// parking, or toggles parks_agent on built-in backlog (MUL-11419). Built-in
-// presentation fields (name, description, color, icon) remain locked.
+// parking. A built-in status accepts only a description change, plus
+// parks_agent on backlog (MUL-11419); its name, color, icon, and position
+// remain locked.
 func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 	entry, wsUUID, member, ok := h.loadIssueStatusForAdmin(w, r)
 	if !ok {
@@ -321,9 +322,10 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hasPresentationFields := req.Name != nil || req.Description != nil || req.Color != nil || req.Icon != nil || req.Position != nil
+	hasLockedFields := req.Name != nil || req.Color != nil || req.Icon != nil || req.Position != nil
 	if entry.IsSystem {
-		if entry.Key != issuestatus.Backlog || hasPresentationFields || req.ParksAgent == nil {
+		if hasLockedFields || (req.Description == nil && req.ParksAgent == nil) ||
+			(req.ParksAgent != nil && entry.Key != issuestatus.Backlog) {
 			writeError(w, http.StatusForbidden, "built-in statuses cannot be modified")
 			return
 		}
@@ -415,10 +417,11 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if entry.IsSystem {
-			updated, err = qtx.UpdateBuiltInStatusParksAgent(r.Context(), db.UpdateBuiltInStatusParksAgentParams{
+			updated, err = qtx.UpdateBuiltInStatusEntry(r.Context(), db.UpdateBuiltInStatusEntryParams{
 				ID:          entry.ID,
 				WorkspaceID: wsUUID,
-				ParksAgent:  *req.ParksAgent,
+				Description: description,
+				ParksAgent:  parksAgent,
 			})
 		} else {
 			updated, err = qtx.UpdateIssueStatusEntry(r.Context(), db.UpdateIssueStatusEntryParams{
@@ -436,10 +439,11 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 			err = tx.Commit(r.Context())
 		}
 	} else if entry.IsSystem {
-		updated, err = h.Queries.UpdateBuiltInStatusParksAgent(r.Context(), db.UpdateBuiltInStatusParksAgentParams{
+		updated, err = h.Queries.UpdateBuiltInStatusEntry(r.Context(), db.UpdateBuiltInStatusEntryParams{
 			ID:          entry.ID,
 			WorkspaceID: wsUUID,
-			ParksAgent:  *req.ParksAgent,
+			Description: description,
+			ParksAgent:  parksAgent,
 		})
 	} else {
 		updated, err = h.Queries.UpdateIssueStatusEntry(r.Context(), db.UpdateIssueStatusEntryParams{

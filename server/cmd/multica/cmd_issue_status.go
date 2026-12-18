@@ -96,7 +96,7 @@ var issueStatusCatalogUpdateCmd = &cobra.Command{
   multica issue-status update spec_review --icon three_quarters
   multica issue-status update spec_review --icon ""   # back to the category default
 
-Built-in statuses cannot be modified.`,
+Built-in statuses accept only --description.`,
 	Args: exactArgs(1),
 	RunE: runIssueStatusUpdate,
 }

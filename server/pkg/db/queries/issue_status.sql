@@ -106,16 +106,18 @@ WHERE id = sqlc.arg('id')::uuid
   AND archived_at IS NULL
 RETURNING *;
 
--- name: UpdateBuiltInStatusParksAgent :one
--- Among built-in statuses, only backlog may toggle agent parking. Presentation
--- fields stay locked by omitting them from this statement.
+-- name: UpdateBuiltInStatusEntry :one
+-- A built-in status accepts a description on any key and agent parking only
+-- on backlog. Name, color, icon, and position stay locked by omitting them
+-- from this statement.
 UPDATE issue_status SET
-    parks_agent = sqlc.arg('parks_agent')::bool,
+    description = COALESCE(sqlc.narg('description'), description),
+    parks_agent = COALESCE(sqlc.narg('parks_agent'), parks_agent),
     updated_at = now()
 WHERE id = sqlc.arg('id')::uuid
   AND workspace_id = sqlc.arg('workspace_id')::uuid
   AND is_system = TRUE
-  AND key = 'backlog'
+  AND (sqlc.narg('parks_agent')::bool IS NULL OR key = 'backlog')
   AND archived_at IS NULL
 RETURNING *;
 

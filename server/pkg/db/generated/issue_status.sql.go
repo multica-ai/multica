@@ -491,28 +491,36 @@ func (q *Queries) SeedNewWorkspaceIssueStatusEntries(ctx context.Context, worksp
 	return err
 }
 
-const updateBuiltInStatusParksAgent = `-- name: UpdateBuiltInStatusParksAgent :one
+const updateBuiltInStatusEntry = `-- name: UpdateBuiltInStatusEntry :one
 UPDATE issue_status SET
-    parks_agent = $1::bool,
+    description = COALESCE($1, description),
+    parks_agent = COALESCE($2, parks_agent),
     updated_at = now()
-WHERE id = $2::uuid
-  AND workspace_id = $3::uuid
+WHERE id = $3::uuid
+  AND workspace_id = $4::uuid
   AND is_system = TRUE
-  AND key = 'backlog'
+  AND ($2::bool IS NULL OR key = 'backlog')
   AND archived_at IS NULL
 RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
-type UpdateBuiltInStatusParksAgentParams struct {
-	ParksAgent  bool        `json:"parks_agent"`
+type UpdateBuiltInStatusEntryParams struct {
+	Description pgtype.Text `json:"description"`
+	ParksAgent  pgtype.Bool `json:"parks_agent"`
 	ID          pgtype.UUID `json:"id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-// Among built-in statuses, only backlog may toggle agent parking. Presentation
-// fields stay locked by omitting them from this statement.
-func (q *Queries) UpdateBuiltInStatusParksAgent(ctx context.Context, arg UpdateBuiltInStatusParksAgentParams) (IssueStatus, error) {
-	row := q.db.QueryRow(ctx, updateBuiltInStatusParksAgent, arg.ParksAgent, arg.ID, arg.WorkspaceID)
+// A built-in status accepts a description on any key and agent parking only
+// on backlog. Name, color, icon, and position stay locked by omitting them
+// from this statement.
+func (q *Queries) UpdateBuiltInStatusEntry(ctx context.Context, arg UpdateBuiltInStatusEntryParams) (IssueStatus, error) {
+	row := q.db.QueryRow(ctx, updateBuiltInStatusEntry,
+		arg.Description,
+		arg.ParksAgent,
+		arg.ID,
+		arg.WorkspaceID,
+	)
 	var i IssueStatus
 	err := row.Scan(
 		&i.ID,

@@ -79,7 +79,7 @@
       "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
-    "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
+    "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto só a descrição pode ser editada e eles não podem ser arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
