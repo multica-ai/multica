@@ -23,11 +23,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/featureflags"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -423,14 +423,15 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-	DaemonID    string `json:"daemon_id"`
+	AwaitingSetup bool   `json:"awaiting_setup,omitempty"`
+	WorkspaceID   string `json:"workspace_id"`
+	DaemonID      string `json:"daemon_id"`
 	// LegacyDaemonIDs lists prior hostname-derived daemon_ids this machine
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
-	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
-	DeviceName      string   `json:"device_name"`
+	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
@@ -710,7 +711,12 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
 		return
 	}
-	if len(req.Runtimes) == 0 && len(req.FailedProfiles) == 0 {
+	empty := len(req.Runtimes) == 0 && len(req.FailedProfiles) == 0
+	if req.AwaitingSetup && (!empty || req.LaunchedBy != "desktop" || middleware.DaemonWorkspaceIDFromContext(r.Context()) != "" || len(req.DaemonID) > 256) {
+		writeError(w, http.StatusBadRequest, "invalid desktop setup request")
+		return
+	}
+	if empty && !req.AwaitingSetup {
 		writeError(w, http.StatusBadRequest, "at least one runtime or failed profile is required")
 		return
 	}
@@ -880,6 +886,43 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusForbidden, runtimeOwnedByAnotherUserMessage)
 				return
 			}
+		}
+		// Serialize setup and first registration under the same ownership
+		// lock. Existing machines already have an owner in agent_runtime.
+		if len(existing) == 0 {
+			if req.AwaitingSetup {
+				tag, err := tx.Exec(r.Context(), `INSERT INTO desktop_runtime_setup(workspace_id,daemon_id,owner_id)
+					VALUES ($1,$2,$3) ON CONFLICT(workspace_id,daemon_id) DO UPDATE SET seen_at=now()
+					WHERE desktop_runtime_setup.owner_id=excluded.owner_id`, wsUUID, req.DaemonID, ownerID)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to register desktop setup")
+					return
+				}
+				if tag.RowsAffected() == 0 {
+					writeError(w, http.StatusForbidden, runtimeOwnedByAnotherUserMessage)
+					return
+				}
+			} else {
+				var setupOwner pgtype.UUID
+				err := tx.QueryRow(r.Context(), `DELETE FROM desktop_runtime_setup WHERE workspace_id=$1 AND daemon_id=$2 RETURNING owner_id`, wsUUID, req.DaemonID).Scan(&setupOwner)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					writeError(w, http.StatusInternalServerError, "failed to finish desktop setup")
+					return
+				}
+				if err == nil && setupOwner != ownerID {
+					// The deferred rollback preserves the original binding.
+					writeError(w, http.StatusForbidden, runtimeOwnedByAnotherUserMessage)
+					return
+				}
+			}
+		}
+		if req.AwaitingSetup {
+			if tx.Commit(r.Context()) != nil {
+				writeError(w, http.StatusServiceUnavailable, "failed to commit desktop setup")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"runtimes": []AgentRuntimeResponse{}})
+			return
 		}
 	}
 

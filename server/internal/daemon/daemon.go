@@ -4676,8 +4676,8 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 // once complete.
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
-// genuinely empty machine all still fail startup, because for those the daemon
-// has no reason to believe the answer is coming.
+// genuinely empty CLI host still fail startup. Desktop setup is a successful
+// registration in syncWorkspaces, so it never needs this exception.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
@@ -4932,7 +4932,7 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		cancelSettings()
 	}
 
-	var registered int
+	var registered, awaitingSetup int
 	var removed int
 	for id, info := range apiIDs {
 		name := info.Name
@@ -4964,6 +4964,22 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 			var profileSig string
 			var err error
 			resp, profileSig, err = d.registerRuntimesForWorkspaceBatchLocked(ctx, id, payload)
+			// Only an authoritative empty catalog permits first-run setup. A
+			// failed profile fetch returns an empty signature instead. Keep
+			// the workspace untracked until its first real registration so
+			// the bootstrap sync loop will retry discovery.
+			if errors.Is(err, ErrNoRuntimesToRegister) && profileSig == profileSetSignature(nil) &&
+				d.cfg.LaunchedBy == "desktop" && d.cfg.DaemonID != "" {
+				_, err = d.client.Register(ctx, map[string]any{
+					"workspace_id": id, "daemon_id": d.cfg.DaemonID,
+					"launched_by": "desktop", "awaiting_setup": true,
+				})
+				if err == nil {
+					awaitingSetup++
+				}
+				resp = nil
+				return err
+			}
 			if err != nil {
 				return err
 			}
@@ -5024,6 +5040,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
 			continue
 		}
+		if resp == nil {
+			continue
+		}
 
 		d.applyGitCACerts(resp.CACerts)
 		if d.repoCache != nil && len(resp.Repos) > 0 {
@@ -5071,7 +5090,7 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	// just upgraded, and a state file removed by repo cache GC.
 	d.publishTrackedCoAuthoredByState()
 
-	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
+	if len(d.allRuntimeIDs()) == 0 && registered == 0 && awaitingSetup != len(workspaces) {
 		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 	}
 	if registered > 0 || removed > 0 {
