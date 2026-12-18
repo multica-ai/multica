@@ -316,6 +316,7 @@ type Handler struct {
 	InvitationRateLimiters       InvitationRateLimiters
 	WebhookDeliveryWorker        *WebhookDeliveryWorker
 	CloudClient                  cloudProxy
+	commentScanner               CommentScanner
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
 	// Test-only override; zero selects the attempt recorder's default timeout.
