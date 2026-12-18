@@ -103,7 +103,11 @@ CI status and mergeability come from snapshots Multica pulls from the GitHub API
 
 Under the list, one line says what happens next: for example *Moves to Done when #19 merges*, or which PR closed without merging. When a single PR is waiting to merge, its row says it instead: *On merge → Done*. There's no line when the workspace leaves status alone or the issue already has the target status.
 
-Click an entry to open the PR on GitHub. Turning off the **PR sidebar** only hides this block; it doesn't disconnect anything.
+The PR link opens on GitHub. On the linked PR row, choose **View changes** to open a read-only diff in Multica on web or desktop. This requires a configured GitHub App. For a private repository, link your GitHub account in your Multica profile and make sure it has read access to the repository.
+
+The file list loads one page at a time. Filter by path, select a file, switch between unified and split views, or search the current file's diff. Outside text fields, press `J` for the next loaded file or `K` for the previous one. If a file patch is unavailable, open the changes on GitHub.
+
+Turning off the **PR sidebar** only hides this block; it doesn't disconnect anything.
 
 ## When merged PRs move an issue
 

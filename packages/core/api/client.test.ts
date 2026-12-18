@@ -237,7 +237,7 @@ describe("ApiClient pull-request response schema", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ pull_requests: [validPR] }), {
+        new Response(JSON.stringify({ pull_requests: [{ ...validPR, diff_head_sha: "head-revision" }] }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
@@ -247,6 +247,7 @@ describe("ApiClient pull-request response schema", () => {
     const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
     expect(result.pull_requests[0]).toMatchObject({
       id: "pr-1",
+      diff_head_sha: "head-revision",
       failed_check_names: ["backend"],
       checks_total: 0,
     });
@@ -306,6 +307,7 @@ describe("ApiClient pull-request response schema", () => {
     const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
     expect(result.auto_complete).toBeNull();
     expect(result.pull_requests).toHaveLength(1);
+    expect(result.pull_requests[0]?.diff_head_sha).toBeUndefined();
   });
 
   it("parses the auto-link status", async () => {
@@ -345,6 +347,66 @@ describe("ApiClient pull-request response schema", () => {
     expect(result.auto_complete).toBeNull();
     expect(result.pull_requests).toHaveLength(1);
     expect(result.pull_requests[0]?.link_source).toBeUndefined();
+  });
+});
+
+describe("ApiClient pull-request file diff", () => {
+  const page = {
+    base_sha: "base-revision",
+    base_ref: "main",
+    head_sha: "head-revision",
+    head_ref: "branch",
+    files: [{
+      filename: "new.ts",
+      previous_filename: "old.ts",
+      status: "future-status",
+      additions: 1,
+      deletions: 1,
+      patch: "@@ -1 +1 @@\n-old\n+new",
+    }],
+    next_page: 2,
+  };
+
+  it("passes workspace scope, cancellation, and pinned revisions to each page request", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json(page));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const { signal } = new AbortController();
+    const first = await client.listIssuePullRequestFiles("ws-1", "issue-1", "pr-1", {
+      page: 1, headSha: "head-revision", signal,
+    });
+    expect(first).toEqual(page);
+    await client.listIssuePullRequestFiles("ws-1", "issue-1", "pr-1", {
+      page: 2, headSha: "head-revision", baseSha: first.base_sha, signal,
+    });
+
+    const [firstRequest, secondRequest] = fetchMock.mock.calls;
+    const firstUrl = new URL(firstRequest![0]);
+    expect(firstUrl.pathname).toBe("/api/issues/issue-1/pull-requests/pr-1/files");
+    expect(Object.fromEntries(firstUrl.searchParams)).toEqual({ page: "1", head_sha: "head-revision" });
+    expect(Object.fromEntries(new URL(secondRequest![0]).searchParams)).toEqual({
+      page: "2", head_sha: "head-revision", base_sha: "base-revision",
+    });
+    expect(new Headers(firstRequest![1].headers).get("X-Workspace-ID")).toBe("ws-1");
+    expect(firstRequest![1].signal).toBe(signal);
+  });
+
+  it("accepts omitted optional fields and rejects malformed required fields", async () => {
+    const barePage = {
+      base_sha: page.base_sha,
+      base_ref: page.base_ref,
+      head_sha: page.head_sha,
+      head_ref: page.head_ref,
+      files: [{ filename: "binary.png", status: "added", additions: 0, deletions: 0 }],
+    };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(barePage))
+      .mockResolvedValueOnce(Response.json({ ...barePage, files: "invalid" })));
+    const client = new ApiClient("https://api.example.test");
+    const options = { page: 1, headSha: "head-revision" };
+    await expect(client.listIssuePullRequestFiles("ws-1", "issue-1", "pr-1", options)).resolves.toEqual(barePage);
+    await expect(client.listIssuePullRequestFiles("ws-1", "issue-1", "pr-1", options))
+      .rejects.toThrow("Could not load pull request changes");
   });
 });
 

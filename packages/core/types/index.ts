@@ -258,11 +258,13 @@ export type {
 } from "./project";
 export type { PinnedItem, PinnedItemType, CreatePinRequest, ReorderPinsRequest } from "./pin";
 export type {
+  GitHubDiffFile,
   GitHubInstallation,
   GitHubMergeableState,
   GitHubPullRequest,
   GitHubPullRequestChecksConclusion,
   GitHubPullRequestChecksRollup,
+  GitHubPullRequestDiffPage,
   GitHubPullRequestMergeable,
   GitHubPullRequestMergeStateStatus,
   GitHubPullRequestState,

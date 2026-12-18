@@ -3831,3 +3831,39 @@ func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestListPullRequestFilesRequiresCurrentIssueLink(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+	t.Setenv("GITHUB_APP_ID", "424242")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	client, err := ghsnapshot.NewClientFromEnv()
+	if err != nil || !client.Enabled() {
+		t.Fatalf("snapshot client not enabled: %v", err)
+	}
+	prev := testHandler.PRRefresh
+	testHandler.PRRefresh = ghsnapshot.NewManager(client, testHandler.Queries, testPool, nil)
+	t.Cleanup(func() { testHandler.PRRefresh = prev })
+
+	issue := prAutoCompleteTestIssue(t, "linked diff", 0)
+	other := prAutoCompleteTestIssue(t, "no diff", 0)
+	const repo = "diff-issue-link"
+	linkMergedGitHubPRForTest(t, issue.ID, repo)
+	prID := githubPRIDForTest(t, repo, 1)
+	request := func(issueID, page string) *http.Request {
+		req := newRequest("GET", "/api/issues/"+issueID+"/pull-requests/"+prID+"/files?page="+page+"&head_sha=stale", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", issueID)
+		rctx.URLParams.Add("prId", prID)
+		return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	}
+	testutil.Call(t, testHandler.ListPullRequestFiles, request(other.ID, "1")).Want(http.StatusNotFound)
+	testutil.Call(t, testHandler.ListPullRequestFiles, request(issue.ID, "0")).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.ListPullRequestFiles, request(issue.ID, "2")).Want(http.StatusBadRequest)
+	stale := testutil.Call(t, testHandler.ListPullRequestFiles, request(issue.ID, "1")).Want(http.StatusConflict)
+	if got := stale.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	agent := request(issue.ID, "1")
+	agent.Header.Set("X-Actor-Source", "task_token")
+	testutil.Call(t, testHandler.ListPullRequestFiles, agent).Want(http.StatusForbidden)
+}

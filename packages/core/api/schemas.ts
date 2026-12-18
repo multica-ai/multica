@@ -461,6 +461,7 @@ export const GitHubPullRequestSchema = z.object({
   additions: z.number().optional().default(0),
   deletions: z.number().optional().default(0),
   changed_files: z.number().optional().default(0),
+  diff_head_sha: z.string().min(1).optional().catch(undefined),
 }).loose();
 
 // A malformed auto_complete block degrades to null (the issue page shows no
@@ -479,6 +480,23 @@ export const PRAutoLinkSchema = z.object({
   active: z.boolean(),
   reason: z.string().optional().catch(undefined),
 }).loose();
+
+export const GitHubPullRequestDiffPageSchema = z.object({
+  base_sha: z.string().min(1),
+  base_ref: z.string(),
+  head_sha: z.string().min(1),
+  head_ref: z.string(),
+  files: z.array(z.object({
+    filename: z.string(),
+    previous_filename: z.string().optional().catch(undefined),
+    status: z.string(),
+    additions: z.number(),
+    deletions: z.number(),
+    patch: z.string().optional().catch(undefined),
+  })),
+  next_page: z.number().int().min(2).optional().catch(undefined),
+  truncated: z.boolean().optional().catch(undefined),
+});
 
 export const IssuePullRequestsResponseSchema = z.object({
   pull_requests: z.array(GitHubPullRequestSchema).default([]),

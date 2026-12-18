@@ -103,7 +103,11 @@ O status de CI e a capacidade de merge vêm de snapshots que o Multica obtém da
 
 Abaixo da lista, uma linha informa o que acontece em seguida: por exemplo, *Move para Concluído quando #19 for mesclado*, ou qual PR foi fechado sem merge. Quando um único PR aguarda merge, sua própria linha mostra isso: *Ao mesclar → Concluído*. Nenhuma linha é exibida quando o espaço de trabalho não altera o status ou quando a tarefa já está no status de destino.
 
-Clique em um item para abrir o PR no GitHub. Desativar a **Barra lateral de PRs** apenas oculta esse bloco; isso não desconecta nada.
+O link do PR abre no GitHub. Na linha do PR vinculado, selecione **Ver alterações** para abrir o diff em modo somente leitura no Multica, na web ou no aplicativo para desktop. É preciso configurar o GitHub App. Para um repositório privado, vincule ao seu perfil do Multica uma conta do GitHub com acesso de leitura ao repositório.
+
+A lista de arquivos carrega uma página por vez. Filtre por caminho, selecione um arquivo, alterne entre as visualizações unificada e lado a lado ou pesquise no diff aberto. Fora dos campos de texto, pressione `J` para ir ao próximo arquivo carregado ou `K` para voltar ao anterior. Se o diff de um arquivo estiver indisponível, abra as alterações no GitHub.
+
+Desativar a **Barra lateral de PRs** apenas oculta esse bloco; isso não desconecta nada.
 
 ## Quando PRs mesclados movem uma tarefa [#when-merged-prs-move-an-issue]
 
