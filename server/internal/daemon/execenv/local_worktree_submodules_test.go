@@ -528,3 +528,71 @@ func TestLocalWorktreeAlignsNestedHookCheckoutUsingPreviousParent(t *testing.T) 
 		t.Fatalf("the nested checkout does not match the replayed tree: %q", got)
 	}
 }
+
+// A user's global Git config must not break submodule handling:
+// clone.defaultRemoteName renames the temporary clone remote,
+// protocol.file.allow=never rejects local clones, and protocol.version=0
+// refuses commits no ref advertises. t.Setenv keeps this test serial.
+func TestLocalWorktreeSubmodulesIgnoreUserGitConfig(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	config := "[user]\n\tname = Test\n\temail = test@example.com\n[clone]\n\tdefaultRemoteName = upstream\n" +
+		"[protocol]\n\tversion = 0\n[protocol \"file\"]\n\tallow = never\n"
+	if err := os.WriteFile(global, []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	for _, origin := range []string{"", "https://example.com/child.git"} {
+		t.Run("origin="+origin, func(t *testing.T) {
+			repo := newTestRepo(t)
+			addLocalTestSubmodule(t, repo, newTestRepo(t), "child", "child")
+			sourceChild := filepath.Join(repo, "child")
+			if origin != "" {
+				gitRun(t, sourceChild, "remote", "add", "origin", origin)
+			}
+			task := prepareForTest(t, repo)
+			taskChild := filepath.Join(task.Path, "child")
+			want := ""
+			if origin != "" {
+				want = "origin"
+				if got := gitRun(t, taskChild, "remote", "get-url", "origin"); got != origin {
+					t.Fatalf("task submodule origin = %q, want %q", got, origin)
+				}
+			}
+			if got := gitRun(t, taskChild, "remote"); got != want {
+				t.Fatalf("task submodule remotes = %q, want %q", got, want)
+			}
+			// Saving leftovers on top of an explicit delivery retains a
+			// commit that no ref in the task submodule advertises.
+			writeTestSubmoduleFile(t, taskChild, "new.txt", "delivered\n")
+			gitRun(t, taskChild, "add", "new.txt")
+			gitRun(t, taskChild, "commit", "-m", "deliver child changes")
+			completed := gitRun(t, taskChild, "rev-parse", "HEAD")
+			gitRun(t, task.Path, "add", "child")
+			gitRun(t, task.Path, "commit", "-m", "deliver child gitlink")
+			writeTestSubmoduleFile(t, taskChild, "scratch.txt", "saved separately\n")
+			result, err := task.Finalize(worktreeTestLogger())
+			if err != nil || result.LeftoverRef == "" {
+				t.Fatalf("Finalize = %+v, %v", result, err)
+			}
+			if got := gitRun(t, repo, "rev-parse", task.Branch+":child"); got != completed {
+				t.Fatalf("delivered gitlink is %s, want %s", got, completed)
+			}
+			if got := gitRun(t, sourceChild, "show", completed+":new.txt"); got != "delivered" {
+				t.Fatalf("durable submodule commit has the wrong file: %q", got)
+			}
+		})
+	}
+}
+
+// A path that is a file in the user's checkout can be a submodule on the task
+// branch. Looking for its embedded .git then fails with ENOTDIR, not ENOENT.
+func TestSubmoduleDurableGitDirAcceptsFileAtPath(t *testing.T) {
+	t.Parallel()
+	source := t.TempDir()
+	writeTestSubmoduleFile(t, source, "child", "a file in this checkout\n")
+	gitDir := filepath.Join(source, ".git")
+	got, err := localSubmodule{name: "child", path: "child"}.durableGitDir(source, gitDir)
+	if want := filepath.Join(gitDir, "modules", "child"); err != nil || got != want {
+		t.Fatalf("durableGitDir = %q, %v; want %q", got, err, want)
+	}
+}

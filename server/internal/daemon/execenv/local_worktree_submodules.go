@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const localSubmoduleRefPrefix = "refs/multica/local-submodules/"
@@ -109,12 +110,23 @@ func validModulePath(path string) bool {
 // submodule uses its superproject's modules directory, even when deinitialized.
 func (m localSubmodule) durableGitDir(source, parentGitDir string) (string, error) {
 	dir := filepath.Join(source, filepath.FromSlash(m.path))
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-		return runGitTrimmed(dir, "rev-parse", "--absolute-git-dir")
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if embedded, err := hasGitEntry(dir); err != nil {
 		return "", err
+	} else if embedded {
+		return runGitTrimmed(dir, "rev-parse", "--absolute-git-dir")
 	}
 	return filepath.Join(parentGitDir, "modules", filepath.FromSlash(m.name)), nil
+}
+
+// hasGitEntry reports whether dir has a .git file or directory. The path can
+// be a regular file in this checkout even though another revision records a
+// submodule there; Lstat then fails with ENOTDIR instead of ENOENT.
+func hasGitEntry(dir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // A checkout hook can create submodule work before replay or preparation fails.
@@ -255,8 +267,10 @@ func (s *taskSubmodules) reuseCheckout(m localSubmodule, parent, dir, sourceGitD
 func cloneLocalSubmodule(m localSubmodule, repo, dir, gitDir string) error {
 	// The local clone has its own HEAD, index and object store. Git uses
 	// hardlinks where possible, so pruning in the source cannot remove
-	// objects the agent still needs.
-	if out, err := runGit(repo, "clone", "--local", "--no-checkout", "--", gitDir, dir); err != nil {
+	// objects the agent still needs. Pin the protocol and remote name so a
+	// user's protocol.file.allow or clone.defaultRemoteName can't break it.
+	if out, err := runGit(repo, "-c", "protocol.file.allow=always", "clone", "--local", "--no-checkout",
+		"--origin", "origin", "--", gitDir, dir); err != nil {
 		return fmt.Errorf("clone local submodule: %s: %w", strings.TrimSpace(out), err)
 	}
 	shallow, err := runGitTrimmed(gitDir, "--git-dir="+gitDir, "rev-parse", "--is-shallow-repository")
@@ -377,10 +391,10 @@ func (s taskSubmodules) commitWorktree(repo string) error {
 	}
 	for _, module := range modules {
 		dir := filepath.Join(repo, filepath.FromSlash(module.path))
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
-			continue // A deinitialized checkout has no uncommitted files.
-		} else if err != nil {
+		if initialized, err := hasGitEntry(dir); err != nil {
 			return err
+		} else if !initialized {
+			continue // A deinitialized checkout has no uncommitted files.
 		}
 		if err := s.commitModule(dir); err != nil {
 			return fmt.Errorf("save submodule %q: %w", module.path, err)
@@ -578,10 +592,13 @@ func retainSubmoduleCommit(repo, gitDir, from, commit string) error {
 func fetchSubmoduleCommit(repo, gitDir, from, commit string) error {
 	gitDirArg := "--git-dir=" + gitDir
 	ref := localSubmoduleRefPrefix + commit
-	// Fetch locally by SHA and retain shallow boundaries. Git can decline
-	// a ref update without failing the fetch, so verify the result explicitly.
-	if out, err := runGit(repo, gitDirArg, "-c", "protocol.file.allow=always", "fetch", "--update-shallow",
-		"--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules", "--", from, commit+":"+ref); err != nil {
+	// Fetch locally by SHA and retain shallow boundaries. Protocol v2 serves
+	// commits no ref advertises, even if the user pinned protocol.version=0.
+	// Git can decline a ref update without failing the fetch, so verify the
+	// result explicitly.
+	if out, err := runGit(repo, gitDirArg, "-c", "protocol.file.allow=always", "-c", "protocol.version=2",
+		"fetch", "--update-shallow", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+		"--no-recurse-submodules", "--", from, commit+":"+ref); err != nil {
 		return fmt.Errorf("retain commit %s in %s: %s: %w", commit, gitDir, strings.TrimSpace(out), err)
 	}
 	stored, err := runGitTrimmed(repo, gitDirArg, "rev-parse", "--verify", ref+"^{commit}")
