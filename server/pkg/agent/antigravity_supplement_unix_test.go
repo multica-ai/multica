@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -317,5 +318,75 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-own-hooks","s
 	}
 	if data, _ := os.ReadFile(path); string(data) != `{"user":{}}` {
 		t.Fatalf("user hooks.json changed: %s", data)
+	}
+}
+
+// A Stop reads the transcript outside the session lock: while the read is
+// stuck, guidance still reaches the next model call and the turn still ends,
+// and a read that finishes after the end continues nothing.
+func TestAntigravityStopReadDoesNotHoldTheSession(t *testing.T) {
+	transcript, appDataDir := newTestAntigravityTranscript(t)
+	s := startTestAntigravityStopSession(t, true, transcript.logPath)
+	dir := filepath.Join(appDataDir, "brain", "conv-main", ".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "transcript.jsonl")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	stopped := make(chan map[string]any, 1)
+	go func() {
+		stopped <- s.answerStop(context.Background(), antigravityHookRequest{
+			ConversationID: "conv-main", HookEventName: "Stop", TerminationReason: "NO_TOOL_CALL", FullyIdle: true,
+		})
+	}()
+	// Opening the writer returns once the Stop check holds the read end; the
+	// read then waits for the rest of the turn.
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.WriteString(antigravityUserInputRecord(t, 1, "goal") + "\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	done := antigravitySupplementAsync(t, s, t.Context(), "steer")
+	claimed := make(chan *antigravitySupplementInput, 1)
+	go func() {
+		input, _ := s.prepareHook(antigravityHookRequest{ConversationID: "conv-main"})
+		claimed <- input
+	}()
+	select {
+	case input := <-claimed:
+		if input == nil {
+			t.Fatal("guidance was not handed to the next model call")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("guidance delivery waited on the Stop transcript read")
+	}
+	ended := make(chan struct{})
+	go func() { s.end(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the end of the turn waited on the Stop transcript read")
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("supplement = %v, want canceled at the end of the turn", err)
+	}
+
+	if _, err := w.WriteString(`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"\n"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	select {
+	case reply := <-stopped:
+		if len(reply) != 0 {
+			t.Fatalf("a Stop read that finished after the turn ended replied %#v", reply)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the Stop check did not return")
 	}
 }

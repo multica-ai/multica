@@ -523,6 +523,7 @@ func startTestAntigravityStopSession(t *testing.T, expectTextReply bool, logPath
 	}
 	t.Cleanup(s.close)
 	s.activate("conv-main")
+	s.openTurn(1) // the run's opening user_input step
 	return s
 }
 
@@ -575,11 +576,19 @@ func TestAntigravitySupplementStopContinuesWhitespaceOnlyTurn(t *testing.T) {
 		"upload by path, captured":    {[]string{command("null", "markdown=$(/opt/multica attachment upload ./shot.png)"), blank}, stopEvent(), true, false},
 		"upload ending a line":        {[]string{command("null", "xargs \"$MULTICA_CLI_PATH\" attachment upload\necho ok"), blank}, stopEvent(), true, false},
 		"truncated upload command":    {[]string{truncated, blank}, stopEvent(), true, false},
-		"run expecting no reply":      {[]string{blank}, stopEvent(), false, false},
-		"a subagent's stop":           {[]string{blank}, stopEvent("conversationId", "conv-subagent"), true, false},
-		"after a continuation":        {[]string{blank}, stopEvent("continuationActive", true), true, false},
-		"an error":                    {[]string{blank}, stopEvent("terminationReason", "ERROR"), true, false},
-		"background work left":        {[]string{blank}, stopEvent("fullyIdle", false), true, false},
+		"quoted upload arguments":     {[]string{command("null", "multica 'attachment' 'upload' ./a.png"), blank}, stopEvent(), true, false},
+		"a search for the phrase":     {[]string{command("null", `rg -n "attachment upload" docs`), blank}, stopEvent(), true, true},
+		// Guidance injected mid-run is a USER_INPUT of the same turn: what came before it still counts.
+		"upload before guidance":   {[]string{command("null", "multica attachment upload ./shot.png"), antigravityUserInputRecord(t, 4, "[MULTICA-GUIDANCE nonce=0000000000000000]\nsteer"), blank}, stopEvent(), true, false},
+		"reply before guidance":    {[]string{fmt.Sprintf(text, "Done."), antigravityUserInputRecord(t, 4, "[MULTICA-GUIDANCE nonce=0000000000000000]\nsteer"), blank}, stopEvent(), true, false},
+		"blank after guidance":     {[]string{command("null", "ls"), antigravityUserInputRecord(t, 4, "[MULTICA-GUIDANCE nonce=0000000000000000]\nsteer"), blank}, stopEvent(), true, true},
+		"a corrupt record after":   {[]string{blank, `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Here is`}, stopEvent(), true, false},
+		"a non-text model content": {[]string{blank, `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":{"text":"Hi"}}`}, stopEvent(), true, false},
+		"run expecting no reply":   {[]string{blank}, stopEvent(), false, false},
+		"a subagent's stop":        {[]string{blank}, stopEvent("conversationId", "conv-subagent"), true, false},
+		"after a continuation":     {[]string{blank}, stopEvent("continuationActive", true), true, false},
+		"an error":                 {[]string{blank}, stopEvent("terminationReason", "ERROR"), true, false},
+		"background work left":     {[]string{blank}, stopEvent("fullyIdle", false), true, false},
 	} {
 		transcript, appDataDir := newTestAntigravityTranscript(t)
 		s := startTestAntigravityStopSession(t, tc.expects, transcript.logPath)
@@ -594,9 +603,38 @@ func TestAntigravitySupplementStopContinuesWhitespaceOnlyTurn(t *testing.T) {
 			t.Errorf("%s: Stop handler installed = %v, want %v", name, !tc.expects, tc.expects)
 		}
 	}
+	// Without the run's opening record the turn cannot be told apart from earlier ones.
+	transcript, appDataDir := newTestAntigravityTranscript(t)
+	s := startTestAntigravityStopSession(t, true, transcript.logPath)
+	seedAntigravityTranscript(t, appDataDir, "conv-main", []string{antigravityUserInputRecord(t, 0, "old goal"), blank})
+	if reply := relayAntigravityHook(t, s.testEnv, stopEvent()); len(reply) != 0 {
+		t.Fatalf("continued without the turn's opening record: %#v", reply)
+	}
+	// Nor before the stream reported the opening step at all.
+	s = startTestAntigravityStopSession(t, true, transcript.logPath)
+	s.mu.Lock()
+	s.turnStart = nil
+	s.mu.Unlock()
+	seedAntigravityTranscript(t, appDataDir, "conv-main", slices.Concat(history, []string{blank}))
+	if reply := relayAntigravityHook(t, s.testEnv, stopEvent()); len(reply) != 0 {
+		t.Fatalf("continued with no opening step: %#v", reply)
+	}
+	// Reply text the stream already showed needs no transcript to end the turn.
+	s = startTestAntigravityStopSession(t, true, transcript.logPath)
+	s.observeReplyText("Done.")
+	if reply := relayAntigravityHook(t, s.testEnv, stopEvent()); len(reply) != 0 {
+		t.Fatalf("continued after visible streamed text: %#v", reply)
+	}
+	// A read that is already cancelled decides nothing.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if antigravityWhitespaceOnlyTurn(ctx, appDataDir, "conv-main", 1) {
+		t.Fatal("a cancelled transcript read reported a blank turn")
+	}
+
 	// A log that names no app data dir leaves nothing to read, not even where a relative path would land.
 	t.Chdir(t.TempDir())
-	s := startTestAntigravityStopSession(t, true, "")
+	s = startTestAntigravityStopSession(t, true, "")
 	seedAntigravityTranscript(t, "", "conv-main", []string{antigravityUserInputRecord(t, 0, "goal"), blank})
 	if reply := relayAntigravityHook(t, s.testEnv, stopEvent()); len(reply) != 0 {
 		t.Fatalf("continued without an app data dir: %#v", reply)

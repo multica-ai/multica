@@ -220,6 +220,7 @@ func (t *antigravityTurn) observeUserInput(index int, supplements *antigravitySu
 	switch {
 	case t.start == nil:
 		t.start = &index
+		supplements.openTurn(index)
 	case *t.start == index || t.injected[index]:
 	case supplements.awaitingReceipt():
 		if t.injected == nil {
@@ -658,6 +659,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						}
 					}
 					if event.StepUpdate.StepType == "agent_response" && event.StepUpdate.TextDelta != "" {
+						supplements.observeReplyText(event.StepUpdate.TextDelta)
 						output.WriteString(event.StepUpdate.TextDelta)
 						trySend(msgCh, Message{Type: MessageText, Content: event.StepUpdate.TextDelta})
 					}

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -14,10 +15,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AntigravityHookHelperArg selects the Antigravity hook relay mode of the
@@ -43,6 +44,12 @@ const (
 	// (\u003c), so the hook reply stays inside the relay's response limit.
 	antigravityHookGuidanceLimit = 264 << 10
 	antigravityHookEmptyReply    = "{}"
+	// antigravityStopScanTimeout bounds the transcript read a Stop event
+	// makes, well inside the relay's own deadline, and
+	// antigravityStopTranscriptLimit the transcript it reads at all: past
+	// either, the turn ends as before.
+	antigravityStopScanTimeout     = 2 * time.Second
+	antigravityStopTranscriptLimit = 64 << 20
 )
 
 // The relay must be able to carry the largest reply the session can build.
@@ -90,9 +97,13 @@ type antigravitySupplementSession struct {
 	active         bool
 	ended          bool
 	stopContinued  bool
-	pending        []*antigravitySupplementInput
-	inflight       []*antigravitySupplementInput
-	closeOnce      sync.Once
+	// turnStart is the step index of this run's opening user_input step and
+	// sawReplyText whether the run already streamed visible reply text.
+	turnStart    *int
+	sawReplyText bool
+	pending      []*antigravitySupplementInput
+	inflight     []*antigravitySupplementInput
+	closeOnce    sync.Once
 }
 
 type antigravitySupplementInput struct {
@@ -297,9 +308,6 @@ func (s *antigravitySupplementSession) prepareHook(req antigravityHookRequest) (
 	if !s.active || s.ended || s.ctx.Err() != nil || req.ConversationID != s.conversationID {
 		return nil, map[string]any{}
 	}
-	if req.HookEventName == "Stop" {
-		return nil, s.prepareStopHook(req)
-	}
 	for len(s.pending) > 0 {
 		input := s.pending[0]
 		s.pending[0] = nil
@@ -315,73 +323,246 @@ func (s *antigravitySupplementSession) prepareHook(req antigravityHookRequest) (
 	return nil, map[string]any{}
 }
 
-// prepareStopHook answers a Stop event, with s.mu held. agy retries an empty
-// model reply itself, but one of pure whitespace ends the turn and a person
-// waiting in a direct chat sees nothing. A run that expects a reply continues
-// such a turn once, in the same process; every other stop is allowed.
-func (s *antigravitySupplementSession) prepareStopHook(req antigravityHookRequest) map[string]any {
-	if !s.expectTextReply || s.stopContinued || req.ContinuationActive || req.TerminationReason != "NO_TOOL_CALL" || !req.FullyIdle || !s.whitespaceOnlyTurn() {
+// openTurn records the step index of the run's opening user_input step, the
+// transcript record a Stop check reads the current turn from.
+func (s *antigravitySupplementSession) openTurn(index int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnStart == nil {
+		s.turnStart = &index
+	}
+}
+
+// observeReplyText notes streamed reply text; once it is visible, a Stop
+// needs no transcript read to know the turn has an answer.
+func (s *antigravitySupplementSession) observeReplyText(text string) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sawReplyText = true
+}
+
+// stopEligible reports, with s.mu held, whether a Stop event may still be
+// continued, and returns the turn it would read.
+func (s *antigravitySupplementSession) stopEligible(req antigravityHookRequest) (string, int, bool) {
+	if !s.expectTextReply || !s.active || s.ended || s.ctx.Err() != nil || req.ConversationID != s.conversationID ||
+		s.stopContinued || s.sawReplyText || s.turnStart == nil {
+		return "", 0, false
+	}
+	return s.conversationID, *s.turnStart, true
+}
+
+// answerStop answers a Stop event. agy retries an empty model reply itself,
+// but one of pure whitespace ends the turn and a person waiting in a direct
+// chat sees nothing. A run that expects a reply continues such a turn once,
+// in the same process; every other stop is allowed. The transcript is read
+// without s.mu, so guidance delivery and the end of the turn never wait on
+// it, and the decision is checked again before it is taken.
+func (s *antigravitySupplementSession) answerStop(ctx context.Context, req antigravityHookRequest) map[string]any {
+	if req.ContinuationActive || req.TerminationReason != "NO_TOOL_CALL" || !req.FullyIdle {
+		return map[string]any{}
+	}
+	s.mu.Lock()
+	conversationID, start, ok := s.stopEligible(req)
+	s.mu.Unlock()
+	if !ok {
+		return map[string]any{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, antigravityStopScanTimeout)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	if !antigravityWhitespaceOnlyTurn(ctx, readAntigravityAppDataDir(s.logPath), conversationID, start) || ctx.Err() != nil {
+		return map[string]any{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if again, _, ok := s.stopEligible(req); !ok || again != conversationID {
 		return map[string]any{}
 	}
 	s.stopContinued = true
 	return map[string]any{"decision": "continue", "reason": "Your turn ended with whitespace-only output and no visible reply. Provide your response to the user now."}
 }
 
-// antigravityAttachmentUploadRe matches the CLI's upload subcommand as two
-// adjacent whole arguments, wherever the binary is invoked from. A read-only
-// search whose terms or file names merely contain the words is no upload.
-var antigravityAttachmentUploadRe = regexp.MustCompile(`\battachment\s+upload(\s|$)`)
-
-// whitespaceOnlyTurn reports whether the transcript's current turn ends on a
-// whitespace-only model reply, with no visible model text and no attachment
-// upload. agy writes each step to the transcript before the Stop hook; a
-// USER_INPUT record opens a turn, so earlier turns do not count.
-func (s *antigravitySupplementSession) whitespaceOnlyTurn() bool {
-	appDataDir := readAntigravityAppDataDir(s.logPath)
-	if appDataDir == "" {
+// antigravityWhitespaceOnlyTurn reports whether the transcript's current turn
+// ends on a whitespace-only model reply, with no visible model text and no
+// attachment upload. agy writes each step to the transcript before the Stop
+// hook. The turn opens at the USER_INPUT record of the run's opening step;
+// guidance injected later in the run belongs to the same turn. Anything it
+// cannot read with certainty — no app data dir, no opening record, a record
+// of the turn that does not decode, a transcript or line over the limit, a
+// cancelled read — answers false, so the turn ends as before.
+func antigravityWhitespaceOnlyTurn(ctx context.Context, appDataDir, conversationID string, start int) bool {
+	if appDataDir == "" || conversationID == "" {
 		return false
 	}
-	f, err := os.Open(filepath.Join(appDataDir, "brain", s.conversationID, ".system_generated", "logs", "transcript.jsonl"))
+	f, err := os.Open(filepath.Join(appDataDir, "brain", conversationID, ".system_generated", "logs", "transcript.jsonl"))
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	var blank, visible, uploaded bool
-	scanner := newAgentStreamScanner(f)
-	for scanner.Scan() {
-		var rec struct {
-			antigravityTranscriptRecord
-			ToolCalls []struct {
-				Name string `json:"name"`
-				Args struct {
-					CommandLine string `json:"CommandLine"`
-				} `json:"args"`
-			} `json:"tool_calls"`
+	if info, err := f.Stat(); err != nil || info.Size() > antigravityStopTranscriptLimit {
+		return false
+	}
+	reader := bufio.NewReaderSize(io.LimitReader(f, antigravityStopTranscriptLimit), antigravityTranscriptLineLimit)
+	var opened, blank, visible, uploaded, long bool
+	for {
+		if ctx.Err() != nil {
+			return false
 		}
-		if json.Unmarshal(scanner.Bytes(), &rec) != nil {
+		line, err := reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			// A line over the limit cannot be read: before the turn it may
+			// be the opening record, inside it any step.
+			if opened {
+				return false
+			}
+			long = true
 			continue
 		}
-		switch {
-		case rec.Type == "USER_INPUT":
-			blank, visible, uploaded = false, false, false
-		case rec.Type == "PLANNER_RESPONSE" && rec.Source == "MODEL" && rec.Status == "DONE":
-			var text string
-			_ = json.Unmarshal(rec.Content, &text) // null, or absent, decodes to ""
-			visible = visible || strings.TrimSpace(text) != ""
-			blank = len(rec.ToolCalls) == 0 && text != "" && strings.TrimSpace(text) == ""
-			for _, call := range rec.ToolCalls {
-				// The chat prompt itself names `multica attachment upload`: only a tool call counts.
-				// agy writes CommandLine as a JSON string literal of its own, truncated when long.
-				cmd := call.Args.CommandLine
-				var unquoted string
-				if json.Unmarshal([]byte(cmd), &unquoted) == nil {
-					cmd = unquoted
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false
+		}
+		if long {
+			long = false
+		} else if len(bytes.TrimSpace(line)) > 0 {
+			var rec antigravityStopRecord
+			if json.Unmarshal(line, &rec) != nil {
+				if opened {
+					return false
 				}
-				uploaded = uploaded || call.Name == "run_command" && antigravityAttachmentUploadRe.MatchString(cmd)
+			} else if rec.Type == "USER_INPUT" && rec.StepIndex != nil && *rec.StepIndex == start {
+				opened, blank, visible, uploaded = true, false, false, false
+			} else if opened && rec.Type == "PLANNER_RESPONSE" && rec.Source == "MODEL" && rec.Status == "DONE" {
+				var text *string
+				if json.Unmarshal(rec.Content, &text) != nil {
+					return false
+				}
+				reply := ""
+				if text != nil {
+					reply = *text
+				}
+				visible = visible || strings.TrimSpace(reply) != ""
+				blank = len(rec.ToolCalls) == 0 && reply != "" && strings.TrimSpace(reply) == ""
+				for _, call := range rec.ToolCalls {
+					if call.Name != "run_command" {
+						continue
+					}
+					upload, known := antigravityCommandUploads(call.Args.CommandLine)
+					if !known {
+						return false
+					}
+					uploaded = uploaded || upload
+				}
 			}
 		}
+		if err != nil {
+			break
+		}
 	}
-	return scanner.Err() == nil && blank && !visible && !uploaded
+	return opened && blank && !visible && !uploaded
+}
+
+// antigravityStopRecord is the part of a transcript record a Stop check reads.
+type antigravityStopRecord struct {
+	antigravityTranscriptRecord
+	StepIndex *int `json:"step_index"`
+	ToolCalls []struct {
+		Name string `json:"name"`
+		Args struct {
+			CommandLine string `json:"CommandLine"`
+		} `json:"args"`
+	} `json:"tool_calls"`
+}
+
+// antigravityCommandUploads reports whether a transcripted run_command ran the
+// CLI's upload subcommand: `attachment` and `upload` as two adjacent shell
+// words, however the binary is named or quoted. A search whose terms or file
+// names merely contain the words is no upload; the chat prompt itself names
+// the command, so only a tool call counts. agy stores CommandLine as a JSON
+// string literal of its own and truncates a long one. known is false when the
+// command cannot be read with certainty: a truncated or unbalanced command
+// that still names `attachment`.
+func antigravityCommandUploads(commandLine string) (upload, known bool) {
+	command := commandLine
+	if strings.HasPrefix(command, `"`) {
+		if json.Unmarshal([]byte(command), &command) != nil {
+			return false, !strings.Contains(commandLine, "attachment")
+		}
+	}
+	words, ok := antigravityShellWords(command)
+	if !ok {
+		return false, !strings.Contains(command, "attachment")
+	}
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == "attachment" && words[i+1] == "upload" {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// antigravityShellWords splits a command line into shell words, with quotes
+// and escapes removed and operators, redirections and substitutions breaking
+// words. ok is false for an unterminated quote or a trailing escape.
+func antigravityShellWords(command string) (words []string, ok bool) {
+	var word strings.Builder
+	inWord := false
+	flush := func() {
+		if inWord {
+			words = append(words, word.String())
+			word.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case c == '\\':
+			if i+1 == len(command) {
+				return nil, false
+			}
+			i++
+			if command[i] != '\n' {
+				word.WriteByte(command[i])
+				inWord = true
+			}
+		case c == '\'':
+			end := strings.IndexByte(command[i+1:], '\'')
+			if end < 0 {
+				return nil, false
+			}
+			word.WriteString(command[i+1 : i+1+end])
+			inWord = true
+			i += end + 1
+		case c == '"':
+			inWord = true
+			for i++; ; i++ {
+				if i == len(command) {
+					return nil, false
+				}
+				if command[i] == '"' {
+					break
+				}
+				if command[i] == '\\' && i+1 < len(command) && strings.IndexByte("\"\\$`\n", command[i+1]) >= 0 {
+					i++
+				}
+				word.WriteByte(command[i])
+			}
+		case strings.IndexByte(" \t\r\n;&|()<>`$", c) >= 0:
+			flush()
+		default:
+			word.WriteByte(c)
+			inWord = true
+		}
+	}
+	flush()
+	return words, true
 }
 
 // unclaim returns guidance whose hook response never left this process to the
@@ -460,7 +641,13 @@ func (s *antigravitySupplementSession) ServeHTTP(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid hook request", http.StatusBadRequest)
 		return
 	}
-	claimed, reply := s.prepareHook(req)
+	var claimed *antigravitySupplementInput
+	var reply map[string]any
+	if req.HookEventName == "Stop" {
+		reply = s.answerStop(r.Context(), req)
+	} else {
+		claimed, reply = s.prepareHook(req)
+	}
 	body, err := json.Marshal(reply)
 	if err == nil {
 		w.Header().Set("Content-Type", "application/json")
