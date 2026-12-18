@@ -38,7 +38,7 @@ func TestAntigravitySessionSettingsDelivery(t *testing.T) {
 			if tc.helpFails {
 				exit = "2"
 			}
-			script := "#!/bin/sh\nif [ \"$1\" = '--help' ]; then\n printf called > \"$PROBE_PATH\"\n printf '%s\\n' \"$HELP_TEXT\"\n exit " + exit + "\nfi\nprintf '%s\\0' \"$@\" > \"$ARGV_PATH\"\nprintf 'Done\\n'\n"
+			script := "#!/bin/sh\nif [ \"$1\" = '--help' ]; then\n printf called > \"$PROBE_PATH\"\n printf '%s\\n' \"$HELP_TEXT\"\n exit " + exit + "\nfi\ncat > /dev/null\nprintf '%s\\0' \"$@\" > \"$ARGV_PATH\"\nprintf 'Done\\n'\n"
 			writeTestExecutable(t, executable, []byte(script))
 			backend, err := New("antigravity", Config{ExecutablePath: executable, Logger: quietAntigravityLogger(), Env: map[string]string{"HOME": dir, "HELP_TEXT": tc.help, "ARGV_PATH": argvPath, "PROBE_PATH": probePath}})
 			if err != nil {
