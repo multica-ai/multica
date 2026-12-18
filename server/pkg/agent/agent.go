@@ -88,7 +88,7 @@ type ExecOptions struct {
 	// clear). When it is true but the backend ends up on a fresh thread — the
 	// live resume RPC was rejected, or a transport failure forced a fresh retry —
 	// the backend surfaces a continuity notice instead of silently
-	// restarting. Currently honoured by the codex backend (MUL-4424).
+	// restarting. Honoured by Codex and Hermes.
 	ResumeExpected bool
 	// ResumeContinuityNotice is the text to prepend to the first turn when
 	// ResumeExpected holds but the backend lands on a fresh thread anyway. The
@@ -103,6 +103,13 @@ type ExecOptions struct {
 	// knows the resume is gone, and the backend covers only the case the daemon
 	// cannot see — a live resume RPC rejected mid-run.
 	ResumeContinuityNotice string
+	// ResumeFallbackPrompt rebuilds both inputs for a fresh session when a
+	// live resume misses. Rendering it lazily keeps successful resumes cheap.
+	// The backend still applies ResumeContinuityNotice and native skills.
+	ResumeFallbackPrompt func() (string, *SkillInvocation)
+	// OnResumeFallback receives the actual fresh turn text for the context
+	// receipt, after provider-specific skill rendering and continuity notice.
+	OnResumeFallback func(string)
 	// TaskToken is the task-scoped Multica API credential (mat_...) the server
 	// mints at claim time. CLI backends receive it as MULTICA_TOKEN in the
 	// subprocess environment. Backends that delegate remotely (museapp) forward
@@ -200,6 +207,27 @@ type ExecOptions struct {
 	// antigravityMcpDir is set by antigravityBackend.Execute after it writes
 	// the run's MCP directory. The daemon does not fill it.
 	antigravityMcpDir string
+}
+
+// Select the matching skill invocation before the provider renders it. A
+// resumed invocation can itself carry the shortened user message.
+func (o *ExecOptions) promptForSession(prompt string, resumed bool) (string, *SkillInvocation) {
+	if o.ResumeExpected && !resumed && o.ResumeFallbackPrompt != nil {
+		return o.ResumeFallbackPrompt()
+	}
+	return prompt, o.SkillInvocation
+}
+
+// Include the notice once in the same text block as the rendered prompt.
+// The daemon leaves it empty if it already disclosed a continuity gap.
+func (o *ExecOptions) turnText(prompt string, resumed bool) string {
+	if o.ResumeExpected && !resumed {
+		prompt = o.ResumeContinuityNotice + prompt
+		if o.OnResumeFallback != nil {
+			o.OnResumeFallback(prompt)
+		}
+	}
+	return prompt
 }
 
 // runContext derives the execution context for an agent subprocess from the

@@ -3038,7 +3038,8 @@ func TestCodexTurnInput(t *testing.T) {
 
 	// Resume expected but the backend fell back to a fresh thread → disclose,
 	// and the original prompt must still be delivered.
-	fallback := text(codexTurnInput(prompt, true, false, chatNotice))
+	opts := ExecOptions{ResumeExpected: true, ResumeContinuityNotice: chatNotice}
+	fallback := text(opts.codexTurnInput(prompt, false))
 	if !strings.Contains(fallback, "previous conversation context could not be restored") {
 		t.Errorf("expected continuity notice on resume fallback, got:\n%s", fallback)
 	}
@@ -3048,10 +3049,11 @@ func TestCodexTurnInput(t *testing.T) {
 
 	// Successful resume, or an ordinary fresh start with no resume expected →
 	// no notice, prompt delivered verbatim.
-	if got := text(codexTurnInput(prompt, true, true, chatNotice)); got != prompt {
+	if got := text(opts.codexTurnInput(prompt, true)); got != prompt {
 		t.Errorf("successful resume must not add a notice, got:\n%s", got)
 	}
-	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
+	opts.ResumeExpected = false
+	if got := text(opts.codexTurnInput(prompt, false)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
 	}
 }
@@ -3071,7 +3073,8 @@ func TestCodexTurnInputSuppressesNoticeWhenCallerAlreadyDisclosed(t *testing.T) 
 	// continuity notice, and before MUL-5722 this path prepended a second copy
 	// of the same paragraph into the same turn.
 	const prompt = "do the task"
-	input := codexTurnInput(prompt, true, false, "")
+	opts := ExecOptions{ResumeExpected: true}
+	input := opts.codexTurnInput(prompt, false)
 	got, _ := input[0]["text"].(string)
 	if got != prompt {
 		t.Fatalf("empty notice must leave the prompt untouched, got:\n%s", got)
@@ -5174,6 +5177,7 @@ func TestCodexExecuteRetryAfterCatalogFailureStartsFreshThreadForResume(t *testi
 		// the wording, because only the caller knows whether the surface's
 		// conversation can still be read.
 		ResumeContinuityNotice:    "[System notice] the previous conversation context could not be restored.\n\n",
+		ResumeFallbackPrompt:      func() (string, *SkillInvocation) { return "full original request", nil },
 		Timeout:                   20 * time.Second,
 		SemanticInactivityTimeout: 100 * time.Millisecond,
 	}, 20*time.Second)
@@ -5204,6 +5208,9 @@ func TestCodexExecuteRetryAfterCatalogFailureStartsFreshThreadForResume(t *testi
 	}
 	// ResumeExpected survives the cleared pointer, so the caller's notice is
 	// still prepended and the agent is told the prior context is gone.
+	if strings.Contains(string(first), "full original request") || !strings.Contains(string(second), "full original request") {
+		t.Errorf("only the fresh retry should receive the full request: first=%s second=%s", first, second)
+	}
 	if !strings.Contains(string(second), "previous conversation context could not be restored") {
 		t.Fatalf("expected the retry input to carry the continuity notice, got %s", second)
 	}
