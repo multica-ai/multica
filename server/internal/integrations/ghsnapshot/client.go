@@ -227,21 +227,45 @@ func (c *Client) tokenCanRead(installationID int64, permission string) bool {
 // restGet authenticates against a fixed API path. Response bodies and tokens
 // never appear in errors; permission failures must not pause an installation.
 func (c *Client) restGet(ctx context.Context, installationID int64, path string) (json.RawMessage, error) {
-	token, err := c.installationToken(ctx, installationID)
-	if err != nil {
-		return nil, err
-	}
 	endpoint := strings.TrimRight(c.apiBase, "/") + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
+	token, canRetry := c.cachedToken(installationID)
+	var resp *http.Response
+	for {
+		if !canRetry {
+			var err error
+			token, err = c.installationToken(ctx, installationID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		resp, err = c.httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			break
+		}
+		resp.Body.Close()
+		// A delayed rejection must not evict another caller's replacement.
+		c.mu.Lock()
+		if c.tokens[installationID].token == token {
+			delete(c.tokens, installationID)
+		}
+		c.mu.Unlock()
+		if !canRetry {
+			return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		canRetry = false
 	}
 	defer resp.Body.Close()
 	const maxBody = 8 << 20
