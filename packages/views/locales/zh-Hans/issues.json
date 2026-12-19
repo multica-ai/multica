@@ -1673,7 +1673,9 @@
       "hourly": "每小时",
       "every_hours": "每 {{hours}} 小时",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "custom_time_placeholder": "试试 monday 9am、下周三下午3点、2小时后...",
+    "pick_date_time": "从日历选择"
   },
   "duplicates": {
     "banner_prefix": "重复于",

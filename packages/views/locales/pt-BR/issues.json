@@ -1743,7 +1743,9 @@
       "hourly": "A cada hora",
       "every_hours": "A cada {{hours}} horas",
       "every_seconds": "A cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Tente monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Escolher no calendário"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

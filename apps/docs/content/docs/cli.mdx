@@ -627,7 +627,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `unread <id>...` | Mark notifications unread | |
 | | `archive [<id>...]` | Archive notifications, the whole issue for each; or in bulk | `--all`, `--read`, `--completed` (each needs `--yes`) |
 | | `unarchive <id>...` | Restore archived notifications | |
-| | `snooze [<id>...]` | Snooze each notification's issue, or any visible issue via `--issue`, until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `snooze [<id>...]` | Snooze each notification's issue, or any visible issue via `--issue`, until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `fri 3pm`, `2026-12-25`), `--issue` |
 | | `unsnooze [<id>...]` | Bring snoozed issues back now, or cancel standalone snooze reminders with `--discard` | `--issue`, `--discard` |
 
 ### Runtime

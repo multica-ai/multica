@@ -12,7 +12,7 @@ import {
   type CommandBarContext,
 } from "@multica/core/command-bar";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
-import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
+import { inboxUnreadSummaryOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -1299,14 +1299,80 @@ describe("SearchCommand", () => {
           "snooze:custom",
         ]);
         await user.type(screen.getByRole("combobox"), "1 day");
-        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow", "snooze:custom"]);
         await user.clear(screen.getByRole("combobox"));
         await user.type(screen.getByRole("combobox"), "in 5 weeks");
-        expect(renderedValues()).toEqual(["snooze:typed"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
         expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
         await user.clear(screen.getByRole("combobox"));
-        await user.click(await rowText("Custom..."));
+        await user.type(screen.getByRole("combobox"), "monday");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
+        expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "mond");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "60 周后");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.getByRole("status")).toBeInTheDocument();
+        // Enter on an invalid query must stay in the input (not auto-open Custom),
+        // while ArrowDown + Enter still lets the user actively choose Custom.
+        await user.keyboard("{Enter}");
+        expect(mockOpenModal).not.toHaveBeenCalled();
+        await user.keyboard("{ArrowDown}{Enter}");
         expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides the parse error when a snooze control action like 'cancel' matches", async () => {
+      queryData.set(JSON.stringify(snoozedInboxOptions("ws-test").queryKey), [
+        {
+          issue_id: issue.id,
+          item_id: "inbox-1",
+          snoozed_until: "2026-12-25T09:00:00Z",
+          standalone: true,
+        },
+      ]);
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "snooze");
+      await user.click(await rowText("Snooze"));
+
+      await user.type(screen.getByRole("combobox"), "cancel");
+      expect(renderedValues()).toEqual(["snooze:cancel", "snooze:custom"]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("parses natural language dates on the Due Date subpage and separates 'next week' from '7 days'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 23, 10, 0)); // Wednesday Dec 23
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "due date");
+        await user.click(await rowText("Set due date..."));
+        await user.type(screen.getByRole("combobox"), "friday");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-25")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "next week");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-28")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "7 days");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-30")).toBeInTheDocument();
+
+        // Bare "12月" is an incomplete Chinese date prefix, NOT "+12 months" (2027-12-23).
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "12月");
+        expect(renderedValues()).toEqual([]);
+        expect(screen.queryByText("2027-12-23")).not.toBeInTheDocument();
       } finally {
         vi.useRealTimers();
       }

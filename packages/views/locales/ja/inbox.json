@@ -225,8 +225,8 @@
     "tomorrow": "明日",
     "next_week": "来週",
     "next_month": "1 か月後",
-    "input_placeholder": "例：16:00、2d、5w...",
-    "input_invalid": "1 年以内の時刻または期間を入力してください。",
+    "input_placeholder": "例: monday、fri 3pm、2d、dec 25...",
+    "input_invalid": "時刻を認識できません。monday、fri 3pm、2d、dec 25 などを入力してください。",
     "pick_time": "カスタム...",
     "picker_title": "通知をスヌーズする日時",
     "previous_month_button": "前の月",
@@ -249,7 +249,11 @@
     "view_empty": "スヌーズ中の項目はありません",
     "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
     "cancel": "スヌーズをキャンセル",
-    "toast_cancelled": "スヌーズをキャンセルしました"
+    "toast_cancelled": "スヌーズをキャンセルしました",
+    "input_past": "過去の時刻です。未来の時刻を入力してください。",
+    "input_too_far": "1 年の上限を超えています。1 年以内の日時を入力してください。",
+    "disambiguate_tomorrow_monday": "明日（来週の月曜）",
+    "disambiguate_following_monday": "再来週の月曜"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",

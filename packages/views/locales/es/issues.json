@@ -1654,7 +1654,9 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Elegir en el calendario"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

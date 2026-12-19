@@ -610,7 +610,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `unread <id>...` | 通知を未読に戻す | |
 | | `archive [<id>...]` | 通知をアーカイブする（各通知のタスク全体に適用）。または一括で | `--all`、`--read`、`--completed`（いずれも `--yes` が必要） |
 | | `unarchive <id>...` | アーカイブした通知を復元する | |
-| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
 | | `unsnooze [<id>...]` | スヌーズ中のタスクを今すぐ戻す（`--discard` で独立リマインダーをキャンセル） | `--issue`、`--discard` |
 
 ### Runtime

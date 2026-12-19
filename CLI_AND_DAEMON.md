@@ -1096,11 +1096,11 @@ The `runs` command shows all past and current executions for an issue, including
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
 
 ```bash
-multica inbox snooze --issue MUL-123 --until tomorrow
+multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, fri 3pm, next week, dec 25, 2026-12-25, 3h, 1d, RFC 3339
 multica inbox list --snoozed
 ```
 
-`tomorrow` means 9 AM local time. To bring the issue back immediately, run `multica inbox unsnooze --issue MUL-123`. Add `--discard` to cancel the standalone reminder. Other snoozed notifications for the issue still return to the inbox.
+Bare dates and weekdays default to 9 AM local time (and day/week durations entered between 22:00 and 6:00 also snap to 9 AM). To bring the issue back immediately, run `multica inbox unsnooze --issue MUL-123`. Add `--discard` to cancel the standalone reminder. Other snoozed notifications for the issue still return to the inbox.
 
 ## Projects
 

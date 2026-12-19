@@ -610,7 +610,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `unread <id>...` | 将通知标为未读 | |
 | | `archive [<id>...]` | 归档通知（作用于所在任务的全部通知）；或批量归档 | `--all`、`--read`、`--completed`（均需 `--yes`） |
 | | `unarchive <id>...` | 恢复已归档的通知 | |
-| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
 | | `unsnooze [<id>...]` | 让延后的任务立即回到收件箱，或加 `--discard` 取消纯延后提醒 | `--issue`、`--discard` |
 
 ### Runtime

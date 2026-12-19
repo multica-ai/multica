@@ -1743,7 +1743,9 @@
       "hourly": "Chaque heure",
       "every_hours": "Toutes les {{hours}} heures",
       "every_seconds": "Toutes les {{seconds}} secondes"
-    }
+    },
+    "custom_time_placeholder": "Essayez monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Choisir dans le calendrier"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",

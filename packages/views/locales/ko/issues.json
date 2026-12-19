@@ -1673,7 +1673,9 @@
       "hourly": "매시간",
       "every_hours": "{{hours}}시간마다",
       "every_seconds": "{{seconds}}초마다"
-    }
+    },
+    "custom_time_placeholder": "예: monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "캘린더에서 선택"
   },
   "duplicates": {
     "banner_prefix": "중복 원본:",

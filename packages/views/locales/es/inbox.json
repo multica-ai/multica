@@ -230,8 +230,8 @@
     "tomorrow": "Mañana",
     "next_week": "Próxima semana",
     "next_month": "En un mes",
-    "input_placeholder": "Prueba con 16:00, 2d, 5w...",
-    "input_invalid": "Introduce una hora o un plazo de hasta un año.",
+    "input_placeholder": "Prueba lunes, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Hora no reconocida. Prueba lunes, fri 3pm, 2d o dec 25.",
     "pick_time": "Personalizar...",
     "picker_title": "Posponer notificación hasta",
     "previous_month_button": "Mes anterior",
@@ -255,7 +255,11 @@
     "view_empty": "Nada pospuesto",
     "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
     "cancel": "Cancelar aplazamiento",
-    "toast_cancelled": "Aplazamiento cancelado"
+    "toast_cancelled": "Aplazamiento cancelado",
+    "input_past": "La hora ya pasó. Introduce una hora futura.",
+    "input_too_far": "Supera el límite de un año. Introduce una fecha dentro de un año.",
+    "disambiguate_tomorrow_monday": "Mañana (inicio de la próxima semana)",
+    "disambiguate_following_monday": "El lunes siguiente"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",

@@ -1673,7 +1673,9 @@
       "hourly": "毎時",
       "every_hours": "{{hours}} 時間ごと",
       "every_seconds": "{{seconds}} 秒ごと"
-    }
+    },
+    "custom_time_placeholder": "例: monday 9am、fri 3pm、in 2 hours...",
+    "pick_date_time": "カレンダーから選択"
   },
   "duplicates": {
     "banner_prefix": "重複元:",

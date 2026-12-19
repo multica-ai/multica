@@ -80,7 +80,7 @@ Traitez les notifications avec les ID affichés par la liste :
 multica inbox read <id>...                      # unread <id>... annule
 multica inbox read --issue MUL-123              # toutes les notifications d'une tâche
 multica inbox archive <id>...                   # unarchive <id>... restaure
-multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w ; unsnooze <id>... y met fin
+multica inbox snooze <id>... --until "monday 9am" # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, fri 3pm, dec 25 ; unsnooze <id>... y met fin
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 
@@ -128,7 +128,7 @@ Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisi
 
 Chaque option affiche la date et l’heure locales de retour. Choisissez **Dans 1 heure**, **Dans 3 heures**, ce matin à 9 h, ce soir à 18 h, ou demain, lundi prochain ou dans un mois à 9 h. Les heures passées et les doublons sont masqués. Le dimanche, **Semaine prochaine** saute le lundi déjà proposé par **Demain**. Si le jour choisi n’existe pas le mois suivant, le dernier jour du mois est retenu.
 
-Vous pouvez aussi saisir `16:00`, `2d` (deux jours) ou `5w` (cinq semaines) et confirmer l’aperçu avec Entrée. Une heure seule désigne sa prochaine occurrence. Les jours et les semaines conservent l’heure locale actuelle. Pour choisir une date dans l’année à venir, cliquez sur **Personnaliser...**, sélectionnez la date et l’heure puis cliquez sur **Appliquer**. Les écrans larges affichent deux mois côte à côte.
+Vous pouvez aussi saisir du langage naturel tel que `monday`, `fri 3pm`, `demain`, `dec 25`, `16:00`, `2d` ou `5w` et confirmer l’aperçu avec Entrée. Une date ou un jour sans heure utilise 9 h 00 par défaut, et une heure seule désigne sa prochaine occurrence. Les délais en jours ou semaines conservent l’heure locale actuelle en journée et s’alignent sur 9 h 00 lorsqu’ils sont définis tard le soir (22 h–6 h). Pour choisir une date dans l’année à venir, cliquez sur **Personnaliser...**, sélectionnez la date et l’heure puis cliquez sur **Appliquer**. Les écrans larges affichent deux mois côte à côte.
 
 Appuyez sur `Z` pour annuler. Un rappel reprogrammé retrouve son heure précédente. Un rappel autonome que vous venez de créer est supprimé sans être ajouté à la boîte de réception.
 

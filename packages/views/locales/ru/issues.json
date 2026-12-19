@@ -1882,7 +1882,9 @@
       "hourly": "Каждый час",
       "every_hours": "Каждые {{hours}} ч",
       "every_seconds": "Каждые {{seconds}} с"
-    }
+    },
+    "custom_time_placeholder": "Например, monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Выбрать в календаре"
   },
   "duplicates": {
     "banner_prefix": "Дубликат",

@@ -80,7 +80,7 @@ multica inbox list --archived     # 或 --snoozed
 multica inbox read <id>...                      # unread <id>... 撤销
 multica inbox read --issue MUL-123              # 一个任务上的全部通知
 multica inbox archive <id>...                   # unarchive <id>... 恢复
-multica inbox snooze <id>... --until tomorrow   # RFC 3339、30m、3h、1d、1w；unsnooze <id>... 结束
+multica inbox snooze <id>... --until "monday 9am" # RFC 3339、30m、3h、1d、1w、tomorrow、fri 3pm、dec 25；unsnooze <id>... 结束
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 
@@ -128,7 +128,7 @@ multica inbox snooze --issue MUL-123 --until tomorrow
 
 快捷选项会显示通知回到收件箱的本地日期和时间。除了 **1 小时后**、**3 小时后**，还可以选今天上午 9 点、今天傍晚 6 点、明天上午 9 点、下周一上午 9 点或一个月后的上午 9 点。菜单会隐藏已过和重复的时间。周日选**下周**会跳过明天，顺延到再下一个周一。下个月没有对应日期时，取当月最后一天。
 
-也可以输入 `16:00`、`2 天后` 或 `5 周后`，核对预览后按回车。例如，输入 `16:00` 会选中今天下午 4 点。如果已经过了下午 4 点，就选明天。按天或周延后会保留当前的本地时刻。要指定一年内的日期和时间，点**自定义...**，选好后点**应用**。宽屏上会并排显示两个月。
+也可以输入自然语言，如 `monday`、`下周三下午3点`、`12月25日`、`16:00`、`2 天后` 或 `5 周后`，核对预览后按回车。未写时刻的日期或星期默认落在本地 9:00；仅写时刻则取最近一次未来出现；按天或周延后在白天保留当前本地时刻，深夜（22:00–6:00）设置时会自动对齐到上午 9:00。要指定一年内的日期和时间，点**自定义...**，选好后点**应用**。宽屏上会并排显示两个月。
 
 按 `Z` 可以撤销延后。改过时间的提醒会恢复原时间，刚创建的独立提醒会直接移除，不会留在收件箱里。
 
