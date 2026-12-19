@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -99,7 +100,7 @@ func seedSessionPersistenceFixtureWithoutChannel(t *testing.T, pool *pgxpool.Poo
 		cleanupCtx := context.Background()
 		if f.workspaceID.Valid {
 			_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_media_pending_object WHERE workspace_id = $1`, f.workspaceID)
-			_, _ = pool.Exec(cleanupCtx, `DELETE FROM workspace WHERE id = $1`, f.workspaceID)
+			_, _ = pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, f.workspaceID)
 		}
 		if f.userID.Valid {
 			_, _ = pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, f.userID)

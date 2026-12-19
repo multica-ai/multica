@@ -16,14 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // workspaceFencedTables are the tables whose workspace_id the legacy
-// <table>_workspace_id_fkey foreign keys checked (MUL-11574). Every insert into
-// one of them takes the workspace write fence documented on
-// LockWorkspaceForDelete, which is what keeps a write from landing in a
-// workspace teardown has already swept once those keys are dropped.
+// <table>_workspace_id_fkey foreign keys checked until migrations 908-935
+// dropped them (MUL-11574). Every insert into one of them takes the workspace
+// write fence documented on LockWorkspaceForDelete, which is what keeps a
+// write from landing in a workspace teardown has already swept.
 var workspaceFencedTables = []string{
 	"activity_log", "agent", "agent_runtime", "attachment", "autopilot",
 	"chat_session", "comment", "comment_reaction", "daemon_token", "feedback",
@@ -244,21 +246,13 @@ func TestWorkspaceWriteFence_QueuedWriteWritesNothingAfterTeardown(t *testing.T)
 func newFencedWorkspace(t *testing.T, slug string) (ws, issue pgtype.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	wsID := dbfx.Workspace(t, "Write fence "+slug, slug)
 	dbfx.Exec(t, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, testUserID)
 	var issueID string
 	dbfx.QueryRow(t, `
 INSERT INTO issue (workspace_id, title, creator_type, creator_id, number)
 VALUES ($1, 'fenced', 'member', $2, 1) RETURNING id`, wsID, testUserID).Scan(&issueID)
-	t.Cleanup(func() {
-		// What the legacy cascades remove today; explicit so the cleanup
-		// still works once they are dropped.
-		bg := context.Background()
-		for _, table := range []string{"activity_log", "inbox_item", "issue_reaction", "notification_preference", "issue", "member"} {
-			_, _ = testPool.Exec(bg, `DELETE FROM `+table+` WHERE workspace_id = $1`, wsID)
-		}
-	})
 	return parseUUID(wsID), parseUUID(issueID)
 }
 
@@ -290,7 +284,7 @@ func raceWriteAgainstTeardown(t *testing.T, ws pgtype.UUID, write func(context.C
 	go func() { result <- write(ctx, db.New(conn)) }()
 
 	waitForBlockedWriter(t, ctx, pid)
-	if _, err := teardown.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, ws); err != nil {
+	if _, err := teardown.Exec(ctx, testutil.DeleteWorkspaceByID, ws); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 	if err := teardown.Commit(ctx); err != nil {

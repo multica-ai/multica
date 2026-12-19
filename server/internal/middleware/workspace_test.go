@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -42,7 +43,7 @@ func setupResolverFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID string,
 	t.Helper()
 	ctx := context.Background()
 	// Pre-cleanup in case a previous run didn't finish.
-	_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, testResolverSlug)
+	_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, testResolverSlug)
 
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO workspace (name, slug, description, issue_prefix) VALUES ($1, $2, '', 'MRT') RETURNING id`,
@@ -51,7 +52,7 @@ func setupResolverFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID string,
 		t.Fatalf("insert workspace: %v", err)
 	}
 	return workspaceID, func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, testResolverSlug)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, testResolverSlug)
 	}
 }
 

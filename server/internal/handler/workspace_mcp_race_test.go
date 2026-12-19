@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Neither workspace_mcp_server nor agent_mcp_server carries a foreign key
@@ -37,7 +39,7 @@ func TestWorkspaceMcpServerCreate_CannotLandAfterWorkspaceTeardownCommits(t *tes
 	t.Cleanup(func() {
 		bg := context.Background()
 		testPool.Exec(bg, `DELETE FROM workspace_mcp_server WHERE workspace_id = $1`, victimID)
-		testPool.Exec(bg, `DELETE FROM workspace WHERE id = $1`, victimID)
+		testPool.Exec(bg, testutil.DeleteWorkspaceByID, victimID)
 	})
 	if _, err := testPool.Exec(ctx,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
@@ -104,7 +106,7 @@ func TestWorkspaceMcpServerCreate_CannotLandAfterWorkspaceTeardownCommits(t *tes
 	}
 	waitForBlockedWriter(t, ctx, pid)
 
-	if _, err := teardown.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, victimID); err != nil {
+	if _, err := teardown.Exec(ctx, testutil.DeleteWorkspaceByID, victimID); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 	if err := teardown.Commit(ctx); err != nil {

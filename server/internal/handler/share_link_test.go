@@ -816,7 +816,7 @@ func TestShareLink_CrossWorkspaceDenied(t *testing.T) {
 		t.Fatalf("create other workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, parseUUID(otherWS))
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, parseUUID(otherWS))
 	})
 
 	otherUser := createTestUserAndMember(t, "")
