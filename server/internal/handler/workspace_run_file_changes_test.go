@@ -126,17 +126,24 @@ func TestWorkspaceRunFileChangesCommitOrdering(t *testing.T) {
 				unblock := func() { once.Do(func() { close(release) }) }
 				defer unblock()
 				first := *testHandler
+				var commitGate sync.Once
 				first.TxStarter = runFileChangeCommitStarter{beforeCommit: func(ctx context.Context, tx pgx.Tx) error {
-					atCommit <- int(tx.Conn().PgConn().PID())
-					select {
-					case <-release:
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-					if rollback {
-						return errors.New("injected commit failure")
-					}
-					return nil
+					// Deletion now commits a pending marker before its paged purge
+					// and final teardown. Gate only the first workspace fence.
+					var injected error
+					commitGate.Do(func() {
+						atCommit <- int(tx.Conn().PgConn().PID())
+						select {
+						case <-release:
+						case <-ctx.Done():
+							injected = ctx.Err()
+							return
+						}
+						if rollback {
+							injected = errors.New("injected commit failure")
+						}
+					})
+					return injected
 				}}
 				upload := runFileChangeUploadRequest(t, ws, task)
 				deadline, _ := ctx.Deadline()
