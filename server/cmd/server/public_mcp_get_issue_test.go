@@ -192,6 +192,39 @@ func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 	}
 	rows.Close()
 
+	// Field selection still uses the authorized issue detail endpoint. The
+	// issue ID used to read replies stays out of the selected fields.
+	selected := map[string]any{"issue": issueID, "fields": []string{"identifier", "status"}}
+	page := mustCall(selected)
+	detail := page["issue"].(map[string]any)
+	if len(page) != 2 || len(detail) != 2 || detail["identifier"] == nil || detail["status"] == nil {
+		t.Fatal("expected only the workspace, identifier and status")
+	}
+	if _, errText := call(outsiderToken, selected); !strings.Contains(errText, "not found") {
+		t.Fatalf("private issue lookup with fields returned %q", errText)
+	}
+	if _, errText := call(ownerToken, map[string]any{"issue": issueID, "fields": []string{"unknown"}}); !strings.Contains(errText, "unknown field") {
+		t.Fatalf("unknown field returned %q", errText)
+	}
+	page = mustCall(map[string]any{
+		"issue": detail["identifier"], "fields": []string{"status"}, "thread_id": rootID, "comment_limit": 1,
+	})
+	if len(page["issue"].(map[string]any)) != 1 || page["pinned_comments"] != nil || len(page["comments"].([]any)) != 2 {
+		t.Fatal("expected status, root and one reply without pins")
+	}
+	page = mustCall(map[string]any{
+		"issue": issueID, "fields": []string{"title"}, "include_pinned": true, "include_comments": false,
+	})
+	if page["comment_threads"] != nil || page["pinned_next_cursor"] == nil || len(page["pinned_comments"].([]any)) == 0 {
+		t.Fatal("expected a page of pins without thread summaries")
+	}
+	nextPins := mustCall(map[string]any{
+		"issue": issueID, "cursor": page["pinned_next_cursor"], "include_pinned": true, "include_comments": false,
+	})
+	if len(nextPins["pinned_comments"].([]any)) == 0 || nextPins["comment_threads"] != nil {
+		t.Fatal("expected a continuation with older pins only")
+	}
+
 	// Thread summaries: every thread once, in order, past the backend cap.
 	threads, pageCount := readAll(map[string]any{"issue": issueID}, "comment_threads")
 	if len(threads) != threadCount || strings.Join(threads, ",") != strings.Join(wantThreads, ",") {
