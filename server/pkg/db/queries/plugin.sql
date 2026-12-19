@@ -324,14 +324,18 @@ ON CONFLICT (workspace_id, name) DO UPDATE SET
 WHERE skill.plugin_installation_id = EXCLUDED.plugin_installation_id
 RETURNING *;
 
--- name: DeletePluginSkillsByInstallation :exec
-DELETE FROM skill WHERE plugin_installation_id = $1;
+-- name: DeletePluginSkillsByInstallation :many
+-- Returns the deleted ids for DeleteSkillDependents (MUL-11572).
+DELETE FROM skill WHERE plugin_installation_id = $1
+RETURNING id;
 
--- name: DeletePluginSkillsNotIn :exec
+-- name: DeletePluginSkillsNotIn :many
 -- Upgrade pruning: a skill this installation used to contribute but no longer
 -- declares must go, or a renamed skill leaves its predecessor behind forever.
+-- Returns the deleted ids for DeleteSkillDependents (MUL-11572).
 DELETE FROM skill
-WHERE plugin_installation_id = $1 AND name <> ALL(@keep_names::text[]);
+WHERE plugin_installation_id = $1 AND name <> ALL(@keep_names::text[])
+RETURNING id;
 
 -- name: SetPluginMCPApprovals :one
 UPDATE plugin_installation

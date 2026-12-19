@@ -545,6 +545,13 @@ WHERE c.id = (SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1);
 -- runs, so a comment either commits before that lock or finds its issue gone.
 -- Taking the workspace row here as well would lock issue then workspace, the
 -- opposite of teardown's order.
+--
+-- parent_id has no foreign key to lean on (MUL-11572): a reply takes the FOR
+-- KEY SHARE lock on its parent that the key used to take, after the issue
+-- (the issue -> comment order every comment mutation shares), and is not
+-- written once the parent is gone. The deleting transaction holds the issue,
+-- so such a reply only gets here after it commits; it then gets
+-- pgx.ErrNoRows, though the issue touch above has already run.
 WITH touched_issue AS (
     UPDATE issue SET
         updated_at = now(),
@@ -556,6 +563,11 @@ WITH touched_issue AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, id)
     SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
+    WHERE sqlc.narg(parent_id)::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM comment parent
+        WHERE parent.id = sqlc.narg(parent_id) AND parent.workspace_id = ti.workspace_id
+        FOR KEY SHARE
+    )
     RETURNING *
 )
 SELECT inserted_comment.*, touched_issue.revision AS issue_revision,
@@ -886,9 +898,11 @@ WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
 -- name: DeleteLeafComment :one
--- Removes a comment that has no replies. The NOT EXISTS guard keeps this
--- statement from ever reaching the legacy parent_id cascade: a comment with a
--- reply is tombstoned instead, never deleted with its replies.
+-- Removes a comment that has no replies. The NOT EXISTS guard keeps a comment
+-- with a reply from being deleted with its replies: it is tombstoned instead.
+-- The delete transaction holds the comment's issue, which every reply insert
+-- updates first, so no reply can appear behind the check. The caller removes
+-- the comment's attachments, reactions and task references (MUL-11572).
 DELETE FROM comment
 WHERE comment.id = @id AND comment.workspace_id = @workspace_id
   AND NOT EXISTS (SELECT 1 FROM comment child WHERE child.parent_id = comment.id)

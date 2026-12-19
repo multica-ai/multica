@@ -13,7 +13,8 @@ import (
 
 const addAgentSkill = `-- name: AddAgentSkill :exec
 INSERT INTO agent_skill (agent_id, skill_id)
-VALUES ($1, $2)
+SELECT $1, $2
+WHERE EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
 ON CONFLICT DO NOTHING
 `
 
@@ -22,6 +23,10 @@ type AddAgentSkillParams struct {
 	SkillID pgtype.UUID `json:"skill_id"`
 }
 
+// skill_id has no foreign key to lean on (MUL-11572): the statement takes the
+// FOR KEY SHARE lock on the skill that the key used to take, and adds nothing
+// once the skill is gone; the outcome is the one an add committed just before
+// the delete would have had.
 func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) error {
 	_, err := q.db.Exec(ctx, addAgentSkill, arg.AgentID, arg.SkillID)
 	return err
@@ -161,9 +166,27 @@ type DeleteSkillParams struct {
 
 // Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 // skill_version has no FK, so the skill's history is removed in the same
-// statement.
+// statement. Run DeleteSkillDependents for the skill after this, in the same
+// transaction (MUL-11572).
 func (q *Queries) DeleteSkill(ctx context.Context, arg DeleteSkillParams) error {
 	_, err := q.db.Exec(ctx, deleteSkill, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const deleteSkillDependents = `-- name: DeleteSkillDependents :exec
+WITH deleted_files AS (
+    DELETE FROM skill_file WHERE skill_file.skill_id = ANY($1::uuid[])
+)
+DELETE FROM agent_skill WHERE agent_skill.skill_id = ANY($1::uuid[])
+`
+
+// Replaces the ON DELETE CASCADE of skill_file.skill_id and agent_skill.skill_id
+// (MUL-11572). Run it after the skills are deleted, as its own statement:
+// the delete waits for a write that locked a skill (AddAgentSkill, or the
+// skill row lock every file write takes first), and only a later statement
+// sees what that write committed.
+func (q *Queries) DeleteSkillDependents(ctx context.Context, skillIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSkillDependents, skillIds)
 	return err
 }
 

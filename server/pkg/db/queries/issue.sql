@@ -184,7 +184,10 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 RETURNING *;
 
 -- name: CreateIssue :one
--- Takes the workspace write fence (see LockWorkspaceForDelete).
+-- Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+-- has no foreign key to lean on either (MUL-11572): the statement also takes
+-- the FOR KEY SHARE lock on the project that the key used to take, after the
+-- workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
@@ -195,6 +198,9 @@ SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
 RETURNING *;
 
 -- name: GetIssueByNumber :one
@@ -333,6 +339,20 @@ WHERE i.id = changed.id
   -- from the same snapshot; EvalPlanQual re-evaluates this target-row predicate
   -- after waiting for the first writer, leaving the stale writer with 0 rows.
   AND (sqlc.narg('expected_revision')::bigint IS NULL OR i.revision = sqlc.narg('expected_revision')::bigint)
+  -- project_id has no foreign key to lean on (MUL-11572): moving the issue
+  -- into a project takes the FOR KEY SHARE lock on it that the key used to
+  -- take, after the issue row (candidate), and writes nothing (pgx.ErrNoRows)
+  -- once the project is gone. Like the key, an unchanged project is not
+  -- checked.
+  AND (
+    changed.next_project_id IS NULL
+    OR changed.next_project_id IS NOT DISTINCT FROM changed.project_id
+    OR EXISTS (
+      SELECT 1 FROM project
+      WHERE project.id = changed.next_project_id AND project.workspace_id = changed.workspace_id
+      FOR KEY SHARE
+    )
+  )
 RETURNING i.*;
 
 -- name: UpdateIssueStatus :one
@@ -429,7 +449,10 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 RETURNING *;
 
 -- name: CreateIssueWithOrigin :one
--- Takes the workspace write fence (see LockWorkspaceForDelete).
+-- Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+-- has no foreign key to lean on either (MUL-11572): the statement also takes
+-- the FOR KEY SHARE lock on the project that the key used to take, after the
+-- workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
@@ -440,6 +463,9 @@ SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('requester_user_id')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
 RETURNING *;
 
 -- name: LockIssueDuplicateKey :exec

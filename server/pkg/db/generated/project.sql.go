@@ -150,6 +150,32 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) er
 	return err
 }
 
+const detachProjectReferences = `-- name: DetachProjectReferences :exec
+WITH detached_issues AS (
+    UPDATE issue SET project_id = NULL
+    WHERE issue.project_id = $1 AND issue.workspace_id = $2
+), detached_autopilots AS (
+    UPDATE autopilot SET project_id = NULL
+    WHERE autopilot.project_id = $1 AND autopilot.workspace_id = $2
+)
+DELETE FROM project_resource
+WHERE project_resource.project_id = $1 AND project_resource.workspace_id = $2
+`
+
+type DetachProjectReferencesParams struct {
+	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Replaces the delete actions of the legacy foreign keys to project
+// (MUL-11572): issues and autopilots stay, without a project; resources go.
+// Runs after LockProjectForDelete, so no write that names the project is in
+// flight. Each statement uses the index that leads with project_id.
+func (q *Queries) DetachProjectReferences(ctx context.Context, arg DetachProjectReferencesParams) error {
+	_, err := q.db.Exec(ctx, detachProjectReferences, arg.ProjectID, arg.WorkspaceID)
+	return err
+}
+
 const getProjectInWorkspace = `-- name: GetProjectInWorkspace :one
 SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id FROM project
 WHERE id = $1 AND workspace_id = $2
@@ -543,8 +569,11 @@ type LockProjectForDeleteParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-// Serializes project deletion with chat-session creation. The handler locks,
-// clears every soft chat reference, and deletes the project in one transaction.
+// Serializes project deletion with every write that names the project: chat
+// session creation, CreateIssue / UpdateIssue / CreateProjectResource (FOR KEY
+// SHARE) and autopilot saves (LockAutopilotProject). The handler locks, clears
+// every reference (DetachProjectReferences), and deletes the project in one
+// transaction.
 func (q *Queries) LockProjectForDelete(ctx context.Context, arg LockProjectForDeleteParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockProjectForDelete, arg.ID, arg.WorkspaceID)
 	var id pgtype.UUID

@@ -808,8 +808,11 @@ func TestAccountDeletionCollectsChatFileUploadedDuringCleanup(t *testing.T) {
 	attID := uuid.Must(uuid.NewV7()).String()
 	fileKey := "workspaces/" + ws + "/" + attID + ".png"
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE id = $1`, attID)
-	if _, err := upload.Exec(ctx, `INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, chat_session_id, filename, url, content_type, size_bytes)
-		VALUES ($1, $2, 'member', $3, $4, 'late.png', $5, 'image/png', 10)`, attID, ws, userID, chat, "https://cdn.example.com/"+fileKey); err != nil {
+	if _, err := h.Queries.WithTx(upload).CreateAttachment(ctx, db.CreateAttachmentParams{
+		ID: parseUUID(attID), WorkspaceID: parseUUID(ws), UploaderType: "member", UploaderID: parseUUID(userID),
+		ChatSessionID: parseUUID(chat), Filename: "late.png", Url: "https://cdn.example.com/" + fileKey,
+		ContentType: "image/png", SizeBytes: 10,
+	}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -4761,6 +4761,16 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeRevisionConflict(w, "issue_description", prevIssue.ID, *req.DescriptionBaseRevision, prevIssue.DescriptionRevision)
 			return
 		}
+		// UpdateIssue writes nothing when the project it moves the issue to
+		// was deleted after the check above (MUL-11572).
+		if errors.Is(err, pgx.ErrNoRows) && params.ProjectID.Valid && params.ProjectID != prevIssue.ProjectID {
+			if _, getErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+				ID: params.ProjectID, WorkspaceID: prevIssue.WorkspaceID,
+			}); isNotFound(getErr) {
+				writeError(w, http.StatusBadRequest, "project not found in this workspace")
+				return
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
 			if reloadErr == nil {

@@ -45,3 +45,16 @@ func (f *Fixture) References(t TB, ref Reference, ids ...string) int {
 	return f.Count(t, "SELECT count(*) FROM "+quoteIdent(ref.Table)+
 		" WHERE "+quoteIdent(ref.Column)+" = ANY($1::uuid[])", ids)
 }
+
+// DropForeignKeys drops every foreign key that enforces refs, so a test can
+// prove a delete path cleans up before the migration that drops them runs.
+// Only for a database the test owns (IsolatedDB): other packages share the
+// default one.
+func (f *Fixture) DropForeignKeys(t TB, refs ...Reference) {
+	t.Helper()
+	for _, ref := range refs {
+		for name := f.ForeignKey(t, ref); name != ""; name = f.ForeignKey(t, ref) {
+			f.Exec(t, "ALTER TABLE "+quoteIdent(ref.Table)+" DROP CONSTRAINT "+quoteIdent(name))
+		}
+	}
+}

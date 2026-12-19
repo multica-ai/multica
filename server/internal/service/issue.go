@@ -501,6 +501,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		})
 	}
 	if err != nil {
+		// The insert locks the project row and writes nothing when the project
+		// was deleted after the check above (MUL-11572).
+		if projectID.Valid && errors.Is(err, pgx.ErrNoRows) {
+			return IssueCreateResult{}, ErrProjectNotFound
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_properties_size_limit" {
 			return IssueCreateResult{}, ErrIssuePropertiesTooLarge
