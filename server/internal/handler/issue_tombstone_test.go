@@ -68,6 +68,10 @@ func TestGetIssueDeletedIdentifierReturnsTombstone(t *testing.T) {
 		t.Fatal("tombstone deleted_at is zero")
 	}
 
+	// Only issue detail may return a tombstone, never a list of comments.
+	comments := withURLParam(newRequest("GET", "/api/issues/"+identifier+"/comments", nil), "id", identifier)
+	testutil.Call(t, testHandler.ListComments, comments).Want(http.StatusNotFound)
+
 	// A never-issued number still returns not found — distinguishable from
 	// the tombstone without parsing any error text.
 	missing := "TMB-99999"

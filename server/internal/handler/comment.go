@@ -463,7 +463,7 @@ var (
 // the thread window. The validation below enforces supported combinations.
 func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	issueID := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUserWithDescription(w, r, issueID, false)
+	issue, ok := h.loadIssueForUserWithDescription(w, r, issueID, false, false)
 	if !ok {
 		return
 	}
