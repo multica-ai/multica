@@ -505,7 +505,11 @@ WHERE a.workspace_id = sqlc.arg('workspace_id')
   AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
 
 -- name: ListAutopilotRuns :many
-SELECT * FROM autopilot_run
+-- The list shows the result but never the webhook body (up to 256 KiB
+-- per run). GetAutopilotRun fetches trigger_payload for the detail view.
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, reason_code, result, created_at
+FROM autopilot_run
 WHERE autopilot_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3;
