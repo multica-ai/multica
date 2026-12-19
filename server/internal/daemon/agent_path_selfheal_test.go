@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -135,6 +136,79 @@ func TestResolveAgentEntry_SelfHealsAfterInPlaceUpgrade(t *testing.T) {
 	t.Setenv("PATH", filepath.Join(root, "empty"))
 	if got, ver := d.resolveAgentEntry(ctx, "codex", entry); got.Path != v2 || ver != "0.144.3" {
 		t.Fatalf("cached self-heal not reused: got (%q, %q), want (%q, %q)", got.Path, ver, v2, "0.144.3")
+	}
+}
+
+// Discovery must retry the installed replacement after a failed probe, while
+// launch must wait until its path and version can be verified together.
+func TestResolveAgentEntry_PrefersLivePathWhenVersionDetectFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink/exec-bit layout is POSIX-specific")
+	}
+
+	root := t.TempDir()
+	stableBin := filepath.Join(root, "bin")
+	t.Setenv("PATH", stableBin)
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "fish"))
+
+	v1 := installVersionedCodex(t, root, "0.144.1", stableBin)
+
+	// Recovering the probe later must heal the same entry without a daemon restart.
+	detectVersionOK := false
+	origDetect := detectAgentVersion
+	detectAgentVersion = func(_ context.Context, runtimeCmd agent.Command) (string, error) {
+		if !detectVersionOK {
+			return "", errors.New("signal: killed")
+		}
+		return filepath.Base(filepath.Dir(filepath.Dir(runtimeCmd.Path))), nil
+	}
+	t.Cleanup(func() { detectAgentVersion = origDetect })
+
+	d := newSelfHealTestDaemon()
+	d.setAgentVersion("codex", "0.144.1")
+	entry := AgentEntry{Path: v1, Command: "codex"}
+	ctx := context.Background()
+
+	// In-place upgrade: the pinned versioned tree is deleted and the stable
+	// command name now resolves to v2.
+	if err := os.RemoveAll(filepath.Join(root, "Caskroom", "codex", "0.144.1")); err != nil {
+		t.Fatalf("remove v1 tree: %v", err)
+	}
+	v2 := installVersionedCodex(t, root, "0.144.3", stableBin)
+	if agentExecutablePresent(v1) {
+		t.Fatalf("v1 path still present after removing its tree: %q", v1)
+	}
+
+	got, ver := d.resolveAgentEntry(ctx, "codex", entry)
+	if got.Path == v1 {
+		t.Fatalf("kept the deleted pinned path %q; every consumer then fails on a file the upgrade removed", v1)
+	}
+	if got.Path != v2 {
+		t.Fatalf("resolved %q, want the live re-resolved path %q", got.Path, v2)
+	}
+	// An unknown version, never a wrong one: the last known value is reported,
+	// and the unverified pair is deliberately NOT published, so the next call
+	// probes again instead of pinning a path to a version nothing detected.
+	if ver != "0.144.1" {
+		t.Fatalf("returned version = %q, want the last known %q", ver, "0.144.1")
+	}
+	d.resolvedPathsMu.RLock()
+	cached, published := d.resolvedPaths["codex"]
+	d.resolvedPathsMu.RUnlock()
+	if published {
+		t.Fatalf("unverified path was published as a healed pair: %+v", cached)
+	}
+
+	if _, _, err := d.resolveAgentEntryForLaunch(ctx, "codex", entry); err == nil {
+		t.Fatal("launch accepted the replacement before its version was verified")
+	} else if !strings.Contains(err.Error(), v2) || strings.Contains(err.Error(), v1) {
+		t.Fatalf("launch error should name the replacement path %q: %v", v2, err)
+	}
+
+	detectVersionOK = true
+	got, ver, err := d.resolveAgentEntryForLaunch(ctx, "codex", entry)
+	if err != nil || got.Path != v2 || ver != "0.144.3" {
+		t.Fatalf("launch after recovery: got (%q, %q, %v), want (%q, %q, nil)", got.Path, ver, err, v2, "0.144.3")
 	}
 }
 
