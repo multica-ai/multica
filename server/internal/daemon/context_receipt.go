@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -88,6 +90,9 @@ type ContextReceiptSource struct {
 	Load            string `json:"load"`
 	VerifiedVersion string `json:"verified_version,omitempty"`
 	Parent          string `json:"parent,omitempty"`
+	// Discovery is discovered/not_discovered after a successful catalog query,
+	// otherwise omitted. It does not establish body loading.
+	Discovery string `json:"discovery,omitempty"`
 }
 
 // contextFileLoadProbes records runtimes confirmed to load the context file
@@ -144,6 +149,9 @@ type contextReceiptInput struct {
 	MCPConfig      json.RawMessage
 	TaskCtx        execenv.TaskContextForEnv
 	Skills         []execenv.SkillReceipt
+
+	CodexHome       string
+	CodexSkillPaths map[string]string
 	// ExistingInstructions is the repository's own content in the runtime
 	// config file, outside the managed block.
 	ExistingInstructions string
@@ -236,8 +244,16 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 			Delivery: ReceiptDeliveryNone, Load: ReceiptLoadNotDelivered,
 		}
 		if skill.Available {
-			// Materialization is confirmed, discovery has not been probed.
 			source.Delivery, source.Load = ReceiptDeliveryFile, ReceiptLoadUnverified
+			if in.Provider == "codex" && !in.CustomRuntime && filepath.IsAbs(in.CodexHome) && in.CodexSkillPaths != nil {
+				// A catalog match establishes discovery of this staged entry only.
+				// The file's body may still never be read by the model.
+				source.Discovery = "not_discovered"
+				entry := filepath.Join(in.CodexHome, "skills", skill.Name, "SKILL.md")
+				if name, found := in.CodexSkillPaths[entry]; found && name == skill.Name {
+					source.Discovery = "discovered"
+				}
+			}
 		}
 		r.Sources = append(r.Sources, source)
 	}
@@ -262,6 +278,45 @@ func receiptMCPServerNames(raw json.RawMessage) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// newContextReceiptReporter serializes best-effort reports so an initial receipt
+// cannot overwrite discovery evidence or a later fresh-session attempt.
+func (d *Daemon) newContextReceiptReporter(ctx context.Context, taskID string, taskLog *slog.Logger, wg *sync.WaitGroup) func(contextReceiptInput) func(map[string]string) {
+	var mu sync.Mutex
+	var last <-chan struct{}
+	post := func(in contextReceiptInput) {
+		receipt := buildContextReceipt(in)
+		mu.Lock()
+		previous := last
+		done := make(chan struct{})
+		last = done
+		wg.Add(1)
+		mu.Unlock()
+		go func() {
+			defer wg.Done()
+			defer close(done)
+			if previous != nil {
+				<-previous
+			}
+			d.reportContextReceipt(ctx, taskID, receipt, taskLog)
+		}()
+	}
+	return func(in contextReceiptInput) func(map[string]string) {
+		in.CodexSkillPaths = nil
+		post(in)
+		if in.Provider != "codex" || in.CustomRuntime || len(in.Skills) == 0 {
+			return nil
+		}
+		return func(paths map[string]string) {
+			if paths == nil {
+				return
+			}
+			observed := in
+			observed.CodexSkillPaths = paths
+			post(observed)
+		}
+	}
 }
 
 // reportContextReceipt sends the receipt best-effort. The receipt is
