@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -719,5 +722,223 @@ func TestDeleteIssueDependents_UsesAnIndexForEveryTable(t *testing.T) {
 	}
 	if strings.Contains(explain.plan, "Seq Scan") {
 		t.Errorf("DeleteIssueDependents scans a table:\n%s", explain.plan)
+	}
+}
+
+// holdIssueDelete begins a transaction that holds issue FOR UPDATE, as the
+// delete transaction does from LockIssueForDelete until it commits.
+func holdIssueDelete(t *testing.T, issue db.Issue) (pgx.Tx, int32) {
+	t.Helper()
+	ctx := t.Context()
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { holder.Rollback(context.Background()) })
+	var pid int32
+	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testHandler.Queries.WithTx(holder).LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
+		ID: issue.ID, WorkspaceID: issue.WorkspaceID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return holder, pid
+}
+
+// An update that moves an issue under a parent that is being deleted waits for
+// the delete and writes nothing (UpdateIssue's FOR KEY SHARE on the parent).
+// The response says the parent is gone, not that the issue changed under the
+// caller (409) or that the server failed.
+func TestUpdateIssue_ParentDeletedWhileTheUpdateWaits(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, withRevision := range []bool{true, false} {
+		t.Run(fmt.Sprintf("expected_revision=%v", withRevision), func(t *testing.T) {
+			ctx := t.Context()
+			childID := createTestIssue(t, "moved under a parent being deleted", "todo", "low")
+			t.Cleanup(func() { deleteTestIssue(t, childID) })
+			parentID := createTestIssue(t, "parent deleted during the move", "todo", "low")
+			t.Cleanup(func() { deleteTestIssue(t, parentID) })
+			child, err := testHandler.Queries.GetIssue(ctx, parseUUID(childID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, err := testHandler.Queries.GetIssue(ctx, parseUUID(parentID))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			holder, holderPID := holdIssueDelete(t, parent)
+			body := map[string]any{"parent_issue_id": parentID}
+			if withRevision {
+				body["expected_revision"] = child.Revision
+			}
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				testHandler.UpdateIssue(w, withURLParam(newRequest(http.MethodPut, "/api/issues/"+childID, body), "id", childID))
+			}()
+			waitForAnyBackendBlockedBy(t, ctx, holderPID)
+			if err := deleteIssueRows(ctx, testHandler.Queries.WithTx(holder), parent); err != nil {
+				t.Fatal(err)
+			}
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "parent issue not found") {
+				t.Fatalf("update = %d %s, want 400 parent issue not found", w.Code, w.Body.String())
+			}
+			after, err := testHandler.Queries.GetIssue(ctx, child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.ParentIssueID.Valid || after.Revision != child.Revision {
+				t.Errorf("the issue changed: parent %v, revision %d -> %d", after.ParentIssueID.Valid, child.Revision, after.Revision)
+			}
+		})
+	}
+}
+
+// A batch delete purges its issues' tasks before it waits for the graph lock.
+// An issue another delete removes while it waits is skipped, like one that was
+// not found up front, and the rest of the batch is still deleted: failing the
+// batch would leave those issues with their tasks already gone.
+func TestBatchDeleteIssues_SkipsAnIssueDeletedWhileItWaited(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtime := handlerTestRuntimeID(t)
+	agent := dbfx.Agent(t, "Batch delete race agent", runtime)
+	goneID := createTestIssue(t, "deleted by the other request", "todo", "low")
+	t.Cleanup(func() { deleteTestIssue(t, goneID) })
+	keptID := createTestIssue(t, "deleted by the batch", "todo", "low")
+	t.Cleanup(func() { deleteTestIssue(t, keptID) })
+	task := dbfx.Task(t, agent, testutil.Cols{"issue_id": keptID, "runtime_id": runtime, "status": "completed"})
+	gone, err := testHandler.Queries.GetIssue(ctx, parseUUID(goneID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The other request's delete transaction: graph lock, then the issue.
+	other, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback(ctx)
+	var otherPID int32
+	if err := other.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&otherPID); err != nil {
+		t.Fatal(err)
+	}
+	oq := testHandler.Queries.WithTx(other)
+	if err := oq.LockIssueBlockerGraph(ctx, gone.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oq.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{ID: gone.ID, WorkspaceID: gone.WorkspaceID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteIssueRows(ctx, oq, gone); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.BatchDeleteIssues(w, newRequest("POST", "/api/issues/batch-delete", map[string]any{
+			"issue_ids": []string{goneID, keptID},
+		}))
+	}()
+	waitForAnyBackendBlockedBy(t, ctx, otherPID)
+	if err := other.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("batch delete = %d %s, want 200", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Deleted int                `json:"deleted"`
+		Results []batchIssueResult `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Deleted != 1 {
+		t.Errorf("deleted = %d, want 1", resp.Deleted)
+	}
+	for _, result := range resp.Results {
+		switch result.IssueID {
+		case goneID:
+			if result.Outcome != batchOutcomeSkipped || result.Code != "not_found" {
+				t.Errorf("issue the other request deleted: %+v, want skipped not_found", result)
+			}
+		case keptID:
+			if result.Outcome != batchOutcomeDeleted {
+				t.Errorf("issue the batch deleted: %+v", result)
+			}
+		}
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id = ANY($1::uuid[])`, []string{goneID, keptID}); n != 0 {
+		t.Errorf("%d issues left", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1`, task); n != 0 {
+		t.Error("the batch's issue went but its task stayed")
+	}
+}
+
+// Deleting an issue's comments, attachments, reactions and labels fires the
+// wakeup capture triggers. DeleteIssueDependents clears the issue's wakeups in
+// the same statement, so the triggers record nothing for an issue that is
+// going away.
+func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtime := handlerTestRuntimeID(t)
+	agent := dbfx.Agent(t, "Wakeup capture agent", runtime)
+	issueID := createTestIssue(t, "deleted with an event wakeup", "todo", "low")
+	t.Cleanup(func() { deleteTestIssue(t, issueID) })
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+		"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": issueID,
+		"agent_id": agent, "created_by": testUserID, "instruction": "wake on comments",
+		"kind": "event", "mode": "continuous",
+		"event_types": testutil.Raw("ARRAY['comment.deleted','reaction.removed','attachment.detached']"),
+	})
+	root := dbfx.Comment(t, issueID, "root")
+	dbfx.Comment(t, issueID, "reply", testutil.Cols{"parent_id": root})
+	dbfx.Insert(t, "comment_reaction", testutil.Cols{
+		"comment_id": root, "workspace_id": testWorkspaceID, "actor_type": "member", "actor_id": testUserID, "emoji": "+1",
+	})
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := testHandler.Queries.WithTx(tx).DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{
+		ID: issue.ID, WorkspaceID: issue.WorkspaceID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// This transaction's own row counts: nothing else writes through it.
+	var receipts int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(n_tup_ins), 0)::bigint FROM pg_stat_xact_user_tables WHERE relname = 'issue_wakeup_receipt'`).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if receipts != 0 {
+		t.Errorf("the delete recorded %d wakeup events for the issue it deletes", receipts)
 	}
 }

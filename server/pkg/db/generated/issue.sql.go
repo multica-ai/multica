@@ -436,12 +436,6 @@ const deleteIssue = `-- name: DeleteIssue :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
-cleared_wakeup_receipts AS (
- DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target))
-),
-cleared_wakeups AS (
- DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
-),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),
@@ -506,7 +500,8 @@ type DeleteIssueParams struct {
 //
 // Rows that name the issue through a legacy foreign key are not left to it:
 // the caller deletes the issue's tasks and runs DeleteIssueDependents first,
-// in the same transaction (deleteIssueRows).
+// in the same transaction (deleteIssueRows). That also clears the issue's
+// wakeups.
 //
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -533,6 +528,13 @@ func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error 
 const deleteIssueDependents = `-- name: DeleteIssueDependents :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+cleared_wakeup_receipts AS (
+    DELETE FROM issue_wakeup_receipt
+    WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
+),
+cleared_wakeups AS (
+    DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
 ),
 target_comments AS MATERIALIZED (
     SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
@@ -607,6 +609,11 @@ type DeleteIssueDependentsParams struct {
 // Same workspace-checked target as DeleteIssue. Every arm is an index lookup
 // on the child's issue or comment key: this runs once per deleted issue while
 // the workspace's issue-blocker graph lock is held (MUL-11359).
+//
+// The issue's wakeups go in this statement too. Deleting comments,
+// attachments, reactions and labels fires the wakeup capture triggers; they
+// are AFTER triggers, so they run once the whole statement is done, find no
+// wakeup left and record nothing for an issue that is going away.
 // A comment attachment normally carries the issue id too and goes with the
 // issue's attachments below; this arm takes the ones that do not.
 // Two arms, one per index: an OR of the two columns would scan the table.
