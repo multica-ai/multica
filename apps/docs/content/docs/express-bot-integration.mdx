@@ -1,0 +1,28 @@
+---
+title: eXpress Bot integration
+description: Connect a bot to a Multica agent using authenticated webhooks.
+---
+
+## Setup
+
+Set up a bot on the provider platform. A Multica workspace owner or admin connects it in **Agents → Messaging → Add messaging channel**.
+
+The deployment needs a stable callback URL reachable by the provider. Set `MULTICA_PUBLIC_URL` and `MULTICA_APP_URL`, then set the provider encryption key below. Generate a separate key with `openssl rand -base64 32`. Restart the server after changing its environment.
+
+```bash
+MULTICA_EXPRESS_SECRET_KEY=
+```
+
+For eXpress, ask the CTS administrator to create a bot with Bot API v4. Enter its Bot ID, Secret key and HTTPS corporate server URL in Multica. Copy the callback base URL shown by Multica into the bot configuration on the CTS server. The endpoints beneath this base are `/command`, `/notification/callback` and `/status`. Keep the server certificate trusted; do not disable TLS validation.
+
+For a CTS hostname resolving to a private network, the operator must list that exact hostname in `MULTICA_EXPRESS_ALLOWED_HOSTS` (comma-separated). TLS verification remains enabled; loopback and link-local addresses remain blocked.
+
+## Use and limits
+
+In a private chat, message the bot and open the single-use account-linking URL. Sign in as a member of the connected workspace. Send the message again after linking. In groups, explicitly address the bot. Workspace membership and agent invocation permissions are checked for every message.
+
+This integration accepts text and sends complete final agent replies. It does not deliver files, voice messages, interactive cards or streamed tool progress. Shared chat commands include `/help`, `/new`, `/clear` and `/issue <title>`. Disconnecting in Multica disables incoming and outgoing work; it preserves existing chats.
+
+Validation uses local HTTP contract fixtures. A live bot and corporate CTS deployment must be tested separately before relying on production delivery.
+
+[API](https://docs.express.ms/chatbots/developer-guide/api/bot-api/)

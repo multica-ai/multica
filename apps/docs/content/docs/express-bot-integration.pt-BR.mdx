@@ -1,0 +1,28 @@
+---
+title: Integração do Bot eXpress
+description: Conecte um Bot a um agente Multica usando webhooks autenticados.
+---
+
+## Configuração
+
+Um proprietário ou administrador conecta o Bot em **Agents → Messaging → Add messaging channel**.
+
+A plataforma precisa acessar uma URL de callback estável. Defina `MULTICA_PUBLIC_URL`, `MULTICA_APP_URL` e a chave abaixo. Gere uma chave separada com `openssl rand -base64 32` e reinicie o servidor.
+
+```bash
+MULTICA_EXPRESS_SECRET_KEY=
+```
+
+Peça ao administrador CTS um Bot com Bot API v4. Informe Bot ID, Secret key e a URL HTTPS do servidor corporativo no Multica. Copie a URL de callback exibida para a configuração do Bot no CTS. Os caminhos são `/command`, `/notification/callback` e `/status`. Mantenha a validação TLS ativada.
+
+Se o nome CTS resolver para uma rede privada, o operador deve incluir esse nome exato em `MULTICA_EXPRESS_ALLOWED_HOSTS`, separado por vírgulas. A validação TLS permanece ativa; endereços de loopback e link-local continuam bloqueados.
+
+## Uso e limites
+
+Em conversa privada, abra o link de vinculação de uso único enviado pelo Bot e entre como membro do workspace. Envie a mensagem novamente após vincular. Em grupos, mencione o Bot explicitamente. A associação e as permissões são verificadas a cada mensagem.
+
+Aceita texto e envia respostas finais completas. Arquivos, voz, cartões e progresso em streaming não estão disponíveis. Comandos: `/help`, `/new`, `/clear` e `/issue <title>`. Desconectar interrompe o tráfego e preserva as conversas existentes.
+
+Os testes usam servidores HTTP locais. Valide separadamente um Bot real e o ambiente CTS antes do uso em produção.
+
+[API](https://docs.express.ms/chatbots/developer-guide/api/bot-api/)

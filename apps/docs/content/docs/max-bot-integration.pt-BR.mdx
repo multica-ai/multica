@@ -1,0 +1,26 @@
+---
+title: Integração do Bot MAX
+description: Conecte um Bot a um agente Multica usando webhooks autenticados.
+---
+
+## Configuração
+
+Um proprietário ou administrador conecta o Bot em **Agents → Messaging → Add messaging channel**.
+
+A plataforma precisa acessar uma URL de callback estável. Defina `MULTICA_PUBLIC_URL`, `MULTICA_APP_URL` e a chave abaixo. Gere uma chave separada com `openssl rand -base64 32` e reinicie o servidor.
+
+```bash
+MULTICA_MAX_SECRET_KEY=
+```
+
+Crie um Bot no MAX for Business e cole o token no Multica. O Multica verifica o Bot e configura um webhook HTTPS autenticado. Desconecte antes qualquer webhook de outro aplicativo. O ambiente de produção não usa long polling.
+
+## Uso e limites
+
+Em conversa privada, abra o link de vinculação de uso único enviado pelo Bot e entre como membro do workspace. Envie a mensagem novamente após vincular. Em grupos, mencione o Bot explicitamente. A associação e as permissões são verificadas a cada mensagem.
+
+Aceita texto e envia respostas finais completas. Arquivos, voz, cartões e progresso em streaming não estão disponíveis. Comandos: `/help`, `/new`, `/clear` e `/issue <title>`. Desconectar interrompe o tráfego e preserva as conversas existentes.
+
+Os testes usam servidores HTTP locais. Valide separadamente um Bot real e o ambiente CTS antes do uso em produção.
+
+[API](https://dev.max.ru/docs-api)

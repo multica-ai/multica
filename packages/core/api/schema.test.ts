@@ -26,6 +26,44 @@ afterEach(() => {
 // app in past incidents. The contract is: a malformed response degrades to
 // an empty/safe shape, never throws into React.
 describe("ApiClient schema fallback", () => {
+  describe.each(["max", "express"] as const)("%s channel", (provider) => {
+    const client = new ApiClient("https://api.example.test");
+
+    it("handles malformed installation lists and endpoints absent on older servers", async () => {
+      stubFetchJson({ installations: "invalid" });
+      await expect(client.listChannelInstallations(provider, "ws-1")).resolves.toEqual({
+        installations: [], configured: false, install_supported: false,
+      });
+      stubFetchJson({ error: "Not found" }, 404);
+      await expect(client.listChannelInstallations(provider, "ws-1")).resolves.toEqual({
+        installations: [], configured: false, install_supported: false,
+      });
+    });
+
+    it("accepts future statuses safely and defaults missing fields", async () => {
+      stubFetchJson({ configured: true, installations: [{ id: "inst-1", status: "future" }] });
+      const response = await client.listChannelInstallations(provider, "ws-1");
+      expect(response.installations).toEqual([
+        expect.objectContaining({ id: "inst-1", status: "revoked", bot_username: "" }),
+      ]);
+    });
+
+    it("posts the token to the provider binding endpoint and validates the response", async () => {
+      stubFetchJson({ status: "bound", workspace_id: "ws-1", installation_id: "inst-1" });
+      await expect(client.redeemChannelBindingToken(provider, "tok")).resolves.toEqual({
+        status: "bound", workspace_id: "ws-1", installation_id: "inst-1",
+      });
+      expect(fetch).toHaveBeenCalledWith(
+        `https://api.example.test/api/${provider}/bind`,
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ token: "tok" }) }),
+      );
+      stubFetchJson({ status: 1 });
+      await expect(client.redeemChannelBindingToken(provider, "tok")).resolves.toEqual({
+        status: "", workspace_id: "", installation_id: "",
+      });
+    });
+  });
+
   describe("workspace pin responses", () => {
     it("defaults missing or malformed pinned_at to null and falls back on malformed lists", async () => {
       const ws = { id: "ws-1", name: "One", slug: "one", description: null, context: null, settings: {}, repos: [], issue_prefix: "ONE", avatar_url: null, created_at: "2026-01-01", updated_at: "2026-01-01" };

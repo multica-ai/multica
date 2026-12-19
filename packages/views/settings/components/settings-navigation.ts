@@ -6,6 +6,8 @@ export const CHANNEL_INTEGRATIONS = [
   "wecom",
   "telegram",
   "weixin",
+  "max",
+  "express",
 ] as const;
 
 export type ChannelIntegration = (typeof CHANNEL_INTEGRATIONS)[number];
