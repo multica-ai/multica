@@ -2533,5 +2533,26 @@
     "banner_unavailable": "{{name}} на паузе в «{{status}}» (среда недоступна)",
     "banner_move_and_start": "В «К выполнению» и запустить",
     "banner_move_to_todo": "В «К выполнению»"
+  },
+  "telepathy": {
+    "label": "Telepathy",
+    "from": "от {{name}}",
+    "live": "Попадёт в текущий запуск",
+    "waiting": "Агент ждёт вашего ответа",
+    "ended": "Запуск завершён. Ваш ответ начнёт новый.",
+    "answered_by": "Ответил(а) {{name}}",
+    "answered": "Отвечено",
+    "delivery_wait": "Получено, пока агент ждал",
+    "delivery_run": "Доставлено в текущий запуск",
+    "delivery_follow_up": "Начат новый запуск",
+    "reply_placeholder": "Ответить {{name}}",
+    "sensitive_placeholder": "Конфиденциальный ответ",
+    "sensitive": "Конфиденциально",
+    "sensitive_hint": "Скрывает ввод и не сохраняет его в истории",
+    "send": "Отправить ответ",
+    "reply": "Ответить",
+    "send_failed": "Не удалось отправить ответ. Попробуйте ещё раз.",
+    "not_allowed": "Вы не можете отвечать в запуск {{name}}.",
+    "sensitive_reply_sent": "Конфиденциальный ответ отправлен в запуск"
   }
 }

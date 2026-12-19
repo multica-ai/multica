@@ -157,6 +157,8 @@ import type {
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
   SendChatMessageResponse,
+  TelepathyChatReplyResponse,
+  TelepathyReplyInput,
   StartMikaOnboardingResponse,
   CancelTaskResponse,
   Project,
@@ -365,6 +367,7 @@ import {
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   SendChatMessageResponseSchema,
+  TelepathyChatReplyResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
   IssueDuplicatesResponseSchema,
@@ -2378,6 +2381,31 @@ export class ApiClient {
         ...(suppressAgentIds?.length ? { suppress_agent_ids: suppressAgentIds } : {}),
         ...(steerTaskIds?.length ? { steer_task_ids: steerTaskIds } : {}),
       }),
+    });
+  }
+
+  /**
+   * Reply to a Telepathy message on an issue: a reply comment under the
+   * agent's carrier comment. The server decides where it goes (the waiting
+   * agent, the live run, or a new run) and says so in `telepathy_reply`.
+   */
+  async replyToIssueTelepathy(
+    issueId: string,
+    carrierCommentId: string,
+    content: string,
+    reply: TelepathyReplyInput,
+  ): Promise<Comment> {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/comments`, {
+      method: "POST",
+      body: JSON.stringify({
+        content,
+        type: "comment",
+        parent_id: carrierCommentId,
+        telepathy_reply: { telepathy_id: reply.telepathy_id, sensitive: reply.sensitive },
+      }),
+    });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, {
+      endpoint: "POST /api/issues/:id/comments (telepathy reply)",
     });
   }
 
@@ -5089,6 +5117,35 @@ export class ApiClient {
       { endpoint: "POST /api/chat/sessions/:id/messages" },
     );
     if (!response) throw new Error("invalid send chat message response");
+    return response;
+  }
+
+  /**
+   * Reply to a Telepathy message in a chat. The server routes it to the
+   * waiting agent, the live run, or a new run, and reports which in
+   * `telepathy_reply.delivery`.
+   */
+  async replyToChatTelepathy(
+    sessionId: string,
+    content: string,
+    reply: TelepathyReplyInput,
+    options?: { workspace?: WorkspaceScope },
+  ): Promise<TelepathyChatReplyResponse> {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
+      method: "POST",
+      headers: workspaceHeader(options?.workspace),
+      body: JSON.stringify({
+        content,
+        telepathy_reply: { telepathy_id: reply.telepathy_id, sensitive: reply.sensitive },
+      }),
+    });
+    const response = parseWithFallback<TelepathyChatReplyResponse | null>(
+      raw,
+      TelepathyChatReplyResponseSchema,
+      null,
+      { endpoint: "POST /api/chat/sessions/:id/messages (telepathy reply)" },
+    );
+    if (!response) throw new Error("invalid telepathy reply response");
     return response;
   }
 

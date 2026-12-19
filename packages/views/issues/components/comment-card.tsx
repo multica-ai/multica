@@ -75,6 +75,7 @@ import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { isTelepathyCarrier } from "./issue-telepathy";
 import { getSecretScanningExtension } from "../../extensions";
 
 function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
@@ -972,8 +973,10 @@ function CommentRow({
   // A message that steered a run is part of that run's input: it cannot be
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
-  // A question and its answer are a recorded exchange the server keeps as posted.
+  // A question and its answer, like a Telepathy message and its reply, are a
+  // recorded exchange the server keeps as posted.
   const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && !entry.telepathy && !entry.telepathy_reply
     && (isOwn || (canModerate && entry.actor_type === "member"));
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1236,7 +1239,7 @@ function CommentRow({
             content={entry.content ?? ""}
             highlighted={isHighlighted}
             hasDraftAnnotations={hasDraftAnnotations}
-            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
+            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry) || isTelepathyCarrier(entry)}
             onOverflowChange={setIsFoldableBody}
             className={REPLY_BODY_INSET}
           >
@@ -1490,8 +1493,10 @@ function CommentCardImpl({
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
-  // A question and its answer are a recorded exchange the server keeps as posted.
+  // A question and its answer, like a Telepathy message and its reply, are a
+  // recorded exchange the server keeps as posted.
   const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && !entry.telepathy && !entry.telepathy_reply
     && (isOwn || (canModerate && entry.actor_type === "member"));
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1996,7 +2001,7 @@ function CommentCardImpl({
                   content={entry.content ?? ""}
                   highlighted={isHighlighted}
                   hasDraftAnnotations={rootHasDraftAnnotations}
-                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
+                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry) || isTelepathyCarrier(entry)}
                   onOverflowChange={setIsRootFoldableBody}
                   className={ROOT_BODY_INDENT}
                 >

@@ -2337,5 +2337,26 @@
     "banner_unavailable": "{{name}} est en pause dans {{status}} (runtime indisponible)",
     "banner_move_and_start": "Passer à Faire et démarrer",
     "banner_move_to_todo": "Passer à Faire"
+  },
+  "telepathy": {
+    "label": "Telepathy",
+    "from": "de {{name}}",
+    "live": "Va dans l'exécution en cours",
+    "waiting": "L'agent attend votre réponse",
+    "ended": "L'exécution est terminée. Votre réponse en lance une nouvelle.",
+    "answered_by": "Répondu par {{name}}",
+    "answered": "Répondu",
+    "delivery_wait": "Reçue pendant que l'agent attendait",
+    "delivery_run": "Transmise à l'exécution en cours",
+    "delivery_follow_up": "A lancé une nouvelle exécution",
+    "reply_placeholder": "Répondre à {{name}}",
+    "sensitive_placeholder": "Réponse confidentielle",
+    "sensitive": "Confidentiel",
+    "sensitive_hint": "Masque la saisie et la garde hors de l'historique",
+    "send": "Envoyer la réponse",
+    "reply": "Répondre",
+    "send_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
+    "not_allowed": "Vous ne pouvez pas répondre à l'exécution de {{name}}.",
+    "sensitive_reply_sent": "Réponse confidentielle envoyée à l'exécution"
   }
 }
