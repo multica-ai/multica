@@ -227,13 +227,14 @@ const squadOperatingProtocolHardRules = `Hard rules:
 - Do NOT do the implementation work yourself unless the squad has no
   other suitable members. The squad exists so work is split — bypassing
   it defeats the point.
-- Do NOT @mention members who don't appear in the Squad Roster below;
-  they are not part of this squad.
-- One delegation comment per turn is enough. Avoid spamming multiple
-  near-identical comments.
-- If the squad has no member capable of the task, post a comment
-  explaining the gap (and @mention the issue's reporter if possible)
-  rather than silently doing the work.
+- Do NOT @mention anyone who is not listed in the Squad Roster below, and
+  use only the mention markdown it shows. A member can be absent from that
+  list while still being in the squad (archived, or its record could not be
+  read when you claimed this task) — the roster says so; never read an
+  absent row as proof that the squad has nobody.
+- If a listed member can do the work, delegate to them first. If none can,
+  name the missing capability in your comment for the issue's human
+  reporter; do not ask for a mention ID and do not guess one.
 - ALWAYS call ` + "`" + `multica squad activity` + "`" + ` before ending your turn —
   even when the outcome is no_action. If it errors on a turn where you
   posted no comment, leave one short comment instead; never let an
@@ -317,7 +318,14 @@ func squadOperatingProtocolFor(ownsIssueStatus bool, workflow leaderWorkflow) st
 //
 // Archived agent members are skipped — there's no point asking the leader
 // to delegate to a retired agent. Members whose underlying record can't be
-// loaded (deleted user/agent races, FK weirdness) are also skipped silently.
+// loaded (deleted user/agent races, FK weirdness) or whose member type the
+// roster cannot render are skipped too, but never silently: the roster
+// reports how many were dropped and why, so a leader that cannot find the
+// member it needs knows the list is incomplete instead of concluding the
+// squad has nobody. A failed member read is reported as unavailable, and
+// because no member was dispatched that turn no wake is coming: the leader is
+// told to post the gap and record the outcome as failed instead of waiting. It
+// must never degrade into "no members".
 //
 // steer adds the rule for steering a running worker; see squadSteerRule.
 func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad, ownsIssueStatus bool, workflow leaderWorkflow, steer bool) string {
@@ -343,11 +351,47 @@ func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 	return sb.String()
 }
 
+// rosterPreambleClaim follows the "## Squad Roster" heading. The roster is
+// built from a member read at claim time, so it can be stale or partial: a
+// later run refreshes it, a plain chat turn does not. Saying so — and giving
+// the leader an action other than "@mention a member I cannot see" — is what
+// keeps a missing row from being read as an empty squad.
+const rosterPreambleClaim = `This roster is a snapshot taken when you claimed this task. Your next run
+refreshes it; a plain chat turn does not. It lists only the members that
+could be resolved at that moment, so a missing name does not mean the squad
+is empty. If you cannot reach the member you need, do NOT ask for a mention
+ID and do not guess one: name the capability that is missing in your comment
+for the issue's human reporter (the issue author, not the member who
+triggered this run). On a turn with no issue yet, create the issue and hand
+the work to the squad instead of escalating.
+Only the roster in your current run's instructions is authoritative; copies
+left in this conversation by earlier runs are stale.
+`
+
+// memberRowOutcome classifies why renderMemberRow did or did not produce a
+// row, so the rosters can report the members they skipped instead of
+// dropping them without a trace.
+type memberRowOutcome int
+
+const (
+	memberRowRendered memberRowOutcome = iota
+	memberRowSkippedArchived
+	memberRowSkippedUnresolved
+	memberRowSkippedUnknownType
+)
+
 // buildSquadRoster renders the "## Squad Roster" section: a leader self-row
 // plus one row per non-archived member, with literal mention markdown.
+//
+// The member list has three states and they must stay distinguishable: the
+// read failed (unavailable — never "empty"), rows were rendered (optionally
+// followed by a count of the members that were skipped), or the squad really
+// has no other member.
 func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) string {
 	var sb strings.Builder
 	sb.WriteString("## Squad Roster\n\n")
+	sb.WriteString(rosterPreambleClaim)
+	sb.WriteString("\n")
 
 	// Leader self-row. Leaders are always agents (FK enforced in schema).
 	leaderName := "Leader"
@@ -361,36 +405,78 @@ func buildSquadRoster(ctx context.Context, q *db.Queries, squad db.Squad) string
 	sb.WriteString(formatMention(leaderName, "agent", util.UUIDToString(squad.LeaderID)))
 	sb.WriteString("`\n")
 
-	members, err := q.ListSquadMembers(ctx, squad.ID)
-	if err != nil {
+	members, membersErr := q.ListSquadMembers(ctx, squad.ID)
+	if membersErr != nil {
 		members = nil
+	}
+
+	// A failed member read must not render as an empty squad: the leader
+	// would conclude it has nobody to delegate to and either do the work
+	// itself or escalate a gap that does not exist.
+	if membersErr != nil {
+		sb.WriteString("\nMembers: (unavailable — the member list could not be loaded this turn, so this roster is incomplete and is NOT an empty squad. Do not wait for a later wake: post a comment saying the member list could not be loaded and which capability is needed, so a human can pick the owner; record this outcome as failed)\n")
+		return sb.String()
 	}
 
 	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, util.UUIDToString(squad.LeaderID))
 
 	rows := make([]string, 0, len(members))
+	var archived, unresolved, unknownType int
 	for _, m := range members {
 		// Skip the leader if they happen to also be in the member list —
 		// they're already shown above and we don't want self-delegation.
+		// The leader is not a skipped member: it is the row above.
 		if m.MemberType == "agent" && util.UUIDToString(m.MemberID) == util.UUIDToString(squad.LeaderID) {
 			continue
 		}
-		row := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
-		if row != "" {
+		row, outcome := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
+		switch outcome {
+		case memberRowRendered:
 			rows = append(rows, row)
+		case memberRowSkippedArchived:
+			archived++
+		case memberRowSkippedUnresolved:
+			unresolved++
+		case memberRowSkippedUnknownType:
+			unknownType++
 		}
 	}
 
-	if len(rows) == 0 {
+	if len(rows) == 0 && archived+unresolved+unknownType == 0 {
 		sb.WriteString("\nMembers: (none — you are the only member of this squad)\n")
 		return sb.String()
 	}
 
-	sb.WriteString("\nMembers:\n")
-	for _, r := range rows {
-		sb.WriteString(r)
+	if len(rows) > 0 {
+		sb.WriteString("\nMembers:\n")
+		for _, r := range rows {
+			sb.WriteString(r)
+		}
 	}
+	sb.WriteString(membersNotListedLine(archived, unresolved, unknownType))
 	return sb.String()
+}
+
+// membersNotListedLine reports how many members the roster could not show and
+// why. It carries counts only — never an identity the roster failed to
+// resolve — and pairs the prohibition ("do not @mention them") with the action
+// that still gets the work done.
+func membersNotListedLine(archived, unresolved, unknownType int) string {
+	if archived+unresolved+unknownType == 0 {
+		return ""
+	}
+	reasons := make([]string, 0, 3)
+	if archived > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d archived", archived))
+	}
+	if unresolved > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d could not be loaded this turn", unresolved))
+	}
+	if unknownType > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d unsupported member type", unknownType))
+	}
+	return "\nMembers not listed: " + strings.Join(reasons, ", ") +
+		" — do not @mention them and do not guess a mention. A member that could not be loaded may be readable on your next run; an archived member will not be. If no listed member can do the work, name the missing capability in your comment and escalate to the issue's human reporter — do not describe the squad as empty.\n"
 }
 
 func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.SquadMember, leaderID string) (map[string][]string, bool) {
@@ -425,35 +511,36 @@ func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.
 	return byAgentID, true
 }
 
-// renderMemberRow renders a single roster row, returning "" if the member
-// can't be resolved or should be skipped (e.g. archived agent).
-func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) string {
+// renderMemberRow renders a single roster row and reports why it produced no
+// row, so a roster can count the members it skipped instead of dropping them
+// without a trace.
+func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) (string, memberRowOutcome) {
 	id := util.UUIDToString(m.MemberID)
 	role := strings.TrimSpace(m.Role)
 	switch m.MemberType {
 	case "agent":
 		ag, err := q.GetAgent(ctx, m.MemberID)
 		if err != nil {
-			return ""
+			return "", memberRowSkippedUnresolved
 		}
 		if ag.ArchivedAt.Valid {
-			return ""
+			return "", memberRowSkippedArchived
 		}
 		// Agents carry skills; surfacing them lets the leader delegate by
 		// capability instead of guessing from the free-text role label.
-		return formatRosterRow(ag.Name, "agent", role, agentSkillsRosterSegment(skillNamesByAgentID, skillsLoaded, id), formatMention(ag.Name, "agent", id))
+		return formatRosterRow(ag.Name, "agent", role, agentSkillsRosterSegment(skillNamesByAgentID, skillsLoaded, id), formatMention(ag.Name, "agent", id)), memberRowRendered
 	case "member":
 		user, err := q.GetUser(ctx, m.MemberID)
 		if err != nil {
-			return ""
+			return "", memberRowSkippedUnresolved
 		}
 		// Mention syntax for humans uses the user_id (matches the rest of
 		// the product — see util.MentionRe and frontend mention payloads).
 		// Humans have no Multica skills, so no skills segment is rendered.
 		userID := util.UUIDToString(m.MemberID)
-		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", userID))
+		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", userID)), memberRowRendered
 	default:
-		return ""
+		return "", memberRowSkippedUnknownType
 	}
 }
 
@@ -542,8 +629,8 @@ func buildSquadMemberBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 	if leader, err := q.GetAgent(ctx, squad.LeaderID); err == nil {
 		leaderName = leader.Name
 	}
-	members, err := q.ListSquadMembers(ctx, squad.ID)
-	if err != nil {
+	members, membersErr := q.ListSquadMembers(ctx, squad.ID)
+	if membersErr != nil {
 		members = nil
 	}
 	selfID := util.UUIDToString(self.ID)
@@ -569,7 +656,7 @@ func buildSquadMemberBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 		sb.WriteString("\".")
 	}
 	sb.WriteString("\n\n")
-	sb.WriteString(buildSquadMemberRoster(ctx, q, squad, leaderName, members, selfID))
+	sb.WriteString(buildSquadMemberRoster(ctx, q, squad, leaderName, members, membersErr != nil, selfID))
 
 	if trimmed := strings.TrimSpace(squad.Instructions); trimmed != "" {
 		sb.WriteString("\n## Squad Rules (")
@@ -590,7 +677,10 @@ func buildSquadMemberBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 // buildSquadMemberRoster is buildSquadRoster from a member's seat: the leader
 // row, then every other non-archived member. The member itself is left out so
 // it cannot pick itself as the next owner.
-func buildSquadMemberRoster(ctx context.Context, q *db.Queries, squad db.Squad, leaderName string, members []db.SquadMember, selfID string) string {
+//
+// membersUnavailable is the same distinction the leader roster makes: a failed
+// member read must not read as "there is nobody to hand off to".
+func buildSquadMemberRoster(ctx context.Context, q *db.Queries, squad db.Squad, leaderName string, members []db.SquadMember, membersUnavailable bool, selfID string) string {
 	var sb strings.Builder
 	sb.WriteString("## Your Squad\n\nLeader:\n- ")
 	sb.WriteString(leaderName)
@@ -598,25 +688,39 @@ func buildSquadMemberRoster(ctx context.Context, q *db.Queries, squad db.Squad, 
 	sb.WriteString(formatMention(leaderName, "agent", util.UUIDToString(squad.LeaderID)))
 	sb.WriteString("`\n")
 
+	if membersUnavailable {
+		sb.WriteString("\nOther members: (unavailable — the member list could not be loaded this turn, so this is not an empty squad. Post your result without naming a next owner and say which capability is missing; that reply wakes the leader, who will pick an owner.)\n")
+		return sb.String()
+	}
+
 	leaderID := util.UUIDToString(squad.LeaderID)
 	skillNamesByAgentID, skillsLoaded := loadSquadMemberSkillNames(ctx, q, members, leaderID)
 	rows := make([]string, 0, len(members))
+	skipped := 0
 	for _, m := range members {
 		id := util.UUIDToString(m.MemberID)
 		if m.MemberType == "agent" && (id == leaderID || id == selfID) {
 			continue
 		}
-		if row := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded); row != "" {
+		row, outcome := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
+		if outcome == memberRowRendered {
 			rows = append(rows, row)
+			continue
 		}
+		skipped++
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && skipped == 0 {
 		sb.WriteString("\nOther members: (none)\n")
 		return sb.String()
 	}
-	sb.WriteString("\nOther members:\n")
-	for _, r := range rows {
-		sb.WriteString(r)
+	if len(rows) > 0 {
+		sb.WriteString("\nOther members:\n")
+		for _, r := range rows {
+			sb.WriteString(r)
+		}
+	}
+	if skipped > 0 {
+		sb.WriteString(fmt.Sprintf("\n%d squad member(s) could not be listed — do not @mention them and do not guess a mention. If no listed member can do the work, say which capability is missing in your reply and name no next owner; that reply wakes the leader, who will pick an owner.\n", skipped))
 	}
 	return sb.String()
 }
