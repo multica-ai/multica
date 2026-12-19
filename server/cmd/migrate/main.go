@@ -140,6 +140,7 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"868_attachment_issue_workspace_idx":                        "idx_attachment_issue_workspace",
 	"861_secret_finding_issue_idx":                              "idx_secret_finding_issue",
 	"860_secret_finding_workspace_status_idx":                   "idx_secret_finding_workspace_status",
 	"859_secret_finding_comment_fingerprint_idx":                "uq_secret_finding_comment_fingerprint",
@@ -535,6 +536,7 @@ var concurrentDownIndexCleanups = map[string]string{
 	"464_drop_issue_description_trgm_index":                 "idx_issue_description_trgm",
 	"473_drop_agent_task_queue_chat_with_session_index":     "idx_agent_task_queue_chat_with_session_created_at",
 	"709_drop_attachment_workspace_index":                   "idx_attachment_workspace",
+	"869_drop_attachment_issue_index":                       "idx_attachment_issue",
 }
 
 var preMigrationHooks = func() map[string]preMigrationHook {
