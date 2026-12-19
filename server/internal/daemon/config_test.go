@@ -16,6 +16,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func TestResolveAgentExecutablePath_PreservesDispatchShimName(t *testing.T) {
@@ -773,6 +774,41 @@ func TestLoadConfig_CodexFirstTurnNoProgressTimeout(t *testing.T) {
 	}
 	if cfg.CodexFirstTurnNoProgressTimeout != 0 {
 		t.Fatalf("CodexFirstTurnNoProgressTimeout = %s, want 0 for explicit zero", cfg.CodexFirstTurnNoProgressTimeout)
+	}
+}
+
+// TestLoadConfig_ClaudeFirstTurnTimeout pins MULTICA_CLAUDE_FIRST_TURN_TIMEOUT:
+// unset keeps the default, an explicit "0" disables the window, a positive
+// value is honoured, and a negative one is rejected.
+func TestLoadConfig_ClaudeFirstTurnTimeout(t *testing.T) {
+	stageFakeAgent(t)
+	load := func(t *testing.T, value string) (Config, error) {
+		t.Helper()
+		t.Setenv("MULTICA_CLAUDE_FIRST_TURN_TIMEOUT", value)
+		return LoadConfig(Overrides{
+			ServerURL:      "http://localhost:8080",
+			WorkspacesRoot: t.TempDir(),
+		})
+	}
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"", agent.DefaultClaudeFirstTurnTimeout},
+		{"0", 0},
+		{"90s", 90 * time.Second},
+		{"15m", 15 * time.Minute},
+	} {
+		cfg, err := load(t, tc.value)
+		if err != nil {
+			t.Fatalf("LoadConfig with %q: %v", tc.value, err)
+		}
+		if cfg.ClaudeFirstTurnTimeout != tc.want {
+			t.Fatalf("ClaudeFirstTurnTimeout with %q = %s, want %s", tc.value, cfg.ClaudeFirstTurnTimeout, tc.want)
+		}
+	}
+	if _, err := load(t, "-1m"); err == nil || !strings.Contains(err.Error(), "MULTICA_CLAUDE_FIRST_TURN_TIMEOUT") {
+		t.Fatalf("LoadConfig with -1m: err = %v, want a MULTICA_CLAUDE_FIRST_TURN_TIMEOUT error", err)
 	}
 }
 
