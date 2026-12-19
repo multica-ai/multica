@@ -619,7 +619,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 
 | Comando | Subcomando | Finalidade | Principais flags |
 | --- | --- | --- | --- |
-| `daemon` | `start` | Iniciar o daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` significa sem limite), `--max-concurrent-tasks`, `--no-auto-update`; cada uma tem uma variável de ambiente `MULTICA_*` correspondente |
+| `daemon` | `start` | Iniciar o daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` significa sem limite), `--max-concurrent-tasks`, `--no-auto-update`, `--wait-for-server <duration>` (somente início/reinício em segundo plano; repete falhas transitórias de conectividade na inicialização); todas, exceto `--wait-for-server`, têm uma variável de ambiente `MULTICA_*` correspondente |
 | | `stop` / `status` / `restart` | Parar, verificar status, reiniciar (`restart` aceita as mesmas flags de `start`) | |
 | | `logs` | Ver logs do daemon | `--follow`, `--lines` |
 | | `disk-usage` | Ver uso de disco local | `--by-workspace`, `--by-task`, `--top` |

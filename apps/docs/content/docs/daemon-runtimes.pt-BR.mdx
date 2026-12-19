@@ -59,6 +59,8 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada.
 
+`multica daemon start --wait-for-server 60s` mantém a inicialização fail-fast padrão, mas repete falhas transitórias de conexão até que o servidor fique acessível ou a duração expire. Aplica-se a inicializações e reinicializações em segundo plano; `--foreground` continua fail-fast.
+
 Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Se uma ferramenta acabou de ser instalada ou autenticada, reinicie o daemon para detectá-la.
 
 O daemon precisa detectar pelo menos uma ferramenta de código com IA nativa compatível antes de iniciar. Os métodos de instalação e nomes dos executáveis estão em [Instalar ferramentas de código com IA](/install-agent-runtime).

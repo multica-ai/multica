@@ -148,6 +148,22 @@ To run in the foreground (useful for debugging):
 multica daemon start --foreground
 ```
 
+By default the daemon fails fast when the server cannot be reached, so
+`multica daemon start` can print the specific server-unreachable or TLS
+handshake hint immediately. When the daemon starts alongside a server that may
+not be reachable yet, opt into a bounded wait:
+
+```bash
+multica daemon start --wait-for-server 60s
+```
+
+Transient connectivity failures (connection errors, TLS handshake timeouts, or
+a transient 5xx/429 during startup) are retried with backoff until the server
+becomes reachable or the total duration expires; the final error keeps the same
+specific hint. Permanent failures such as a rejected token still fail
+immediately. The flag applies to background starts and restarts; `--foreground`
+is always fail-fast.
+
 #### Following a replaced binary
 
 A CLI-launched daemon periodically compares its own compile-time version against

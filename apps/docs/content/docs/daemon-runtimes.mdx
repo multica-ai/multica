@@ -59,6 +59,8 @@ The daemon runs in the background by default. Common commands:
 
 To place run workspaces on another disk, persist a root for the current profile with `multica config set workspaces_root <path>`, or pass `--workspaces-root <path>` to `daemon start` or `daemon restart`. The flag overrides `MULTICA_WORKSPACES_ROOT`, which overrides the profile config. Existing run directories are not moved when the root changes.
 
+`multica daemon start --wait-for-server 60s` keeps the default fail-fast startup but retries transient connectivity failures until the server is reachable or the duration expires. It applies to background starts and restarts; `--foreground` stays fail-fast.
+
 On startup, the daemon detects supported AI coding tools on `PATH` and registers runtimes for the workspaces you are allowed to connect. If a tool was just installed or signed in, restart the daemon to detect it.
 
 The daemon needs at least one built-in supported AI coding tool detected before it will start. Install methods and executable names are in [Install AI coding tools](/install-agent-runtime).

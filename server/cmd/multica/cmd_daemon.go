@@ -125,6 +125,7 @@ func init() {
 	f.Bool("no-auto-update", false, "Disable periodic CLI self-update (env: MULTICA_DAEMON_AUTO_UPDATE=false)")
 	f.Duration("auto-update-interval", 0, "How often to poll GitHub for a newer release (env: MULTICA_DAEMON_AUTO_UPDATE_INTERVAL)")
 	f.Bool("no-auto-reload", false, "Disable restarting when the multica binary on disk changes version (env: MULTICA_DAEMON_AUTO_RELOAD=false)")
+	f.Duration("wait-for-server", 0, "Background start/restart only: retry transient server-unreachable startup failures for up to this duration (e.g. 60s) before reporting the error")
 	daemonStopCmd.Flags().Bool("force", false, "Wait for graceful shutdown, then force termination if needed")
 
 	daemonLogsCmd.Flags().BoolP("follow", "f", false, "Follow log output")
@@ -151,6 +152,7 @@ func init() {
 	rf.Bool("no-auto-update", false, "Disable periodic CLI self-update (env: MULTICA_DAEMON_AUTO_UPDATE=false)")
 	rf.Duration("auto-update-interval", 0, "How often to poll GitHub for a newer release (env: MULTICA_DAEMON_AUTO_UPDATE_INTERVAL)")
 	rf.Bool("no-auto-reload", false, "Disable restarting when the multica binary on disk changes version (env: MULTICA_DAEMON_AUTO_RELOAD=false)")
+	rf.Duration("wait-for-server", 0, "Background start/restart only: retry transient server-unreachable startup failures for up to this duration (e.g. 60s) before reporting the error")
 
 	df := daemonDiskUsageCmd.Flags()
 	df.Bool("by-workspace", false, "Aggregate output by workspace instead of by run")
@@ -600,11 +602,26 @@ func runDaemonStart(cmd *cobra.Command, _ []string) error {
 	if err := requireHumanLocalDaemonCommand(cmd, "daemon start"); err != nil {
 		return err
 	}
+	waitForServer, err := daemonWaitForServerFlag(cmd)
+	if err != nil {
+		return err
+	}
 	foreground, _ := cmd.Flags().GetBool("foreground")
 	if foreground {
+		if waitForServer > 0 {
+			return fmt.Errorf("--wait-for-server only applies to a background daemon start; rerun without --foreground")
+		}
 		return runDaemonForeground(cmd)
 	}
 	return runDaemonBackground(cmd)
+}
+
+func daemonWaitForServerFlag(cmd *cobra.Command) (time.Duration, error) {
+	waitForServer, _ := cmd.Flags().GetDuration("wait-for-server")
+	if waitForServer < 0 {
+		return 0, fmt.Errorf("--wait-for-server must not be negative")
+	}
+	return waitForServer, nil
 }
 
 func runDaemonBackground(cmd *cobra.Command) error {
@@ -637,6 +654,11 @@ func runDaemonBackground(cmd *cobra.Command) error {
 		return err
 	}
 
+	waitForServer, err := daemonWaitForServerFlag(cmd)
+	if err != nil {
+		return err
+	}
+
 	// Hint about boot autostart / refresh an owned entry. Never creates a
 	// registration — only 'multica daemon autostart enable' does that.
 	syncDaemonAutostart(profile, true)
@@ -655,91 +677,98 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create daemon directory: %w", err)
 	}
-	if err := waitForDaemonProfileRelease(profile, daemonShutdownLockWait); err != nil {
-		return err
-	}
 
 	// The child (foreground daemon) writes daemon.log itself through a
 	// rotating writer; its inherited stdout/stderr only need to catch raw
 	// crash output, which goes to a separate, non-rotated sink so it never
 	// holds daemon.log open (see daemonStderrLogPathForProfile).
 	errLogPath := daemonStderrLogPathForProfile(profile)
-	logFile, err := openBoundedErrLog(errLogPath)
-	if err != nil {
-		return fmt.Errorf("open log file %s: %w", errLogPath, err)
-	}
-	// Where the daemon's structured logs actually land (rotated), for the
-	// user-facing hints below.
 	logPath := daemonLogPathForProfile(profile)
-
-	// Remember where both logs end now so an early-death report below can show
-	// only what THIS startup attempt wrote, not stale history. The err-log
-	// offset is taken after openBoundedErrLog, which may have rolled the file.
-	var logOffset int64
-	if info, statErr := os.Stat(logPath); statErr == nil {
-		logOffset = info.Size()
-	}
-	var errLogOffset int64
-	if info, statErr := os.Stat(errLogPath); statErr == nil {
-		errLogOffset = info.Size()
-	}
-
 	// The child re-reads disable_tls_mlkem from the profile itself.
 	childEnv := httptransport.EnvWithoutInjectedMLKEM(os.Environ())
-	child := exec.Command(exePath, args...)
-	child.Env = childEnv
-	child.Stdout = logFile
-	child.Stderr = logFile
-	// On Windows we want to break the child out of the parent shell's Job
-	// Object so the daemon survives parent-shell exit. If the parent's Job
-	// has not granted BREAKAWAY_OK, CreateProcess returns
-	// ERROR_ACCESS_DENIED — fall back to spawning without breakaway, which
-	// matches the pre-fix behaviour. On Unix the bool is a no-op.
-	child.SysProcAttr = daemonSysProcAttr(true)
+	serverURL := resolveDaemonServerURL(cmd, profile)
+	var pid int
 
-	if err := child.Start(); err != nil {
-		if isAccessDeniedSpawnErr(err) {
-			// Retry without breakaway. Reset the cmd state — exec.Cmd is
-			// not safe to Start() twice, so build a fresh one.
-			child = exec.Command(exePath, args...)
-			child.Env = childEnv
-			child.Stdout = logFile
-			child.Stderr = logFile
-			child.SysProcAttr = daemonSysProcAttr(false)
-			if err := child.Start(); err != nil {
-				logFile.Close()
-				return fmt.Errorf("start daemon (no breakaway): %w", err)
-			}
-		} else {
-			logFile.Close()
-			return fmt.Errorf("start daemon: %w", err)
+	attempt := func() (bool, error) {
+		if err := waitForDaemonProfileRelease(profile, daemonShutdownLockWait); err != nil {
+			return false, err
 		}
+		logFile, err := openBoundedErrLog(errLogPath)
+		if err != nil {
+			return false, fmt.Errorf("open log file %s: %w", errLogPath, err)
+		}
+
+		// Remember where both logs end now so an early-death report below can show
+		// only what THIS startup attempt wrote, not stale history. The err-log
+		// offset is taken after openBoundedErrLog, which may have rolled the file.
+		var logOffset int64
+		if info, statErr := os.Stat(logPath); statErr == nil {
+			logOffset = info.Size()
+		}
+		var errLogOffset int64
+		if info, statErr := os.Stat(errLogPath); statErr == nil {
+			errLogOffset = info.Size()
+		}
+
+		child := exec.Command(exePath, args...)
+		child.Env = childEnv
+		child.Stdout = logFile
+		child.Stderr = logFile
+		// On Windows we want to break the child out of the parent shell's Job
+		// Object so the daemon survives parent-shell exit. If the parent's Job
+		// has not granted BREAKAWAY_OK, CreateProcess returns
+		// ERROR_ACCESS_DENIED — fall back to spawning without breakaway, which
+		// matches the pre-fix behaviour. On Unix the bool is a no-op.
+		child.SysProcAttr = daemonSysProcAttr(true)
+
+		if err := child.Start(); err != nil {
+			if isAccessDeniedSpawnErr(err) {
+				// Retry without breakaway. Reset the cmd state — exec.Cmd is
+				// not safe to Start() twice, so build a fresh one.
+				child = exec.Command(exePath, args...)
+				child.Env = childEnv
+				child.Stdout = logFile
+				child.Stderr = logFile
+				child.SysProcAttr = daemonSysProcAttr(false)
+				if err := child.Start(); err != nil {
+					logFile.Close()
+					return false, fmt.Errorf("start daemon (no breakaway): %w", err)
+				}
+			} else {
+				logFile.Close()
+				return false, fmt.Errorf("start daemon: %w", err)
+			}
+		}
+		logFile.Close()
+		pid = child.Process.Pid
+
+		// Watch for early death instead of Release()ing right away: a child that
+		// fails preflight (unreachable server, token rejected with 401, ...) exits
+		// within seconds, and without this signal the readiness poll below would
+		// blindly run out its full window before printing a vague warning. The
+		// goroutine leaks Wait() for the (short) remainder of this process when
+		// the daemon starts fine — the child is never killed by it and keeps
+		// running independently, same as with Release().
+		waitCh := make(chan error, 1)
+		go func() { waitCh <- child.Wait() }()
+
+		// Write PID file.
+		pidPath := daemonPIDPathForProfile(profile)
+		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not write PID file: %v\n", err)
+		}
+
+		return waitForDaemonStartup(waitCh, pid, profile, 45*time.Second, daemonStartupLogs{
+			logPath:      logPath,
+			logOffset:    logOffset,
+			errLogPath:   errLogPath,
+			errLogOffset: errLogOffset,
+		}, serverURL)
 	}
-	logFile.Close()
-	pid := child.Process.Pid
 
-	// Watch for early death instead of Release()ing right away: a child that
-	// fails preflight (unreachable server, token rejected with 401, ...) exits
-	// within seconds, and without this signal the readiness poll below would
-	// blindly run out its full window before printing a vague warning. The
-	// goroutine leaks Wait() for the (short) remainder of this process when
-	// the daemon starts fine — the child is never killed by it and keeps
-	// running independently, same as with Release().
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- child.Wait() }()
-
-	// Write PID file.
-	pidPath := daemonPIDPathForProfile(profile)
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not write PID file: %v\n", err)
-	}
-
-	started, err := waitForDaemonStartup(waitCh, pid, profile, 45*time.Second, daemonStartupLogs{
-		logPath:      logPath,
-		logOffset:    logOffset,
-		errLogPath:   errLogPath,
-		errLogOffset: errLogOffset,
-	}, resolveDaemonServerURL(cmd, profile))
+	started, err := runDaemonStartupWithRetry(waitForServer, attempt, time.Now, time.Sleep, func(delay time.Duration) {
+		fmt.Fprintf(os.Stderr, "Daemon startup failed because the server is unavailable; retrying in %s...\n", delay)
+	})
 	if err != nil || !started {
 		return err
 	}
@@ -825,6 +854,96 @@ type daemonStartupLogs struct {
 	errLogOffset int64
 }
 
+// daemonStartupFailureKind classifies a failed daemon startup attempt. Only
+// transport-level reachability failures are safe to retry; a rejected token or
+// any other exit cause must keep failing fast with its specific hint.
+type daemonStartupFailureKind int
+
+const (
+	daemonStartupFailureUnknown daemonStartupFailureKind = iota
+	daemonStartupFailureAuthRejected
+	daemonStartupFailureTLSHandshakeTimeout
+	daemonStartupFailureServerUnreachable
+)
+
+type daemonStartupFailure struct {
+	kind daemonStartupFailureKind
+	err  error
+}
+
+func (e *daemonStartupFailure) Error() string { return e.err.Error() }
+func (e *daemonStartupFailure) Unwrap() error { return e.err }
+
+// daemonStartupRetryBaseDelay and daemonStartupRetryMaxDelay bound the backoff
+// between launcher-level startup attempts under --wait-for-server. Vars so
+// tests can shrink them.
+var (
+	daemonStartupRetryBaseDelay = 1 * time.Second
+	daemonStartupRetryMaxDelay  = 5 * time.Second
+)
+
+func daemonStartupRetryDelay(attempt int) time.Duration {
+	delay := daemonStartupRetryBaseDelay
+	for i := 0; i < attempt && delay < daemonStartupRetryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > daemonStartupRetryMaxDelay {
+		delay = daemonStartupRetryMaxDelay
+	}
+	if delay < 0 {
+		return 0
+	}
+	return delay
+}
+
+func isRetryableDaemonStartupError(err error) bool {
+	var failure *daemonStartupFailure
+	if !errors.As(err, &failure) {
+		return false
+	}
+	return failure.kind == daemonStartupFailureTLSHandshakeTimeout ||
+		failure.kind == daemonStartupFailureServerUnreachable
+}
+
+// runDaemonStartupWithRetry runs attempt once when waitForServer is zero
+// (the default fail-fast contract). With a positive budget, retryable
+// reachability failures are attempted again with backoff until the deadline;
+// the final specific startup error is returned unchanged when the budget runs
+// out. attempt returning started=false with a nil error is the existing slow
+// start path and is never retried.
+func runDaemonStartupWithRetry(waitForServer time.Duration, attempt func() (bool, error), now func() time.Time, sleep func(time.Duration), onRetry func(time.Duration)) (bool, error) {
+	if waitForServer <= 0 {
+		return attempt()
+	}
+	deadline := now().Add(waitForServer)
+	var lastErr error
+	for attemptIndex := 0; ; attemptIndex++ {
+		started, err := attempt()
+		if err == nil {
+			return started, nil
+		}
+		if !isRetryableDaemonStartupError(err) {
+			return started, err
+		}
+		lastErr = err
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			return false, lastErr
+		}
+		delay := daemonStartupRetryDelay(attemptIndex)
+		if delay > remaining {
+			delay = remaining
+		}
+		if onRetry != nil {
+			onRetry(delay)
+		}
+		sleep(delay)
+		if !now().Before(deadline) {
+			return false, lastErr
+		}
+	}
+}
+
 // daemonStartupFailureError turns a daemon child that exited before ever
 // reporting ready into a friendly, actionable error. The two failure modes
 // users actually hit — stored token rejected by the server, server not
@@ -833,9 +952,18 @@ type daemonStartupLogs struct {
 // next step. Anything else falls back to a log excerpt with DBG/INF noise
 // dropped.
 func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, serverURL string) error {
+	kind, err := classifyDaemonStartupFailure(logs, waitErr, profile, serverURL)
+	if kind == daemonStartupFailureUnknown {
+		return err
+	}
+	return &daemonStartupFailure{kind: kind, err: err}
+}
+
+func classifyDaemonStartupFailure(logs daemonStartupLogs, waitErr error, profile, serverURL string) (daemonStartupFailureKind, error) {
 	lines := readLogTailSince(logs.logPath, logs.logOffset, 40)
 	crashLines := readLogTailSince(logs.errLogPath, logs.errLogOffset, 40)
 	joined := strings.Join(append(append([]string{}, lines...), crashLines...), "\n")
+	exitReason := daemonStartupExitReason(lines, crashLines)
 
 	loginHint := "multica login"
 	if profile != "" {
@@ -846,9 +974,9 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 	case strings.Contains(joined, "auth token rejected") ||
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
-		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
-	case strings.Contains(strings.ToLower(daemonStartupExitReason(lines, crashLines)), "tls handshake timeout"):
-		return fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
+		return daemonStartupFailureAuthRejected, fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
+	case strings.Contains(strings.ToLower(exitReason), "tls handshake timeout"):
+		return daemonStartupFailureTLSHandshakeTimeout, fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
 		strings.Contains(joined, "i/o timeout") ||
@@ -857,7 +985,7 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		if serverURL != "" {
 			target += " at " + serverURL
 		}
-		return fmt.Errorf("daemon failed to start: cannot reach %s.\nMake sure the server is running and reachable, then rerun 'multica daemon start'.\nFull log: %s", target, logs.logPath)
+		return daemonStartupFailureServerUnreachable, fmt.Errorf("daemon failed to start: cannot reach %s.\nMake sure the server is running and reachable, then rerun 'multica daemon start'.\nFull log: %s", target, logs.logPath)
 	}
 
 	var b strings.Builder
@@ -883,7 +1011,22 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 	if len(crashLines) > 0 {
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
-	return errors.New(b.String())
+	kind := daemonStartupFailureUnknown
+	if isTransientStartupHTTPStatus(exitReason) {
+		kind = daemonStartupFailureServerUnreachable
+	}
+	return kind, errors.New(b.String())
+}
+
+// isTransientStartupHTTPStatus reports whether the child's startup exit cause
+// is a retryable server/proxy status rather than an explicit rejection.
+func isTransientStartupHTTPStatus(reason string) bool {
+	for _, code := range []string{"408", "429", "500", "502", "503", "504"} {
+		if strings.Contains(reason, "returned "+code) {
+			return true
+		}
+	}
+	return false
 }
 
 // daemonStartupExitReason returns the text that describes why the child
@@ -1395,9 +1538,16 @@ func requireDaemonRestartPreflight(cmd *cobra.Command, profile string) error {
 			if httpErr.StatusCode == http.StatusUnauthorized {
 				return fmt.Errorf("refusing to restart: the server rejected your login token (it may have expired or been revoked); the running daemon was left untouched.\nRun '%s' to sign in again, then rerun 'multica daemon restart'", loginHint)
 			}
-			return fmt.Errorf("refusing to restart: preflight check against %s failed (%w); the running daemon was left untouched", baseURL, err)
+			preflightErr := fmt.Errorf("refusing to restart: preflight check against %s failed (%w); the running daemon was left untouched", baseURL, err)
+			if httpErr.StatusCode >= 500 || httpErr.StatusCode == http.StatusRequestTimeout || httpErr.StatusCode == http.StatusTooManyRequests {
+				return &daemonStartupFailure{kind: daemonStartupFailureServerUnreachable, err: preflightErr}
+			}
+			return preflightErr
 		}
-		return fmt.Errorf("refusing to restart: cannot reach the Multica server at %s (%w); the running daemon was left untouched.\nMake sure the server is running and reachable, then rerun 'multica daemon restart'", baseURL, err)
+		return &daemonStartupFailure{
+			kind: daemonStartupFailureServerUnreachable,
+			err:  fmt.Errorf("refusing to restart: cannot reach the Multica server at %s (%w); the running daemon was left untouched.\nMake sure the server is running and reachable, then rerun 'multica daemon restart'", baseURL, err),
+		}
 	}
 	return nil
 }
@@ -1405,6 +1555,14 @@ func requireDaemonRestartPreflight(cmd *cobra.Command, profile string) error {
 func runDaemonRestart(cmd *cobra.Command, args []string) error {
 	if err := requireHumanLocalCommand("daemon restart"); err != nil {
 		return err
+	}
+	waitForServer, err := daemonWaitForServerFlag(cmd)
+	if err != nil {
+		return err
+	}
+	foreground, _ := cmd.Flags().GetBool("foreground")
+	if foreground && waitForServer > 0 {
+		return fmt.Errorf("--wait-for-server only applies to a background daemon restart; rerun without --foreground")
 	}
 	profile := resolveProfile(cmd)
 	if err := requireKnownProfile(profile); err != nil {
@@ -1429,7 +1587,11 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 		// running there is nothing to lose, so the cheaper start-path checks
 		// (empty-token guard + early child-exit detection) handle it without
 		// this extra server round-trip.
-		if err := requireDaemonRestartPreflight(cmd, profile); err != nil {
+		if _, err := runDaemonStartupWithRetry(waitForServer, func() (bool, error) {
+			return false, requireDaemonRestartPreflight(cmd, profile)
+		}, time.Now, time.Sleep, func(delay time.Duration) {
+			fmt.Fprintf(os.Stderr, "Daemon restart preflight failed because the server is unavailable; retrying in %s...\n", delay)
+		}); err != nil {
 			return err
 		}
 		pid, _ := health["pid"].(float64)

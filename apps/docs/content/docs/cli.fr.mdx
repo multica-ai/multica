@@ -619,7 +619,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 
 | Commande | Sous-commande | Rôle | Options principales |
 | --- | --- | --- | --- |
-| `daemon` | `start` | Démarrer le daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` signifie aucune limite), `--max-concurrent-tasks`, `--no-auto-update` ; chacune a une variable d'environnement `MULTICA_*` correspondante |
+| `daemon` | `start` | Démarrer le daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` signifie aucune limite), `--max-concurrent-tasks`, `--no-auto-update`, `--wait-for-server <duration>` (démarrage/redémarrage en arrière-plan uniquement ; réessaie les échecs de connectivité transitoires au démarrage) ; toutes sauf `--wait-for-server` ont une variable d'environnement `MULTICA_*` correspondante |
 | | `stop` / `status` / `restart` | Arrêter, vérifier l'état, redémarrer (`restart` accepte les mêmes options que `start`) | |
 | | `logs` | Afficher les journaux du daemon | `--follow`, `--lines` |
 | | `disk-usage` | Afficher l'utilisation du disque local | `--by-workspace`, `--by-task`, `--top` |
