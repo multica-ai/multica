@@ -1364,4 +1364,16 @@ describe("sidebar issue lists", () => {
     await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(otherKey)).toBe(true);
   });
+
+  it("marks tree queries stale without triggering refetch on WS updates", () => {
+    const treeKey = issueKeys.tree(WS_ID, ISSUE_ID);
+    qc.setQueryData(treeKey, { root_id: ISSUE_ID, current_id: ISSUE_ID, nodes: [], truncated: false });
+
+    onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, title: "Updated", revision: 2 });
+    expectInvalidated(qc, treeKey);
+
+    qc.setQueryData(treeKey, { root_id: ISSUE_ID, current_id: ISSUE_ID, nodes: [], truncated: false });
+    onIssueCreated(qc, WS_ID, otherIssue);
+    expectInvalidated(qc, treeKey);
+  });
 });
