@@ -186,6 +186,15 @@ describe("sanitizeTrayActiveTasks", () => {
 });
 
 describe("resolveTrayVisualState", () => {
+  it("keeps unread inbox items distinct from the optional activity count", () => {
+    const status = { state: "running", activeTaskCount: 2 } as const;
+    expect(resolveTrayVisualState(status, [], "darwin", false, false, 3).title).toBe("✉︎ 3");
+    expect(resolveTrayVisualState(status, [], "darwin", false, true, 3).title).toBe("2 · ✉︎ 3");
+    expect(resolveTrayVisualState(status, [], "darwin", false, true, 0).title).toBe("2");
+    expect(resolveTrayVisualState(status, [], "linux", false, true, 3).title).toBe("");
+    expect(resolveTrayVisualState({ state: "auth_expired" }, [], "darwin", false, true, 3).title).toBe("");
+  });
+
   it("hides macOS active count by default and shows it only when showTaskCount is enabled", () => {
     expect(
       resolveTrayVisualState(
