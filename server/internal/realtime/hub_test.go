@@ -172,6 +172,41 @@ func (failingScopeAuthorizer) AuthorizeScope(context.Context, string, string, st
 	return false, errors.New("database unavailable")
 }
 
+// deadlineScopeAuthorizer records whether the lookup it was handed can run
+// out, then fails it the way an expired deadline would.
+type deadlineScopeAuthorizer struct{ deadline chan time.Duration }
+
+func (a deadlineScopeAuthorizer) AuthorizeScope(ctx context.Context, _, _, _, _ string) (bool, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		a.deadline <- time.Until(deadline)
+	} else {
+		a.deadline <- -1
+	}
+	return false, context.DeadlineExceeded
+}
+
+func TestClientHandleSubscribeBoundsTheAuthorizationLookup(t *testing.T) {
+	hub := NewHub()
+	auth := deadlineScopeAuthorizer{deadline: make(chan time.Duration, 1)}
+	hub.SetAuthorizer(auth)
+	client := &Client{
+		hub:           hub,
+		send:          make(chan []byte, 1),
+		userID:        testUserID,
+		workspaceID:   testWorkspaceID,
+		subscriptions: make(map[scopeKey]bool),
+	}
+
+	client.handleSubscribe(ScopeTask, "task-id")
+
+	if left := <-auth.deadline; left <= 0 || left > scopeAuthorizeTimeout {
+		t.Fatalf("authorization lookup has %v left, want a deadline within %v", left, scopeAuthorizeTimeout)
+	}
+	if raw := <-client.send; !strings.Contains(string(raw), `"lookup_failed"`) {
+		t.Fatalf("expected lookup_failed, got %s", raw)
+	}
+}
+
 func TestClientHandleSubscribeReportsLookupFailure(t *testing.T) {
 	hub := NewHub()
 	hub.SetAuthorizer(failingScopeAuthorizer{})

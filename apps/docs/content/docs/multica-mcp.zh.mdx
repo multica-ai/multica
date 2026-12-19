@@ -65,6 +65,8 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 multica mcp --workspace <workspace-slug>
 ```
 
+传入 slug 会将连接限定在一个工作区。UUID 只设置默认工作区。工具可用 `workspace` 参数选择令牌有权访问的其他工作区。绑定了工作区的令牌仍只能访问该工作区。
+
 ## 静态密钥兜底（无浏览器或脚本环境）
 
 在 CI、脚本或暂不支持浏览器 OAuth 的客户端中，可在 **设置 → Multica MCP** 展开 **无浏览器环境？改用静态密钥**，按需生成绑定当前工作区的只读（`mcp:read`）或读写（`mcp:read` + `mcp:write`）`mul_` 密钥。该密钥无法调用常规 REST API，也无法跨工作区访问。
@@ -88,20 +90,38 @@ multica mcp --workspace <workspace-slug>
 
 ## 工具集与只读 MCP Resources
 
-### 13 个精选工具
+### 14 个精选工具
 
-只读工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+只读工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`。
+
+`list_members` 可按姓名或邮箱（`query`）查找可见的工作区成员，并返回 `current_user_id`。创建或更新任务时，将成员的 `user_id` 用作 `assignee_id` 并设置 `assignee_type: member`；筛选任务时也使用同一个 `user_id`。成员关系记录的 ID 不是负责人 ID。
+
+用 `list_docs` 分页时，保持 `scope` 不变，把返回的 `next_offset` 作为下次调用的 `offset`，直到响应中不再有 `next_offset`。这里的偏移量按文档数计算。每页都会返回文件夹列表，翻页期间增删文档可能导致遗漏或重复。
 
 写入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
 
+`create_issue` 和 `update_issue` 可用 `YYYY-MM-DD` 格式设置 `start_date` 和 `due_date`。调用 `update_issue` 时，传 `null` 或 `""` 可清空对应日期，省略字段则保留原值。一起提交 `description_edits` 和其他字段时，会先应用描述修改。如果第二次写入失败，先重新读取任务再重试。
+
 所有调用都会严格执行工作区成员权限、私有项目/文档 ACL 以及机器凭据护栏；只读授权会自动隐藏写入工具，并在服务端直接拒绝写入调用。
+
+`content[0].text` 中的 JSON 最多为 60,000 字节。结果超过此限制时，服务器会缩短较长的文本和列表，将 `truncated` 设为 `true`，在 `truncated_fields` 中列出受影响的顶层字段，并在 `continuation` 中说明如何查看剩余内容，例如在 Multica 中打开任务。部分工具会自行控制结果大小：`list_docs`、`get_doc` 和 `get_issue` 返回 `next_offset` 或 `next_cursor` 用于续读，`list_members` 只设置 `truncated`。如果读取时无法在此限制内返回有用的数据，工具会将 `isError` 设为 `true` 并返回错误码 `result_too_large`。成功的写入不会被报告为错误：如果连简短预览都放不下，结果只保留已写入对象的 ID 和版本。不要因为结果被缩短而重复写入。
+
+### 读取长文档和讨论
+
+`resources/read` 会截断超过 60,000 字节的 Markdown。要读全内容，请改用对应工具，每次传入同一个文档或任务 ID。
+
+- 读取**文档**时，用 `doc_id` 调用 `get_doc`。将返回的 `next_offset` 作为下次调用的 `offset`，直到响应中不再有 `next_offset`。
+- 查看**讨论**时，用 `issue` 调用 `get_issue` 获取线程摘要。要展开某个线程，将根评论 ID 传给 `thread_id`。要读更早的线程或回复，把 `next_cursor` 作为 `cursor` 传回，保持 `thread_id` 不变。更早的置顶评论需单独请求，把 `pinned_next_cursor` 传给 `cursor`。
+- 要续读**任务描述或评论**，调用 `get_issue` 时，将 `content_of` 设为 `"description"` 或评论 ID，分别用 `description_next_offset` 或 `content_next_offset` 作为 `offset`。读取 `omitted_issue_fields` 列出的字段时，将字段名传给 `content_of`，从偏移量 0 开始，后续每次都带上首段返回的 `digest`。按 `next_offset` 续读，直到它不再出现。
+
+`get_doc` 和 `get_issue` 的文本偏移量按字节计算。如果版本号变化或摘要不匹配，丢弃已读片段，从偏移量 0 重新读取。
 
 ### 只读 MCP Resources
 
-支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（返回最近活跃的 20 条资源）与 `resources/read` 以 Markdown 格式直接读取：
+支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（最多 10 个任务、5 篇文档和 5 个项目）与 `resources/read` 以 Markdown 格式直接读取：
 
 - `multica://w/{slug}/issues/{identifier}` — 任务元信息、正文描述、置顶评论与近期讨论摘要
-- `multica://w/{slug}/docs/{id}` — 文档元信息与完整 Markdown 内容
+- `multica://w/{slug}/docs/{id}` — 文档元信息与 Markdown 内容
 - `multica://w/{slug}/projects/{id}` — 项目概览、关联文档与活跃任务列表
 
 ## 已连接的客户端与调用记录审计

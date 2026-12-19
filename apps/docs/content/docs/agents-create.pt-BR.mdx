@@ -162,7 +162,7 @@ A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
 | **Da biblioteca do espaço de trabalho** | Servidores compartilhados do espaço de trabalho atribuídos a este agente; veja a próxima seção. |
 | **Herdados do runtime** | Configuração do próprio usuário na ferramenta de código com IA na máquina do runtime, somente leitura. Só pode ser lida enquanto um runtime local está online. |
 
-Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**.
+Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução falha antes de começar; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 

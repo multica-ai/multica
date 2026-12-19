@@ -100,7 +100,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Agents as teammates](https://multica.ai/docs/agents) →** Give each one a name, a provider, and a runtime — they show up on the board like anyone else.
 - **[Squads](https://multica.ai/docs/squads) →** Put agents and people on one team; the leader routes the work.
 - **[Skills](https://multica.ai/docs/skills) →** Turn a solved problem into a playbook every agent reuses.
-- **[Your own runtime](https://multica.ai/docs/daemon-runtimes) →** Their desk is your machine — a daemon on your laptop or cloud box. Code never leaves it.
+- **[Your own runtime](https://multica.ai/docs/daemon-runtimes) →** The daemon runs your tools on your laptop or server. Execution logs sent to Multica can include code snippets.
 
 ## Hand off the work.
 
@@ -176,8 +176,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-On Windows, set `$env:MULTICA_MODE="with-server"`, then run the PowerShell installer:
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`.
+On Windows, run both steps in PowerShell.
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 This pulls the official images from GHCR and requires Docker. See the
 [Self-Hosting Guide](SELF_HOSTING.md); if the selected GHCR tag has not been published yet,
@@ -201,8 +206,10 @@ that machine.
 you just connected, pick a provider, and give it a name — or let **Build with AI** generate the
 configuration from a description. That name is how it shows up on the board and in comments.
 
-**3. Assign it something.** File an issue and set the agent as assignee. It picks the task up,
-runs it on your machine, comments as it goes, and moves the issue to review when it's done.
+**3. Assign it something.** Create an issue in **Todo** and assign it to the agent to start a run
+on your machine. **Backlog** also starts runs by default in new workspaces. If **Auto-start** is off
+for Backlog under **Settings → Workflows → Status library**, move the issue to **Todo** when you're ready.
+The agent comments as it goes and moves the issue to **In Review** when it's done.
 
 Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial)
 

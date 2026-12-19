@@ -70,6 +70,9 @@ vi.mock("@multica/core/inbox/mutations", () => ({
   useMarkInboxRead: () => ({ mutate: state.markRead }),
   useMarkInboxUnread: () => ({ mutate: state.markUnread }),
   useDeleteInbox: () => ({ mutateAsync: state.deleteInbox, isPending: false }),
+  MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+  useMarkDoneArchiveInbox: () => ({ mutate: vi.fn() }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
@@ -410,7 +413,9 @@ describe("InboxSection", () => {
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
     const theirs = await screen.findByText("Their comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
     fireEvent.click(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: label }));
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n1", issueId: "issue-a", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n1", issueId: "issue-a", scope: "issue" }),
+    );
   });
 
   it("closes the card when the row is pressed, and keeps a pending hover from reopening it", async () => {
@@ -806,7 +811,7 @@ describe("InboxSection", () => {
   it("snoozes a row from its hover button", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
     fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 day/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^(Tomorrow|Today)/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n1", until: expect.any(Date) });
   });
 

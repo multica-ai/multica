@@ -643,7 +643,7 @@ export function CollectionList<T>({
     <div
       ref={attachScroller}
       data-tab-scroll-root={scrollKey}
-      className="min-h-0 flex-1 overflow-auto @container"
+      className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable] @container"
     >
       {grid}
     </div>

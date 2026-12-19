@@ -92,6 +92,7 @@ import type {
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
+  AgentQuestionAnswerItem,
   Comment,
   CommentTriggerPreview,
   IssueTriggerPreview,
@@ -142,6 +143,7 @@ import type {
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
   ChatPinnedAgent,
@@ -342,9 +344,10 @@ import type {
 } from "../feedback/types";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
-import { getCurrentSlug } from "../platform/workspace-storage";
+import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
+import { ApiError, errorCode } from "./errors";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
@@ -440,8 +443,11 @@ import {
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
+  WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
+  RuntimeRestartSchema,
+  type RuntimeRestart,
   SearchIssuesResponseSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
@@ -601,7 +607,9 @@ import {
   ListQuickActionsResponseSchema,
   EMPTY_QUICK_ACTION,
   EMPTY_LIST_QUICK_ACTIONS_RESPONSE,
+  AnswerCommentQuestionResponseSchema,
   CommentSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_COMMENT,
   EMPTY_ISSUE_PROPERTY,
   EMPTY_LIST_PROPERTIES_RESPONSE,
@@ -670,6 +678,8 @@ import {
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
+  GithubStarCheckResponseSchema,
+  GithubStarActionResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -769,26 +779,7 @@ function parseRuntimeUpdate(raw: unknown, endpoint: string): RuntimeUpdate {
   return parsed;
 }
 
-export class ApiError extends Error {
-  readonly status: number;
-  readonly statusText: string;
-  // Raw decoded JSON body (when the server returned one). Carries structured
-  // error fields like `code` so callers can branch on machine-readable
-  // identifiers instead of pattern-matching the human-readable message.
-  readonly body?: unknown;
-  // How long the server asked the client to wait before trying again, from a
-  // `Retry-After` header (seconds or an HTTP date). Absent when not sent.
-  readonly retryAfterMs?: number;
-
-  constructor(message: string, status: number, statusText: string, body?: unknown, retryAfterMs?: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.statusText = statusText;
-    this.body = body;
-    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
-  }
-}
+export { ApiError, errorCode } from "./errors";
 
 /** A `Retry-After` value in milliseconds, or undefined when absent or unreadable. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -844,12 +835,6 @@ function assertIssueCreatePropertiesSnapshot(
   }
 }
 
-// errorCode extracts the stable `code` a handler attaches to a failure
-// (writeErrorCode), so a caller can render its own localized sentence instead
-// of toasting the server's English one. Returns undefined for a non-ApiError,
-// or a server that did not send one — the caller then falls back to
-// err.message, which is what every endpoint that has not adopted this yet
-// produces.
 /** The server predates batch label / property operations and ignored them. */
 export class BatchOpsUnsupportedError extends Error {
   constructor() {
@@ -867,13 +852,6 @@ export function isAccessNotAllowedError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && errorCode(err) === ACCESS_NOT_ALLOWED_CODE;
 }
 
-export function errorCode(err: unknown): string | undefined {
-  if (err instanceof ApiError && err.body && typeof err.body === "object") {
-    const code = (err.body as { code?: unknown }).code;
-    if (typeof code === "string" && code.length > 0) return code;
-  }
-  return undefined;
-}
 
 // dispatchReasonCode extracts the stable, machine-readable admission reason
 // (MUL-4525) from a blocked-trigger error's structured body, when present. UI
@@ -953,6 +931,16 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
     if (skill.id) return skill;
   }
   throw new Error(result.reason || "Import failed");
+}
+
+/**
+ * A single skill has no safe empty shape: an id-less skill would render as an
+ * editable page whose Save targets no skill. Fail the call instead.
+ */
+function requireSkill(raw: unknown, endpoint: string): Skill {
+  const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
+  if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
+  return skill;
 }
 
 /**
@@ -1339,7 +1327,13 @@ export class ApiClient {
     const token = this.getToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by this
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWsId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
     const csrf = this.readCsrfValue();
     if (csrf) headers[CSRF_HEADER] = csrf;
     const id = this.options.identity;
@@ -1421,12 +1415,23 @@ export class ApiClient {
     // Rebuilt per attempt rather than captured once: authHeaders() reads the
     // CSRF cookie at call time, and the retry below exists precisely because
     // that cookie may have just been replaced.
-    const buildHeaders = (): Record<string, string> => ({
-      "X-Request-ID": rid,
-      ...this.authHeaders(),
-      ...(init?.extraHeaders ?? {}),
-      ...((init?.headers as Record<string, string>) ?? {}),
-    });
+    const buildHeaders = (): Record<string, string> => {
+      const callHeaders: Record<string, string> = {
+        ...(init?.extraHeaders ?? {}),
+        ...((init?.headers as Record<string, string>) ?? {}),
+      };
+      const headers: Record<string, string> = {
+        "X-Request-ID": rid,
+        ...this.authHeaders(),
+        ...callHeaders,
+      };
+      // A per-call slug names another workspace: drop the ambient id rather
+      // than send one that contradicts it.
+      if ("X-Workspace-Slug" in callHeaders && !("X-Workspace-ID" in callHeaders)) {
+        delete headers["X-Workspace-ID"];
+      }
+      return headers;
+    };
 
     // Captured before the request so a late 401 can be matched against the
     // credential it actually used, not whatever is current when it lands.
@@ -1693,6 +1698,41 @@ export class ApiClient {
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/star-prompt/starred",
     });
+  }
+
+  async dismissStarPrompt(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/dismiss", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/star-prompt/dismiss",
+    });
+  }
+
+  async checkGithubStarViaDaemon(): Promise<{
+    status: "starred" | "not_starred" | "unavailable";
+    probe_token?: string;
+  }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/check", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarCheckResponseSchema,
+      { status: "unavailable" },
+      { endpoint: "POST /api/me/star-prompt/github-star/check" },
+    );
+  }
+
+  async starGithubRepoViaDaemon(probeToken: string): Promise<{ ok: boolean }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/star", {
+      method: "POST",
+      body: JSON.stringify({ probe_token: probeToken }),
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarActionResponseSchema,
+      { ok: false },
+      { endpoint: "POST /api/me/star-prompt/github-star/star" },
+    );
   }
 
   // Account deletion (MUL-10578). Session-only on the server: a personal
@@ -2318,9 +2358,19 @@ export class ApiClient {
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    /**
+     * Optional Idempotency-Key (GH #12953 / #8221). Reused on retry so a
+     * timed-out POST that already committed cannot create a duplicate.
+     */
+    idempotencyKey?: string,
   ): Promise<Comment> {
     return this.fetch(`/api/issues/${issueId}/comments`, {
       method: "POST",
+      // Passed via headers (not extraHeaders): this.fetch overwrites
+      // extraHeaders with Content-Type only.
+      ...(idempotencyKey
+        ? { headers: { "Idempotency-Key": idempotencyKey } }
+        : {}),
       body: JSON.stringify({
         content,
         type: type ?? "comment",
@@ -2375,6 +2425,24 @@ export class ApiClient {
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
+    });
+  }
+
+  /**
+   * Answer an agent question card (MUL-7067). The server records the first
+   * valid answer and posts it as the member's reply under the question; a
+   * question that was already answered rejects with 409.
+   */
+  async answerCommentQuestion(
+    commentId: string,
+    answers: AgentQuestionAnswerItem[],
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
+      method: "POST",
+      body: JSON.stringify({ answers }),
+    });
+    return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
+      endpoint: "POST /api/comments/:id/question-answer",
     });
   }
 
@@ -3349,6 +3417,16 @@ export class ApiClient {
     );
   }
 
+  async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {
+    const raw = await this.fetch<unknown>("/api/runtimes/rate-limits");
+    return parseWithFallback<WorkspaceRuntimeRateLimitsResponse>(
+      raw,
+      WorkspaceRuntimeRateLimitsResponseSchema,
+      { rate_limits: {} },
+      { endpoint: "GET /api/runtimes/rate-limits" },
+    );
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },
@@ -3494,6 +3572,22 @@ export class ApiClient {
       DashboardFailureBySquadListSchema,
       "GET /api/dashboard/failures/by-squad",
     );
+  }
+
+  async runtimeRestart(
+    runtimeId: string,
+    action?: { instance_id: string; previous_id: string } | { cancel: string },
+  ): Promise<RuntimeRestart | null> {
+    const cancel = action && "cancel" in action
+      ? "/" + encodeURIComponent(action.cancel) + "/cancel"
+      : "";
+    const raw = await this.fetch<unknown>(
+      "/api/runtimes/" + encodeURIComponent(runtimeId) + "/restart" + cancel,
+      action ? { method: "POST", body: cancel ? undefined : JSON.stringify(action) } : undefined,
+    );
+    return parseWithFallback<RuntimeRestart | null>(raw, RuntimeRestartSchema, null, {
+      endpoint: "/api/runtimes/:id/restart",
+    });
   }
 
   // queue_when_busy: a busy daemon holds the update and installs it once
@@ -4572,7 +4666,8 @@ export class ApiClient {
   }
 
   async getSkill(id: string): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`);
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`);
+    return requireSkill(raw, "GET /api/skills/:id");
   }
 
   async createSkill(data: CreateSkillRequest): Promise<Skill> {
@@ -4583,10 +4678,11 @@ export class ApiClient {
   }
 
   async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`, {
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
+    return requireSkill(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
@@ -4780,6 +4876,7 @@ export class ApiClient {
     if (params?.client) query.set("client", params.client);
     if (params?.comment_id) query.set("comment_id", params.comment_id);
     if (params?.before) query.set("before", params.before);
+    if (params?.include_clients === false) query.set("include_clients", "false");
     if (params?.limit) query.set("limit", String(params.limit));
     const qs = query.toString();
     const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
@@ -4857,11 +4954,11 @@ export class ApiClient {
       title?: string;
       project_id?: string | null;
     },
-    workspaceSlug?: string,
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
     return this.fetch("/api/chat/sessions", {
       method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }
@@ -4980,7 +5077,7 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
@@ -4992,6 +5089,7 @@ export class ApiClient {
     }
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
+      headers: workspaceHeader(options?.workspace),
       body: JSON.stringify(body),
     });
     const response = parseWithFallback<SendChatMessageResponse | null>(
@@ -5201,7 +5299,8 @@ export class ApiClient {
     });
   }
 
-  // Fetches the raw bytes of a text-previewable attachment.
+  // Fetches the text of a text-previewable attachment. The server converts
+  // UTF-16 files with a byte order mark to UTF-8 and sends other bytes as is.
   //
   // The endpoint sidesteps CloudFront CORS (not configured on the CDN) and
   // bypasses Content-Disposition: attachment for the `text/*` family, both
@@ -5232,6 +5331,32 @@ export class ApiClient {
     }
     return {
       text: await res.text(),
+      originalContentType: res.headers.get("X-Original-Content-Type") ?? "",
+    };
+  }
+
+  // Fetches the raw bytes of an allowlisted client-parsed binary attachment
+  // (XLSX, DOCX, ZIP, TAR/TGZ/TAR.GZ) through the authenticated binary-preview
+  // proxy. Mirrors getAttachmentTextContent so 413 / 415 translate to the same
+  // typed Preview*Error fallbacks.
+  async getAttachmentBinaryContent(
+    id: string,
+    workspace?: WorkspaceScope,
+  ): Promise<{ data: ArrayBuffer; originalContentType: string }> {
+    let res: Response;
+    try {
+      res = await this.fetchRaw(`/api/attachments/${id}/preview-binary`, {
+        headers: workspaceHeader(workspace),
+      });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 413) throw new PreviewTooLargeError();
+        if (err.status === 415) throw new PreviewUnsupportedError();
+      }
+      throw err;
+    }
+    return {
+      data: await res.arrayBuffer(),
       originalContentType: res.headers.get("X-Original-Content-Type") ?? "",
     };
   }

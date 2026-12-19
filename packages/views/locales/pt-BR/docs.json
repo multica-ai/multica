@@ -68,6 +68,7 @@
     "save_failed": "Não salvo · Tentar novamente",
     "retry": "Tentar novamente",
     "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
+    "solo_long": "A coedição ao vivo fica desativada acima de {{max}} caracteres. Você ainda pode editar e salvar.",
     "too_long": "O limite é de {{max}} caracteres. Este documento tem {{actual}}. Encurte o texto para salvar as alterações.",
     "too_long_uncounted": "O limite é de {{max}} caracteres. Encurte o texto para salvar as alterações.",
     "reload": "Recarregar versão mais recente",
@@ -118,7 +119,8 @@
     "errors": {
       "save": "Não foi possível publicar o comentário",
       "delete": "Não foi possível excluir o comentário",
-      "resolve": "Não foi possível atualizar o comentário"
+      "resolve": "Não foi possível atualizar o comentário",
+      "quote_limit": "Selecione até {{count}} caracteres por vez."
     },
     "run_waiting_retry": "Aguardando nova tentativa"
   },

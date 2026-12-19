@@ -269,6 +269,7 @@ function PaletteFrame({
   recordIntent: (e: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey">) => void;
 }) {
   const { t } = useT("search");
+  const { t: tInbox } = useT("inbox");
   const reduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const wsId = useWorkspaceId();
@@ -279,6 +280,9 @@ function PaletteFrame({
   const contexts = useMemo(() => entries.map((entry) => entry.context), [entries]);
   const [rawQuery, setRawQuery] = useState("");
   const current = stack[stack.length - 1] ?? null;
+  const placeholder = current?.page.type === "issue-snooze"
+    ? tInbox(($) => $.snooze.input_placeholder)
+    : current ? t(($) => $.page_placeholder) : t(($) => $.placeholder);
   const inputValue = current ? pageQuery : rawQuery;
 
   // The selected row's value. cmdk picks the first row only when it is empty.
@@ -469,7 +473,7 @@ function PaletteFrame({
           <CommandPrimitive.Input
             ref={inputRef}
             autoFocus
-            placeholder={current ? t(($) => $.page_placeholder) : t(($) => $.placeholder)}
+            placeholder={placeholder}
             value={inputValue}
             onValueChange={(value) => (current ? setPageQuery(value) : setRawQuery(value))}
             onKeyDown={handleKeyDown}
