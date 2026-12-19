@@ -387,3 +387,13 @@ describe("parseUnifiedDiff", () => {
     ]);
   });
 });
+
+it("keeps the next file separate when a copied replacement hunk ends after its deletion", () => {
+  const parsed = parseUnifiedDiff([
+    "--- a/one.ts", "+++ b/one.ts", "@@ -1 +1 @@", "-unfinished",
+    "--- a/two.ts", "+++ b/two.ts", "@@ -1 +1 @@", "-original", "+replacement",
+  ].join("\n"));
+
+  expect(parsed.files.map(({ displayPath, additions, deletions }) => [displayPath, additions, deletions]))
+    .toEqual([["one.ts", 0, 1], ["two.ts", 1, 1]]);
+});

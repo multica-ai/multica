@@ -1255,6 +1255,9 @@ importers:
       '@hocuspocus/provider':
         specifier: 'catalog:'
         version: 4.9.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      '@mattbusel/throng-review':
+        specifier: git+https://github.com/Mattbusel/throng.git#fd6da3d9f99a845a6fd16a3b29255f2c13b6d314
+        version: https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314
       '@multica/core':
         specifier: workspace:*
         version: link:../core
@@ -3067,6 +3070,12 @@ packages:
   '@malept/flatpak-bundler@0.4.0':
     resolution: {integrity: sha512-9QOtNffcOF/c1seMCDnjckb3R9WHcG34tky+FHpNKKCW0wc/scYLwMtO+ptyGUfMW0/b/n4qRiALlaFHc9Oj7Q==}
     engines: {node: '>= 10.0.0'}
+
+  '@mattbusel/throng-review@https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314':
+    resolution: {tarball: https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314}
+    version: 0.2.0
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@mdx-js/mdx@3.1.1':
     resolution: {integrity: sha512-f6ZO2ifpwAQIpzGWaBQT2TXxPv6z3RBzQKpVftEWN78Vl/YweF1uwussDx8ECAXVtr3Rs89fKyG9YlzUs9DyGQ==}
@@ -14326,6 +14335,8 @@ snapshots:
       tmp-promise: 3.0.3
     transitivePeerDependencies:
       - supports-color
+
+  '@mattbusel/throng-review@https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314': {}
 
   '@mdx-js/mdx@3.1.1':
     dependencies:

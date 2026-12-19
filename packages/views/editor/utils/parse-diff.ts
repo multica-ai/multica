@@ -1,3 +1,5 @@
+import { patchCoordinates } from "@mattbusel/throng-review/coordinates";
+
 /**
  * Unified diff / git patch parser for `.diff` and `.patch` attachment previews.
  *
@@ -122,12 +124,6 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
   // Set once `rename from` / `rename to` name the current file. Those lines
   // carry no prefix, so the `---` / `+++` lines must not overwrite them.
   let hasRenamePaths = false;
-  let oldLine = 0;
-  let newLine = 0;
-  let oldRemaining = 0;
-  let newRemaining = 0;
-  let inHunk = false;
-
   const finalizeFile = (file: DiffFile | null) => {
     if (!file) return;
     if (file.oldPath === "/dev/null" || file.status === "added") {
@@ -155,27 +151,9 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i]!;
 
-    // Leave hunk state once all declared old and new lines have been consumed
-    // (unless followed by `\ No newline at end of file`), or if a line cannot
-    // possibly belong to a hunk body (e.g. a subsequent `diff --git` or `@@`).
-    const isHunkBodyLine =
-      line.startsWith("+") ||
-      line.startsWith("-") ||
-      line.startsWith(" ") ||
-      line === "" ||
-      line.startsWith("\\");
-    if (
-      inHunk &&
-      (!isHunkBodyLine || (oldRemaining <= 0 && newRemaining <= 0 && !line.startsWith("\\")))
-    ) {
-      inHunk = false;
-      oldRemaining = 0;
-      newRemaining = 0;
-    }
-
     // Always starts a new file, even when its paths cannot be read here:
     // otherwise this file's changes would be shown under the previous one.
-    if (!inHunk && line.startsWith(GIT_DIFF_PREFIX)) {
+    if (line.startsWith(GIT_DIFF_PREFIX)) {
       finalizeFile(current);
       const paths = splitGitHeaderPaths(line.slice(GIT_DIFF_PREFIX.length).trim());
       pathPrefix = DEFAULT_PATH_PREFIX_RE;
@@ -189,16 +167,13 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
         stripPathPrefix(newPath, pathPrefix),
       );
       hasRenamePaths = false;
-      inHunk = false;
-      oldRemaining = 0;
-      newRemaining = 0;
       continue;
     }
 
     // Only recognize `--- ` / `+++ ` as file headers OUTSIDE an active hunk:
     // inside a hunk, removing `-- removed` followed by adding `++ added`
     // renders literally as `--- removed` and `+++ added`.
-    if (!inHunk && line.startsWith("--- ")) {
+    if (line.startsWith("--- ")) {
       const oldPath = parseFileLinePath(line.slice(4), pathPrefix);
       if (!current || current.lines.length > 0 || current.binary || current.newPath) {
         const currentIsFreshGitHeader =
@@ -216,7 +191,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       continue;
     }
 
-    if (!inHunk && line.startsWith("+++ ")) {
+    if (line.startsWith("+++ ")) {
       const newPath = parseFileLinePath(line.slice(4), pathPrefix);
       if (!current) {
         current = createEmptyFile("", newPath);
@@ -226,7 +201,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       continue;
     }
 
-    if (!inHunk && current) {
+    if (current) {
       if (line === "-- ") {
         // `git format-patch` signature separator ends the current patch, NOT
         // the entire multi-commit stream (more `From ...` / `diff --git`
@@ -235,8 +210,6 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
         current = null;
         pathPrefix = DEFAULT_PATH_PREFIX_RE;
         hasRenamePaths = false;
-        oldRemaining = 0;
-        newRemaining = 0;
         continue;
       }
       if (line.startsWith("new file mode")) {
@@ -271,60 +244,8 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       if (!current) {
         current = createEmptyFile("", "");
       }
-      oldLine = Number.parseInt(hunkMatch[1]!, 10);
-      oldRemaining = hunkMatch[2] !== undefined ? Number.parseInt(hunkMatch[2], 10) : 1;
-      newLine = Number.parseInt(hunkMatch[3]!, 10);
-      newRemaining = hunkMatch[4] !== undefined ? Number.parseInt(hunkMatch[4], 10) : 1;
-      inHunk = true;
-      current.lines.push({
-        kind: "hunk",
-        content: line,
-        oldLine: null,
-        newLine: null,
-      });
-      continue;
-    }
-
-    if (inHunk && current) {
-      if (line.startsWith("+")) {
-        current.additions++;
-        newRemaining = Math.max(0, newRemaining - 1);
-        current.lines.push({
-          kind: "add",
-          content: line.slice(1),
-          oldLine: null,
-          newLine: newLine++,
-        });
-      } else if (line.startsWith("-")) {
-        current.deletions++;
-        oldRemaining = Math.max(0, oldRemaining - 1);
-        current.lines.push({
-          kind: "del",
-          content: line.slice(1),
-          oldLine: oldLine++,
-          newLine: null,
-        });
-      } else if (line.startsWith("\\")) {
-        current.lines.push({
-          kind: "meta",
-          content: line,
-          oldLine: null,
-          newLine: null,
-        });
-      } else if (line.startsWith(" ") || line === "") {
-        oldRemaining = Math.max(0, oldRemaining - 1);
-        newRemaining = Math.max(0, newRemaining - 1);
-        current.lines.push({
-          kind: "context",
-          content: line.startsWith(" ") ? line.slice(1) : "",
-          oldLine: oldLine++,
-          newLine: newLine++,
-        });
-      } else {
-        inHunk = false;
-        oldRemaining = 0;
-        newRemaining = 0;
-      }
+      current.lines.push({ kind: "hunk", content: line, oldLine: null, newLine: null });
+      i = readHunk(current, rawLines, i);
     }
   }
 
@@ -338,4 +259,31 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
   }
 
   return { files, totalAdditions, totalDeletions };
+}
+
+// Leave the first unconsumed row to the file parser. If a partial hunk has
+// exhausted only its old side, a following --- header cannot be a deletion.
+function readHunk(file: DiffFile, lines: string[], start: number): number {
+  let end = start + 1;
+  while (end < lines.length && !lines[end]!.startsWith("@@") && !lines[end]!.startsWith(GIT_DIFF_PREFIX)) {
+    end++;
+  }
+
+  let cursor = start;
+  function consumeMarkers() {
+    while (cursor + 1 < end && lines[cursor + 1]!.startsWith("\\")) {
+      file.lines.push({ kind: "meta", content: lines[++cursor]!, oldLine: null, newLine: null });
+    }
+  }
+
+  const patch = lines.slice(start, end).join("\n") + "\n";
+  for (const { type, oldLine, newLine } of patchCoordinates(patch)) {
+    consumeMarkers();
+    const kind = type === "added" ? "add" : type === "removed" ? "del" : "context";
+    if (kind === "add") file.additions++;
+    if (kind === "del") file.deletions++;
+    file.lines.push({ kind, content: lines[++cursor]!.slice(1), oldLine, newLine });
+  }
+  consumeMarkers();
+  return cursor;
 }

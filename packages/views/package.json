@@ -106,6 +106,7 @@
     "@dnd-kit/utilities": "catalog:",
     "@floating-ui/dom": "^1.7.6",
     "@hocuspocus/provider": "catalog:",
+    "@mattbusel/throng-review": "git+https://github.com/Mattbusel/throng.git#fd6da3d9f99a845a6fd16a3b29255f2c13b6d314",
     "@multica/core": "workspace:*",
     "@multica/ui": "workspace:*",
     "@tanstack/react-virtual": "catalog:",
