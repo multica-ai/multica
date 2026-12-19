@@ -224,10 +224,13 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, properties, last_activity_at, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, COALESCE($17::jsonb, '{}'::jsonb), now(), COALESCE($18::uuid, gen_random_uuid())
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE $10::uuid IS NULL
+   OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE)
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueParams struct {
@@ -251,6 +254,11 @@ type CreateIssueParams struct {
 	ID            pgtype.UUID `json:"id"`
 }
 
+// A sub-issue takes the FOR KEY SHARE lock on its parent that the
+// issue.parent_issue_id foreign key used to take (MUL-11573). An issue delete
+// holds its issue FOR UPDATE while it detaches the children, so a sub-issue
+// created under a parent that is being deleted waits for the delete and then
+// is not created (pgx.ErrNoRows) rather than pointing at a deleted parent.
 func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssue,
 		arg.WorkspaceID,
@@ -316,10 +324,13 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, $17, $18, COALESCE($19::jsonb, '{}'::jsonb), now(), COALESCE($20::uuid, gen_random_uuid()), $21
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE $10::uuid IS NULL
+   OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE)
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueWithOriginParams struct {
@@ -346,6 +357,7 @@ type CreateIssueWithOriginParams struct {
 	RequesterUserID pgtype.UUID `json:"requester_user_id"`
 }
 
+// Locks the parent as CreateIssue does (MUL-11573).
 func (q *Queries) CreateIssueWithOrigin(ctx context.Context, arg CreateIssueWithOriginParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssueWithOrigin,
 		arg.WorkspaceID,
@@ -480,6 +492,10 @@ type DeleteIssueParams struct {
 // but a future loader bypass or a new caller skipping the loader would be
 // silently catastrophic without this guard. See incident #1661.
 //
+// Rows that name the issue through a legacy foreign key are not left to it:
+// the caller deletes the issue's tasks and runs DeleteIssueDependents first,
+// in the same transaction (deleteIssueRows).
+//
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
 // The mirrored PR rows themselves belong to the connection, not the issue, so
@@ -494,10 +510,96 @@ type DeleteIssueParams struct {
 // graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
 // child events are cleared in two CTEs: an OR of the two subqueries cannot use
 // either index and scans the whole table.
-// task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
-// so their receipts are swept here by the issue_id copied onto each row.
+// task_context_receipt has no FK. The caller deletes the issue's tasks before
+// this, through DeleteTaskBatch, which sweeps their receipts by task_id; this
+// arm takes the rest by the issue_id copied onto each row.
 func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error {
 	_, err := q.db.Exec(ctx, deleteIssue, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const deleteIssueDependents = `-- name: DeleteIssueDependents :exec
+WITH target AS (
+    SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+target_comments AS MATERIALIZED (
+    SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
+),
+deleted_comment_reactions AS (
+    DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_comment_attachments AS (
+    DELETE FROM attachment
+    WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+      AND attachment.issue_id IS DISTINCT FROM $1
+),
+detached_trigger_comments AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL
+    WHERE trigger_comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_attachments AS (
+    DELETE FROM attachment WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_activity AS (
+    DELETE FROM activity_log WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_inbox AS (
+    DELETE FROM inbox_item WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependencies AS (
+    DELETE FROM issue_dependency WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependents AS (
+    DELETE FROM issue_dependency
+    WHERE depends_on_issue_id IN (SELECT target.id FROM target)
+      AND issue_dependency.issue_id <> $1
+),
+deleted_pull_request_links AS (
+    DELETE FROM issue_pull_request WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_reactions AS (
+    DELETE FROM issue_reaction WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_subscribers AS (
+    DELETE FROM issue_subscriber WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_labels AS (
+    DELETE FROM issue_to_label WHERE issue_id IN (SELECT target.id FROM target)
+),
+detached_autopilot_runs AS (
+    UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+)
+DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments)
+`
+
+type DeleteIssueDependentsParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Does what the legacy foreign keys to the issue do when it is deleted
+// (MUL-11573), so the delete no longer depends on them: every row that names
+// the issue is deleted, except autopilot runs, which keep their history with
+// issue_id cleared. The issue's comments go with what hangs off them: their
+// reactions and attachments, and the trigger_comment_id of any task they
+// triggered. The issue's tasks are not here; the caller deletes them first, a
+// bounded page at a time (deleteOwnerTasks), because one issue can own more
+// task transcript than a single statement should delete.
+//
+// The caller holds the issue FOR UPDATE (LockIssueForDelete). Every writer of
+// these rows takes FOR KEY SHARE on the issue (or on the comment, for comment
+// reactions and attachments) in the writing statement or an earlier one of
+// its transaction, so a write that got in first has committed before this
+// statement reads and one that waits finds the issue gone and writes nothing.
+//
+// Same workspace-checked target as DeleteIssue. Every arm is an index lookup
+// on the child's issue or comment key: this runs once per deleted issue while
+// the workspace's issue-blocker graph lock is held (MUL-11359).
+// A comment attachment normally carries the issue id too and goes with the
+// issue's attachments below; this arm takes the ones that do not.
+// Two arms, one per index: an OR of the two columns would scan the table.
+func (q *Queries) DeleteIssueDependents(ctx context.Context, arg DeleteIssueDependentsParams) error {
+	_, err := q.db.Exec(ctx, deleteIssueDependents, arg.ID, arg.WorkspaceID)
 	return err
 }
 
@@ -2461,6 +2563,12 @@ WHERE i.id = changed.id
   -- from the same snapshot; EvalPlanQual re-evaluates this target-row predicate
   -- after waiting for the first writer, leaving the stale writer with 0 rows.
   AND ($2::bigint IS NULL OR i.revision = $2::bigint)
+  -- A new parent takes the FOR KEY SHARE lock the issue.parent_issue_id
+  -- foreign key used to take (MUL-11573): moving an issue under a parent that
+  -- is being deleted waits for the delete and then writes nothing.
+  AND (changed.next_parent_issue_id IS NULL
+       OR changed.next_parent_issue_id IS NOT DISTINCT FROM changed.parent_issue_id
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = changed.next_parent_issue_id FOR KEY SHARE))
 RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 

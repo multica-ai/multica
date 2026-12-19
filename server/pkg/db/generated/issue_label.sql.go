@@ -47,6 +47,7 @@ WITH inserted AS (
         SELECT 1 FROM issue i
         WHERE i.id = $1::uuid
           AND i.workspace_id = $3::uuid
+        FOR KEY SHARE
     )
       AND EXISTS (
         SELECT 1 FROM issue_label l
@@ -78,6 +79,9 @@ type AttachLabelToIssueRow struct {
 	IssueRevision int64 `json:"issue_revision"`
 }
 
+// FOR KEY SHARE is the lock the issue_to_label.issue_id foreign key used to
+// take (MUL-11573): a label attached while the issue is being deleted waits for
+// the delete and then attaches nothing.
 func (q *Queries) AttachLabelToIssue(ctx context.Context, arg AttachLabelToIssueParams) (AttachLabelToIssueRow, error) {
 	row := q.db.QueryRow(ctx, attachLabelToIssue, arg.IssueID, arg.LabelID, arg.WorkspaceID)
 	var i AttachLabelToIssueRow

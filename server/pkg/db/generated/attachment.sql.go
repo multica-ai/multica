@@ -126,11 +126,14 @@ WITH inserted AS (
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
-  VALUES (
+  SELECT
     $1, $2, $9, $10, $11, $12, $13,
     $3, $4, $5, $6, $7, $8,
     $14, $15
-  )
+  WHERE ($9::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $9 FOR KEY SHARE))
+    AND ($10::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM comment WHERE comment.id = $10 FOR KEY SHARE))
   RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 ), bumped_issue AS (
   UPDATE issue
@@ -189,6 +192,11 @@ type CreateAttachmentRow struct {
 	CommentRevision int64              `json:"comment_revision"`
 }
 
+// An attachment on an issue or a comment takes the FOR KEY SHARE lock on its
+// owner that the attachment.issue_id and attachment.comment_id foreign keys
+// used to take (MUL-11573). It conflicts with an issue delete's FOR UPDATE and
+// with the DELETE of the comment, so an upload that races either waits, finds
+// its owner gone and writes nothing (pgx.ErrNoRows).
 func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (CreateAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, createAttachment,
 		arg.ID,
@@ -653,6 +661,7 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY($3::uuid[])
+    AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
   UPDATE issue
@@ -680,6 +689,10 @@ type LinkAttachmentsToIssueRow struct {
 	IssueRevision int64 `json:"issue_revision"`
 }
 
+// Takes the FOR KEY SHARE lock on the issue that the attachment.issue_id
+// foreign key used to take (MUL-11573): issue creation links its uploads after
+// the issue committed, outside any lock on it, so without this an upload could
+// be linked to an issue a concurrent delete has just cleared.
 func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachmentsToIssueParams) (LinkAttachmentsToIssueRow, error) {
 	row := q.db.QueryRow(ctx, linkAttachmentsToIssue,
 		arg.IssueID,

@@ -1,15 +1,23 @@
 -- name: CreateAttachment :one
+-- An attachment on an issue or a comment takes the FOR KEY SHARE lock on its
+-- owner that the attachment.issue_id and attachment.comment_id foreign keys
+-- used to take (MUL-11573). It conflicts with an issue delete's FOR UPDATE and
+-- with the DELETE of the comment, so an upload that races either waits, finds
+-- its owner gone and writes nothing (pgx.ErrNoRows).
 WITH inserted AS (
   INSERT INTO attachment (
     id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
-  VALUES (
+  SELECT
     $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id),
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
-  )
+  WHERE (sqlc.narg(issue_id)::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.narg(issue_id) FOR KEY SHARE))
+    AND (sqlc.narg(comment_id)::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM comment WHERE comment.id = sqlc.narg(comment_id) FOR KEY SHARE))
   RETURNING *
 ), bumped_issue AS (
   UPDATE issue
@@ -294,6 +302,10 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: LinkAttachmentsToIssue :one
+-- Takes the FOR KEY SHARE lock on the issue that the attachment.issue_id
+-- foreign key used to take (MUL-11573): issue creation links its uploads after
+-- the issue committed, outside any lock on it, so without this an upload could
+-- be linked to an issue a concurrent delete has just cleared.
 WITH linked AS (
   UPDATE attachment
   SET issue_id = sqlc.arg(issue_id)
@@ -301,6 +313,7 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
+    AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg(issue_id) FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
   UPDATE issue

@@ -5120,7 +5120,7 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-	// Fail any linked autopilot runs before delete (ON DELETE SET NULL clears issue_id).
+	// Fail any linked autopilot runs before delete (DeleteIssueDependents clears issue_id).
 	_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
 
 	deleteResult, err := h.deleteIssueAndCollectAttachmentURLs(r.Context(), issue, nil)
@@ -5170,10 +5170,24 @@ func (h *Handler) deleteIssueAndCollectAttachmentURLs(ctx context.Context, issue
 	return h.deleteIssuesAndCollectAttachmentURLs(ctx, []db.Issue{issue}, excludedIssueIDs)
 }
 
+// deleteIssuesAndCollectAttachmentURLs deletes the issues in one transaction,
+// all or none, together with every row that names them; no foreign key does
+// any of it (MUL-11573).
+//
+// The transaction holds the workspace's issue-blocker graph lock from start to
+// commit, and every issue delete and blocker edit in the workspace waits for
+// it. So the issues' tasks, which with their transcripts are most of what an
+// issue delete removes, go first, outside it: purgeIssueTasks deletes them a
+// committed page at a time. What the transaction itself deletes per issue is
+// a fixed set of index lookups on the issue's own rows, plus any task written
+// since the purge, which deleteOwnerTasks sweeps under the issue's lock.
 func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issues []db.Issue, excludedIssueIDs []pgtype.UUID) (issueDeleteResult, error) {
 	sort.Slice(issues, func(i, j int) bool {
 		return uuidToString(issues[i].ID) < uuidToString(issues[j].ID)
 	})
+	if err := h.purgeIssueTasks(ctx, issues); err != nil {
+		return issueDeleteResult{}, err
+	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return issueDeleteResult{}, fmt.Errorf("begin issue delete: %w", err)
@@ -5268,8 +5282,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
-		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
-			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
+		if err := deleteIssueRows(ctx, qtx, issue); err != nil {
+			return issueDeleteResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -5279,6 +5293,61 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
 	}
 	return result, nil
+}
+
+// deleteIssueRows deletes a locked issue (LockIssueForDelete) and every row
+// that names it. The issue's FOR UPDATE lock is the write fence: each writer
+// of these rows takes FOR KEY SHARE on the issue first, so none can add a row
+// between these statements and the commit.
+func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+	if err := deleteOwnerTasks(ctx, qtx, issueTaskOwner, issue.ID); err != nil {
+		return fmt.Errorf("delete issue tasks: %w", err)
+	}
+	if err := qtx.DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue dependents: %w", err)
+	}
+	if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue: %w", err)
+	}
+	return nil
+}
+
+// purgeIssueTasks deletes the tasks of issues that are about to be deleted, a
+// keyset page per committed transaction, before the delete transaction takes
+// the issue-blocker graph lock. The tasks were already cancelled
+// (CancelTasksForIssue). Pages stay deleted if the delete then fails: the
+// issues are still there without their task history, and deleting them again
+// finishes the job, as with a workspace (purgeWorkspaceBulkData).
+func (h *Handler) purgeIssueTasks(ctx context.Context, issues []db.Issue) error {
+	ids := make([]pgtype.UUID, len(issues))
+	for i, issue := range issues {
+		ids[i] = issue.ID
+	}
+	owners, err := h.Queries.ListIssueOwnersWithTasks(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("list issues with tasks: %w", err)
+	}
+	for _, issueID := range owners {
+		if err := purgeOwnerTasks(ctx, issueTaskOwner, issueID, h.inTaskPurgeBatch); err != nil {
+			return fmt.Errorf("purge issue tasks: %w", err)
+		}
+	}
+	return nil
+}
+
+// inTaskPurgeBatch runs one page of purgeIssueTasks in its own transaction.
+// Unlike inWorkspaceDeleteBatch it leaves the delete triggers on: the usage
+// rollups of the deleted tasks stay, and must be marked for recomputation.
+func (h *Handler) inTaskPurgeBatch(ctx context.Context, run func(*db.Queries) error) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin task purge batch: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := run(h.Queries.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // publishIssueSnapshots broadcasts issue:updated for issues a delete rewrote:
