@@ -52,6 +52,19 @@ describe("shared language switch", () => {
     });
   });
 
+  it.each(["de", "de-DE", "de-AT", "de-CH"])(
+    "recognizes %s as the selected German language",
+    async (language) => {
+      state.language = language;
+      const { result } = renderHook(() => useLanguageSwitch());
+      expect(result.current.options.find(({ value }) => value === "de")).toEqual({ value: "de", label: "Deutsch" });
+      expect(result.current.currentLocale).toBe("de");
+      await result.current.changeLanguage("de");
+      expect(state.persist).not.toHaveBeenCalled();
+      expect(state.updateMe).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["pt-BR", "pt"])(
     "recognizes %s and avoids persisting an unchanged Brazilian Portuguese language",
     async (language) => {

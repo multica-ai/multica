@@ -20,6 +20,17 @@ describe("resolveDesktopEmergencyLocale", () => {
     window.desktopAPI = originalDesktopAPI;
   });
 
+  it("uses a saved German preference even when the operating system is English", () => {
+    window.localStorage.setItem("multica-locale", "de");
+    window.desktopAPI = { ...(window.desktopAPI ?? {}), systemLocale: "en-US" } as typeof window.desktopAPI;
+    expect(resolveDesktopEmergencyLocale()).toBe("de");
+  });
+
+  it.each(["de-DE", "de_AT", "de-CH"])("recognizes German system locale %s", (locale) => {
+    window.desktopAPI = { ...(window.desktopAPI ?? {}), systemLocale: locale } as typeof window.desktopAPI;
+    expect(resolveDesktopEmergencyLocale()).toBe("de");
+  });
+
   it("uses explicit preferredLocale when provided", () => {
     expect(resolveDesktopEmergencyLocale("ja")).toBe("ja");
   });

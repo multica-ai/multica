@@ -1,0 +1,30 @@
+{
+  "create_form": {
+    "name_label": "Name des Arbeitsbereichs",
+    "name_placeholder": "Mein Arbeitsbereich",
+    "url_label": "URL des Arbeitsbereichs",
+    "url_placeholder": "mein-arbeitsbereich",
+    "submit": "Arbeitsbereich erstellen",
+    "submitting": "Wird erstellt...",
+    "errors": {
+      "slug_conflict_toast": "Wähle eine andere URL für den Arbeitsbereich",
+      "create_failed": "Arbeitsbereich konnte nicht erstellt werden"
+    }
+  },
+  "new_page": {
+    "back": "Zurück",
+    "log_out": "Abmelden",
+    "title": "Willkommen bei Multica",
+    "description": "Ein Arbeitsbereich, in dem du und deine KI-Teamkollegen zusammenarbeiten: Aufgaben übernehmen, Kommentare schreiben und denselben Kontext nutzen."
+  },
+  "creation_disabled": {
+    "title": "Erstellen von Arbeitsbereichen deaktiviert",
+    "description": "Auf dieser Multica-Instanz können keine neuen Arbeitsbereiche erstellt werden. Bitte deinen Administrator um eine Einladung in einen bestehenden Arbeitsbereich."
+  },
+  "no_access": {
+    "title": "Arbeitsbereich nicht verfügbar",
+    "description": "Dieser Arbeitsbereich existiert nicht oder du hast keinen Zugriff.",
+    "go_to_workspaces": "Zu meinen Arbeitsbereichen",
+    "sign_in_different": "Als anderer Benutzer anmelden"
+  }
+}

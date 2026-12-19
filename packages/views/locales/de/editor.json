@@ -1,0 +1,278 @@
+{
+  "bubble_menu": {
+    "bold": "Fett",
+    "italic": "Kursiv",
+    "strikethrough": "Durchgestrichen",
+    "code": "Code",
+    "highlight": "Hervorheben",
+    "link": "Link",
+    "list": "Liste",
+    "task_list": "Aufgabenliste",
+    "quote": "Zitat",
+    "url_aria_label": "URL",
+    "link_edit": {
+      "apply": "Link übernehmen",
+      "remove": "Link entfernen",
+      "close": "Linkeditor schließen"
+    },
+    "heading_dropdown": {
+      "text": "Text",
+      "normal_text": "Text",
+      "heading_1": "Überschrift 1",
+      "heading_2": "Überschrift 2",
+      "heading_3": "Überschrift 3"
+    },
+    "list_dropdown": {
+      "bullet_list": "Aufzählung",
+      "ordered_list": "Nummerierte Liste",
+      "task_list": "Aufgabenliste"
+    },
+    "sub_issue": {
+      "tooltip": "Teilaufgabe aus Auswahl erstellen",
+      "created": "{{identifier}} erstellt",
+      "create_failed": "Teilaufgabe konnte nicht erstellt werden"
+    }
+  },
+  "image": {
+    "view": "Bild anzeigen",
+    "download": "Herunterladen",
+    "copy_link": "Link kopieren",
+    "delete": "Löschen",
+    "link_copied": "Link kopiert",
+    "copy_link_failed": "Link konnte nicht kopiert werden",
+    "copy_image": "Bild kopieren",
+    "image_copied": "Bild kopiert",
+    "copy_image_failed": "Bild konnte nicht kopiert werden",
+    "canvas_label": "Bildfläche. Zum Verschieben ziehen, zum Zoomen scrollen, zum Umschalten auf Originalgröße doppelklicken.",
+    "unavailable": "Dieses Bild ist nicht mehr verfügbar und wurde übersprungen."
+  },
+  "canvas": {
+    "zoom_in": "Vergrößern",
+    "zoom_out": "Verkleinern",
+    "zoom_fit": "An Ansicht anpassen",
+    "zoom_actual": "Originalgröße"
+  },
+  "attachment": {
+    "download_failed": "Download-Link konnte nicht abgerufen werden. Versuche es gleich noch einmal.",
+    "preparing_download": "Datei wird vorbereitet...",
+    "download_ready": "{{filename}} ist bereit",
+    "save_file": "Speichern",
+    "copy_contents": "Inhalt kopieren",
+    "contents_copied": "Inhalt kopiert",
+    "copy_failed": "Inhalt konnte nicht kopiert werden",
+    "more_actions": "Weitere Aktionen",
+    "preview": "Vorschau",
+    "preview_loading": "Vorschau wird geladen...",
+    "preview_failed": "Vorschau konnte nicht geladen werden",
+    "preview_too_large": "Datei ist zu groß für die Vorschau. Bitte lade sie herunter.",
+    "preview_unsupported": "Für diesen Dateityp ist keine Vorschau verfügbar.",
+    "close": "Schließen",
+    "back": "Zurück",
+    "open_in_new_tab": "In neuem Tab öffnen",
+    "remove": "Anhang entfernen",
+    "previous": "Zurück",
+    "next": "Weiter",
+    "sequence_position": "{{index}} / {{total}}",
+    "overview": "Alle Ergebnisse",
+    "info": "Info",
+    "wrap_lines": "Zeilen umbrechen",
+    "viewport": "Ansichtsbreite",
+    "viewport_fill": "Einpassen",
+    "viewport_desktop": "Desktop",
+    "viewport_tablet": "Tablet",
+    "viewport_phone": "Smartphone",
+    "viewport_scale": "Auf {{percent}} % skaliert",
+    "view_source": "Quelltext anzeigen",
+    "view_mode": "Ansicht",
+    "view_tree": "Baum",
+    "view_raw": "Rohdaten",
+    "structured_parse_failed": "Die Datei konnte nicht eingelesen werden und wird deshalb als Text angezeigt.",
+    "tree_show_more": "Mehr anzeigen (noch {{count}})",
+    "tree_items_one": "{{count}} Element",
+    "tree_items_other": "{{count}} Elemente",
+    "tree_keys_one": "{{count}} Schlüssel",
+    "tree_keys_other": "{{count}} Schlüssel",
+    "table_empty": "Keine Zeilen",
+    "table_rows_one": "{{count}} Zeile",
+    "table_rows_other": "{{count}} Zeilen",
+    "table_columns_one": "{{count}} Spalte",
+    "table_columns_other": "{{count}} Spalten",
+    "address": "Adresse",
+    "address_hint": "?query",
+    "reload": "Neu laden"
+  },
+  "link_hover": {
+    "copy_link": "Link kopieren",
+    "open_link": "Link öffnen",
+    "link_copied": "Link kopiert",
+    "copy_failed": "Kopieren fehlgeschlagen"
+  },
+  "mention": {
+    "group_users": "Mitglieder",
+    "group_issues": "Aufgaben",
+    "group_projects": "Projekte",
+    "group_docs": "Dokumente",
+    "all_members": "Alle Mitglieder",
+    "agent_badge": "Agent",
+    "squad_badge": "Agententeam",
+    "searching": "Wird gesucht...",
+    "no_results": "Keine Ergebnisse",
+    "group_current": "Aktuelle Seite",
+    "group_recent": "Zuletzt angesehen",
+    "group_search": "Suchergebnisse",
+    "group_cancelled": "Abgebrochen"
+  },
+  "slash_command": {
+    "no_skills_configured": "Keine Skills konfiguriert",
+    "no_results": "Keine passenden Skills",
+    "commands": {
+      "note": "Notiz hinzufügen – löst keine Agenten aus"
+    }
+  },
+  "code_block": {
+    "html_preview": "HTML-Vorschau",
+    "close_preview": "Schließen",
+    "copy_code": "Code kopieren",
+    "fullscreen": "Vollbild"
+  },
+  "dynamic_block": {
+    "preview": "Vorschau",
+    "source": "Quelltext",
+    "view": "Ansicht",
+    "copy_source": "Quelltext kopieren",
+    "show_all": "Alle anzeigen",
+    "rendering": "Wird dargestellt...",
+    "error_html": "In der Vorschau ist ein Skriptfehler aufgetreten",
+    "error_mermaid": "Dieses Diagramm konnte nicht gezeichnet werden",
+    "error_at_line": "{{message}} (Zeile {{line}})",
+    "view_source": "Quelltext anzeigen",
+    "copy_error": "Fehler kopieren",
+    "title": "Titel",
+    "rename": "Umbenennen",
+    "add_title": "Titel hinzufügen"
+  },
+  "file_card": {
+    "uploading": "{{filename}} wird hochgeladen"
+  },
+  "upload": {
+    "failed": "{{filename}} konnte nicht hochgeladen werden: {{reason}}",
+    "in_progress": "Wird hochgeladen...",
+    "interrupted": "Upload unterbrochen – die Datei wurde nicht gespeichert. Hänge sie erneut an.",
+    "remove": "Entfernen",
+    "failed_label": "{{filename}} konnte nicht hochgeladen werden"
+  },
+  "title_editor": {
+    "title_aria_label": "Titel"
+  },
+  "mermaid": {
+    "diagram_label": "Mermaid-Diagramm",
+    "render_error": "Mermaid-Diagramm kann nicht dargestellt werden.",
+    "rendering": "Diagramm wird dargestellt...",
+    "viewer_title": "Diagramm",
+    "canvas_label": "Diagrammfläche. Zum Verschieben ziehen, zum Zoomen scrollen.",
+    "open_viewer": "Diagrammansicht öffnen",
+    "close_viewer": "Schließen",
+    "copy_source": "Diagrammquelltext kopieren",
+    "show_source": "Quelltext anzeigen",
+    "show_diagram": "Diagramm anzeigen",
+    "export": "Exportieren",
+    "export_png": "PNG herunterladen",
+    "export_svg": "SVG herunterladen",
+    "export_source": ".mmd herunterladen"
+  },
+  "table": {
+    "reset_widths": "Breiten zurücksetzen",
+    "expand": "Tabelle vergrößern",
+    "copy_markdown": "Als Markdown kopieren",
+    "copy_csv": "Als CSV kopieren",
+    "copied": "Kopiert",
+    "row_actions": "Zeilenaktionen",
+    "insert_row_above": "Zeile oberhalb einfügen",
+    "insert_row_below": "Zeile unterhalb einfügen",
+    "delete_row": "Zeile löschen",
+    "column_actions": "Spaltenaktionen",
+    "insert_column_left": "Spalte links einfügen",
+    "insert_column_right": "Spalte rechts einfügen",
+    "delete_column": "Spalte löschen",
+    "resize_column": "Breite der Spalte {{name}} ändern",
+    "expanded_title": "Tabelle",
+    "filter_placeholder": "Zeilen filtern",
+    "clear_filter": "Filter löschen",
+    "no_matches": "Keine passenden Zeilen",
+    "close": "Schließen"
+  },
+  "voice": {
+    "dictate": "Diktieren",
+    "hold_to_talk": "Zum Sprechen gedrückt halten",
+    "tap_or_hold": "Diktieren (antippen oder zum Sprechen gedrückt halten)",
+    "cancel": "Abbrechen",
+    "insert": "Einfügen",
+    "send": "Senden",
+    "retry": "Erneut versuchen",
+    "dismiss": "Verwerfen",
+    "requesting": "Warten auf das Mikrofon...",
+    "transcribing": "Wird transkribiert...",
+    "release_to_insert": "Zum Einfügen loslassen",
+    "recording": "Aufnahme läuft",
+    "errors": {
+      "permission_denied": "Der Mikrofonzugriff ist gesperrt. Erlaube ihn in den Browser- oder Systemeinstellungen und versuche es erneut.",
+      "no_microphone": "Kein Mikrofon gefunden. Schließe eines an und versuche es erneut.",
+      "microphone_failed": "Mikrofon konnte nicht gestartet werden.",
+      "no_speech": "Keine Sprache erkannt. Versuche es erneut und gehe etwas näher ans Mikrofon.",
+      "unavailable": "Die Spracheingabe kann auf diesem Computer keine Aufnahmen transkribieren.",
+      "transcription_failed": "Transkription fehlgeschlagen. Deine Aufnahme bleibt erhalten, damit du es erneut versuchen kannst."
+    },
+    "models": {
+      "more_languages": "{{more}} weitere",
+      "in_use": "In Verwendung",
+      "recommended": "Empfohlen",
+      "most_accurate": "Am genauesten",
+      "fastest": "Am schnellsten",
+      "by": "Von {{author}}",
+      "license": "Lizenz",
+      "downloading": "Wird heruntergeladen, {{percent}} %",
+      "failed": "Download fehlgeschlagen. Versuche es erneut, um an der unterbrochenen Stelle fortzufahren.",
+      "download": "Herunterladen",
+      "retry": "Erneut versuchen",
+      "cancel": "Abbrechen",
+      "use": "Verwenden",
+      "delete": "{{name}} löschen"
+    },
+    "setup": {
+      "title": "Spracheingabe einrichten",
+      "description": "Sprache wird auf diesem Computer transkribiert. Aufnahmen verlassen ihn daher nie. Lade einmalig ein Sprachmodell herunter, um loszulegen.",
+      "later": "Nicht jetzt",
+      "start": "Diktieren starten"
+    }
+  },
+  "block_menu": {
+    "label": "Block einfügen",
+    "blocks": {
+      "paragraph": "Text",
+      "heading1": "Überschrift 1",
+      "heading2": "Überschrift 2",
+      "heading3": "Überschrift 3",
+      "bulletList": "Aufzählung",
+      "orderedList": "Nummerierte Liste",
+      "taskList": "Aufgabenliste",
+      "blockquote": "Zitat",
+      "codeBlock": "Codeblock",
+      "mermaid": "Mermaid-Diagramm",
+      "table": "Tabelle",
+      "divider": "Trennlinie",
+      "image": "Bild",
+      "file": "Datei"
+    }
+  },
+  "block_handle": {
+    "add": "Darunter hinzufügen",
+    "options": "Zum Verschieben ziehen, für Optionen klicken",
+    "turn_into": "Umwandeln in",
+    "duplicate": "Duplizieren",
+    "delete": "Löschen"
+  },
+  "plain_text": {
+    "notice": "Zu lang zum Formatieren; wird als einfacher Text angezeigt.",
+    "download": "Als .txt herunterladen"
+  }
+}

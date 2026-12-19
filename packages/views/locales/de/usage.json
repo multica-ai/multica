@@ -1,0 +1,139 @@
+{
+  "title": "Analysen",
+  "tab_usage": "Nutzung",
+  "header": {
+    "timezone_and_updated": "{{tz}} · aktualisiert {{time}}",
+    "refresh": "Aktualisieren"
+  },
+  "filter": {
+    "project_label": "Projekt",
+    "all_projects": "Alle Projekte",
+    "period_label": "Zeitraum",
+    "attribution_label": "Zuordnung",
+    "all_attribution": "Alle Zuordnungen",
+    "standalone_only": "Nur eigenständige Agenten",
+    "squads_group": "Agententeams"
+  },
+  "history_limit": {
+    "note": "Dein Tarif umfasst die letzten {{days}} Tage. Mit einem Upgrade siehst du ältere Daten. Es wird nichts gelöscht.",
+    "fell_back": "Angezeigt werden die letzten {{days}} Tage – das Limit deines aktuellen Tarifs.",
+    "view_plans": "Tarife ansehen",
+    "locked": "Nicht in deinem Tarif enthalten",
+    "plan": {
+      "pro": "Pro",
+      "business": "Business"
+    }
+  },
+  "kpi": {
+    "cost_label": "Kosten · {{days}} T",
+    "tokens_label": "Tokens · {{days}} T",
+    "tokens_hint": "Eingabe {{input}} · Ausgabe {{output}}",
+    "run_time_label": "Ausführungsdauer · {{days}} T",
+    "run_time_hint": "Über {{tasks}} Ausführungen",
+    "tasks_label": "Ausführungen · {{days}} T",
+    "tasks_hint": "{{failed}} fehlgeschlagen",
+    "cost_squad_hint": "{{name}} gesamt (einschl. beauftragter Mitglieder)",
+    "cost_squad_share_hint": "Vom Agententeam ausgelöst: {{cost}} ({{pct}} %)"
+  },
+  "dim": {
+    "label": "Intervall",
+    "daily": "Täglich",
+    "weekly": "Wöchentlich"
+  },
+  "daily": {
+    "title_cost": "Tägliche Kosten",
+    "title_tokens": "Tägliche Tokens",
+    "title_time": "Tägliche Ausführungsdauer",
+    "title_tasks": "Tägliche Ausführungen",
+    "title_errors": "Tägliche Fehler",
+    "metric_cost": "Kosten",
+    "metric_tokens": "Tokens",
+    "metric_time": "Zeit",
+    "metric_tasks": "Ausführungen",
+    "no_data": "Keine Nutzung in diesem Zeitraum.",
+    "metric_label": "Kennzahl"
+  },
+  "weekly": {
+    "title_cost": "Wöchentliche Kosten",
+    "title_tokens": "Wöchentliche Tokens",
+    "title_time": "Wöchentliche Ausführungsdauer",
+    "title_tasks": "Wöchentliche Ausführungen",
+    "title_errors": "Wöchentliche Fehler",
+    "partial_label": "{{range}} (unvollständig · {{covered}} / 7 Tage)"
+  },
+  "errors": {
+    "kpi_failed_label": "Fehlgeschlagene Ausführungen · {{days}} T",
+    "kpi_failed_hint": "Von {{total}} Ausführungen",
+    "kpi_rate_label": "Fehlerquote · {{days}} T",
+    "kpi_agents_label": "Betroffene Agenten · {{days}} T",
+    "kpi_agents_hint": "Am meisten: {{name}} ({{count}} fehlgeschlagen)",
+    "tooltip_rate": "Fehlerquote",
+    "class": {
+      "auth": "Authentifizierung",
+      "rate_limit": "Anfragelimit",
+      "timeout": "Zeitüberschreitung",
+      "provider": "Anbieter",
+      "runtime": "Laufzeitumgebung",
+      "agent": "Agent",
+      "other": "Sonstige"
+    },
+    "title": "Fehler",
+    "summary": "{{failed}} von {{total}} Ausführungen fehlgeschlagen · {{rate}}",
+    "mix_title": "Fehlerverteilung · {{failed}}",
+    "mix_label": "Fehlerverteilung",
+    "codes_label": "Fehlercodes",
+    "by_agent": "Fehler nach Agent",
+    "sort_label": "Agenten sortieren nach",
+    "sort_failed": "Fehlern",
+    "sort_rate": "Fehlerquote",
+    "header_agent": "Agent",
+    "header_failed": "Fehlgeschlagen",
+    "header_runs": "Ausführungen",
+    "header_rate": "Quote",
+    "other_agents": "Andere Agenten",
+    "low_sample": "Weniger als {{count}} Ausführungen in diesem Zeitraum – diese Quote ist nicht aussagekräftig.",
+    "no_data": "Keine fehlgeschlagenen Ausführungen in diesem Zeitraum",
+    "show_reasons": "Fehlercodes anzeigen",
+    "hide_reasons": "Fehlercodes ausblenden",
+    "show_all": "Alle {{count}} anzeigen",
+    "show_less": "Top {{count}} anzeigen",
+    "by_squad": "Fehler nach Agententeam"
+  },
+  "leaderboard": {
+    "title": "Rangliste",
+    "caption": "{{count}} Agenten",
+    "caption_with_deleted": "{{count}} Agenten · {{deleted}} gelöscht",
+    "sort_label": "Agenten sortieren nach",
+    "deleted_agents": "Gelöschte Agenten",
+    "other_agents": "Andere Agenten",
+    "header_agent": "Agent",
+    "header_tokens": "Tokens",
+    "header_cost": "Kosten",
+    "header_time": "Zeit",
+    "header_tasks": "Ausführungen",
+    "usage_unreported_one": "{{count}} Ausführung hat keine Nutzungsdaten gemeldet",
+    "usage_unreported_other": "{{count}} Ausführungen haben keine Nutzungsdaten gemeldet",
+    "usage_unreported_pending_one": "{{count}} Ausführung hat keine Nutzungsdaten gemeldet · Gesamtwerte werden noch berechnet",
+    "usage_unreported_pending_other": "{{count}} Ausführungen haben keine Nutzungsdaten gemeldet · Gesamtwerte werden noch berechnet",
+    "usage_totals_pending": "Gesamtnutzung wird noch berechnet",
+    "show_all": "Alle anzeigen",
+    "show_less": "Top {{count}} anzeigen",
+    "no_data": "Keine Agentenaktivität in diesem Zeitraum.",
+    "group_label": "Rangliste gruppieren nach",
+    "group_agent": "Agenten",
+    "group_squad": "Agententeams",
+    "header_squad": "Agententeam",
+    "squad_caption": "{{count}} Agententeams",
+    "squad_members_title": "Mitgliederübersicht für {{name}}",
+    "squad_members_count": "{{count}} beteiligte Mitglieder",
+    "deleted_squads": "Gelöschte Agententeams",
+    "toggle_squad_members": "Mitglieder von {{name}} ein-/ausblenden"
+  },
+  "empty": {
+    "title": "Noch keine Nutzung",
+    "body": "Sobald Agenten ausgeführt werden, erscheinen hier Token-Nutzung, Kosten und Fehlerquote."
+  },
+  "duration": {
+    "less_than_minute": "<1 Min."
+  }
+}

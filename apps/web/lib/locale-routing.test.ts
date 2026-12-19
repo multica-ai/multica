@@ -5,6 +5,13 @@ import {
 } from "./locale-routing";
 
 describe("locale routing", () => {
+  it("negotiates German and preserves an explicit language choice", () => {
+    expect(isSupportedLocale("de")).toBe(true);
+    expect(resolveLocaleFromSignals({ acceptLanguage: "de-CH,de;q=0.9,en;q=0.8" })).toBe("de");
+    expect(resolveLocaleFromSignals({ cookieLocale: "de", acceptLanguage: "en-US,en;q=0.9" })).toBe("de");
+    expect(resolveLocaleFromSignals({ cookieLocale: "en", acceptLanguage: "de-DE,de;q=0.9" })).toBe("en");
+  });
+
   it("accepts only app-supported locale identifiers", () => {
     expect(isSupportedLocale("en")).toBe(true);
     expect(isSupportedLocale("zh-Hans")).toBe(true);

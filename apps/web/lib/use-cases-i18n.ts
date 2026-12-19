@@ -14,6 +14,14 @@ type UseCaseText = {
 };
 
 export const useCaseText: Record<SupportedLocale, UseCaseText> = {
+  de: {
+    indexTitle: "Anwendungsfälle",
+    indexSubtitle: "So organisieren Teams Menschen und Agenten gemeinsam mit Multica.",
+    indexMetadataTitle: "Anwendungsfälle",
+    indexMetadataDescription: "So arbeiten Menschen und Agenten mit Multica zusammen.",
+    cardReadMore: "Lesen →",
+    tableOfContents: "Auf dieser Seite",
+  },
   en: {
     indexTitle: "Use cases",
     indexSubtitle:

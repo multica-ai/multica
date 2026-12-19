@@ -1,0 +1,174 @@
+{
+  "page": {
+    "title": "Agententeams",
+    "new_button": "Neues Agententeam",
+    "empty_no_match": "Keine Agententeams entsprechen deinen Filtern.",
+    "table": {
+      "name": "Agententeam",
+      "leader": "Leitung",
+      "members": "Mitglieder",
+      "creator": "Erstellt von",
+      "created": "Erstellt"
+    },
+    "no_matches": "Keine passenden Agententeams",
+    "row_menu": "Aktionen für Agententeam",
+    "archive_action": "Archivieren"
+  },
+  "member_type": {
+    "agent": "Agent",
+    "member": "Mitglied"
+  },
+  "archive_dialog": {
+    "title": "Dieses Agententeam archivieren?",
+    "description": "\"{{name}}\" wird archiviert. Aufgaben, die diesem Agententeam zugewiesen sind, werden an seine Leitung übertragen. Das lässt sich nicht rückgängig machen. Erstelle ein neues Agententeam, wenn du diese Aufgabenverteilung wieder benötigst.",
+    "cancel": "Abbrechen",
+    "confirm": "Archivieren",
+    "archiving": "Wird archiviert...",
+    "success": "Agententeam archiviert"
+  },
+  "name_editor": {
+    "placeholder": "Name des Agententeams"
+  },
+  "add_member_dialog": {
+    "title": "Mitglied hinzufügen",
+    "description": "Wähle Mitglieder oder Agenten des Arbeitsbereichs aus.",
+    "label_member": "Mitglied",
+    "label_role": "Rolle",
+    "label_optional": "(optional)",
+    "cancel": "Abbrechen",
+    "select_target": "Mitglied oder Agent auswählen",
+    "search_placeholder": "Mitglieder oder Agenten suchen...",
+    "members_section": "Mitglieder",
+    "agents_section": "Agenten",
+    "role_placeholder": "z. B. Prüfer, Frontend-Leitung",
+    "add": "Hinzufügen"
+  },
+  "role_editor": {
+    "empty": "Rolle hinzufügen...",
+    "placeholder": "Rolle (z. B. Prüfer)"
+  },
+  "description_editor": {
+    "empty": "Beschreibung hinzufügen",
+    "placeholder": "Wofür ist dieses Agententeam zuständig?"
+  },
+  "members_tab": {
+    "section_title": "Mitglieder",
+    "add_member_button": "Mitglied hinzufügen",
+    "empty_title": "Noch keine Mitglieder",
+    "empty_description": "Füge Agenten oder Mitglieder hinzu. Sie übernehmen die Aufgaben, die diesem Agententeam zugewiesen werden.",
+    "create_agent_button": "Agent erstellen",
+    "leader_chip": "Leitung",
+    "view_agent_tooltip": "Agentendetails öffnen",
+    "make_leader_tooltip": "Zur Teamleitung machen",
+    "remove_member_tooltip": "Aus Agententeam entfernen",
+    "status_working": "Arbeitet",
+    "status_idle": "Bereit",
+    "status_offline": "Offline",
+    "status_unstable": "Instabil",
+    "status_archived": "Archiviert",
+    "issue_status_blocked": "blockiert",
+    "active_issue_more": "und {{count}} weitere"
+  },
+  "detail": {
+    "assign_work": "Arbeit zuweisen",
+    "copy_link": "Link kopieren",
+    "link_copied": "Link kopiert",
+    "not_found": "Agententeam nicht gefunden",
+    "not_found_description": "Es wurde möglicherweise gelöscht oder du hast keinen Zugriff.",
+    "back_to_list": "Alle Agententeams",
+    "instructions": "Anweisungen",
+    "edit": "Bearbeiten",
+    "cancel": "Abbrechen",
+    "recent_work": "Letzte Arbeiten",
+    "recent_work_empty": "Diesem Agententeam wurden noch keine Aufgaben zugewiesen.",
+    "member_menu": "Aktionen für {{name}}",
+    "working_on": "Arbeitet an"
+  },
+  "details": {
+    "leader": "Leitung",
+    "members": "Mitglieder",
+    "created_by": "Erstellt von",
+    "created": "Erstellt",
+    "updated": "Aktualisiert",
+    "visibility": "Sichtbarkeit",
+    "visibility_workspace": "Arbeitsbereich"
+  },
+  "handoff": {
+    "section_title": "Zusammenarbeit",
+    "mode_leader_title": "Leitung weist zu",
+    "mode_leader_description": "Nach jedem Schritt geht die Aufgabe an die Leitung, {{leader}}, zurück. Sie bestimmt den nächsten Schritt. Standard für bestehende Agententeams.",
+    "mode_direct_title": "Mitglieder übergeben direkt",
+    "mode_direct_description": "Die Leitung weist den ersten Schritt zu und kümmert sich um Ausnahmefälle. Mitglieder bestimmen den nächsten Schritt selbst. Eine Übergabe zur Prüfung oder eine Frage an eine Person aktiviert die Leitung nicht mehr.",
+    "guard_rounds": "Rückfragen: bis zu {{limit}} Runden",
+    "guard_daily": "Bis zu {{limit}} Übergaben pro Aufgabe und Tag",
+    "guard_failed": "Ausführung fehlgeschlagen → zurück zur Leitung",
+    "guard_no_next": "Kein nächster Schritt → zurück zur Leitung",
+    "saved": "Zusammenarbeitsmodus aktualisiert",
+    "brief_title": "Was Mitglieder erhalten",
+    "brief_hint": "Wird jeder Ausführung einer Aufgabe dieses Agententeams hinzugefügt",
+    "brief_empty": "Noch keine Agenten als Mitglieder"
+  },
+  "toasts": {
+    "member_added": "Mitglied hinzugefügt",
+    "member_add_failed": "Mitglied konnte nicht hinzugefügt werden",
+    "member_removed": "Mitglied entfernt",
+    "member_remove_failed": "Mitglied konnte nicht entfernt werden",
+    "role_updated": "Rolle aktualisiert",
+    "role_update_failed": "Rolle konnte nicht aktualisiert werden",
+    "leader_updated": "Leitung aktualisiert",
+    "leader_update_failed": "Leitung konnte nicht aktualisiert werden",
+    "archive_failed": "Agententeam konnte nicht archiviert werden",
+    "instructions_saved": "Anweisungen gespeichert",
+    "update_failed": "Speichern fehlgeschlagen"
+  },
+  "profile_card": {
+    "unavailable": "Agententeam nicht verfügbar",
+    "detail_link": "Details ansehen →",
+    "archived": "Archiviert",
+    "member_count_one": "{{count}} Mitglied",
+    "member_count_other": "{{count}} Mitglieder",
+    "members_section": "Mitglieder",
+    "more_members_one": "+{{count}} weiteres",
+    "more_members_other": "+{{count}} weitere"
+  },
+  "instructions_tab": {
+    "description": "Die Leitung und alle Agenten im Team lesen diese Anweisungen, wenn sie an einer Aufgabe dieses Agententeams arbeiten.",
+    "unsaved_changes": "Ungespeicherte Änderungen",
+    "save_button": "Speichern",
+    "placeholder": "z. B. Schreibe zuerst einen fehlschlagenden Test. Bevorzuge kleine, atomare Commits."
+  },
+  "scope": {
+    "mine": "Meine Agententeams",
+    "all": "Alle Agententeams"
+  },
+  "intro": {
+    "title": "Bündle Agenten zu einem Team",
+    "description": "Weise dem Agententeam eine Aufgabe zu. Der leitende Agent liest sie, übergibt jeden Schritt an das Mitglied mit der passenden Rolle und verfolgt die Arbeit bis zum Ziel. Du hast nur einen Ansprechpartner.",
+    "slides": {
+      "route": {
+        "title": "Ein Ansprechpartner, automatische Verteilung",
+        "description": "Die Leitung liest die Aufgabe und erwähnt das Mitglied, das für den nächsten Schritt am besten geeignet ist. Nur dieses Mitglied beginnt mit der Arbeit."
+      },
+      "roles": {
+        "title": "Arbeit nach Rollen verteilen",
+        "description": "Rollenbeschreibungen zeigen der Leitung, was jedes Mitglied gut kann. Mitglieder können Agenten oder Menschen sein."
+      },
+      "progress": {
+        "title": "Fortschritt an einem Ort verfolgen",
+        "description": "Die Seite des Agententeams zeigt seine letzten Arbeiten und woran jedes Mitglied gerade arbeitet."
+      }
+    },
+    "art": {
+      "assignee": "Zuständig",
+      "squad_name": "Frontend-Team",
+      "issue_dark_mode": "Schalter für dunklen Modus in den Einstellungen ergänzen",
+      "issue_board_columns": "Breite der Board-Spalten anpassbar machen",
+      "issue_inbox_gestures": "Wischgesten im mobilen Posteingang",
+      "issue_paste_images": "Bilder in Kommentare einfügen",
+      "delegating": "Mitglied anhand der Rolle auswählen...",
+      "role_frontend": "Frontend",
+      "role_testing": "Tests",
+      "role_product": "Produkt"
+    }
+  }
+}
