@@ -114,7 +114,7 @@ Para ver todos os despertares do espaço de trabalho, abra **Auto** na barra de 
 - Quando uma tarefa é concluída (`done`) ou cancelada (`cancelled`), todos os seus despertares são desligados e execuções que não começaram são retiradas. Reabrir a tarefa não os reativa. Não é possível criar despertares em uma tarefa concluída ou cancelada.
 - Uma regra de espera que atinge o limite de **Aguardar até** executa o que está configurado em **Então**; uma verificação periódica para na data de término.
 - Uma regra repetitiva entra em pausa ao atingir o número máximo de disparos. Regras de espera também são pausadas quando disparam umas às outras em cadeia (quando a cadeia de disparos passa pela mesma regra pela terceira vez sem nenhuma pessoa no meio) ou quando disparam mais de 12 vezes em uma hora. Uma regra pausada permanece desligada até que alguém a reative, zerando sua contagem.
-- Uma tarefa pode ter no máximo 32 despertares ativos, e um espaço de trabalho no máximo 1.000.
+- Uma tarefa pode ter no máximo 32 despertares ativos, e um espaço de trabalho no máximo 1.000. Despertadores que a própria plataforma cria para a revisão de continuação não contam para esses limites.
 
 ## Despertar a tarefa pai quando subtarefas terminarem [#child-done]
 

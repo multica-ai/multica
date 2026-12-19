@@ -313,7 +313,13 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
-		return innerErr
+		if innerErr != nil {
+			return innerErr
+		}
+		if innerErr = h.armContinuationReviewForWrite(ctx, q, current, issue); innerErr != nil {
+			return innerErr
+		}
+		return nil
 	})
 	if err != nil {
 		return issue, current, err
@@ -4012,6 +4018,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("create issue failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+		if errors.Is(err, service.ErrContinuationReviewArm) {
+			writeError(w, http.StatusInternalServerError, service.ErrContinuationReviewArm.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create issue")
 		return
 	}
@@ -4389,6 +4399,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 				return db.Issue{}, current, false, fmt.Errorf("reload issue after attachment link: %w", err)
 			}
 		}
+	}
+	if err := h.armContinuationReviewForWrite(ctx, qtx, current, issue); err != nil {
+		return db.Issue{}, current, false, fmt.Errorf("arm continuation review: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
@@ -4769,6 +4782,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		slog.Warn("update issue failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id, "workspace_id", workspaceID)...)
+		if errors.Is(err, service.ErrContinuationReviewArm) {
+			writeError(w, http.StatusInternalServerError, service.ErrContinuationReviewArm.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to update issue")
 		return
 	}
