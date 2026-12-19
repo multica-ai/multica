@@ -248,7 +248,7 @@ func (q originLookupFailure) QueryRow(ctx context.Context, sql string, args ...a
 }
 
 func TestNotification_ServiceMembership(t *testing.T) {
-	for _, source := range []string{"quick_create_done", "quick_create_failed", "quick_create_unconfirmed", "children_done"} {
+	for _, source := range []string{"quick_create_done", "quick_create_failed", "quick_create_unconfirmed", "quick_create_cancelled", "children_done"} {
 		for _, state := range []string{"current", "delete", "leave"} {
 			t.Run(source+"/"+state, func(t *testing.T) {
 				ctx := context.Background()
@@ -324,6 +324,10 @@ func TestNotification_ServiceMembership(t *testing.T) {
 						fx.Issue(t, "Created issue", testutil.Cols{"creator_type": "agent", "creator_id": agent, "origin_type": "quick_create", "origin_id": taskID})
 					}
 					trigger = func() error {
+						if source == "quick_create_cancelled" {
+							_, err := tasks.CancelTaskByUser(ctx, util.MustParseUUID(taskID), service.TaskCancellationActor{Type: "member", ID: util.MustParseUUID(recipient), Name: "Requester"})
+							return err
+						}
 						_, err := tasks.CompleteTask(ctx, util.MustParseUUID(taskID), []byte(`{"output":"Finished"}`), "", "", "", false, "", "")
 						return err
 					}

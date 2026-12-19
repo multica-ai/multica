@@ -521,6 +521,45 @@ func (q *Queries) ListExpiredPendingSourceContextsForCleanup(ctx context.Context
 	return items, nil
 }
 
+const listPendingIssueSourceContextOriginTasks = `-- name: ListPendingIssueSourceContextOriginTasks :many
+SELECT id, origin_task_id
+FROM issue_source_context
+WHERE workspace_id = $1
+  AND state = 'pending'
+  AND origin_task_id IS NOT NULL
+  AND origin_task_id = ANY($2::uuid[])
+`
+
+type ListPendingIssueSourceContextOriginTasksParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	OriginTaskIds []pgtype.UUID `json:"origin_task_ids"`
+}
+
+type ListPendingIssueSourceContextOriginTasksRow struct {
+	ID           pgtype.UUID `json:"id"`
+	OriginTaskID pgtype.UUID `json:"origin_task_id"`
+}
+
+func (q *Queries) ListPendingIssueSourceContextOriginTasks(ctx context.Context, arg ListPendingIssueSourceContextOriginTasksParams) ([]ListPendingIssueSourceContextOriginTasksRow, error) {
+	rows, err := q.db.Query(ctx, listPendingIssueSourceContextOriginTasks, arg.WorkspaceID, arg.OriginTaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingIssueSourceContextOriginTasksRow{}
+	for rows.Next() {
+		var i ListPendingIssueSourceContextOriginTasksRow
+		if err := rows.Scan(&i.ID, &i.OriginTaskID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceContextObjectIntentURLsByWorkspace = `-- name: ListSourceContextObjectIntentURLsByWorkspace :many
 SELECT object_url
 FROM issue_source_context_object_intent
