@@ -47,6 +47,8 @@ Le mode **Exécution seule** exige que le runtime soit disponible au moment du d
 
 L'éditeur de planification vous permet de choisir l'heure d'exécution, les jours de répétition, la plage horaire et le fuseau horaire, et affiche un aperçu des prochaines exécutions. Une automatisation peut avoir plusieurs planifications ; pour modifier, activer ou désactiver un déclencheur individuel, cliquez sur le bouton de modification de sa ligne dans **Déclencheurs**, ou utilisez la commande CLI `autopilot trigger-update` — voir [Utiliser le CLI](/cli) pour les paramètres.
 
+Si vous modifiez l’expression cron ou le fuseau horaire effectif, le nouvel horaire ne s’applique qu’aux échéances à venir. Par exemple, si à 10 h vous avancez une exécution quotidienne de 11 h à 9 h, la prochaine exécution est prévue demain à 9 h. Renommer le déclencheur ne change rien au rattrapage. Le planificateur peut toujours réessayer un déclenchement déjà pris en charge.
+
 Lorsque vous avez besoin de règles plus complexes, modifiez directement le cron standard à 5 champs :
 
 ```text

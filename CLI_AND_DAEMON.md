@@ -239,6 +239,19 @@ CLI tries to stop the agent process groups recorded for that daemon. If it canno
 confirm cleanup, it reports an error. After a crash, the daemon also checks for
 leftover groups on startup before recovering tasks.
 
+### Restart
+
+To pick up changes to your shell environment, run `multica daemon restart` in
+that shell with the same startup flags. For a named profile, pass the same
+`--profile <name>` to each command. Check `multica daemon status --output json`
+first and wait for active runs to finish. After restarting, check for a new
+PID and a status of `running`. A failed login check leaves the existing daemon
+running.
+
+The machine owner can also [restart a supported online CLI daemon from Runtimes](https://multica.ai/docs/daemon-runtimes#restarting-cli).
+That action waits for active runs and reloads the profile from disk. All
+workspaces using that process briefly disconnect.
+
 ### Status
 
 ```bash
@@ -685,7 +698,7 @@ multica workspace member list <workspace-id>
 ```bash
 # Manage workspace repositories (optional cone-mode sparse checkout defaults)
 multica repo list
-multica repo add https://github.com/org/monorepo --sparse-paths apps/web,packages/ui
+multica repo add https://github.com/org/monorepo --description "Web app" --sparse-paths apps/web,packages/ui
 multica repo add https://github.com/org/monorepo --clear-sparse-paths
 multica repo remove https://github.com/org/monorepo
 
@@ -693,6 +706,15 @@ multica repo remove https://github.com/org/monorepo
 multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
   [--sparse-paths apps/web,packages/ui | --no-sparse]
 ```
+
+`repo add` and `repo remove` accept multiple URLs as arguments or repeated
+`--url` flags. Description and sparse-checkout options apply to one URL at a time.
+
+If `repo checkout` reports that the path is already in use, keep the existing
+files and retry from a different directory inside the task's working directory.
+A new checkout pinned with `--ref` to a full commit ID can skip fetching if
+the commit is already cached. Run `git fetch origin` from the checkout before
+relying on the latest remote branches.
 
 Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. `--no-sparse` only applies to a fresh checkout (such as a repository's first checkout in a task, or with `--fresh`, which discards uncommitted changes); kept checkouts preserve their existing sparse state. Expand an existing checkout on demand without discarding work using `git -C <path> sparse-checkout add <dir>` or `git -C <path> sparse-checkout disable` (to expand it fully).
 
@@ -802,6 +824,20 @@ multica issue edit-description <id> --old "Status: draft" --new "Status: ready"
 `--description-base-revision` takes the `description_revision` from `multica issue get` and refuses stale description overwrites with HTTP 409 if the description changed since that revision.
 To change part of a description without rewriting the whole body, use `multica issue edit-description <id>` with `--old` / `--old-file` and `--new` / `--new-file` (add `--replace-all` to replace every occurrence; otherwise `--old` must match exactly once).
 
+### Download an attachment
+
+```bash
+multica attachment download <attachment-id> --output-dir ./attachments
+```
+
+`--output-dir` (`-o`) defaults to the current directory. The CLI creates the
+directory if needed and prints the saved path. **A successful download replaces
+a file of the same name.** The CLI rejects partial HTTP responses, downloads
+over 100 MiB and mismatches with a reported `size_bytes` before writing.
+
+Use `--attachment` on `issue create`, `issue update` or `issue comment add`
+for issue files. `multica attachment upload <path>` attaches a file to a chat reply.
+
 ### Delete Issue
 
 ```bash
@@ -910,6 +946,9 @@ multica issue comment add <issue-id> --content "Looks good, merging now"
 # Reply to a specific comment
 multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 
+# Ask for a decision from an agent run triggered by a comment
+multica issue question ask <issue-id> --parent <comment-id> --file questions.json
+
 # Add the comment to an agent's running turn instead of queueing a
 # follow-up run (--steer is repeatable; --steer-active picks every running
 # agent you may steer). You may steer an agent exactly when your comment could
@@ -931,6 +970,11 @@ multica issue comment unpin <comment-id>
 # Delete a comment
 multica issue comment delete <comment-id>
 ```
+
+`multica issue question ask --help` shows the JSON format for a question
+card. In a comment-triggered run, use the triggering comment as `--parent`.
+Keep the file in the working directory. The card is the agent's reply for
+that turn. A person's answer starts the agent's next run.
 
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
@@ -1332,6 +1376,7 @@ delivery and the payload value it saw.
 multica autopilot trigger-list <autopilot-id>              # ids, kind, schedule, next run
 multica autopilot trigger-list <autopilot-id> --full-id    # canonical UUIDs
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1-5" --timezone "America/New_York"
+multica autopilot trigger-update <autopilot-id> <trigger-id> --cron "0 10 * * 1-5"
 multica autopilot trigger-update <autopilot-id> <trigger-id> --enabled=false
 multica autopilot trigger-delete <autopilot-id> <trigger-id>
 ```
@@ -1341,6 +1386,11 @@ multica autopilot trigger-delete <autopilot-id> <trigger-id>
 may be passed as a short prefix as long as it is unique within that autopilot; use
 `--full-id` to print canonical UUIDs. Webhook credentials are redacted in this
 output — use `autopilot get <id> --output json --show-secrets` to reveal them.
+
+`trigger-update` preserves omitted fields. In the example, changing the cron
+keeps the New York time zone. Changes to the cron expression or effective time
+zone apply only to future slots. The scheduler can still retry a dispatch it
+already claimed.
 
 The CLI exposes cron-based `schedule` triggers via `trigger-add`, and `webhook`
 triggers via `trigger-add --kind webhook` plus `trigger-rotate-url`. The data model
