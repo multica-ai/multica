@@ -352,6 +352,19 @@ func TestJWTSecretBootError(t *testing.T) {
 	}
 }
 
+func TestMainListenAddr(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"", ":8080"},
+		{" 127.0.0.1 ", "127.0.0.1:8080"},
+		{"::1", "[::1]:8080"},
+		{"[::1]", "[::1]:8080"},
+	} {
+		if got := mainListenAddr(tc.host, "8080"); got != tc.want {
+			t.Errorf("mainListenAddr(%q, 8080) = %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}
+
 // TestNewMainHTTPServerTimeouts pins the production timeout defaults on the
 // public HTTP server. These are safety settings, not tuning: removing them,
 // resetting them to zero, or making ReadTimeout/WriteTimeout non-zero would
