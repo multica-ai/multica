@@ -61,7 +61,7 @@ const CHIP_ICON_CLASS = "size-3 shrink-0 text-muted-foreground";
 function CountTrailing({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">
+    <span className="ml-auto shrink-0 whitespace-nowrap pl-3 text-caption tabular-nums text-muted-foreground">
       {count}
     </span>
   );

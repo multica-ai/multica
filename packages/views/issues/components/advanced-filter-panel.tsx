@@ -369,8 +369,8 @@ function ValuePicker({
         </span>
         <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64 p-0">
-        <div className="border-b border-foreground/5 px-2 py-1.5">
+      <DropdownMenuContent align="start" className="flex w-64 flex-col overflow-hidden p-0">
+        <div className="shrink-0 border-b border-foreground/5 px-2.5 py-2">
           <input
             type="text"
             value={search}
@@ -381,7 +381,7 @@ function ValuePicker({
             autoFocus
           />
         </div>
-        <div className="max-h-64 overflow-y-auto p-1">
+        <div className="min-h-0 max-h-64 overflow-x-hidden overflow-y-auto p-1.5">
           {visible.map((option) => {
             const checked = condition.values.includes(option.value);
             const heading =

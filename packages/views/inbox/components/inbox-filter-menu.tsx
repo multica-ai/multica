@@ -96,7 +96,7 @@ function ValueItem({
       label={label}
       trailing={
         count != null && count > 0 ? (
-          <span className="ml-auto pl-3 text-caption text-muted-foreground">
+          <span className="ml-auto shrink-0 whitespace-nowrap pl-3 text-caption tabular-nums text-muted-foreground">
             {t(($) => $.filters.notification_count, { count })}
           </span>
         ) : undefined
@@ -252,11 +252,12 @@ export function InboxFilterMenu({
     inboxFilterValues(effectiveFilters, dimension).includes(value);
   const toggle = (dimension: InboxListDimension, value: string) =>
     store.toggleFilterValue(wsId, dimension, value);
-  const operator = (dimension: InboxListDimension) =>
+  const operator = (dimension: InboxListDimension, flush = false) =>
     serverOnlySupported ? (
       <FilterOperatorToggle
         negated={effectiveFilters.negated.includes(dimension)}
         onNegatedChange={(negated) => store.setFilterNegated(wsId, dimension, negated)}
+        flush={flush}
       />
     ) : null;
   const actorAvatar = (option: { type: string; id: string; name: string }) => (
@@ -311,8 +312,8 @@ export function InboxFilterMenu({
       case "actor":
         return (
           <>
-            {operator("actor")}
-            <div className="max-h-72 overflow-y-auto">
+            {operator("actor", true)}
+            <div className="min-h-0 max-h-72 overflow-x-hidden overflow-y-auto p-1.5">
               {actorOptions.map((option) => (
                 <ValueItem
                   key={option.key}
@@ -384,7 +385,7 @@ export function InboxFilterMenu({
       case "project":
         return (
           <>
-            {operator("project")}
+            {operator("project", true)}
             <ProjectSubContent
               counts={counts.projects}
               selected={effectiveFilters.projects.filter((id) => id !== FILTER_NONE_VALUE)}
@@ -398,7 +399,7 @@ export function InboxFilterMenu({
       case "assignee":
         return (
           <>
-            {operator("assignee")}
+            {operator("assignee", true)}
             <ActorSubContent
               counts={counts.assignees}
               selected={effectiveFilters.assignees.flatMap((key) => {
@@ -416,7 +417,7 @@ export function InboxFilterMenu({
       case "label":
         return (
           <>
-            {operator("label")}
+            {operator("label", true)}
             <LabelSubContent
               counts={counts.labels}
               selected={[...effectiveFilters.labels]}
@@ -443,7 +444,8 @@ export function InboxFilterMenu({
   };
 
   // Directory-backed submenus bring their own search and padding.
-  const flushContent = (key: InboxFilterKey) => key === "project" || key === "assignee" || key === "label";
+  const flushContent = (key: InboxFilterKey) =>
+    key === "actor" || key === "project" || key === "assignee" || key === "label";
   const dimensions: FilterMenuDimension<InboxFilterKey>[] = ALL_KEYS.filter(available).map((key) => {
     const chip = chipByKey.get(key);
     return {

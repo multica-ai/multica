@@ -303,4 +303,59 @@ describe("ChatFilterMenu & ChatFilterChipsBar", () => {
     expect(stored?.agentState).toBe("running");
     expect(stored?.waitingOnly).toBe(true);
   });
+
+  it("keeps Project and Agent submenu headers fixed inside a non-scrolling flex shell with a single inner list scrollbar", async () => {
+    const manyProjects = [makeProject("proj-1", "Core App"), makeProject("proj-2", "Design System")];
+    qc.setQueryData(projectKeys.list("ws-1"), { projects: manyProjects, total: manyProjects.length });
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <Harness tab="chats" />
+      </QueryClientProvider>,
+    );
+
+    openMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Project$/ }));
+
+    const projectSearch = await screen.findByPlaceholderText("Filter...");
+    const projectSubContent = projectSearch.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(projectSubContent).not.toBeNull();
+    expect(projectSubContent).toHaveClass("flex", "flex-col", "overflow-hidden", "p-0");
+    expect(projectSubContent).not.toHaveClass("overflow-y-auto");
+
+    const projectOperatorGroup = projectSubContent?.querySelector('[data-slot="dropdown-menu-radio-group"]');
+    const projectSeparator = projectSubContent?.querySelector('[data-slot="dropdown-menu-separator"]');
+    const projectSearchWrapper = projectSearch.parentElement;
+    expect(projectOperatorGroup).toHaveClass("shrink-0");
+    expect(projectSeparator).toHaveClass("shrink-0");
+    expect(projectSearchWrapper).toHaveClass("shrink-0");
+    expect(projectSearchWrapper?.parentElement).toBe(projectSubContent);
+
+    const projectScrollContainers = projectSubContent?.querySelectorAll(".overflow-y-auto");
+    expect(projectScrollContainers).toHaveLength(1);
+    const projectScroller = projectScrollContainers?.[0];
+    expect(projectScroller).toHaveClass("min-h-0", "overflow-x-hidden", "max-h-64");
+    expect(projectScroller).toContainElement(screen.getByRole("menuitemcheckbox", { name: /Core App/ }));
+
+    fireEvent.change(projectSearch, { target: { value: "Design" } });
+    expect(screen.getByRole("menuitemcheckbox", { name: /Design System/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemcheckbox", { name: /Core App/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Agent(?! status)/ }));
+    const coderItem = await screen.findByRole("menuitemcheckbox", { name: /Coder/ });
+    const agentSubContent = coderItem.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(agentSubContent).not.toBeNull();
+    expect(agentSubContent).toHaveClass("flex", "flex-col", "overflow-hidden", "p-0");
+    expect(agentSubContent).not.toHaveClass("overflow-y-auto");
+
+    const agentOperatorGroup = agentSubContent?.querySelector('[data-slot="dropdown-menu-radio-group"]');
+    const agentSeparator = agentSubContent?.querySelector('[data-slot="dropdown-menu-separator"]');
+    expect(agentOperatorGroup).toHaveClass("shrink-0");
+    expect(agentSeparator).toHaveClass("shrink-0");
+
+    const agentScrollContainers = agentSubContent?.querySelectorAll(".overflow-y-auto");
+    expect(agentScrollContainers).toHaveLength(1);
+    expect(agentScrollContainers?.[0]).toHaveClass("min-h-0", "overflow-x-hidden", "max-h-72");
+    expect(agentScrollContainers?.[0]).toContainElement(coderItem);
+  });
 });
