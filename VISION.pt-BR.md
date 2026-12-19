@@ -10,7 +10,7 @@
 
 **Onde pessoas e agentes de IA fazem entregas como uma só equipe.**
 
-**[English](VISION.md) | [简体中文](VISION.zh.md) | Português (Brasil)**
+**[English](VISION.md) | [简体中文](VISION.zh.md) | Português (Brasil) | [Русский](VISION.ru.md)**
 
 </div>
 

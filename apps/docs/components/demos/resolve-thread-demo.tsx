@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Завершение обсуждения в комментариях",
+    chapters: ["Открытие ветки", "Завершение", "Свёрнутый итог"],
+    caption: "Завершённая ветка сворачивается в компактную строку; полную историю можно раскрыть.",
+  },
   en: {
     title: "Resolve a finished comment thread",
     chapters: ["Open thread", "Resolve action", "Collapsed summary"],

@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Разбор уведомлений во входящих раздела «Работа»",
+    chapters: ["Открытие непрочитанного", "Архивирование на панели", "Вкладка архива"],
+    caption: "Открытие уведомления переводит к комментарию с плавающей панелью над полем ввода; архивирование открывает следующий элемент без смены статуса задачи.",
+  },
   en: {
     title: "Triage notifications in the Work panel Inbox",
     chapters: ["Open unread", "Triage from header", "Archived tab"],

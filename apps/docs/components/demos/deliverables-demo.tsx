@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Проверка структурированных результатов задачи",
+    chapters: ["Контекст задачи", "Таблицы", "Изменения и итог"],
+    caption: "Таблицы, изменения, графики и вложения остаются в таймлайне задачи, позволяя проверить результаты в одном месте.",
+  },
   en: {
     title: "Review structured deliverables in an issue",
     chapters: ["Issue context", "Structured tables", "Diff & summary"],

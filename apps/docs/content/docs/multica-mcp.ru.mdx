@@ -1,0 +1,147 @@
+---
+title: Multica MCP
+description: Подключайте внешние ИИ-инструменты разработки и MCP-клиенты к рабочему пространству через OAuth 2.1, набор инструментов, ресурсы только для чтения и журналы аудита.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica предоставляет публичный **MCP-сервер Streamable HTTP**, через который
+внешние ИИ-инструменты разработки и харнессы — OpenCode, Claude Code, Codex,
+Cursor, Claude.ai, Windsurf, Cline и собственные MCP-клиенты — читают
+и изменяют задачи, документы, проекты, агентов и команды агентов пространства.
+
+## URL конечной точки [#endpoint-url]
+
+Откройте **Настройки → Multica MCP**, чтобы скопировать URL,
+привязанный к вашему рабочему пространству:
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` ограничивает соединение одним пространством (рекомендуется).
+- `/mcp` позволяет выбрать пространство при авторизации в браузере.
+- При самостоятельном размещении замените `https://api.multica.ai` публичным URL Multica: `MULTICA_PUBLIC_URL` или адресом веб-приложения при едином домене.
+
+## Подключение через OAuth 2.1 (рекомендуется) [#connect-with-oauth-21-recommended]
+
+Multica реализует стандартный MCP **OAuth 2.1**: RFC 9728 Protected Resource Metadata,
+RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration
+с поддержкой HTTPS, локальных `http://127.0.0.1` / `localhost` и собственных
+схем нативных приложений RFC 8252, PKCE `S256` и ротацию токенов обновления
+с обнаружением повторного использования. При первом подключении клиент
+открывает Multica в браузере для выбора пространства и доступа только
+на чтение либо на чтение и запись. Копировать постоянный ключ не нужно.
+
+### Универсальный MCP JSON (OpenCode, Windsurf, Cline, Cursor, собственные харнессы) [#generic-mcp-json-opencode-windsurf-cline-cursor-custom-harnesses]
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+Выполните `/mcp` в Claude Code для открытия страницы авторизации в браузере.
+
+### Codex [#codex]
+
+Добавьте в `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor и Claude.ai [#cursor-and-claudeai]
+
+- **Cursor**: нажмите **Добавить в Cursor** в **Настройки → Multica MCP** или вставьте универсальный JSON в `mcp.json`.
+- **Claude.ai**: откройте **Settings → Connectors → Add custom connector** и вставьте URL конечной точки.
+
+### Локальный CLI (stdio) [#local-cli-stdio]
+
+Если вы уже вошли через `multica login`, любой MCP-клиент со stdio
+может подключиться без отдельного OAuth-клиента или постоянного ключа:
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+Для ограничения одним пространством используйте slug. UUID только задаёт
+пространство по умолчанию. Инструмент может выбрать другое аргументом
+`workspace`, если токен это разрешает. Токен, ограниченный пространством,
+остаётся привязан к нему.
+
+## Постоянный токен для скриптов и окружений без браузера [#static-token-fallback-headless-or-scripts]
+
+Для заданий CI, скриптов или клиентов без браузерного OAuth разверните
+раздел о постоянном токене для скриптов и окружений без браузера
+в **Настройки → Multica MCP**. Multica выпускает токен `mul_`, ограниченный
+пространством и правами `mcp:read` (чтение) либо `mcp:read` + `mcp:write`
+(чтение и запись). Токен не даёт доступа к общим REST API или другим пространствам.
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+Постоянные токены MCP показываются только один раз. Никогда не сохраняйте
+их в репозиториях и не публикуйте в журналах. При утечке немедленно
+отзовите токен в **Настройки → Multica MCP**.
+</Callout>
+
+## Инструменты и ресурсы MCP [#curated-tools-and-mcp-resources]
+
+### Инструменты: 14 действий [#tools-14-curated-actions]
+
+Чтение (`mcp:read`): `list_workspaces`, `search`, `get_project_context`,
+`list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members` ищет видимых участников пространства по имени или почте (`query`) и возвращает `current_user_id`. При создании, обновлении или фильтрации задачи используйте `user_id` участника как `assignee_id` с `assignee_type: member`. ID записи членства не является ID исполнителя.
+
+Запись (`mcp:write`): `create_issue`, `update_issue`, `add_comment`,
+`create_doc`, `edit_doc`.
+
+Все вызовы проверяют участие в пространстве, доступ к закрытым проектам
+и документам и ограничения машинных учётных данных. Разрешение только на чтение
+скрывает инструменты записи из `tools/list` и отклоняет их вызовы
+до обращения к серверным обработчикам.
+
+### Ресурсы MCP только для чтения [#read-only-mcp-resources]
+
+Клиенты с `@`-упоминаниями или просмотром ресурсов могут напрямую читать объекты
+Multica как Markdown через `resources/templates/list`, `resources/list`
+(20 первых активных объектов) и `resources/read`:
+
+- `multica://w/{slug}/issues/{identifier}` — метаданные задачи, описание, закреплённые комментарии и краткие сведения о последних обсуждениях.
+- `multica://w/{slug}/docs/{id}` — метаданные и полное Markdown-содержимое документа.
+- `multica://w/{slug}/projects/{id}` — обзор проекта, связанные документы и активные задачи.
+
+## Подключённые клиенты и журнал аудита [#connected-clients-and-audit-log]
+
+- **Подключённые клиенты**: **Настройки → Multica MCP → Подключения** показывает разрешения OAuth 2.1 и постоянные MCP-токены вместе. **Отключить** немедленно отзывает разрешение и все связанные токены доступа и обновления.
+- **Журнал аудита**: **Настройки → Multica MCP → Журналы** хранит внешние вызовы MCP-инструментов и чтения ресурсов за последние 30 дней. Каждый участник видит свои вызовы и фильтрует по всем, записывающим или ошибочным (исходы `denied` и `error`), а также по клиенту. Владельцы и администраторы также переключаются между своими вызовами и всем пространством. Нажмите строку для диагностических метаданных и короткого содержания, например названия или фрагмента комментария. Полные запросы, ответы и учётные данные никогда не хранятся. Комментарии через `add_comment` также получают метку `via MCP` или `via MCP · <client>` в ленте задачи. Она ведёт автора комментария, если он не гость, прямо к соответствующей записи журнала.
+
+## Что дальше [#next-steps]
+
+- [Аутентификация и токены](/auth-tokens) — сеансы, личные токены и машинные учётные данные.
+- [Использование CLI](/cli) — локальный вход и `multica mcp` через stdio.
+- [Модель безопасности](/security-model) — границы пространств и изоляция учётных данных.

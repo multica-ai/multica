@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Связанные PR на боковой панели задачи",
+    chapters: ["Карточка Pull requests", "Привязка другого PR", "Обновлённое состояние"],
+    caption: "PR с идентификатором задачи связываются автоматически и показывают статистику изменений, статус CI и переходы слияния.",
+  },
   en: {
     title: "Track linked Pull Requests in the issue sidebar",
     chapters: ["Pull requests card", "Link another PR", "Synced state"],

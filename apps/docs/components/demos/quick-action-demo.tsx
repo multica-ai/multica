@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Запуск сохранённого быстрого действия из задачи",
+    chapters: ["Панель быстрых действий", "Выбор шаблона", "Запуск"],
+    caption: "Быстрые действия сохраняют исполнителя и запрос, позволяя повторять обращения одним нажатием без смены исполнителя задачи.",
+  },
   en: {
     title: "Run a saved Quick Action from an issue",
     chapters: ["Quick actions panel", "Pick template", "Trigger run"],

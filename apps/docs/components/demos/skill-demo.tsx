@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Просмотр и повторное использование навыков",
+    chapters: ["Навыки пространства", "SKILL.md и файлы", "Подключённые агенты"],
+    caption: "Навык содержит SKILL.md и необязательные дополнительные файлы. Подключение автоматически синхронизирует методику при каждом запуске.",
+  },
   en: {
     title: "Inspect and reuse workspace Skills",
     chapters: ["Workspace skills", "SKILL.md & files", "Mounted agents"],

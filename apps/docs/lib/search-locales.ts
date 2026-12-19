@@ -43,6 +43,7 @@ export function tokenizeJapanese(raw: string): string[] {
 // Every locale that is not plain Latin text needs an entry here, or search
 // silently falls back to the English tokenizer.
 export const searchLocaleMap = {
+  ru: "russian",
   ko: {
     components: {
       tokenizer: {

@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Совместная работа нескольких агентов",
+    chapters: ["Список команд агентов", "Лидер и состав", "Инструкции работы"],
+    caption: "Назначение задачи команде агентов передаёт координацию лидеру, который распределяет работу между специалистами.",
+  },
   en: {
     title: "Coordinate multiple agents with a Squad",
     chapters: ["Squad list", "Leader & roster", "Workflow instructions"],
