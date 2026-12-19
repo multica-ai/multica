@@ -99,6 +99,34 @@ export function agentListOptions(wsId: string) {
   });
 }
 
+/**
+ * TanStack Query recomputes refetchInterval only when the query updates or
+ * observer options change, not when the tab loses focus or goes offline. A
+ * short catch-up interval armed while focused would otherwise keep ticking
+ * (and skipping the fetch) in a background tab. Re-applying each observer's
+ * own options on focus and connectivity changes recomputes the interval:
+ * hidden or offline gets the full 30s, focus gets the remaining delay.
+ */
+export function subscribeAgentListPollResync(
+  qc: QueryClient,
+  wsId: string,
+): () => void {
+  const resync = () => {
+    const query = qc
+      .getQueryCache()
+      .find({ queryKey: workspaceKeys.agents(wsId), exact: true });
+    for (const observer of query?.observers ?? []) {
+      observer.setOptions(observer.options);
+    }
+  };
+  const unsubscribeFocus = focusManager.subscribe(resync);
+  const unsubscribeOnline = onlineManager.subscribe(resync);
+  return () => {
+    unsubscribeFocus();
+    unsubscribeOnline();
+  };
+}
+
 export function agentDetailOptions(wsId: string, agentId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agent(wsId, agentId),

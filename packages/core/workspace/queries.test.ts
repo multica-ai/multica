@@ -10,6 +10,7 @@ import type { Agent, Workspace } from "../types";
 import {
   AGENT_AVAILABILITY_POLL_MS,
   agentListOptions,
+  subscribeAgentListPollResync,
   workspaceBySlugOptions,
   workspaceKeys,
 } from "./queries";
@@ -261,6 +262,67 @@ describe("agentListOptions", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(queryFn).toHaveBeenCalledTimes(2);
     } finally {
+      unsubscribe();
+      qc.clear();
+    }
+  });
+
+  it("drops a short catch-up timer when the tab is hidden and resumes on the original deadline", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T10:00:00.000Z"));
+    focusManager.setFocused(true);
+    onlineManager.setOnline(true);
+
+    const agentA = makeAgent({
+      id: "agent-a",
+      runtime_availability: "unstable",
+      updated_at: "2026-12-18T10:00:00Z",
+    });
+    const agentB = makeAgent({
+      id: "agent-b",
+      runtime_availability: "online",
+      status: "idle",
+      updated_at: "2026-12-18T10:00:00Z",
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryFn = vi.fn(async () => [agentA, agentB]);
+    const unsubscribe = new QueryObserver(qc, {
+      ...agentListOptions("ws-1"),
+      queryFn,
+    }).subscribe(() => {});
+    const unsubscribeResync = subscribeAgentListPollResync(qc, "ws-1");
+    const isFocused = vi.spyOn(focusManager, "isFocused");
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      // A patch 5ms before the deadline arms a 5ms catch-up timer.
+      await vi.advanceTimersByTimeAsync(29_995);
+      expect(
+        patchAgentStatusFromEvent(qc, "ws-1", {
+          status_only: true,
+          agent: { id: "agent-b", status: "working", updated_at: "2026-12-18T10:00:29Z" },
+        }),
+      ).toBe(true);
+
+      // The tab goes to the background before that timer first fires.
+      focusManager.setFocused(false);
+      isFocused.mockClear();
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      // No 5ms loop in the background: at most a handful of focus checks, no requests.
+      expect(isFocused.mock.calls.length).toBeLessThan(5);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      // Back in the foreground the overdue poll runs promptly.
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    } finally {
+      isFocused.mockRestore();
+      unsubscribeResync();
       unsubscribe();
       qc.clear();
     }
