@@ -664,6 +664,7 @@ func main() {
 	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
+	registerCommentDeliveryWakeups(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
 	inboxTrimmer.Subscribe(bus)
 
