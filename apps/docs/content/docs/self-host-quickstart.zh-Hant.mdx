@@ -138,6 +138,8 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 ```text
 app.example.com {
+    encode zstd gzip
+
     # 瀏覽器的 WebSocket 直接交給 backend
     @ws path /ws /ws/*
     handle @ws {
@@ -146,13 +148,23 @@ app.example.com {
         }
     }
 
-    # 其餘路徑交給 frontend；它會轉發 API 和登入請求
+    # API 請求直接交給 backend
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /v1/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # 其餘路徑交給 frontend
     handle {
         reverse_proxy 127.0.0.1:3000
     }
 }
 
 api.example.com {
+    encode zstd gzip
     reverse_proxy 127.0.0.1:8080 {
         flush_interval -1
     }
@@ -164,9 +176,15 @@ api.example.com {
 
 ```text
 multica.example.com {
+    encode zstd gzip
+
     # CLI 可達性探測：`multica setup` 會 GET <server-url>/health 並要求 200，
     # 舊版 frontend 不轉發這個路徑，直接路由到 backend
     handle /health {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /readyz {
         reverse_proxy 127.0.0.1:8080
     }
 
@@ -185,7 +203,16 @@ multica.example.com {
         }
     }
 
-    # 其餘路徑交給 frontend；它會轉發 API 和登入請求
+    # API 請求直接交給 backend
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    handle /v1/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # 其餘路徑交給 frontend
     handle {
         reverse_proxy 127.0.0.1:3000
     }
@@ -195,7 +222,7 @@ multica.example.com {
 </Tab>
 </Tabs>
 
-**單一 origin**（一個網域，或一臺主機一個埠，小伺服器上常見）把守護程序依賴的路徑顯式轉給 backend，其餘交給 frontend。這種模式下兩個 URL 都指向它：`.env` 裡的 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL`，以及 `multica setup self-host` 的 `--server-url` 和 `--app-url`。
+**單一 origin**（一個網域，或一臺主機一個埠，小伺服器上常見）將上例中的 API、健康檢查和 WebSocket 路徑直接轉發給 backend，其餘路徑交給 frontend。這種模式下兩個 URL 都指向它：`.env` 裡的 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL`，以及 `multica setup self-host` 的 `--server-url` 和 `--app-url`。
 
 修改 `.env` 後，用 `up -d` 重新建立容器，讓新配置生效：
 
