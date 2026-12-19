@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -363,6 +364,7 @@ type antigravityWarmProcess struct {
 	// static MULTICA_ANTIGRAVITY_HOOK_URL/TOKEN keep pointing to it while each
 	// turn attaches its own supplement session.
 	sessionDir   string
+	logFile      string
 	taskEnvFile  string
 	launchEnv    map[string]string
 	hookRelay    *antigravityWarmHookRelay
@@ -552,12 +554,14 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 		}
 	}
 
-	args := antigravityWarmArgs(opts.Cwd)
+	logFile := filepath.Join(sessionDir, "agy-acp.log")
+	args := append(antigravityWarmArgs(opts.Cwd), "--log-file", logFile)
 	p := &antigravityWarmProcess{
 		cfg:          b.cfg,
 		executable:   execPath,
 		protocolCwd:  protocolCwd,
 		sessionDir:   sessionDir,
+		logFile:      logFile,
 		taskEnvFile:  taskEnvFile,
 		launchEnv:    launchEnv,
 		hookRelay:    hookRelay,
@@ -872,6 +876,9 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 	p.bridgeUserChunkTail = ""
 	p.bridgeMu.Unlock()
 
+	p.providerErr.Reset()
+	turnLogOffset := antigravityLogFileSize(p.logFile)
+
 	trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
 	// NOTE: the bridge is NOT cleared when runTurn returns — the turn's
@@ -1001,8 +1008,22 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 		// trailing chunk that lands between unlock and result() only makes
 		// the answer fuller.
 		finalOutput := ""
+		providerErrorOutput := ""
 		if deliverable != nil {
-			finalOutput, _ = deliverable.result()
+			finalOutput, providerErrorOutput = deliverable.result()
+		}
+		if finalStatus == "completed" {
+			if providerErr := antigravityProviderErrorSince(p.logFile, turnLogOffset); providerErr != "" {
+				finalStatus = "failed"
+				finalError = acpTruncateError("agy provider error: " + providerErr)
+			}
+		}
+		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, p.providerErr)
+		if finalStatus == "completed" {
+			if warning := antigravitySyntheticWarningError(finalOutput); warning != "" {
+				finalStatus = "failed"
+				finalError = acpTruncateError("agy provider error: " + warning)
+			}
 		}
 
 		// The prompt response's usage frame is per-turn on the versions this
@@ -1159,4 +1180,74 @@ func extractACPUserMessageChunk(params json.RawMessage) (sessionID, text string,
 func isACPUserMessageChunkKind(kind string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(kind), "_", ""), "-", ""))
 	return normalized == "usermessagechunk"
+}
+
+const antigravityWarmLogReadLimit = 1 << 20
+
+// antigravitySyntheticWarningRe matches a standalone synthetic warning block
+// injected by agy acp into the agent_message_chunk stream when an upstream
+// request fails without a JSON-RPC error. It is strictly whole-output anchored
+// with single-line whitespace so normal multi-line prose quoting a warning
+// never triggers a false failure.
+var antigravitySyntheticWarningRe = regexp.MustCompile(`\A⚠\x{fe0f}?[ \t]+[A-Z][A-Z0-9_]*[ \t]+\(code[ \t]+\d+\):[ \t]+[^\r\n]+\z`)
+
+func antigravityLogFileSize(logPath string) int64 {
+	if logPath == "" {
+		return 0
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func antigravityProviderErrorSince(logPath string, offset int64) string {
+	if logPath == "" {
+		return ""
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.Size() <= 0 {
+		return ""
+	}
+	size := info.Size()
+	if offset < 0 || size < offset {
+		offset = 0
+	}
+	if size == offset {
+		return ""
+	}
+	start := offset
+	if size-start > antigravityWarmLogReadLimit {
+		start = size - antigravityWarmLogReadLimit
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, antigravityWarmLogReadLimit))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	matches := antigravityProviderErrorRe.FindAllSubmatch(data, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	raw := strings.TrimSuffix(string(matches[len(matches)-1][1]), "\r")
+	clean := strings.ToValidUTF8(raw, "")
+	return strings.TrimSpace(sanitizeAgentDiagnostic(clean))
+}
+
+func antigravitySyntheticWarningError(output string) string {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" || !antigravitySyntheticWarningRe.MatchString(trimmed) {
+		return ""
+	}
+	clean := strings.ToValidUTF8(trimmed, "")
+	return strings.TrimSpace(sanitizeAgentDiagnostic(clean))
 }

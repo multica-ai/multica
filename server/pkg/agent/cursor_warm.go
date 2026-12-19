@@ -902,6 +902,8 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 	p.bridgeSawTool = false
 	p.bridgeMu.Unlock()
 
+	p.providerErr.Reset()
+
 	// The usage accumulator is process-scoped; this turn must not inherit a
 	// previous turn's usage_update maxima. Reset happens under turnMu with
 	// streaming still down, so no notification can land between the reset
@@ -1035,9 +1037,11 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 		// lock, and a trailing chunk that lands between unlock and result()
 		// only makes the answer fuller.
 		finalOutput := ""
+		providerErrorOutput := ""
 		if deliverable != nil {
-			finalOutput, _ = deliverable.result()
+			finalOutput, providerErrorOutput = deliverable.result()
 		}
+		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, p.providerErr)
 
 		// Terminal usage = this turn's usage_update snapshots + the prompt
 		// result's usage, reconciled with the shared max consolidation (the

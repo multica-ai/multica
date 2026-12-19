@@ -5200,3 +5200,74 @@ func TestHermesClientOtherDialectsStillDefer(t *testing.T) {
 		t.Fatalf("dialects without toolStartCarriesFinalInput must still defer, got %+v", got)
 	}
 }
+
+func TestACPProviderErrorSnifferReset(t *testing.T) {
+	t.Parallel()
+
+	var nilSniffer *acpProviderErrorSniffer
+	nilSniffer.Reset()
+
+	t.Run("default sniffer resets remains, error block, terminal, and echoJSON", func(t *testing.T) {
+		s := newACPProviderErrorSniffer("antigravity")
+		_, _ = s.Write([]byte("❌ API call failed after 3 retries: HTTP 429\nError: rate limit exceeded\n"))
+		_, _ = s.Write([]byte("2026-12-14 12:00:00 [INFO] root: {\"incomplete\":\n"))
+		_, _ = s.Write([]byte("partial-trailing-line"))
+		if s.terminalMessage() == "" {
+			t.Fatal("expected terminalMessage before Reset")
+		}
+
+		s.Reset()
+
+		s.mu.Lock()
+		remainsLen := len(s.remains)
+		linesLen := len(s.lines)
+		seenLen := len(s.seen)
+		terminal := s.terminal
+		header := s.errorHeader
+		detail := s.errorDetail
+		status := s.errorStatus
+		echoJSON := s.echoJSON
+		s.mu.Unlock()
+
+		if remainsLen != 0 || linesLen != 0 || seenLen != 0 || terminal || header != "" || detail != "" || status != "" || echoJSON {
+			t.Fatalf("sniffer state not cleared after Reset: remains=%d lines=%d seen=%d terminal=%v header=%q detail=%q status=%q echoJSON=%v",
+				remainsLen, linesLen, seenLen, terminal, header, detail, status, echoJSON)
+		}
+		if got := s.message(); got != "" {
+			t.Fatalf("message() after Reset = %q, want empty", got)
+		}
+		if got := s.terminalMessage(); got != "" {
+			t.Fatalf("terminalMessage() after Reset = %q, want empty", got)
+		}
+
+		// Subsequent writes must work cleanly without being swallowed by stale echoJSON or remains.
+		_, _ = s.Write([]byte("⚠️ API call failed (attempt 1/3): HTTP 429\nError: transient warning\n"))
+		if got := s.message(); got != "antigravity provider error: transient warning" {
+			t.Fatalf("message() after post-Reset write = %q, want transient warning", got)
+		}
+		if got := s.terminalMessage(); got != "" {
+			t.Fatalf("terminalMessage() for non-terminal write = %q, want empty", got)
+		}
+	})
+
+	t.Run("kimi sniffer resets lines, seen map, and terminal state", func(t *testing.T) {
+		s := newACPProviderErrorSniffer("kimi")
+		const line = "provider.api_error: 400 assistant message must not be empty\n"
+		_, _ = s.Write([]byte(line))
+		if s.terminalMessage() == "" || !s.isPoisonedHistory() {
+			t.Fatalf("expected poisoned terminal message before Reset, got %q", s.terminalMessage())
+		}
+
+		s.Reset()
+
+		if s.message() != "" || s.terminalMessage() != "" || s.isPoisonedHistory() {
+			t.Fatalf("kimi sniffer not clean after Reset: msg=%q term=%q", s.message(), s.terminalMessage())
+		}
+
+		// Writing the exact same line again must succeed (seen map was cleared, not nilled).
+		_, _ = s.Write([]byte(line))
+		if got := s.terminalMessage(); !strings.Contains(got, "assistant message must not be empty") {
+			t.Fatalf("re-written line after Reset lost: got %q", got)
+		}
+	})
+}
