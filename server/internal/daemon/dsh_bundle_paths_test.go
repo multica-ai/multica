@@ -323,22 +323,29 @@ func TestDshDesktopBinDirs_Ordering(t *testing.T) {
 	}
 }
 
-// macOS keeps its app-bundle candidates: system-wide /Applications before the
-// per-user ~/Applications, and only the first when there is no home.
 func TestDshDesktopBundlePathsFor_DarwinAppBundle(t *testing.T) {
-	const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-	got := dshDesktopBundlePathsFor("darwin", envFrom(nil), "/nonexistent-home")
+	const official = "DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+	const community = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
+	home := t.TempDir()
 
 	want := []string{
-		filepath.Join("/Applications", bundle),
-		filepath.Join("/nonexistent-home", "Applications", bundle),
+		filepath.Join("/Applications", official),
+		filepath.Join(home, "Applications", official),
+		filepath.Join("/Applications", community),
+		filepath.Join(home, "Applications", community),
 	}
+	got := dshDesktopBundlePathsFor("darwin", envFrom(nil), home)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("candidates =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	if paths := dshDesktopBundlePathsFor("darwin", envFrom(nil), ""); len(paths) != 1 {
-		t.Errorf("with no home, want only the /Applications candidate, got %v", paths)
+	wantSystem := []string{
+		filepath.Join("/Applications", official),
+		filepath.Join("/Applications", community),
+	}
+	got = dshDesktopBundlePathsFor("darwin", envFrom(nil), "")
+	if strings.Join(got, "\n") != strings.Join(wantSystem, "\n") {
+		t.Errorf("candidates with no home = %v, want %v", got, wantSystem)
 	}
 }
 
