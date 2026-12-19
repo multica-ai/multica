@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, useEffect, useRef } from "react";
 import type { FormEvent } from "react";
 import {
   ChevronDown,
@@ -54,6 +54,7 @@ import {
   RUNTIME_TYPES,
   buildRuntimeCatalog,
   formatCommandLine,
+  getDefaultCommandForFamily,
   parseCommandLine,
   profileRuntimeType,
   runtimeTypeLabel,
@@ -787,14 +788,28 @@ function ProfileDetailsForm({
   );
   const [bindingMachine, setBindingMachine] = useState("");
 
-  const [values, setValues] = useState<ProfileFormValues>({
-    displayName: profile?.display_name ?? "",
-    commandLine: profile
-      ? formatCommandLine(profile.command_name, profile.fixed_args)
-      : "",
-    description: profile?.description ?? "",
+  // Prefill command line for new profiles when a family is selected.
+  // Only sets if commandLine is empty (doesn't overwrite manual edits).
+  const prefillDoneRef = useRef(false);
+  const [values, setValues] = useState<ProfileFormValues>(() => {
+    return {
+      displayName: profile?.display_name ?? "",
+      commandLine: profile ? formatCommandLine(profile.command_name, profile.fixed_args) : "",
+      description: profile?.description ?? "",
+    };
   });
   const [errors, setErrors] = useState<ProfileFormErrorField[]>([]);
+
+  // Prefill the command line after mount for new profiles
+  useEffect(() => {
+    if (!prefillDoneRef.current && mode === "create" && !profile && !values.commandLine.trim()) {
+      const defaultCmd = getDefaultCommandForFamily(family);
+      if (defaultCmd) {
+        setValues((prev) => ({ ...prev, commandLine: defaultCmd }));
+        prefillDoneRef.current = true;
+      }
+    }
+  }, [mode, profile, family]);
   // Server-side error surfaced under the display-name field (duplicate) or
   // as a generic banner.
   const [duplicateName, setDuplicateName] = useState(false);
