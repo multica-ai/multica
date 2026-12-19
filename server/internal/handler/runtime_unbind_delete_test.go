@@ -3,11 +3,16 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -228,9 +233,8 @@ func TestRuntimeDeleteLockBlocksConcurrentAgentBinding(t *testing.T) {
 		t.Fatalf("begin delete transaction: %v", err)
 	}
 	defer deleteTx.Rollback(ctx)
-	if _, err := testHandler.Queries.WithTx(deleteTx).LockAgentRuntime(
-		ctx,
-		parseUUID(runtimeID),
+	if _, err := service.LockRuntimeTeardown(
+		ctx, testHandler.Queries.WithTx(deleteTx), parseUUID(runtimeID),
 	); err != nil {
 		t.Fatalf("lock runtime for delete: %v", err)
 	}
@@ -243,6 +247,7 @@ func TestRuntimeDeleteLockBlocksConcurrentAgentBinding(t *testing.T) {
 	if _, err := bindTx.Exec(ctx, `SET LOCAL lock_timeout = '50ms'`); err != nil {
 		t.Fatalf("set lock timeout: %v", err)
 	}
+	var lockErr *pgconn.PgError
 	if _, err := bindTx.Exec(ctx, `
 		INSERT INTO agent (
 			workspace_id, name, description, runtime_mode, runtime_config,
@@ -250,9 +255,168 @@ func TestRuntimeDeleteLockBlocksConcurrentAgentBinding(t *testing.T) {
 		)
 		VALUES ($1, 'concurrent bind probe', '', 'cloud', '{}'::jsonb,
 			$2, 'workspace', 1, $3)
-	`, testWorkspaceID, runtimeID, testUserID); err == nil {
-		t.Fatal("agent bind unexpectedly bypassed the runtime delete lock")
+	`, testWorkspaceID, runtimeID, testUserID); !errors.As(err, &lockErr) || lockErr.Code != "55P03" {
+		t.Fatalf("agent bind error = %v, want lock timeout", err)
 	}
+}
+
+func TestRuntimeTeardownLetsInFlightChatEnqueueFinish(t *testing.T) {
+	ctx := t.Context()
+	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, context.Background(), "enqueued during runtime teardown")
+	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := testHandler.Queries.GetAgent(ctx, parseUUID(agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started, resume := make(chan struct{}), make(chan struct{})
+	h := *testHandler
+	h.TxStarter = runtimeTeardownTestStarter{testHandler.TxStarter, "-- name: LockRuntimeTeardownAgents :exec\n", started, resume}
+	req := newRequest("POST", "/api/runtimes/"+runtimeID+"/unbind-agents-and-delete",
+		map[string]any{"expected_active_agent_ids": []string{agentID}})
+	req = withURLParam(req.WithContext(ctx), "runtimeId", runtimeID)
+	deleted := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.UnbindAgentsAndDeleteRuntime(w, req)
+		deleted <- w
+	}()
+	select {
+	case <-started:
+	case w := <-deleted:
+		t.Fatalf("delete returned before locking existing agents: %d %s", w.Code, w.Body.String())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	sent, err := testHandler.TaskService.SendDirectChatMessage(ctx, session, agent,
+		parseUUID(testUserID), "finish enqueue before teardown", nil, "member", parseUUID(testUserID))
+	close(resume)
+	w := <-deleted
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := testHandler.Queries.GetAgentRuntime(ctx, parseUUID(runtimeID)); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("load deleted runtime: %v", err)
+	}
+	var status string
+	var runtime pgtype.UUID
+	dbfx.QueryRow(t, `SELECT status, runtime_id FROM agent_task_queue WHERE id = $1`, sent.Task.ID).Scan(&status, &runtime)
+	if status != "cancelled" || runtime.Valid {
+		t.Fatalf("enqueued task status=%q runtime=%v, want cancelled detached history", status, runtime)
+	}
+}
+
+// An agent bound after teardown locked the existing ones is re-read under the
+// exclusive runtime lock. When a writer already holds it, the delete must not
+// wait there: it answers a retryable 409 and rolls back without unbinding.
+func TestRuntimeTeardownRefusesBusyLateAgentWithoutWaiting(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtimeID := createCascadeFixtureRuntime(t, ctx, "Late Agent Runtime")
+	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "Late Agent Existing")
+
+	started, resume := make(chan struct{}), make(chan struct{})
+	h := *testHandler
+	h.TxStarter = runtimeTeardownTestStarter{testHandler.TxStarter, "-- name: LockAgentRuntime :one\n", started, resume}
+	req := newRequest("POST", "/api/runtimes/"+runtimeID+"/unbind-agents-and-delete",
+		map[string]any{"expected_active_agent_ids": []string{agentID}})
+	req = withURLParam(req.WithContext(ctx), "runtimeId", runtimeID)
+	deleted := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.UnbindAgentsAndDeleteRuntime(w, req)
+		deleted <- w
+	}()
+	select {
+	case <-started:
+	case w := <-deleted:
+		t.Fatalf("delete returned before upgrading the runtime lock: %d %s", w.Code, w.Body.String())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	// The binding's FK KEY SHARE is compatible with the teardown's
+	// NO KEY UPDATE runtime lock, so it commits while teardown is paused.
+	lateID := createCascadeFixtureAgent(t, ctx, runtimeID, "Late Agent Bound")
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err := holder.Exec(ctx, `SELECT id FROM agent WHERE id = $1 FOR UPDATE`, lateID); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	w := <-deleted
+
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if w.Code != http.StatusConflict || body.Code != "runtime_delete_busy" {
+		t.Fatalf("delete = %d %q, want 409 runtime_delete_busy", w.Code, body.Code)
+	}
+	var bound int
+	dbfx.QueryRow(t, `
+		SELECT count(*) FROM agent
+		WHERE runtime_id = $1 AND id = ANY($2::uuid[]) AND EXISTS (SELECT 1 FROM agent_runtime WHERE id = $1)
+	`, runtimeID, []string{agentID, lateID}).Scan(&bound)
+	if bound != 2 {
+		t.Fatalf("runtime with both agents bound after busy delete: got %d agents, want 2", bound)
+	}
+}
+
+// runtimeTeardownTestStarter pauses the delete transaction right before the
+// first statement whose sqlc header starts with pauseBefore.
+type runtimeTeardownTestStarter struct {
+	txStarter
+	pauseBefore string
+	started     chan struct{}
+	resume      chan struct{}
+}
+
+func (s runtimeTeardownTestStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.txStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return runtimeTeardownTestTx{Tx: tx, controls: s}, nil
+}
+
+type runtimeTeardownTestTx struct {
+	pgx.Tx
+	controls runtimeTeardownTestStarter
+}
+
+func (tx runtimeTeardownTestTx) pause(ctx context.Context, sql string) {
+	if !strings.HasPrefix(sql, tx.controls.pauseBefore) {
+		return
+	}
+	close(tx.controls.started)
+	select {
+	case <-tx.controls.resume:
+	case <-ctx.Done():
+	}
+}
+
+func (tx runtimeTeardownTestTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	tx.pause(ctx, sql)
+	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+func (tx runtimeTeardownTestTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	tx.pause(ctx, sql)
+	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
 func TestAutopilotAssignmentLockBlocksRuntimeTeardown(t *testing.T) {
@@ -286,9 +450,8 @@ func TestAutopilotAssignmentLockBlocksRuntimeTeardown(t *testing.T) {
 	if _, err := deleteTx.Exec(ctx, `SET LOCAL lock_timeout = '50ms'`); err != nil {
 		t.Fatalf("set lock timeout: %v", err)
 	}
-	if _, err := testHandler.Queries.WithTx(deleteTx).ListUserAgentsByRuntimeForUpdate(
-		ctx,
-		parseUUID(runtimeID),
+	if _, err := service.LockRuntimeTeardown(
+		ctx, testHandler.Queries.WithTx(deleteTx), parseUUID(runtimeID),
 	); err == nil {
 		t.Fatal("runtime teardown unexpectedly bypassed the Autopilot assignment lock")
 	}

@@ -574,7 +574,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		return result, nil
 	}
 
-	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
+	teardown, err := service.TeardownRuntime(ctx, qtx, service.RuntimeTeardown{Runtime: runtime, UserAgents: lockedAgents}, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask
