@@ -150,12 +150,9 @@
     "unarchived": "알림을 복원했습니다",
     "deleted": "알림이 삭제되었습니다",
     "unsubscribed_archived": "구독을 해제하고 보관했습니다",
-    "unsubscribed_archived_subtree": "이 태스크와 하위 태스크의 구독을 해제했습니다",
-    "unsubscribed_hint": "이후 업데이트는 인박스에 오지 않습니다. @멘션은 계속 알림을 받습니다.",
+    "unsubscribed_archived_subtree": "하위 태스크 포함 구독 해제됨",
     "undo": "실행 취소",
-    "done_archived": "{{label}}을(를) 완료로 표시하고 보관했습니다",
-    "done_archived_undo_hint": "실행 취소하면 상태를 {{status}}(으)로 되돌리고 받은편지함으로 복원합니다",
-    "done_archived_partial_undo_hint": "실행 취소하면 상태를 {{status}}(으)로 되돌립니다"
+    "done_archived": "완료 및 보관됨"
   },
   "kept": {
     "archived": "보관됨",
@@ -194,7 +191,7 @@
     "done_archive_failed": "완료로 표시하지 못했습니다",
     "undo_done_archive_failed": "실행 취소하지 못했습니다",
     "undo_done_conflict": "이 이슈가 다른 곳에서 변경되어 최신 상태로 새로고침했습니다",
-    "done_archived_partial": "{{label}}을(를) 완료로 표시했지만 보관에 실패했습니다"
+    "done_archived_partial": "완료됨, 보관 실패"
   },
   "delete_dialog": {
     "title": "알림을 삭제할까요?",
@@ -223,12 +220,18 @@
     "change_time": "시간 변경",
     "hours_1": "1시간 후",
     "hours_3": "3시간 후",
-    "today": "오늘",
+    "today": "오늘 아침",
+    "evening": "오늘 저녁",
     "tomorrow": "내일",
     "next_week": "다음 주",
-    "pick_time": "날짜와 시간 선택…",
-    "picker_title": "날짜와 시간 선택",
-    "picker_back": "뒤로",
+    "next_month": "한 달 후",
+    "input_placeholder": "예: 16:00, 2d, 5w...",
+    "input_invalid": "1년 이내의 시각이나 기간을 입력하세요.",
+    "pick_time": "직접 설정...",
+    "picker_title": "알림을 다시 받을 시간",
+    "previous_month_button": "이전 달",
+    "next_month_button": "다음 달",
+    "apply": "적용",
     "picker_time": "시간",
     "picker_hour": "시",
     "picker_minute": "분",
@@ -270,6 +273,6 @@
     "filtered_remaining_other": "인박스에 다른 알림 {{count}}개가 남아 있습니다",
     "clear_and_continue": "필터 지우고 계속하기",
     "undo_item": "{{label}} 실행 취소",
-    "just_done_archived": "{{label}}을(를) 완료로 표시하고 보관했습니다"
+    "just_done_archived": "{{label}} 완료 및 보관됨"
   }
 }

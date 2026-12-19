@@ -50,6 +50,9 @@ import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
+import { composerFocusFor } from "./composer-focus";
+import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
+import { usePreviewDock } from "../../editor/preview-dock";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
@@ -99,6 +102,7 @@ import { LabelPicker } from "./pickers/label-picker";
 import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { IssueActionsDropdown, IssueSnoozeBar, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
+import { runConfirmIntent } from "../actions/run-confirm-gate";
 import {
   captureSingleIssueUndoSnapshot,
   pushSingleIssueUndo,
@@ -565,11 +569,12 @@ const RESOLVE_ANCHOR_TTL_MS = 5000;
 
 // SubIssueRow — sub-issue list item with inline status & assignee editing
 
-const SubIssueRow = memo(function SubIssueRow({
+export const SubIssueRow = memo(function SubIssueRow({
   child,
   childProgress,
   rowProps,
   customProperties,
+  guest = false,
 }: {
   child: Issue;
   /** The sub-issue's OWN children progress (it can itself be a parent). */
@@ -578,6 +583,8 @@ const SubIssueRow = memo(function SubIssueRow({
   rowProps: SubIssueRowProperties;
   /** Workspace custom properties the user opted into showing on rows. */
   customProperties: IssueProperty[];
+  /** Guests see read-only status, due date, and assignee with no checkbox or pickers. */
+  guest?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -585,8 +592,9 @@ const SubIssueRow = memo(function SubIssueRow({
   const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
   const updateIssue = useUpdateIssue();
+  const openModal = useModalStore((s) => s.open);
   const { selectedIds, toggle: toggleSelected } = useIssueSurfaceSelection();
-  const selected = selectedIds.has(child.id);
+  const selected = !guest && selectedIds.has(child.id);
   const childStatusCatalog = useIssueStatuses(wsId);
   // Category, not key: a custom status in the done/cancelled categories is
   // finished work and has to strike through like any other. (MUL-6243)
@@ -597,7 +605,18 @@ const SubIssueRow = memo(function SubIssueRow({
   );
 
   const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
+      if (guest) return;
+      if (!options?.skipRunConfirm) {
+        const intent = runConfirmIntent(child, updates, { entryOf: childStatusCatalog.entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", intent);
+          return;
+        }
+      }
       const undoSnapshot = captureSingleIssueUndoSnapshot(
         qc,
         wsId,
@@ -651,8 +670,49 @@ const SubIssueRow = memo(function SubIssueRow({
             ),
         );
     },
-    [child, qc, wsId, updateIssue, t],
+    [guest, child, childStatusCatalog.entryOf, openModal, qc, wsId, updateIssue, t],
   );
+
+  const statusIcon = (
+    <StatusIcon
+      status={child.status}
+      category={childStatusCatalog.categoryOf(child.status)}
+      color={childStatusCatalog.colorOf(child.status)}
+      icon={childStatusCatalog.iconOf(child.status)}
+      className="h-[15px] w-[15px] shrink-0"
+    />
+  );
+
+  const dueDateDisplay =
+    rowProps.dueDate && child.due_date ? (
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1 text-caption tabular-nums",
+          !isDone && isPastDateOnly(child.due_date)
+            ? "text-destructive"
+            : "text-muted-foreground",
+        )}
+      >
+        <CalendarDays className="size-3" />
+        {shortDate(child.due_date, locale)}
+      </span>
+    ) : null;
+
+  const assigneeDisplay =
+    child.assignee_type && child.assignee_id ? (
+      <ActorAvatar
+        actorType={child.assignee_type}
+        actorId={child.assignee_id}
+        size="sm"
+        profileLink={false}
+        className="shrink-0"
+      />
+    ) : (
+      <span
+        aria-hidden
+        className="h-5 w-5 rounded-full border border-dashed border-muted-foreground/30 shrink-0"
+      />
+    );
 
   // AppLink wraps only the title/identifier area. Pickers and checkbox are
   // siblings, so their clicks never navigate — no stopPropagation acrobatics
@@ -669,48 +729,49 @@ const SubIssueRow = memo(function SubIssueRow({
       >
         {/* Priority yields on row hover or checkbox keyboard focus.
             Opacity (not display) keeps the checkbox keyboard-tabbable. */}
-        <div className="group/selection relative flex h-4 w-4 shrink-0 items-center justify-center">
-          {rowProps.priority && (
-            <PriorityIcon
-              priority={child.priority}
-              className={cn(
-                "transition-opacity",
-                selected
-                  ? "opacity-0"
-                  : "group-hover/row:opacity-0 group-has-[:focus-visible]/selection:opacity-0",
-              )}
-            />
-          )}
-          <Checkbox
-            checked={selected}
-            onCheckedChange={() => toggleSelected(child.id)}
-            aria-label={t(($) => $.detail.select_sub_issue_aria, {
-              identifier: child.identifier,
-            })}
-            className={cn(
-              "absolute inset-0 cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30",
-              selected
-                ? "opacity-100"
-                : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+        {(!guest || rowProps.priority) && (
+          <div className="group/selection relative flex h-4 w-4 shrink-0 items-center justify-center">
+            {rowProps.priority && (
+              <PriorityIcon
+                priority={child.priority}
+                className={cn(
+                  "transition-opacity",
+                  !guest &&
+                    (selected
+                      ? "opacity-0"
+                      : "group-hover/row:opacity-0 group-has-[:focus-visible]/selection:opacity-0"),
+                )}
+              />
             )}
+            {!guest && (
+              <Checkbox
+                checked={selected}
+                onCheckedChange={() => toggleSelected(child.id)}
+                aria-label={t(($) => $.detail.select_sub_issue_aria, {
+                  identifier: child.identifier,
+                })}
+                className={cn(
+                  "absolute inset-0 cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30",
+                  selected
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+                )}
+              />
+            )}
+          </div>
+        )}
+        {guest ? (
+          statusIcon
+        ) : (
+          <StatusPicker
+            status={child.status}
+            onUpdate={handleUpdate}
+            projectId={child.project_id}
+            issue={child}
+            align="start"
+            trigger={statusIcon}
           />
-        </div>
-        <StatusPicker
-          status={child.status}
-          onUpdate={handleUpdate}
-          projectId={child.project_id}
-          issue={child}
-          align="start"
-          trigger={
-            <StatusIcon
-              status={child.status}
-              category={childStatusCatalog.categoryOf(child.status)}
-              color={childStatusCatalog.colorOf(child.status)}
-              icon={childStatusCatalog.iconOf(child.status)}
-              className="h-[15px] w-[15px] shrink-0"
-            />
-          }
-        />
+        )}
         <AppLink
           href={paths.issueDetail(issueRouteRef(child))}
           className="flex min-w-0 flex-1 items-center gap-2.5"
@@ -773,47 +834,29 @@ const SubIssueRow = memo(function SubIssueRow({
           </span>
         </AppLink>
         {rowProps.dueDate && child.due_date && (
-          <DueDatePicker
-            dueDate={child.due_date}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={
-              <span
-                className={cn(
-                  "flex shrink-0 items-center gap-1 text-caption tabular-nums",
-                  !isDone && isPastDateOnly(child.due_date)
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-                )}
-              >
-                <CalendarDays className="size-3" />
-                {shortDate(child.due_date, locale)}
-              </span>
-            }
-          />
+          guest ? (
+            dueDateDisplay
+          ) : (
+            <DueDatePicker
+              dueDate={child.due_date}
+              onUpdate={handleUpdate}
+              align="end"
+              trigger={dueDateDisplay}
+            />
+          )
         )}
         {rowProps.assignee && (
-          <AssigneePicker
-            assigneeType={child.assignee_type}
-            assigneeId={child.assignee_id}
-            onUpdate={handleUpdate}
-            align="end"
-            trigger={
-              child.assignee_type && child.assignee_id ? (
-                <ActorAvatar
-                  actorType={child.assignee_type}
-                  actorId={child.assignee_id}
-                  size="sm"
-                  className="shrink-0"
-                />
-              ) : (
-                <span
-                  aria-hidden
-                  className="h-5 w-5 rounded-full border border-dashed border-muted-foreground/30 shrink-0"
-                />
-              )
-            }
-          />
+          guest ? (
+            assigneeDisplay
+          ) : (
+            <AssigneePicker
+              assigneeType={child.assignee_type}
+              assigneeId={child.assignee_id}
+              onUpdate={handleUpdate}
+              align="end"
+              trigger={assigneeDisplay}
+            />
+          )
         )}
       </div>
     </IssueActionsContextMenu>
@@ -1304,7 +1347,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       setMobileSidebarOpen(false);
     }
   }, [isMobile]);
-  const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const imageReply = useImageReply();
+  const dock = usePreviewDock(desktopSidebarOpen, { compact: isMobile });
+  const previewing = !isPeek && !isMobile && dock.active;
+  const sidebarOpen = isMobile ? mobileSidebarOpen : previewing ? !dock.collapsed : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   // An empty section the reader picked from the add row, shown until its form closes.
@@ -3267,7 +3313,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setAutoOpenCustomProp(null);
   }, [autoOpenCustomProp]);
 
+  const toggleDock = dock.toggle;
   const handleToggleSidebar = useCallback(() => {
+    if (previewing) {
+      toggleDock();
+      return;
+    }
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -3281,7 +3332,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, isMobile, sidebarRef, previewing, toggleDock]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -3939,7 +3990,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && (previewing || !sidebarOpen);
   const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
   const showDesktopOutline = !isMobile && !isPeek && !landingChromeHeld;
   const minimapDescription = {
@@ -4145,6 +4196,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 label={t(($) => $.detail.sidebar_tooltip)}
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
+                aria-expanded={sidebarOpen}
                 variant={sidebarOpen ? "secondary" : "ghost"}
                 className={sidebarOpen ? "" : "text-muted-foreground"}
                 onClick={handleToggleSidebar}
@@ -4628,11 +4680,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
                 {/* Inline batch toolbar — appears next to the rows when
                     selections exist, instead of as a far-away fixed bar. */}
-                <BatchActionToolbar
-                  issues={childIssues}
-                  placement="inline"
-                  clearSelectionOnApply
-                />
+                {!guest && (
+                  <BatchActionToolbar
+                    issues={childIssues}
+                    placement="inline"
+                    clearSelectionOnApply
+                  />
+                )}
 
                 {/* List */}
                 <IssueSidebarCollapsible open={!subIssuesCollapsed}>
@@ -4668,6 +4722,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                                 childProgress={subIssueProgress?.get(child.id)}
                                 rowProps={subIssueRowProps}
                                 customProperties={subIssueCustomProps}
+                                guest={guest}
                               />
                             ))}
                             {items.length > firstScreen && (
@@ -4975,6 +5030,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
           <div
             ref={composerRef}
+            data-issue-composer=""
             data-sticky-composer={stickyComposer || undefined}
             data-comment-images={commentImageLayout}
             className={cn(
@@ -4994,19 +5050,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
             )}
             {(desktopPage || !landingChromeHeld) && (
-              <CommentInput
-                key={id}
-                issueId={id}
-                onSubmit={submitComment}
-                optimistic
-                onOptimisticSend={() => {
-                  const latest = usePendingCommentsStore.getState().byIssue[id]?.at(-1);
-                  if (latest) scrollToTimelineBottom(latest.clientId);
-                }}
-                annotationComposer={descriptionAnnotations.composer}
-                onAccepted={handleOptimisticCommentAccepted}
-                onEditAnnotation={(annotationId) => descriptionAnnotations.editAnnotation(annotationId, true)}
-              />
+              <ReplyComposer reply={isPeek ? null : imageReply}>
+                <CommentInput
+                  key={id}
+                  issueId={id}
+                  onSubmit={submitComment}
+                  optimistic
+                  onOptimisticSend={() => {
+                    imageReply.dismiss.current?.();
+                    const latest = usePendingCommentsStore.getState().byIssue[id]?.at(-1);
+                    if (latest) scrollToTimelineBottom(latest.clientId);
+                  }}
+                  annotationComposer={descriptionAnnotations.composer}
+                  onAccepted={handleOptimisticCommentAccepted}
+                  onEditAnnotation={(annotationId) => descriptionAnnotations.editAnnotation(annotationId, true)}
+                />
+              </ReplyComposer>
             )}
           </div>
         </div>
@@ -5043,34 +5102,44 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // open into one sequence. The versions provider lets each comment's file
   // cards mark a re-uploaded file `v2`.
   const withPreview = (layout: ReactNode) => (
-    <PreviewSequenceProvider
-      items={previewSequence}
-      describeItem={describeDeliverable}
-      onOpenOverview={openOverviewFromViewer}
-      onOpened={deliverableLink.onViewerOpened}
-      onClosed={deliverableLink.onViewerClosed}
-    >
-      <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
-      {openDeliverable && (
-        <OpenDeliverableOnLoad
-          name={openDeliverable}
+    <ImageReplyContext value={isPeek ? null : {
+      ...imageReply,
+      issue: issue.identifier,
+      focus: () => composerFocusFor(id)?.(),
+    }}>
+      <PreviewSequenceProvider
+        items={previewSequence}
+        scope={issueId}
+        editableBlockId={DESCRIPTION_BLOCK_ID}
+        fullscreen={overview.open || !!openDeliverable}
+        dock={isPeek ? undefined : dock}
+        describeItem={describeDeliverable}
+        onOpenOverview={openOverviewFromViewer}
+        onOpened={deliverableLink.onViewerOpened}
+        onClosed={deliverableLink.onViewerClosed}
+      >
+        <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        {openDeliverable && (
+          <OpenDeliverableOnLoad
+            name={openDeliverable}
+            files={deliverableFiles}
+            read={deliverableLinkRead}
+            onOpenedInViewer={deliverableLink.onOpenedInViewer}
+            onDone={onDeliverableLinkDoneStable}
+          />
+        )}
+        <DeliverablesOverview
+          open={overview.open}
+          onClose={closeOverview}
+          returnKey={overview.returnKey}
+          identifier={issue.identifier}
           files={deliverableFiles}
-          read={deliverableLinkRead}
-          onOpenedInViewer={deliverableLink.onOpenedInViewer}
-          onDone={onDeliverableLinkDoneStable}
+          commentById={commentById}
+          onLocate={locateOrigin}
+          onCopyLink={copyDeliverableLink}
         />
-      )}
-      <DeliverablesOverview
-        open={overview.open}
-        onClose={closeOverview}
-        returnKey={overview.returnKey}
-        identifier={issue.identifier}
-        files={deliverableFiles}
-        commentById={commentById}
-        onLocate={locateOrigin}
-        onCopyLink={copyDeliverableLink}
-      />
-    </PreviewSequenceProvider>
+      </PreviewSequenceProvider>
+    </ImageReplyContext>
   );
 
   // The peek has no room for the properties sidebar: its core properties are
@@ -5081,7 +5150,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   if (isMobile) {
     return withPreview(
-      <div className="flex flex-1 min-h-0">
+      <div ref={dock.hostRef} className="flex flex-1 min-h-0">
         {detailContent}
         <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
           <SheetContent
@@ -5098,31 +5167,56 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   return withPreview(
-    <ResizablePanelGroup orientation="horizontal" className="flex-1 min-h-0" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
-      <ResizablePanel id="content" minSize="50%">
-        {detailContent}
-      </ResizablePanel>
-      <ResizableHandle />
-      <ResizablePanel
-        id="sidebar"
-        {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
-        minSize={260}
-        maxSize={420}
-        collapsible
-        groupResizeBehavior="preserve-pixel-size"
-        panelRef={sidebarRef}
-        onResize={handleDesktopSidebarResize}
+    <div ref={dock.hostRef} className="group/preview relative flex min-h-0 min-w-0 flex-1">
+      {/* A preview borrows the existing column. Keep the properties scroller
+          mounted and its saved layout untouched, even when originally collapsed. */}
+      <ResizablePanelGroup
+        orientation="horizontal"
+        className={cn(
+          "flex-1 min-h-0",
+          previewing && [
+            "[&>[data-right-sidebar-panel]]:flex-[0_0_var(--preview-width)]!",
+            "[&>[data-right-sidebar-panel]]:transition-[flex-basis,flex-grow] [&>[data-right-sidebar-panel]]:duration-200 [&>[data-right-sidebar-panel]]:ease-ui-out",
+            "motion-reduce:[&>[data-right-sidebar-panel]]:transition-none group-data-[preview-resizing]/preview:[&>[data-right-sidebar-panel]]:transition-none",
+          ],
+        )}
+        style={previewing ? { "--preview-width": dock.collapsed ? "0px" : dock.width } as React.CSSProperties : undefined}
+        disabled={previewing}
+        defaultLayout={defaultLayout}
+        onLayoutChanged={previewing ? undefined : onLayoutChanged}
       >
-        {/* Sections inset their own bodies and rows, so the panel itself only
-            needs a narrow gutter. pt-2.5 centres the first 28px section
-            header on the 48px page header beside it. */}
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled} contentClassName="px-2 pt-2.5 pb-4">
-          {sidebarContent}
-        </AnimatedRightSidebar>
-      </ResizablePanel>
-    </ResizablePanelGroup>,
+        {/* While docked the CSS split enforces its own content minimum. A
+            transiently narrow host must not clamp the saved sidebar width. */}
+        <ResizablePanel id="content" minSize={previewing ? 0 : "50%"}>
+          {detailContent}
+        </ResizablePanel>
+        <ResizableHandle className={previewing ? "invisible" : undefined} />
+        <ResizablePanel
+          id="sidebar"
+          {...rightSidebarPanelMotionProps}
+          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+          defaultSize={desktopSidebarOpen ? 320 : 0}
+          minSize={260}
+          maxSize={420}
+          collapsible
+          groupResizeBehavior="preserve-pixel-size"
+          panelRef={sidebarRef}
+          onResize={previewing ? undefined : handleDesktopSidebarResize}
+        >
+          {/* Sections inset their own bodies and rows, so the panel itself only
+              needs a narrow gutter. pt-2.5 centres the first 28px section
+              header on the 48px page header beside it. */}
+          <AnimatedRightSidebar
+            open={desktopSidebarVisualOpen}
+            motionEnabled={desktopSidebarMotionEnabled}
+            className={previewing ? "invisible" : undefined}
+            contentClassName="px-2 pt-2.5 pb-4"
+          >
+            {sidebarContent}
+          </AnimatedRightSidebar>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>,
   );
 }
 

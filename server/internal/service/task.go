@@ -8979,7 +8979,7 @@ func builtInStatusCategory(status string) string {
 type IssueMapQuerier interface {
 	issuestatus.Querier
 	GetIssueRefInWorkspace(ctx context.Context, arg db.GetIssueRefInWorkspaceParams) (db.GetIssueRefInWorkspaceRow, error)
-	ListIssueBlockers(ctx context.Context, arg db.ListIssueBlockersParams) ([]db.ListIssueBlockersRow, error)
+	ListIssueBlockersForIssue(ctx context.Context, arg db.ListIssueBlockersForIssueParams) ([]db.ListIssueBlockersForIssueRow, error)
 }
 
 // IssueToMapResolved is IssueToMap with an AUTHORITATIVE status_category and
@@ -9000,7 +9000,7 @@ func IssueToMapResolved(ctx context.Context, q IssueMapQuerier, issue db.Issue, 
 	m["status_category"] = issuestatus.WireCategory(issue.Status, category)
 	m["status_name"] = name
 
-	if blockers, err := q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueIds: []pgtype.UUID{issue.ID}}); err == nil {
+	if blockers, err := q.ListIssueBlockersForIssue(ctx, db.ListIssueBlockersForIssueParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err == nil {
 		refs := make([]map[string]any, 0, len(blockers))
 		count := 0
 		for _, b := range blockers {

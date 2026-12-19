@@ -1738,7 +1738,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		proc.endTurn()
+		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
+			!c.hasUnfinishedBackgroundWork() &&
 			finalStatus == "completed" &&
 			finalError == "" &&
 			!guardianRateLimitTripped.Load() &&
@@ -2624,6 +2626,15 @@ type codexClient struct {
 	// duplicate delivery idempotent while retaining multi-response turns.
 	usageTotal    codexRawTokenUsage
 	usageTotalSet bool
+
+	// Per-turn background work, reset in attachTurnHooks. openCommands holds
+	// commands (v2 item id or legacy call_id) that started without finishing;
+	// turnUsedSubagents records any subagent spawn or interaction this turn.
+	// A finished child turn does not prove the child's own background commands
+	// have exited, and those run on threads this client filters out, so any
+	// subagent use keeps the process out of the warm pool.
+	openCommands      map[string]bool
+	turnUsedSubagents bool
 
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
@@ -3607,10 +3618,29 @@ func pluralizeFiles(n int) string {
 	return fmt.Sprintf("%d files", n)
 }
 
+// markCommandOpen records a command that has started in this turn. A command
+// that never reports its end (a yielded unified_exec PTY) is still running.
+func (c *codexClient) markCommandOpen(id string) {
+	if c.openCommands == nil {
+		c.openCommands = make(map[string]bool)
+	}
+	c.openCommands[id] = true
+}
+
+// hasUnfinishedBackgroundWork reports whether this turn may have left work
+// running inside the app-server tree. Read only after detachTurnHooks, which
+// stops the reader goroutine from mutating this state.
+func (c *codexClient) hasUnfinishedBackgroundWork() bool {
+	return len(c.openCommands) > 0 || c.turnUsedSubagents
+}
+
 func (c *codexClient) handleEvent(msg map[string]any) {
 	msgType, _ := msg["type"].(string)
 	if msgType == "task_started" {
 		c.legacyTurnID, _ = msg["turn_id"].(string)
+	}
+	if strings.HasPrefix(msgType, "collab_") || msgType == "sub_agent_activity" {
+		c.turnUsedSubagents = true
 	}
 	c.reportLegacyToolActivity(msgType, msg)
 
@@ -3635,6 +3665,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 		}
 	case "exec_command_begin":
 		callID, _ := msg["call_id"].(string)
+		c.markCommandOpen(callID)
 		command, _ := msg["command"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -3646,6 +3677,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 		}
 	case "exec_command_end":
 		callID, _ := msg["call_id"].(string)
+		delete(c.openCommands, callID)
 		output, _ := msg["output"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -4031,7 +4063,13 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		delta, _ := params["delta"].(string)
 		c.handleAgentMessageDelta(itemID, delta)
 
+	case itemType == "collabAgentToolCall" || itemType == "subAgentActivity":
+		// v1 collab tools report collabAgentToolCall; multi-agent v2 reports
+		// spawn/message/interrupt/completion as subAgentActivity.
+		c.turnUsedSubagents = true
+
 	case method == "item/started" && itemType == "commandExecution":
+		c.markCommandOpen(itemID)
 		command, _ := item["command"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
@@ -4043,6 +4081,7 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		}
 
 	case method == "item/completed" && itemType == "commandExecution":
+		delete(c.openCommands, itemID)
 		output, _ := item["aggregatedOutput"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{

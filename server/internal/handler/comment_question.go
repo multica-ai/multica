@@ -178,6 +178,13 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	scannedAnswer, answerSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:         content,
+		QuestionAnswer:  answerJSON,
+		QuestionContext: question.Question,
+		MaxRunes:        fieldlimit.CommentContentMaxChars,
+	}, false)
+
 	answerID := dbid.NewV7()
 	type written struct {
 		question db.Comment
@@ -195,10 +202,10 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			WorkspaceID:    issue.WorkspaceID,
 			AuthorType:     actorType,
 			AuthorID:       parseUUID(actorID),
-			Content:        content,
+			Content:        scannedAnswer.Content,
 			Type:           "comment",
 			ParentID:       question.ID,
-			QuestionAnswer: answerJSON,
+			QuestionAnswer: scannedAnswer.QuestionAnswer,
 		})
 		if err != nil {
 			return written{}, err
@@ -283,6 +290,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 	if started {
 		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+	}
+	if answerSaved != nil {
+		answerSaved(ctx, answer)
 	}
 
 	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)

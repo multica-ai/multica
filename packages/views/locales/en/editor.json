@@ -58,6 +58,14 @@
     "zoom_actual": "Actual size"
   },
   "attachment": {
+    "properties_and_files": "Details & files",
+    "back_to": "Back to {{name}}",
+    "write_reply": "Write a reply",
+    "hide_reply": "Hide reply",
+    "comment_on": "Comment on {{name}}",
+    "message_to": "Message {{name}}",
+    "back_to_split": "Back to split view",
+    "resize_preview": "Resize preview",
     "download_failed": "Couldn't fetch a download link. Try again in a moment.",
     "preparing_download": "Preparing file...",
     "download_ready": "{{filename}} is ready",
