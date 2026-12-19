@@ -13,6 +13,14 @@ export type TelepathySource = "tool" | "marker";
 export type TelepathyStatus = "open" | "answered";
 
 /**
+ * What the agent's message is:
+ * - "ask"   — it wants something from the person (a value, a choice, a yes).
+ * - "share" — it tells the person something now; a reply is optional and a
+ *             share never asks for a sensitive reply.
+ */
+export type TelepathyKind = "ask" | "share";
+
+/**
  * Where a reply went:
  * - "wait"      — the agent was holding for it; it got the reply directly.
  * - "run"       — added to the live run, read at the agent's next step.
@@ -36,6 +44,8 @@ export interface Telepathy {
   task_id: string;
   agent_id: string;
   source: TelepathySource;
+  /** An ask or a share; older servers send none, which reads as "ask". */
+  kind: TelepathyKind;
   /** The agent asked for an answer that should not be stored in the clear. */
   sensitive_reply: boolean;
   /** The run that sent it was still running when this payload was built. */

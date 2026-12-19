@@ -27,6 +27,9 @@ func TestBriefTeachesTelepathyInIssueAndChatRuns(t *testing.T) {
 				"Telepathy reply to your message <id>",
 				"--sensitive-reply",
 				"`⟪telepathy⟫ `",
+				"**Ask**",
+				"**Share** (`--kind share`)",
+				"`⟪telepathy:share⟫ `",
 			} {
 				if !strings.Contains(brief, want) {
 					t.Errorf("%s/%s: brief missing %q", name, provider, want)

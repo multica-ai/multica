@@ -73,7 +73,12 @@ Ouvrez le journal complet pour voir chaque message remis avec son texte intégra
 
 ## Telepathy : un agent pose une question sans s'arrêter [#telepathy]
 
-La réorientation vous permet de joindre un agent en cours d'exécution. Telepathy fonctionne dans l'autre sens : un agent en cours d'exécution peut vous envoyer un message en pleine exécution, continuer à travailler et recevoir votre réponse dans la même exécution. Il s'en sert quand il a besoin de quelque chose que vous seul pouvez lui donner, comme un code affiché sur votre téléphone ou un simple oui ou non, ou quand vous lui demandez quelque chose pendant qu'il travaille.
+La réorientation vous permet de joindre un agent en cours d'exécution. Telepathy fonctionne dans l'autre sens : un agent en cours d'exécution peut vous envoyer un message en pleine exécution, continuer à travailler et recevoir votre réponse dans la même exécution. Un message Telepathy est de l'un de deux types, et la carte indique lequel :
+
+- **Question** (une demande) : l'agent a besoin de quelque chose que vous seul pouvez lui donner, comme une valeur, un choix, un code affiché sur votre téléphone ou un simple oui ou non. Il poursuit tout ce qui ne dépend pas de la réponse et utilise votre réponse dès qu'elle arrive. Une question restée sans réponse ressort sur la carte.
+- **Pour info** (un partage) : l'agent vous signale quelque chose que vous voudriez savoir tout de suite, comme une découverte, un risque ou un avertissement sur ce qu'il s'apprête à faire. La réponse est facultative.
+
+L'agent se sert aussi de Telepathy pour répondre quand vous lui demandez quelque chose pendant qu'il travaille.
 
 Le message apparaît là où se déroule l'exécution : dans le fil de la tâche, sous le commentaire qui a déclenché l'exécution, ou dans le chat. Il est signalé comme provenant d'une exécution en cours, possède sa propre zone de réponse, et vous êtes notifié dans votre boîte de réception et par notification push, comme pour une mention.
 
@@ -87,9 +92,9 @@ Les agents envoient des messages Telepathy de trois façons :
 
 | Forme | Comment | Où ça fonctionne |
 |---|---|---|
-| CLI | `multica telepathy send "<message>"` ; ajoutez `--wait` pour bloquer jusqu'à l'arrivée de la réponse | Tous les runtimes |
-| Outil | Les outils `telepathy_send` et `telepathy_wait` du serveur MCP local du daemon | Les runtimes qui chargent les serveurs MCP gérés par Multica |
-| Marqueur | Une ligne du texte de réponse de l'agent qui commence par `⟪telepathy⟫ ` suivi du message | Tous les runtimes ; lu aussi dans le raisonnement quand le runtime le diffuse mot pour mot |
+| CLI | `multica telepathy send "<message>"`, avec `--kind share` pour un message Pour info ; ajoutez `--wait` à une question pour bloquer jusqu'à l'arrivée de la réponse | Tous les runtimes |
+| Outil | L'outil `telepathy_send` (avec `kind` : `ask` ou `share`) et `telepathy_wait` du serveur MCP local du daemon | Les runtimes qui chargent les serveurs MCP gérés par Multica |
+| Marqueur | Une ligne du texte de réponse de l'agent qui commence par `⟪telepathy⟫ ` (une question) ou `⟪telepathy:share⟫ ` (un message Pour info) suivi du message | Tous les runtimes ; lu aussi dans le raisonnement quand le runtime le diffuse mot pour mot |
 
 Le daemon n'envoie une ligne de marqueur qu'une seule fois. Il ne lit qu'un marqueur bien formé en début de ligne, jamais à l'intérieur d'un bloc de code.
 

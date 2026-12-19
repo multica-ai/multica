@@ -2557,6 +2557,7 @@ type TelepathyMessage struct {
 	ChatMessageID      pgtype.UUID        `json:"chat_message_id"`
 	RecipientID        pgtype.UUID        `json:"recipient_id"`
 	Source             string             `json:"source"`
+	Kind               string             `json:"kind"`
 	SensitiveReply     bool               `json:"sensitive_reply"`
 	WaitUntil          pgtype.Timestamptz `json:"wait_until"`
 	ReplyAuthorID      pgtype.UUID        `json:"reply_author_id"`

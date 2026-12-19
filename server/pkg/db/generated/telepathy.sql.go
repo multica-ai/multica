@@ -15,12 +15,12 @@ const createTelepathyMessage = `-- name: CreateTelepathyMessage :one
 
 INSERT INTO telepathy_message (
     id, workspace_id, task_id, agent_id, issue_id, comment_id,
-    chat_session_id, chat_message_id, recipient_id, source, sensitive_reply
+    chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11
+    $7, $8, $9, $10, $11, $12
 )
-RETURNING id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at
+RETURNING id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at
 `
 
 type CreateTelepathyMessageParams struct {
@@ -34,6 +34,7 @@ type CreateTelepathyMessageParams struct {
 	ChatMessageID  pgtype.UUID `json:"chat_message_id"`
 	RecipientID    pgtype.UUID `json:"recipient_id"`
 	Source         string      `json:"source"`
+	Kind           string      `json:"kind"`
 	SensitiveReply bool        `json:"sensitive_reply"`
 }
 
@@ -50,6 +51,7 @@ func (q *Queries) CreateTelepathyMessage(ctx context.Context, arg CreateTelepath
 		arg.ChatMessageID,
 		arg.RecipientID,
 		arg.Source,
+		arg.Kind,
 		arg.SensitiveReply,
 	)
 	var i TelepathyMessage
@@ -64,6 +66,7 @@ func (q *Queries) CreateTelepathyMessage(ctx context.Context, arg CreateTelepath
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,
@@ -88,7 +91,7 @@ func (q *Queries) DeleteTelepathyMessagesByWorkspace(ctx context.Context, worksp
 }
 
 const getTelepathyByReply = `-- name: GetTelepathyByReply :one
-SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message
+SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message
 WHERE workspace_id = $1 AND replied_at IS NOT NULL
   AND COALESCE(reply_comment_id, reply_chat_message_id) = $2
 `
@@ -112,6 +115,7 @@ func (q *Queries) GetTelepathyByReply(ctx context.Context, arg GetTelepathyByRep
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,
@@ -127,7 +131,7 @@ func (q *Queries) GetTelepathyByReply(ctx context.Context, arg GetTelepathyByRep
 }
 
 const getTelepathyMessage = `-- name: GetTelepathyMessage :one
-SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1
+SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1
 `
 
 func (q *Queries) GetTelepathyMessage(ctx context.Context, id pgtype.UUID) (TelepathyMessage, error) {
@@ -144,6 +148,7 @@ func (q *Queries) GetTelepathyMessage(ctx context.Context, id pgtype.UUID) (Tele
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,
@@ -159,7 +164,7 @@ func (q *Queries) GetTelepathyMessage(ctx context.Context, id pgtype.UUID) (Tele
 }
 
 const getTelepathyMessageInWorkspace = `-- name: GetTelepathyMessageInWorkspace :one
-SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1 AND workspace_id = $2
+SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1 AND workspace_id = $2
 `
 
 type GetTelepathyMessageInWorkspaceParams struct {
@@ -181,6 +186,7 @@ func (q *Queries) GetTelepathyMessageInWorkspace(ctx context.Context, arg GetTel
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,
@@ -196,7 +202,7 @@ func (q *Queries) GetTelepathyMessageInWorkspace(ctx context.Context, arg GetTel
 }
 
 const listTelepathyForChatMessages = `-- name: ListTelepathyForChatMessages :many
-SELECT m.id, m.workspace_id, m.task_id, m.agent_id, m.issue_id, m.comment_id, m.chat_session_id, m.chat_message_id, m.recipient_id, m.source, m.sensitive_reply, m.wait_until, m.reply_author_id, m.reply_comment_id, m.reply_chat_message_id, m.reply_sensitive, m.reply_value, m.reply_delivery, m.replied_at, m.created_at, t.status AS task_status
+SELECT m.id, m.workspace_id, m.task_id, m.agent_id, m.issue_id, m.comment_id, m.chat_session_id, m.chat_message_id, m.recipient_id, m.source, m.kind, m.sensitive_reply, m.wait_until, m.reply_author_id, m.reply_comment_id, m.reply_chat_message_id, m.reply_sensitive, m.reply_value, m.reply_delivery, m.replied_at, m.created_at, t.status AS task_status
 FROM telepathy_message m
 LEFT JOIN agent_task_queue t ON t.id = m.task_id
 WHERE m.workspace_id = $1
@@ -220,6 +226,7 @@ type ListTelepathyForChatMessagesRow struct {
 	ChatMessageID      pgtype.UUID        `json:"chat_message_id"`
 	RecipientID        pgtype.UUID        `json:"recipient_id"`
 	Source             string             `json:"source"`
+	Kind               string             `json:"kind"`
 	SensitiveReply     bool               `json:"sensitive_reply"`
 	WaitUntil          pgtype.Timestamptz `json:"wait_until"`
 	ReplyAuthorID      pgtype.UUID        `json:"reply_author_id"`
@@ -253,6 +260,7 @@ func (q *Queries) ListTelepathyForChatMessages(ctx context.Context, arg ListTele
 			&i.ChatMessageID,
 			&i.RecipientID,
 			&i.Source,
+			&i.Kind,
 			&i.SensitiveReply,
 			&i.WaitUntil,
 			&i.ReplyAuthorID,
@@ -276,7 +284,7 @@ func (q *Queries) ListTelepathyForChatMessages(ctx context.Context, arg ListTele
 }
 
 const listTelepathyForComments = `-- name: ListTelepathyForComments :many
-SELECT m.id, m.workspace_id, m.task_id, m.agent_id, m.issue_id, m.comment_id, m.chat_session_id, m.chat_message_id, m.recipient_id, m.source, m.sensitive_reply, m.wait_until, m.reply_author_id, m.reply_comment_id, m.reply_chat_message_id, m.reply_sensitive, m.reply_value, m.reply_delivery, m.replied_at, m.created_at, t.status AS task_status
+SELECT m.id, m.workspace_id, m.task_id, m.agent_id, m.issue_id, m.comment_id, m.chat_session_id, m.chat_message_id, m.recipient_id, m.source, m.kind, m.sensitive_reply, m.wait_until, m.reply_author_id, m.reply_comment_id, m.reply_chat_message_id, m.reply_sensitive, m.reply_value, m.reply_delivery, m.replied_at, m.created_at, t.status AS task_status
 FROM telepathy_message m
 LEFT JOIN agent_task_queue t ON t.id = m.task_id
 WHERE m.workspace_id = $1
@@ -300,6 +308,7 @@ type ListTelepathyForCommentsRow struct {
 	ChatMessageID      pgtype.UUID        `json:"chat_message_id"`
 	RecipientID        pgtype.UUID        `json:"recipient_id"`
 	Source             string             `json:"source"`
+	Kind               string             `json:"kind"`
 	SensitiveReply     bool               `json:"sensitive_reply"`
 	WaitUntil          pgtype.Timestamptz `json:"wait_until"`
 	ReplyAuthorID      pgtype.UUID        `json:"reply_author_id"`
@@ -335,6 +344,7 @@ func (q *Queries) ListTelepathyForComments(ctx context.Context, arg ListTelepath
 			&i.ChatMessageID,
 			&i.RecipientID,
 			&i.Source,
+			&i.Kind,
 			&i.SensitiveReply,
 			&i.WaitUntil,
 			&i.ReplyAuthorID,
@@ -358,7 +368,7 @@ func (q *Queries) ListTelepathyForComments(ctx context.Context, arg ListTelepath
 }
 
 const lockTelepathyMessage = `-- name: LockTelepathyMessage :one
-SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1 AND workspace_id = $2 FOR UPDATE
+SELECT id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at FROM telepathy_message WHERE id = $1 AND workspace_id = $2 FOR UPDATE
 `
 
 type LockTelepathyMessageParams struct {
@@ -380,6 +390,7 @@ func (q *Queries) LockTelepathyMessage(ctx context.Context, arg LockTelepathyMes
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,
@@ -404,7 +415,7 @@ SET reply_author_id = $1,
     reply_delivery = $6,
     replied_at = now()
 WHERE id = $7 AND workspace_id = $8 AND replied_at IS NULL
-RETURNING id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at
+RETURNING id, workspace_id, task_id, agent_id, issue_id, comment_id, chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply, wait_until, reply_author_id, reply_comment_id, reply_chat_message_id, reply_sensitive, reply_value, reply_delivery, replied_at, created_at
 `
 
 type RecordTelepathyReplyParams struct {
@@ -443,6 +454,7 @@ func (q *Queries) RecordTelepathyReply(ctx context.Context, arg RecordTelepathyR
 		&i.ChatMessageID,
 		&i.RecipientID,
 		&i.Source,
+		&i.Kind,
 		&i.SensitiveReply,
 		&i.WaitUntil,
 		&i.ReplyAuthorID,

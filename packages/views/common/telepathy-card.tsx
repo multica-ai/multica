@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, CheckCircle2, Loader2, Lock, Waves } from "@multica/ui/icons";
+import { ArrowUp, CheckCircle2, Hourglass, Loader2, Lock, Waves } from "@multica/ui/icons";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
-import type { TelepathyLiveness } from "@multica/core/telepathy";
+import { isTelepathyShare, type TelepathyLiveness } from "@multica/core/telepathy";
 import { isImeComposing } from "@multica/core/utils";
 import type { Telepathy, TelepathyDelivery } from "@multica/core/types";
 import { useT } from "../i18n";
@@ -13,6 +14,10 @@ import { useT } from "../i18n";
 // without ending its turn. The card shows the message where it was sent (an
 // issue thread or a chat) and carries its own reply box; the server routes a
 // reply to the waiting agent, into the live run, or into a new run.
+//
+// An ask wants something from the person, so while it is open the card takes
+// the warning tone, strongest while the agent holds for the reply. A share is
+// FYI: it stays calm, and its reply box opens only on Reply.
 
 export interface TelepathyCardProps {
   telepathy: Telepathy;
@@ -63,13 +68,18 @@ export function TelepathyCard({
 }: TelepathyCardProps) {
   const { t } = useT("issues");
   const answered = telepathy.status === "answered";
+  const share = isTelepathyShare(telepathy);
+  const openAsk = !share && !answered;
+  const waitingAsk = openAsk && liveness.waiting;
   const [expanded, setExpanded] = useState(false);
   const [value, setValue] = useState("");
-  const [sensitive, setSensitive] = useState(telepathy.sensitive_reply);
+  // A share never asks for a sensitive reply.
+  const [sensitive, setSensitive] = useState(!share && telepathy.sensitive_reply);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
-  const showBox = canReply && (!answered || expanded);
+  // An open ask keeps its box open; a share or an answered ask opens it on Reply.
+  const showBox = canReply && (openAsk || expanded);
   const canSend = value.trim() !== "" && !sending;
 
   const focusInput = () => {
@@ -107,14 +117,27 @@ export function TelepathyCard({
       data-telepathy-id={telepathy.id}
       data-telepathy-status={telepathy.status}
       data-telepathy-live={liveness.live ? "true" : "false"}
+      data-telepathy-kind={share ? "share" : "ask"}
       className={cn(
-        "overflow-hidden rounded-lg border border-brand/28 bg-background dark:border-brand/45",
+        "overflow-hidden rounded-lg border",
+        waitingAsk
+          ? "border-warning/60 bg-warning/5"
+          : openAsk
+            ? "border-warning/40 bg-background"
+            : "border-brand/28 bg-background dark:border-brand/45",
         className,
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5 px-3 pt-2.5 text-caption text-muted-foreground">
         <Waves aria-hidden className="size-3.5 shrink-0 text-brand" />
         <span className="shrink-0 font-medium text-foreground">{t(($) => $.telepathy.label)}</span>
+        <Badge
+          data-testid="telepathy-kind"
+          variant="secondary"
+          className={cn("ml-0.5", openAsk && "bg-warning/10 text-warning")}
+        >
+          {share ? t(($) => $.telepathy.kind_share) : t(($) => $.telepathy.kind_ask)}
+        </Badge>
         {avatar ? <span className="ml-1 inline-flex shrink-0">{avatar}</span> : null}
         <span className={cn("truncate", !avatar && "ml-1")}>{t(($) => $.telepathy.from, { name: agentName })}</span>
       </div>
@@ -151,7 +174,16 @@ export function TelepathyCard({
                 {liveness.waiting && (
                   <>
                     <span aria-hidden>·</span>
-                    <span className="font-medium text-foreground">{t(($) => $.telepathy.waiting)}</span>
+                    {waitingAsk ? (
+                      <span data-testid="telepathy-waiting" className="inline-flex items-center gap-1 font-semibold text-warning">
+                        <Hourglass aria-hidden className="size-3.5 shrink-0" />
+                        {t(($) => $.telepathy.waiting)}
+                      </span>
+                    ) : (
+                      <span data-testid="telepathy-waiting" className="font-medium text-foreground">
+                        {t(($) => $.telepathy.waiting)}
+                      </span>
+                    )}
                   </>
                 )}
               </>
@@ -160,7 +192,7 @@ export function TelepathyCard({
             )}
           </>
         )}
-        {answered && canReply && !expanded && (
+        {canReply && !openAsk && !expanded && (
           <Button
             size="xs"
             variant="ghost"
@@ -178,26 +210,28 @@ export function TelepathyCard({
 
       {showBox && (
         <div className="flex items-end gap-1.5 border-t border-border/60 px-3 py-2">
-          <button
-            type="button"
-            data-testid="telepathy-sensitive-toggle"
-            aria-pressed={sensitive}
-            title={t(($) => $.telepathy.sensitive_hint)}
-            disabled={sending}
-            onClick={() => {
-              setSensitive(!sensitive);
-              focusInput();
-            }}
-            className={cn(
-              "inline-flex h-11 shrink-0 items-center gap-1 rounded-button-sm px-2 text-label font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:h-8",
-              sensitive
-                ? "bg-brand/12 text-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Lock aria-hidden className="size-3.5" />
-            <span className="max-sm:sr-only">{t(($) => $.telepathy.sensitive)}</span>
-          </button>
+          {!share && (
+            <button
+              type="button"
+              data-testid="telepathy-sensitive-toggle"
+              aria-pressed={sensitive}
+              title={t(($) => $.telepathy.sensitive_hint)}
+              disabled={sending}
+              onClick={() => {
+                setSensitive(!sensitive);
+                focusInput();
+              }}
+              className={cn(
+                "inline-flex h-11 shrink-0 items-center gap-1 rounded-button-sm px-2 text-label font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:h-8",
+                sensitive
+                  ? "bg-brand/12 text-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <Lock aria-hidden className="size-3.5" />
+              <span className="max-sm:sr-only">{t(($) => $.telepathy.sensitive)}</span>
+            </button>
+          )}
           {sensitive ? (
             <input
               ref={secretRef}

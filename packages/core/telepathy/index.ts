@@ -1,5 +1,10 @@
 import type { AgentTask, ChatPendingTask, Telepathy, TelepathyReplyRecord } from "../types";
 
+/** A share tells the person something; anything else is an ask. */
+export function isTelepathyShare(telepathy: Pick<Telepathy, "kind">): boolean {
+  return telepathy.kind === "share";
+}
+
 /** The carrier's Telepathy once the server accepted `reply`. */
 export function answeredTelepathy(telepathy: Telepathy, reply: TelepathyReplyRecord): Telepathy {
   return { ...telepathy, status: "answered", reply };

@@ -9,6 +9,9 @@
 --
 --   source            'tool' (the CLI) or 'marker' (a marker line the daemon
 --                     read in the run's output)
+--   kind              'ask' (the agent wants something from the person) or
+--                     'share' (it tells them something now; a reply is
+--                     optional)
 --   sensitive_reply   the agent asked for a value that should not stay in
 --                     the visible history (a sign-in code)
 --   wait_until        set while a `--wait` caller holds a request for the
@@ -31,6 +34,7 @@ CREATE TABLE IF NOT EXISTS telepathy_message (
     chat_message_id UUID,
     recipient_id UUID,
     source TEXT NOT NULL CHECK (source IN ('tool', 'marker')),
+    kind TEXT NOT NULL DEFAULT 'ask' CHECK (kind IN ('ask', 'share')),
     sensitive_reply BOOLEAN NOT NULL DEFAULT false,
     wait_until TIMESTAMPTZ,
     reply_author_id UUID,

@@ -96,6 +96,21 @@ describe("Telepathy schemas", () => {
     expect(reply?.telepathy_reply).toEqual({ telepathy_id: "tp-1", sensitive: true, delivery: undefined });
   });
 
+  it("reads the kind and treats a missing or unknown kind as an ask", () => {
+    const [legacy, ask, share, unknown] = TimelineEntriesSchema.parse([
+      { ...timelineEntry, id: "c-1", telepathy },
+      { ...timelineEntry, id: "c-2", telepathy: { ...telepathy, kind: "ask" } },
+      { ...timelineEntry, id: "c-3", telepathy: { ...telepathy, kind: "share", sensitive_reply: false } },
+      { ...timelineEntry, id: "c-4", telepathy: { ...telepathy, kind: "rumor" } },
+    ]);
+    expect(legacy?.telepathy?.kind).toBe("ask");
+    expect(ask?.telepathy?.kind).toBe("ask");
+    expect(share?.telepathy?.kind).toBe("share");
+    expect(unknown?.telepathy?.kind).toBe("ask");
+    expect(ChatMessageSchema.parse({ ...chatMessage, telepathy: { ...telepathy, kind: "share" } }).telepathy?.kind).toBe("share");
+    expect(CommentSchema.parse({ ...comment, telepathy: { ...telepathy, kind: null } }).telepathy?.kind).toBe("ask");
+  });
+
   it("drops an unreadable telepathy object but keeps the comment and the timeline", () => {
     const parsed = TimelineEntriesSchema.parse([
       { ...timelineEntry, id: "c-1", telepathy: { task_id: "task-1" } },

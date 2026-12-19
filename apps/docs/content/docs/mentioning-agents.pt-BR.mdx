@@ -73,7 +73,12 @@ Abra o registro completo para ver cada mensagem entregue junto às etapas da exe
 
 ## Telepathy: o agente pergunta sem parar de trabalhar [#telepathy]
 
-O direcionamento permite que você alcance um agente em execução. Telepathy funciona no sentido inverso: um agente em execução pode enviar uma mensagem a você no meio da execução, continuar trabalhando e receber sua resposta na mesma execução. O agente usa esse recurso quando precisa de algo que só você pode dar, como um código exibido no seu celular ou um sim ou não rápido, ou quando você pergunta algo a ele enquanto ele trabalha.
+O direcionamento permite que você alcance um agente em execução. Telepathy funciona no sentido inverso: um agente em execução pode enviar uma mensagem a você no meio da execução, continuar trabalhando e receber sua resposta na mesma execução. Uma mensagem de Telepathy é de um de dois tipos, e o cartão mostra qual:
+
+- **Pergunta** (um pedido): o agente precisa de algo que só você pode dar, como um valor, uma escolha, um código exibido no seu celular ou um sim ou não rápido. Ele continua tudo o que não depende da resposta e usa sua resposta a partir do momento em que ela chega. Uma pergunta sem resposta fica em destaque no cartão.
+- **Aviso** (um compartilhamento): o agente conta algo que você gostaria de saber agora, como uma descoberta, um risco ou um alerta sobre o que ele está prestes a fazer. Responder é opcional.
+
+O agente também usa Telepathy para responder quando você pergunta algo a ele enquanto ele trabalha.
 
 A mensagem aparece onde a execução acontece: na discussão da tarefa, abaixo do comentário que disparou a execução, ou no chat. Ela é marcada como vinda de uma execução em andamento, tem sua própria caixa de resposta, e você é notificado na caixa de entrada e por push, como em uma menção.
 
@@ -87,9 +92,9 @@ Os agentes enviam mensagens de Telepathy de três formas:
 
 | Forma | Como | Onde funciona |
 |---|---|---|
-| CLI | `multica telepathy send "<message>"`; adicione `--wait` para bloquear até a resposta chegar | Todos os runtimes |
-| Ferramenta | As ferramentas `telepathy_send` e `telepathy_wait` do servidor MCP local do daemon | Runtimes que carregam servidores MCP gerenciados pelo Multica |
-| Marcador | Uma linha do texto de resposta do agente que começa com `⟪telepathy⟫ ` seguido da mensagem | Todos os runtimes; também lido do raciocínio quando o runtime o transmite literalmente |
+| CLI | `multica telepathy send "<message>"`, com `--kind share` para um aviso; adicione `--wait` a uma pergunta para bloquear até a resposta chegar | Todos os runtimes |
+| Ferramenta | A ferramenta `telepathy_send` (com `kind`: `ask` ou `share`) e `telepathy_wait` do servidor MCP local do daemon | Runtimes que carregam servidores MCP gerenciados pelo Multica |
+| Marcador | Uma linha do texto de resposta do agente que começa com `⟪telepathy⟫ ` (uma pergunta) ou `⟪telepathy:share⟫ ` (um aviso) seguido da mensagem | Todos os runtimes; também lido do raciocínio quando o runtime o transmite literalmente |
 
 O daemon envia uma linha de marcador uma única vez. Ele lê apenas um marcador bem formado no início de uma linha, nunca dentro de um bloco de código.
 

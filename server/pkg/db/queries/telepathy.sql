@@ -3,10 +3,10 @@
 -- name: CreateTelepathyMessage :one
 INSERT INTO telepathy_message (
     id, workspace_id, task_id, agent_id, issue_id, comment_id,
-    chat_session_id, chat_message_id, recipient_id, source, sensitive_reply
+    chat_session_id, chat_message_id, recipient_id, source, kind, sensitive_reply
 ) VALUES (
     @id, @workspace_id, @task_id, @agent_id, sqlc.narg(issue_id), sqlc.narg(comment_id),
-    sqlc.narg(chat_session_id), sqlc.narg(chat_message_id), sqlc.narg(recipient_id), @source, @sensitive_reply
+    sqlc.narg(chat_session_id), sqlc.narg(chat_message_id), sqlc.narg(recipient_id), @source, @kind, @sensitive_reply
 )
 RETURNING *;
 

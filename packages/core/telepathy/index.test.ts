@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Telepathy } from "../types";
 import {
   answeredTelepathy,
+  isTelepathyShare,
   telepathyLivenessFromPendingChatTask,
   telepathyLivenessFromTask,
 } from "./index";
@@ -12,11 +13,19 @@ const base: Telepathy = {
   task_id: "task-1",
   agent_id: "agent-1",
   source: "tool",
+  kind: "ask",
   sensitive_reply: false,
   run_live: true,
   waiting: true,
   status: "open",
 };
+
+describe("isTelepathyShare", () => {
+  it("is true only for a share", () => {
+    expect(isTelepathyShare({ ...base, kind: "share" })).toBe(true);
+    expect(isTelepathyShare(base)).toBe(false);
+  });
+});
 
 describe("telepathy liveness", () => {
   it("follows the issue's run when the task list has it", () => {

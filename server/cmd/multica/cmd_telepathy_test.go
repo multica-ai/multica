@@ -20,6 +20,7 @@ func newTelepathySendTestCmd() *cobra.Command {
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
+	cmd.Flags().String("kind", "ask", "")
 	cmd.Flags().Bool("sensitive-reply", false, "")
 	cmd.Flags().Bool("wait", false, "")
 	cmd.Flags().Duration("timeout", 5*time.Minute, "")
@@ -142,5 +143,43 @@ func TestTelepathySendNeedsAnAgentRun(t *testing.T) {
 	err := runTelepathySend(newTelepathySendTestCmd(), []string{"hi"})
 	if err == nil || !strings.Contains(err.Error(), "inside an agent run") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTelepathySendShareAndRefusesAShareThatWaits(t *testing.T) {
+	fake := &telepathyCLIServer{}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TASK_ID", "task-1")
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	cmd := newTelepathySendTestCmd()
+	_ = cmd.Flags().Set("kind", "share")
+	stderr := captureStderr(t)
+	out, err := captureStdout(t, func() error { return runTelepathySend(cmd, []string{"Heads up: tests pass on main."}) })
+	stderr.restore()
+	if err != nil || strings.TrimSpace(out) != "tp-1" {
+		t.Fatalf("share: out %q, err %v", out, err)
+	}
+	if len(fake.sends) != 1 || fake.sends[0]["kind"] != "share" {
+		t.Fatalf("server got %v", fake.sends)
+	}
+
+	for _, flags := range [][2]string{{"wait", "true"}, {"sensitive-reply", "true"}} {
+		cmd := newTelepathySendTestCmd()
+		_ = cmd.Flags().Set("kind", "share")
+		_ = cmd.Flags().Set(flags[0], flags[1])
+		if err := runTelepathySend(cmd, []string{"x"}); err == nil || !strings.Contains(err.Error(), "a share asks for nothing") {
+			t.Fatalf("share with --%s: err %v", flags[0], err)
+		}
+	}
+	cmd = newTelepathySendTestCmd()
+	_ = cmd.Flags().Set("kind", "poll")
+	if err := runTelepathySend(cmd, []string{"x"}); err == nil {
+		t.Fatal("an unknown kind must fail")
+	}
+	if len(fake.sends) != 1 {
+		t.Fatalf("a refused send reached the server: %v", fake.sends)
 	}
 }
