@@ -190,6 +190,18 @@ describe("attachmentIdFromStorageURL", () => {
     expect(attachmentIdFromStorageURL(`https://${CDN}/workspaces/${WS}/${ID}?x=1`, CDN)).toBe(ID);
   });
 
+  it.each(["multica/", "services/multica/", "workspaces/service/"])(
+    "recognizes a CDN object below the S3 service prefix %s",
+    (prefix) => {
+      expect(
+        attachmentIdFromStorageURL(`https://${CDN}/${prefix}workspaces/${WS}/${ID}.jpg`, CDN),
+      ).toBe(ID);
+      expect(
+        attachmentIdFromStorageURL(`https://other.example/${prefix}workspaces/${WS}/${ID}.jpg`, CDN),
+      ).toBeUndefined();
+    },
+  );
+
   it("ignores URLs on another host", () => {
     expect(
       attachmentIdFromStorageURL(`https://example.com/workspaces/${WS}/${ID}.jpg`, CDN),

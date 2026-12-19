@@ -88,7 +88,7 @@ export function attachmentIdFromDownloadURL(rawURL: string): string | undefined 
 // uses the attachment id as the object name).
 const UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const WORKSPACE_STORAGE_PATH_RE = new RegExp(
-  `^/workspaces/${UUID_PATTERN}/(${UUID_PATTERN})(?:\\.[A-Za-z0-9]+)?$`,
+  `^/(?:[^/]+/)*workspaces/${UUID_PATTERN}/(${UUID_PATTERN})(?:\\.[A-Za-z0-9]+)?$`,
   "i",
 );
 const LOCAL_UPLOAD_PATH_RE = new RegExp(
@@ -121,7 +121,7 @@ export function attachmentIdFromLocalUploadURL(rawURL: string): string | undefin
  * through the API instead of opening the unsigned URL externally.
  *
  * Returns `undefined` when the URL is not on `cdnDomain` or the path is not
- * a workspace storage object.
+ * a workspace storage object, optionally below an S3 service prefix.
  */
 export function attachmentIdFromStorageURL(
   rawURL: string,

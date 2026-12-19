@@ -24,6 +24,7 @@ import (
 type S3Storage struct {
 	client       *s3.Client
 	bucket       string
+	keyPrefix    string
 	region       string // used to construct virtual-hosted-style public URLs when no CDN/endpoint is set
 	cdnDomain    string // if set, returned URLs use this instead of bucket name
 	endpointURL  string // custom S3-compatible endpoint (e.g. MinIO)
@@ -35,6 +36,7 @@ type S3Storage struct {
 //
 // Environment variables:
 //   - S3_BUCKET (required)
+//   - S3_KEY_PREFIX (optional application namespace inside the bucket)
 //   - S3_REGION (default: us-west-2)
 //   - AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (optional; falls back to default credential chain)
 //   - AWS_ENDPOINT_URL (optional S3-compatible endpoint)
@@ -43,6 +45,10 @@ func NewS3StorageFromEnv() *S3Storage {
 	bucket := os.Getenv("S3_BUCKET")
 	if bucket == "" {
 		slog.Info("S3_BUCKET not set, cloud upload disabled")
+		return nil
+	}
+	if err := ValidateS3KeyPrefix(os.Getenv("S3_KEY_PREFIX")); err != nil {
+		slog.Error("invalid S3 configuration", "error", err)
 		return nil
 	}
 	if looksLikeS3Hostname(bucket) {
@@ -76,6 +82,10 @@ func NewS3StorageFromEnv() *S3Storage {
 	}
 
 	cdnDomain := os.Getenv("CLOUDFRONT_DOMAIN")
+	keyPrefix := strings.Trim(strings.TrimSpace(os.Getenv("S3_KEY_PREFIX")), "/")
+	if keyPrefix != "" {
+		keyPrefix += "/"
+	}
 
 	endpointURL := os.Getenv("AWS_ENDPOINT_URL")
 	usePathStyle := s3UsePathStyleFromEnv(endpointURL)
@@ -98,6 +108,7 @@ func NewS3StorageFromEnv() *S3Storage {
 	return &S3Storage{
 		client:       s3.NewFromConfig(cfg, s3Opts...),
 		bucket:       bucket,
+		keyPrefix:    keyPrefix,
 		region:       region,
 		cdnDomain:    cdnDomain,
 		endpointURL:  endpointURL,
@@ -107,6 +118,38 @@ func NewS3StorageFromEnv() *S3Storage {
 
 func (s *S3Storage) CdnDomain() string {
 	return s.cdnDomain
+}
+
+// ValidateS3KeyPrefix rejects segments browsers normalize in object URLs.
+func ValidateS3KeyPrefix(prefix string) error {
+	for _, segment := range strings.Split(strings.TrimSpace(prefix), "/") {
+		if segment == "." || segment == ".." {
+			return fmt.Errorf("S3_KEY_PREFIX must not contain dot path segments ('.' or '..')")
+		}
+	}
+	return nil
+}
+
+func (s *S3Storage) physicalKey(key string) string {
+	return s.keyPrefix + key
+}
+
+func (s *S3Storage) logicalKey(key string) string {
+	if !strings.HasPrefix(key, s.keyPrefix) {
+		return ""
+	}
+	return strings.TrimPrefix(key, s.keyPrefix)
+}
+
+func (s *S3Storage) logicalURLKey(key string) string {
+	if s.keyPrefix != "" {
+		decoded, err := url.PathUnescape(key)
+		if err != nil {
+			return ""
+		}
+		key = decoded
+	}
+	return s.logicalKey(key)
 }
 
 // looksLikeS3Hostname returns true when the configured S3_BUCKET value looks
@@ -268,7 +311,7 @@ func (s *S3Storage) KeyFromURL(rawURL string) string {
 			customEndpointObjectPrefix(s.endpointURL, s.bucket, false),
 		} {
 			if strings.HasPrefix(rawURL, prefix) {
-				return strings.TrimPrefix(rawURL, prefix)
+				return s.logicalURLKey(strings.TrimPrefix(rawURL, prefix))
 			}
 		}
 	}
@@ -294,14 +337,14 @@ func (s *S3Storage) KeyFromURL(rawURL string) string {
 
 	for _, prefix := range prefixes {
 		if strings.HasPrefix(rawURL, prefix) {
-			return strings.TrimPrefix(rawURL, prefix)
+			return s.logicalURLKey(strings.TrimPrefix(rawURL, prefix))
 		}
 	}
 	// Fallback: take everything after the last "/".
 	if i := strings.LastIndex(rawURL, "/"); i >= 0 {
-		return rawURL[i+1:]
+		return s.logicalURLKey(rawURL[i+1:])
 	}
-	return rawURL
+	return s.logicalURLKey(rawURL)
 }
 
 // GetReader streams the object body back to the caller. The returned
@@ -315,7 +358,7 @@ func (s *S3Storage) GetReader(ctx context.Context, key string) (io.ReadCloser, e
 	}
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+		Key:    aws.String(s.physicalKey(key)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("s3 GetObject: %w", err)
@@ -336,7 +379,7 @@ func (s *S3Storage) PresignGetWithContentDisposition(ctx context.Context, key st
 	}
 	input := &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+		Key:    aws.String(s.physicalKey(key)),
 	}
 	if contentDisposition != "" {
 		input.ResponseContentDisposition = aws.String(contentDisposition)
@@ -365,7 +408,7 @@ func (s *S3Storage) DeleteObject(ctx context.Context, key string) error {
 	}
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+		Key:    aws.String(s.physicalKey(key)),
 	})
 	return err
 }
@@ -388,7 +431,7 @@ func (s *S3Storage) DeleteKeys(ctx context.Context, keys []string) {
 func (s *S3Storage) ListObjects(ctx context.Context, prefix string, fn func([]ObjectInfo) error) error {
 	paginator := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
 		Bucket:  aws.String(s.bucket),
-		Prefix:  aws.String(prefix),
+		Prefix:  aws.String(s.physicalKey(prefix)),
 		MaxKeys: aws.Int32(deleteBatchSize),
 	})
 	for paginator.HasMorePages() {
@@ -401,8 +444,12 @@ func (s *S3Storage) ListObjects(ctx context.Context, prefix string, fn func([]Ob
 		}
 		page := make([]ObjectInfo, 0, len(out.Contents))
 		for _, obj := range out.Contents {
+			key := aws.ToString(obj.Key)
+			if !strings.HasPrefix(key, s.keyPrefix) {
+				return fmt.Errorf("s3 ListObjectsV2: object outside configured key prefix")
+			}
 			page = append(page, ObjectInfo{
-				Key:          aws.ToString(obj.Key),
+				Key:          s.logicalKey(key),
 				Size:         aws.ToInt64(obj.Size),
 				LastModified: aws.ToTime(obj.LastModified),
 			})
@@ -431,7 +478,7 @@ func (s *S3Storage) DeleteObjects(ctx context.Context, keys []string) error {
 		batch := keys[start:min(start+deleteBatchSize, len(keys))]
 		ids := make([]types.ObjectIdentifier, len(batch))
 		for i, key := range batch {
-			ids[i] = types.ObjectIdentifier{Key: aws.String(key)}
+			ids[i] = types.ObjectIdentifier{Key: aws.String(s.physicalKey(key))}
 		}
 		out, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(s.bucket),
@@ -452,7 +499,7 @@ func (s *S3Storage) DeleteObjects(ctx context.Context, keys []string) error {
 func (s *S3Storage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:             aws.String(s.bucket),
-		Key:                aws.String(key),
+		Key:                aws.String(s.physicalKey(key)),
 		Body:               bytes.NewReader(data),
 		ContentType:        aws.String(contentType),
 		ContentDisposition: aws.String(ContentDisposition(contentType, filename)),
@@ -471,7 +518,7 @@ func (s *S3Storage) UploadStream(ctx context.Context, key string, data io.Reader
 	}
 	input := &s3.PutObjectInput{
 		Bucket:             aws.String(s.bucket),
-		Key:                aws.String(key),
+		Key:                aws.String(s.physicalKey(key)),
 		Body:               data,
 		ContentLength:      aws.Int64(sizeBytes),
 		ContentType:        aws.String(contentType),
@@ -506,6 +553,15 @@ func (s *S3Storage) UploadStream(ctx context.Context, key string, data io.Reader
 // fails to validate the host, so we fall back to path-style:
 // https://s3.<region>.amazonaws.com/<bucket>/<key>.
 func (s *S3Storage) uploadedURL(key string) string {
+	key = s.physicalKey(key)
+	if s.keyPrefix != "" {
+		// Preserve historical URL formatting when no namespace is configured.
+		segments := strings.Split(key, "/")
+		for i := range segments {
+			segments[i] = url.PathEscape(segments[i])
+		}
+		key = strings.Join(segments, "/")
+	}
 	if s.cdnDomain != "" {
 		return fmt.Sprintf("https://%s/%s", s.cdnDomain, key)
 	}
