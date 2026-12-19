@@ -1652,6 +1652,8 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  source: z.string().optional(),
+  name: z.string().optional(),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({

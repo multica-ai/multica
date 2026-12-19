@@ -21,6 +21,13 @@ describe("comment trigger outcomes", () => {
     expect(parsed.map((o) => o.target_id)).toEqual(["a1", "s1"]);
   });
 
+  it("keeps the source and name of a refused implicit route", () => {
+    const [outcome] = unhandledCommentTriggerOutcomes([
+      { target_type: "agent", target_id: "a1", status: "blocked", reason_code: "invocation_not_allowed", source: "thread_parent", name: "Private Walt" },
+    ]);
+    expect(outcome).toMatchObject({ target_id: "a1", source: "thread_parent", name: "Private Walt" });
+  });
+
   it("returns [] for a missing / non-array field (older server)", () => {
     expect(parseCommentTriggerOutcomes(undefined)).toEqual([]);
     expect(parseCommentTriggerOutcomes(null)).toEqual([]);
