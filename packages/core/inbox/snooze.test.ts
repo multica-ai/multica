@@ -6,90 +6,100 @@ import {
   inboxSnoozeReturnedAt,
   inboxSnoozePickedTime,
   isInboxItemSnoozed,
+  parseInboxSnoozeTime,
 } from "./snooze";
 
 // Local-time constructors on purpose: the choices are in the viewer's zone.
 const at = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m - 1, d, h, min);
 
 describe("inboxSnoozeOptions", () => {
-  it("offers two relative hour options and two 9:00 calendar anchors", () => {
-    // Monday afternoon.
-    expect(inboxSnoozeOptions(at(2026, 11, 16, 14, 20))).toEqual([
-      { preset: "hours_1", group: "relative", until: at(2026, 11, 16, 15, 20) },
-      { preset: "hours_3", group: "relative", until: at(2026, 11, 16, 17, 20) },
-      { preset: "tomorrow", group: "calendar", until: at(2026, 11, 17, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
-    ]);
-
-    // Tuesday evening: tomorrow is Wed 9:00, next week is Mon 9:00.
-    expect(inboxSnoozeOptions(at(2026, 12, 15, 19, 15))).toEqual([
-      { preset: "hours_1", group: "relative", until: at(2026, 12, 15, 20, 15) },
-      { preset: "hours_3", group: "relative", until: at(2026, 12, 15, 22, 15) },
-      { preset: "tomorrow", group: "calendar", until: at(2026, 12, 16, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 12, 21, 9) },
+  it("keeps tomorrow available alongside morning and evening, even after midnight", () => {
+    expect(inboxSnoozeOptions(at(2026, 12, 19, 0, 41))).toEqual([
+      { preset: "hours_1", until: at(2026, 12, 19, 1, 41) },
+      { preset: "hours_3", until: at(2026, 12, 19, 3, 41) },
+      { preset: "today", until: at(2026, 12, 19, 9) },
+      { preset: "evening", until: at(2026, 12, 19, 18) },
+      { preset: "tomorrow", until: at(2026, 12, 20, 9) },
+      { preset: "next_week", until: at(2026, 12, 21, 9) },
+      { preset: "next_month", until: at(2027, 1, 19, 9) },
     ]);
   });
 
-  it("maps late-night hours (00:00-05:59) to today at 9:00 and switches at 06:00", () => {
-    // Monday 23:40 -> tomorrow is Tue 9:00, next week is Mon 9:00.
+  it("drops elapsed choices and keeps elapsed hours across midnight", () => {
     expect(inboxSnoozeOptions(at(2026, 11, 16, 23, 40))).toEqual([
-      { preset: "hours_1", group: "relative", until: at(2026, 11, 17, 0, 40) },
-      { preset: "hours_3", group: "relative", until: at(2026, 11, 17, 2, 40) },
-      { preset: "tomorrow", group: "calendar", until: at(2026, 11, 17, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
-    ]);
-
-    // Tuesday 01:30 -> today is Tue 9:00, next week is Mon 9:00.
-    expect(inboxSnoozeOptions(at(2026, 11, 17, 1, 30))).toEqual([
-      { preset: "hours_1", group: "relative", until: at(2026, 11, 17, 2, 30) },
-      { preset: "hours_3", group: "relative", until: at(2026, 11, 17, 4, 30) },
-      { preset: "today", group: "calendar", until: at(2026, 11, 17, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
-    ]);
-
-    // Boundary: 05:59 targets today 9:00; 06:00 targets tomorrow 9:00.
-    expect(inboxSnoozeOptions(at(2026, 11, 17, 5, 59))[2]).toEqual({
-      preset: "today",
-      group: "calendar",
-      until: at(2026, 11, 17, 9),
-    });
-    expect(inboxSnoozeOptions(at(2026, 11, 17, 6, 0))[2]).toEqual({
-      preset: "tomorrow",
-      group: "calendar",
-      until: at(2026, 11, 18, 9),
-    });
-  });
-
-  it("shifts next_week to the following Monday on Sundays so it never collides with tomorrow", () => {
-    // Sunday Dec 20, 14:00: tomorrow is Mon Dec 21, next_week is Mon Dec 28.
-    expect(inboxSnoozeOptions(at(2026, 12, 20, 14, 0)).slice(2)).toEqual([
-      { preset: "tomorrow", group: "calendar", until: at(2026, 12, 21, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 12, 28, 9) },
-    ]);
-
-    // Sunday Dec 20, 01:30: today is Sun Dec 20 9:00, next_week is Mon Dec 21 9:00.
-    expect(inboxSnoozeOptions(at(2026, 12, 20, 1, 30)).slice(2)).toEqual([
-      { preset: "today", group: "calendar", until: at(2026, 12, 20, 9) },
-      { preset: "next_week", group: "calendar", until: at(2026, 12, 21, 9) },
+      { preset: "hours_1", until: at(2026, 11, 17, 0, 40) },
+      { preset: "hours_3", until: at(2026, 11, 17, 2, 40) },
+      { preset: "tomorrow", until: at(2026, 11, 17, 9) },
+      { preset: "next_week", until: at(2026, 11, 23, 9) },
+      { preset: "next_month", until: at(2026, 12, 16, 9) },
     ]);
   });
 
-  it("returns 4 strictly increasing options across all 168 hours of the week", () => {
-    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
-      for (let h = 0; h < 24; h++) {
-        const options = inboxSnoozeOptions(at(2026, 12, 14 + dayOffset, h, 30));
-        expect(options).toHaveLength(4);
-        expect(options.map((o) => o.group)).toEqual(["relative", "relative", "calendar", "calendar"]);
-        for (let i = 1; i < options.length; i++) {
-          expect(options[i]!.until.getTime()).toBeGreaterThan(options[i - 1]!.until.getTime());
+  it("skips the first Monday on Sundays and clamps the day in shorter months", () => {
+    const month = (date: Date) => inboxSnoozeOptions(date).find((o) => o.preset === "next_month")?.until;
+    for (const hour of [1, 14]) {
+      expect(inboxSnoozeOptions(at(2026, 12, 20, hour)).slice(-3, -1)).toEqual([
+        { preset: "tomorrow", until: at(2026, 12, 21, 9) },
+        { preset: "next_week", until: at(2026, 12, 28, 9) },
+      ]);
+    }
+    expect(month(at(2027, 1, 31, 12))).toEqual(at(2027, 2, 28, 9));
+    expect(month(at(2028, 1, 31, 12))).toEqual(at(2028, 2, 29, 9));
+    expect(month(at(2026, 5, 31, 12))).toEqual(at(2026, 6, 30, 9));
+  });
+
+  it("offers only distinct future minutes, soonest first, throughout the week", () => {
+    for (let day = 14; day < 21; day++) {
+      for (let hour = 0; hour < 24; hour++) {
+        for (const minute of [0, 30]) {
+          const now = at(2026, 12, day, hour, minute);
+          now.setSeconds(42);
+          const options = inboxSnoozeOptions(now);
+          expect(options.map((o) => o.preset)).toEqual(expect.arrayContaining([
+            "hours_1", "hours_3", "tomorrow", "next_week", "next_month",
+          ]));
+          let previous = Math.floor(now.getTime() / 60_000);
+          for (const { until } of options) {
+            const current = Math.floor(until.getTime() / 60_000);
+            expect(current).toBeGreaterThan(previous);
+            previous = current;
+          }
         }
       }
     }
   });
 
   it("keeps 9:00 local time across the end of daylight saving", () => {
-    // Saturday Oct 31, 2026 -> next Monday is Nov 2, 2026 at 9:00 local.
-    expect(inboxSnoozeOptions(at(2026, 10, 31, 9, 30))[3]?.until).toEqual(at(2026, 11, 2, 9, 0));
+    const options = inboxSnoozeOptions(at(2026, 10, 31, 9, 30));
+    expect(options.find((o) => o.preset === "next_week")?.until).toEqual(at(2026, 11, 2, 9));
+  });
+});
+
+describe("parseInboxSnoozeTime", () => {
+  const now = at(2026, 12, 19, 14, 20);
+  it.each([
+    ["4 pm", at(2026, 12, 19, 16)],
+    [" 4:30PM ", at(2026, 12, 19, 16, 30)],
+    ["12 am", at(2026, 12, 20, 0)],
+    ["12pm", at(2026, 12, 20, 12)],
+    ["14:20", at(2026, 12, 20, 14, 20)],
+    ["１６：３０", at(2026, 12, 19, 16, 30)],
+    ["30m", at(2026, 12, 19, 14, 50)],
+    ["in 3 hours", at(2026, 12, 19, 17, 20)],
+    ["2 days", at(2026, 12, 21, 14, 20)],
+    ["2 天后", at(2026, 12, 21, 14, 20)],
+    ["in 5 weeks", at(2027, 1, 23, 14, 20)],
+    ["5 週後", at(2027, 1, 23, 14, 20)],
+    ["5w", at(2027, 1, 23, 14, 20)],
+    ["527040m", at(2027, 12, 20, 14, 20)],
+  ])("reads %s in local time", (text, expected) => {
+    expect(parseInboxSnoozeTime(text, now)).toEqual(expected);
+  });
+
+  it("rejects incomplete, ambiguous, invalid and out-of-range input", () => {
+    for (const input of ["", "4", "24:00", "12:60", "0pm", "14 pm", "0d", "-1h", "2 days ago", "1.5h", "53w", "527041m"]) {
+      expect(parseInboxSnoozeTime(input, now)).toBeNull();
+    }
   });
 });
 
@@ -108,7 +118,9 @@ describe("inboxSnoozePickedTime", () => {
 
   it("refuses a time past the server's limit, and a time it cannot read", () => {
     expect(inboxSnoozePickedTime(at(2027, 12, 1, 0), "09:00", now)).toBeNull();
-    expect(inboxSnoozePickedTime(at(2026, 11, 20, 0), "", now)).toBeNull();
+    for (const time of ["", "15:", "24:00", "13:60", "12:15:00"]) {
+      expect(inboxSnoozePickedTime(at(2026, 11, 20, 0), time, now)).toBeNull();
+    }
   });
 });
 

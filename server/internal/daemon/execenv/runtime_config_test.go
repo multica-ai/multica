@@ -815,13 +815,6 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 			},
 		},
 		{
-			name: "quick-create",
-			ctx: TaskContextForEnv{
-				QuickCreatePrompt: "create me an issue",
-				WorkspaceContext:  wsContext,
-			},
-		},
-		{
 			name: "autopilot run-only",
 			ctx: TaskContextForEnv{
 				AutopilotRunID:   "run-1",

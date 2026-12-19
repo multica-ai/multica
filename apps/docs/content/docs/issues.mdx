@@ -39,7 +39,7 @@ Describe the work, pick an agent or squad under **Created by**, and click **Crea
 
 <IssueDraftDemo />
 
-- The agent restates your request faithfully and does not add requirements or acceptance criteria you did not give.
+- The agent preserves your original request verbatim by default and does not fetch external links or add requirements or acceptance criteria you did not give.
 - If the request names an assignee ("give this to Lei Li"), the agent assigns them. Otherwise the assignee is whoever you picked under **Created by**: the agent itself, or the squad if you picked one. New issues start in `todo`, so when the assignee is an agent, it starts working on the issue as soon as it exists.
 - The project, priority, and due date you set in the dialog are used as-is; the agent does not infer different ones from the text. Project shows by default, and priority and due date are under the **⋯** menu. Choose which fields always show in **Settings → Preferences → Fields shown when creating issues**.
 - With **Create another** on, the dialog stays open after each submission so you can write the next one.
@@ -54,7 +54,7 @@ Describe the work, pick an agent or squad under **Created by**, and click **Crea
 | **Agent** | A run is created for that agent. |
 | **Squad** | The squad leader receives it and decides who handles it. |
 
-When assigned to an agent or a squad, the issue enqueues immediately unless it is in a parked status (such as `backlog` when auto-start is off, or a custom parked status) or a terminal status (`done` / `closed` category); if the runtime is offline, the run waits in the queue. Archived agents and squads cannot be assigned.
+Assigning an issue to an agent or squad queues a run if the status allows auto-start and there are no unfinished [blockers](#relations). Parked and terminal statuses (`done` or `closed` category) prevent automatic starts. If the runtime is offline, the run waits in the queue. Archived agents and squads cannot be assigned.
 
 Assignment does not bypass an agent's Access; when assigning to a squad, the leader's Access is what gets checked. See [Assign issues to agents](/assigning-issues).
 
@@ -79,7 +79,7 @@ Categories only tell you which part of the lifecycle an issue is in. Boards, lis
 
 | Status | Meaning |
 |---|---|
-| `backlog` | Unstarted work. Configurable per workspace in **Settings → Issue Statuses**: auto-starts by default in new workspaces, or parks assigned agents until moved out. |
+| `backlog` | Unstarted work. New workspaces enable auto-start by default. Check **Settings → Workflows → Status library** to see whether assignments start a run or wait. |
 | `todo` | Scoped and waiting to start. |
 | `in_progress` | Being worked on. |
 | `in_review` | Has a result waiting for review. |
@@ -137,6 +137,8 @@ Files that members and agents upload in comments are collected in the **Delivera
 
 Uploading a file again with the same name and type adds a new version of the same deliverable. The section lists it once with its version (for example `v2`), and each file card in the comments shows which version it is. In the viewer, click the version number to switch to an older one, and **Show in comments** to jump to the comment that uploaded it.
 
+Open a Markdown file or PDF from the description, a comment or **Deliverables** to temporarily use the right sidebar for reading. You can still change the status and assignee in the header. Drag the divider to resize the preview. The sidebar button or `Cmd/Ctrl + /` hides and restores the entire sidebar. Use the back arrow to restore the previous layout, or **×** if the sidebar was closed. Narrow windows open documents full screen.
+
 <DeliverablesDemo />
 
 ## Projects and sub-issues
@@ -193,7 +195,7 @@ Labels show whether they are on all, some, or none of the selected issues. Add o
 If some issues cannot take a change, the others are still updated. The result names skipped issues and their reasons, with an action to select only those issues for correction and retry.
 
 - When the selection spans several projects, the status menu offers only statuses every selected issue's workflow allows. An issue that does not support a change keeps its value, and the rest are updated.
-- Batch status changes apply directly. Agent-assigned issues that leave a parked status start running as usual.
+- Batch status changes apply directly. Moving issues from a parked status to an auto-start status such as `todo` starts their assigned agents or squads once blockers clear.
 - Batch-assigning to an agent or squad confirms before starting and lets you move parked issues to Todo & start or keep them parked.
 
 Reversible single-issue changes (status, assignee, priority, project), drag-and-drop moves on lists and boards, and batch attribute updates show an **Undo** toast for 8 seconds. Outside text fields and dialogs, pressing `⌘Z` (`Ctrl+Z` on Windows and Linux) or `Z` also reverts the latest change without starting agent runs.

@@ -477,6 +477,7 @@ describe("SearchCommand", () => {
         "command:inbox-mark-all-read",
         "command:inbox-archive-all-read",
         "command:theme",
+        "command:cycle-page-width",
         "command:feedback",
       ]);
     });
@@ -1294,9 +1295,18 @@ describe("SearchCommand", () => {
           "snooze:hours_3",
           "snooze:tomorrow",
           "snooze:next_week",
+          "snooze:next_month",
+          "snooze:custom",
         ]);
         await user.type(screen.getByRole("combobox"), "1 day");
-        expect(renderedValues()).toEqual(["snooze:tomorrow"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow"]);
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "in 5 weeks");
+        expect(renderedValues()).toEqual(["snooze:typed"]);
+        expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.click(await rowText("Custom..."));
+        expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
       } finally {
         vi.useRealTimers();
       }

@@ -98,9 +98,10 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	restartInstance func() *protocol.RestartInstance
+	baseURL         string
+	token           string
+	client          *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -231,6 +232,8 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
+		protocol.DaemonCapabilityGithubStarV1,
+		protocol.DaemonCapabilityFirstTurnIssueV1,
 	}
 }
 
@@ -800,15 +803,26 @@ type TaskEnvironmentReport struct {
 
 // ReportTaskEnvironments replaces the task's environment snapshot; whatever
 // it leaves out the server records as stopped. controllable tells the server
-// this daemon carries out environment commands.
-func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error {
+// this daemon carries out environment commands. changesOnly reports that the
+// server needs an unchanged snapshot only every environmentChangesOnlyResend;
+// older servers never say so and expect it every environmentHeartbeat.
+func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error) {
 	if envs == nil {
 		envs = []TaskEnvironmentReport{}
 	}
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
+	var resp struct {
+		ChangesOnly bool `json:"changes_only"`
+	}
+	err = c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
 		"environments": envs,
 		"controllable": true,
-	}, nil)
+	}, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the snapshot is stored. An unreadable body only means
+		// the server did not opt out of heartbeats.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	return err == nil && resp.ChangesOnly, err
 }
 
 // ReportTaskEnvironmentConfigs records what a finished task's repositories
@@ -836,6 +850,14 @@ func (c *Client) ReportTaskContextReceipt(ctx context.Context, taskID string, re
 // state of the task's runtime.
 func (c *Client) ReportTaskRateLimits(ctx context.Context, taskID string, snapshot agent.RateLimitSnapshot) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/rate-limits", taskID), map[string]any{
+		"rate_limits": snapshot,
+	}, nil)
+}
+
+// ReportRuntimeRateLimits posts a subscription rate-limit snapshot probed
+// directly by the daemon for runtimeID (including while idle).
+func (c *Client) ReportRuntimeRateLimits(ctx context.Context, runtimeID string, snapshot agent.RateLimitSnapshot) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/rate-limits", runtimeID), map[string]any{
 		"rate_limits": snapshot,
 	}, nil)
 }
@@ -963,6 +985,13 @@ type (
 // HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
 type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
 
+func (c *Client) heartbeatInstance() *protocol.RestartInstance {
+	if c.restartInstance == nil {
+		return nil
+	}
+	return c.restartInstance()
+}
+
 // SendHeartbeat sends the single-runtime HTTP heartbeat. reason
 // (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
 // the field ignores it.
@@ -971,6 +1000,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
+	}
+	if inst := c.heartbeatInstance(); inst != nil {
+		body["restart_instance"] = inst
 	}
 	if reason != "" {
 		body["reason"] = reason
@@ -994,6 +1026,7 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		Reason:               reason,
 		SupportsBatchImport:  true,
@@ -1036,6 +1069,21 @@ func (c *Client) ReportLocalSkillListResult(ctx context.Context, runtimeID, requ
 // ReportLocalSkillImportResult sends a runtime-local-skill bundle back to the server.
 func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, requestID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/local-skills/import/%s/result", runtimeID, requestID), result, nil)
+}
+
+// ClaimGithubStarRequest claims the next pending hardcoded multica-ai/multica
+// GitHub star check/write request queued for this personal local runtime.
+func (c *Client) ClaimGithubStarRequest(ctx context.Context, runtimeID string) (*protocol.DaemonGithubStarRequest, error) {
+	var resp protocol.DaemonGithubStarClaimResponse
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/claim", runtimeID), map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Request, nil
+}
+
+// ReportGithubStarResult completes a claimed GitHub star check/write request.
+func (c *Client) ReportGithubStarResult(ctx context.Context, runtimeID, requestID string, result protocol.DaemonGithubStarResultRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/%s/complete", runtimeID, requestID), result, nil)
 }
 
 // WorkspaceInfo holds minimal workspace metadata returned by the API.

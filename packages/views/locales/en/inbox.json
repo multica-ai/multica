@@ -153,12 +153,9 @@
     "unarchived": "Notification restored",
     "deleted": "Notification deleted",
     "unsubscribed_archived": "Unsubscribed and archived",
-    "unsubscribed_archived_subtree": "Unsubscribed from this issue and its sub-issues",
-    "unsubscribed_hint": "Its updates won't reach your inbox. @mentions still will.",
+    "unsubscribed_archived_subtree": "Unsubscribed with sub-issues",
     "undo": "Undo",
-    "done_archived": "Marked {{label}} as done and archived",
-    "done_archived_undo_hint": "Undo restores status to {{status}} and returns it to Inbox",
-    "done_archived_partial_undo_hint": "Undo restores status to {{status}}"
+    "done_archived": "Done and archived"
   },
   "kept": {
     "archived": "Archived",
@@ -197,7 +194,7 @@
     "done_archive_failed": "Failed to mark as done",
     "undo_done_archive_failed": "Failed to undo",
     "undo_done_conflict": "This issue changed elsewhere — refreshed to the latest state",
-    "done_archived_partial": "Marked {{label}} as done, but archiving failed"
+    "done_archived_partial": "Done, but couldn't archive"
   },
   "delete_dialog": {
     "title": "Delete notification?",
@@ -226,14 +223,20 @@
     "menu_title": "Snooze until...",
     "unsnooze": "Bring back now",
     "change_time": "Change time",
-    "hours_1": "In 1 hour",
+    "hours_1": "An hour from now",
     "hours_3": "In 3 hours",
-    "today": "Today",
+    "today": "In the morning",
+    "evening": "This evening",
     "tomorrow": "Tomorrow",
     "next_week": "Next week",
-    "pick_time": "Pick a date and time...",
-    "picker_title": "Pick a date and time",
-    "picker_back": "Back",
+    "next_month": "A month from now",
+    "input_placeholder": "Try 4 pm, 2 days, in 5 weeks...",
+    "input_invalid": "Enter a time or duration within a year.",
+    "pick_time": "Custom...",
+    "picker_title": "Snooze notification until",
+    "previous_month_button": "Previous month",
+    "next_month_button": "Next month",
+    "apply": "Apply",
     "picker_time": "Time",
     "picker_hour": "Hour",
     "picker_minute": "Minute",
@@ -279,6 +282,6 @@
     "filtered_remaining_other": "{{count}} other notifications in your inbox",
     "clear_and_continue": "Clear filters and continue",
     "undo_item": "Undo {{label}}",
-    "just_done_archived": "Marked {{label}} as done and archived"
+    "just_done_archived": "Completed and archived {{label}}"
   }
 }

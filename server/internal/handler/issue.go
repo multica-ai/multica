@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -1553,6 +1554,14 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
+	// the description column when the response will not carry it.
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
+		return
+	}
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
@@ -2009,14 +2018,19 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+	descriptionColumn := "i.description"
+	if !selectDescription {
+		// The caller projected description out: skip reading the large column.
+		descriptionColumn = "NULL::text AS description"
+	}
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2056,9 +2070,13 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
+	var issuesPayload any = resp
+	if len(fields) > 0 {
+		issuesPayload = projectIssueListPayloads(resp, fields)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-		"issues":             resp,
+		"issues":             issuesPayload,
 		"total":              total,
 	})
 }
@@ -2743,81 +2761,48 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	// workspace row and the issue's blockers (MUL-11329).
 	r = h.withBlockerViewer(withRequestReads(r))
 	id := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUser(w, r, id)
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	compact := parseBoolQuery(r, "compact")
+	// Determine whether this response can carry description before loading the
+	// row, so an explicit fields whitelist without it never reads the column.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
 	}
+	if !validateIssueFields(w, fields, issueDetailUnsupportedFields) {
+		return
+	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave.
-	issue = h.flushIssueDescriptionCollab(r, issue)
+	// have typed, not the last autosave. Skipped when description is not in
+	// the response (the flush exists for the description value).
+	if selectDescription {
+		issue = h.flushIssueDescriptionCollab(r, issue)
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(issue.WorkspaceID))
 	if !ok {
 		return
 	}
-	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
-	detail := h.readIssueDetail(r.Context(), issue)
-	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
-	if detailLabels == nil {
-		detailLabels = []LabelResponse{}
-	}
-	resp.Labels = &detailLabels
-
-	if writeQueryCancellation(w, r, detail.dependentsErr) {
-		return
-	}
-	if detail.dependentsErr != nil {
-		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
-	} else {
-		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
-		resp.Blocking = &blocking
-	}
-
-	if writeQueryCancellation(w, r, detail.reactionsErr) {
-		return
-	}
-	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
-		for i, rx := range detail.reactions {
-			resp.Reactions[i] = issueReactionToResponse(rx)
+	needs := allIssueDetailReadNeeds()
+	if len(fields) > 0 {
+		needs = issueDetailReadNeeds{
+			SourceContext: slices.Contains(fields, "source_context"),
+			Reactions:     slices.Contains(fields, "reactions"),
+			Dependents:    slices.Contains(fields, "blocking"),
+			Labels:        slices.Contains(fields, "labels"),
+			Attachments:   slices.Contains(fields, "attachments"),
 		}
 	}
-
-	if writeQueryCancellation(w, r, detail.attachmentsErr) {
-		return
-	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, mode)
-		}
-	}
-
-	var sourceContext *sourceContextDetailResponse
-	err := detail.sourceContextErr
-	if err == nil {
-		sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
-	}
-	if err == nil {
-		resp.SourceContext = sourceContext
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
+	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
 		}
-		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-		// The frozen context is part of the issue's execution contract, not an
-		// optional decoration. Returning a successful detail response without it
-		// would let agents run with silently incomplete instructions.
 		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
 		return
 	}
 
-	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
-
-	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") {
+	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -2833,7 +2818,89 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
+	if len(fields) > 0 || compact {
+		writeJSON(w, http.StatusOK, projectIssueDetailPayload(resp, fields, compact))
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// errIssueSourceContext is issueDetailResponse failing to load the issue's
+// source context, without which the detail is not answered.
+var errIssueSourceContext = errors.New("load issue source context")
+
+// issueDetailResponse renders GetIssue's response body, before the opt-in
+// pinned comments and any field projection, for an issue already authorized
+// for a reader whose hidden projects are hidden. r supplies the context, the
+// log attributes and the blocker viewer (withBlockerViewer). It fails only on
+// a read the client abandoned, which writeQueryCancellation recognizes, or on
+// errIssueSourceContext; any other optional read that fails leaves its field
+// out. The daemon claim renders a run's first-turn issue through it too
+// (MUL-11514), so an agent reads the same record either way.
+func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
+	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
+	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue, needs)
+	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
+	if detailLabels == nil {
+		detailLabels = []LabelResponse{}
+	}
+	resp.Labels = &detailLabels
+
+	if isQueryCancellation(r, detail.dependentsErr) {
+		return IssueResponse{}, detail.dependentsErr
+	}
+	if detail.dependentsErr != nil {
+		// Leave the key out rather than claim nothing waits on this issue.
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
+	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
+		resp.Blocking = &blocking
+	}
+
+	if isQueryCancellation(r, detail.reactionsErr) {
+		return IssueResponse{}, detail.reactionsErr
+	}
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
+			resp.Reactions[i] = issueReactionToResponse(rx)
+		}
+	}
+
+	if isQueryCancellation(r, detail.attachmentsErr) {
+		return IssueResponse{}, detail.attachmentsErr
+	}
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
+			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+		}
+	}
+
+	if needs.SourceContext {
+		var sourceContext *sourceContextDetailResponse
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+		}
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if isQueryCancellation(r, err) {
+				return IssueResponse{}, err
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			return IssueResponse{}, errIssueSourceContext
+		}
+	}
+
+	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+	return resp, nil
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
@@ -5113,6 +5180,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	var cancelledAppRequests []db.AppActionRequest
+	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
 		if err = qtx.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID); err != nil {
 			return issueDeleteResult{}, err
@@ -5141,6 +5210,21 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		for _, duplicate := range cleared {
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
+		}
+		// An app request outlives the run that made it, but not its issue:
+		// approving it later would run the call for work that is gone.
+		withdrawn, err := qtx.CancelPendingAppActionRequestsForIssue(ctx, db.CancelPendingAppActionRequestsForIssueParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue app requests: %w", err)
+		}
+		cancelledAppRequests = append(cancelledAppRequests, withdrawn...)
+		if h.ConnectedApps != nil {
+			// Issue deletion also removes the inbox rows used to identify recipients.
+			if err := teamNoticeHolders.Capture(ctx, qtx, withdrawn); err != nil {
+				return issueDeleteResult{}, fmt.Errorf("capture team request notification holders: %w", err)
+			}
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
 		if err != nil {
@@ -5190,6 +5274,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
+	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
 	}
 	return result, nil
 }

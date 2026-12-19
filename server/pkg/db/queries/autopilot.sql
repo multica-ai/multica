@@ -251,11 +251,35 @@ UPDATE autopilot_trigger
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
 WHERE autopilot_id = $1;
 
+-- name: LockAutopilotTriggerForUpdate :one
+SELECT * FROM autopilot_trigger
+WHERE id = $1 AND autopilot_id = $2
+FOR NO KEY UPDATE;
+
 -- name: UpdateAutopilotTrigger :one
 UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
     cron_expression = COALESCE(sqlc.narg('cron_expression'), cron_expression),
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
+    -- Only schedule edits invalidate history. Renames, publisher changes
+    -- and the scheduler's own next_run_at writes must allow normal catch-up.
+    -- A timezone change counts only while the column is the effective zone:
+    -- a TZ=/CRON_TZ= cron prefix overrides it, except TZ=Local, which defers
+    -- to the column (robfig's Parser.Parse and service.parseCronSchedule).
+    -- The cron is unchanged whenever this branch decides, so the stored
+    -- value is the one that applies.
+    schedule_changed_at = CASE
+      WHEN kind = 'schedule' AND (
+        cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
+        OR (
+          (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
+            OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
+          AND COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
+              COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        )
+      ) THEN clock_timestamp()
+      ELSE schedule_changed_at
+    END,
     next_run_at = sqlc.narg('next_run_at'),
     label = COALESCE(sqlc.narg('label'), label),
     event_filters = COALESCE(sqlc.narg('event_filters'), event_filters),
@@ -610,7 +634,7 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.kind = 'schedule'
@@ -630,10 +654,10 @@ ORDER BY t.id;
 -- false once they are gone, so this statement writes no row instead of stranding
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- run_only autopilot dispatch. Attribution depends on the trigger:
---   * schedule / webhook / api: no human authorized the run, so originator_user_id
---     stays NULL and accountable_user_id is the rule_owner (the publisher of the
---     autopilot's active rule version), with rule_version_id recording the snapshot
---     (MUL-4302 §3.4) — the accountable-diverges-from-originator case.
+--   * schedule / webhook / api: resolves the firing trigger's created_by
+--     principal (originator_source='trigger_owner', MUL-6951), degrading to the
+--     rule_owner (audit-only, NULL originator) or unattributed/owner_fallback
+--     when no trigger principal resolves (MUL-4302 §3.4-3.5).
 --   * manual: a member clicked "run now", a direct human action, so originator and
 --     accountable are BOTH that member (originator_source='direct_human'); no rule
 --     version is involved (MUL-4302 §4).
@@ -650,6 +674,7 @@ WITH enqueue_agent AS MATERIALIZED (
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
+    runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     id
 )
@@ -658,6 +683,8 @@ SELECT
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(rule_version_id),
+    sqlc.narg(runtime_mcp_overlay),
+    sqlc.narg(runtime_connected_apps),
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
@@ -672,6 +699,22 @@ SELECT * FROM agent_task_queue
 WHERE autopilot_run_id = $1
 ORDER BY created_at
 LIMIT 1;
+
+-- name: ListAutopilotInboxTitlesByTaskIDs :many
+-- Resolves autopilot titles for task-backed app notifications at inbox read
+-- time so private-project visibility is always checked against the reader's
+-- current membership (revocation immediately hides the autopilot title while
+-- keeping the stored agent-name notification actionable). Non-autopilot tasks
+-- (e.g. private doc comments) never join here.
+SELECT t.id AS task_id,
+       t.trigger_summary,
+       a.title AS autopilot_title,
+       a.project_id
+FROM agent_task_queue t
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
 
 -- =====================
 -- Run lookup by linked entities

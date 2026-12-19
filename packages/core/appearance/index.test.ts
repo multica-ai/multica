@@ -14,6 +14,7 @@ import {
   isSafeFontValue,
   isSafeThemeValue,
   localizedText,
+  nextContentWidth,
   sanitizeAppearance,
   sanitizeThemeCss,
   THEME_VARIABLE_NAMES,
@@ -130,7 +131,7 @@ describe("appearanceRootVariables", () => {
     expect(vars["--issue-row-height"]).toBe("32px");
   });
 
-  it("spreads density over list rows, group headers, board cards and navigation rows", () => {
+  it("spreads density over list rows, group headers, board cards, navigation rows, and detail pages", () => {
     const names = [
       "--issue-row-height",
       "--issue-group-header-height",
@@ -138,6 +139,12 @@ describe("appearanceRootVariables", () => {
       "--board-card-gap",
       "--nav-item-height",
       "--nav-item-padding-y",
+      "--detail-page-padding-y",
+      "--detail-section-gap",
+      "--chat-message-padding-y",
+      "--comment-card-padding-x",
+      "--comment-card-padding-y",
+      "--comment-body-indent",
     ];
     const compact = appearanceRootVariables({ ...DEFAULT_APPEARANCE, density: "compact" });
     const comfortable = appearanceRootVariables({ ...DEFAULT_APPEARANCE, density: "comfortable" });
@@ -146,8 +153,47 @@ describe("appearanceRootVariables", () => {
       expect(standard[name]).toBeNull();
       expect(parseFloat(compact[name]!)).toBeLessThan(parseFloat(comfortable[name]!));
     }
-    expect(compact).toMatchObject({ "--nav-item-height": "1.75rem", "--board-card-gap": "0.375rem" });
-    expect(comfortable).toMatchObject({ "--nav-item-height": "2.25rem", "--board-card-padding-y": "1rem" });
+    expect(compact).toMatchObject({
+      "--nav-item-height": "1.75rem",
+      "--board-card-gap": "0.375rem",
+      "--detail-section-gap": "1.25rem",
+      "--chat-message-padding-y": "0.25rem",
+      "--comment-body-indent": "0px",
+    });
+    expect(comfortable).toMatchObject({
+      "--nav-item-height": "2.25rem",
+      "--board-card-padding-y": "1rem",
+      "--detail-page-padding-y": "2.5rem",
+      "--detail-section-gap": "2.5rem",
+      "--chat-message-padding-y": "0.75rem",
+    });
+  });
+
+  it("maps contentWidth onto reading column width and compact/desktop gutter variables", () => {
+    const standard = appearanceRootVariables(DEFAULT_APPEARANCE);
+    const wide = appearanceRootVariables({ ...DEFAULT_APPEARANCE, contentWidth: "wide" });
+    const full = appearanceRootVariables({ ...DEFAULT_APPEARANCE, contentWidth: "full" });
+
+    expect(standard["--content-max-width"]).toBeNull();
+    expect(standard["--object-page-max-width"]).toBeNull();
+    expect(standard["--reading-gutter-compact"]).toBeNull();
+    expect(standard["--reading-gutter-desktop"]).toBeNull();
+
+    expect(wide["--content-max-width"]).toBe("clamp(66rem, 86cqi, 84rem)");
+    expect(wide["--object-page-max-width"]).toBe("64rem");
+    expect(wide["--reading-gutter-compact"]).toBe("1.5rem");
+    expect(wide["--reading-gutter-desktop"]).toBe("2rem");
+
+    expect(full["--content-max-width"]).toBe("100%");
+    expect(full["--object-page-max-width"]).toBe("100%");
+    expect(full["--reading-gutter-compact"]).toBe("0.75rem");
+    expect(full["--reading-gutter-desktop"]).toBe("1rem");
+  });
+
+  it("cycles contentWidth in standard -> wide -> full -> standard order", () => {
+    expect(nextContentWidth("standard")).toBe("wide");
+    expect(nextContentWidth("wide")).toBe("full");
+    expect(nextContentWidth("full")).toBe("standard");
   });
 });
 

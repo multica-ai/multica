@@ -41,6 +41,10 @@ const (
 	EventTaskProgress              = "task:progress"
 	EventTaskUsage                 = "task:usage"
 	EventTaskCompleted             = "task:completed" // running → completed
+	// Member-private: delivered only to an authorized issue owner (creator or
+	// requester who can read the issue) when an issue task completes cleanly.
+	// Keeps workspace-wide task:completed free of user ownership metadata.
+	EventTaskOwnerCompleted        = "task:owner_completed"
 	EventTaskFailed                = "task:failed"    // running → failed
 	EventTaskMessage               = "task:message"
 	EventTaskCancelled             = "task:cancelled" // * → cancelled
@@ -194,6 +198,7 @@ const (
 	EventDaemonHeartbeat               = "daemon:heartbeat"
 	EventDaemonHeartbeatAck            = "daemon:heartbeat_ack"
 	EventDaemonRegister                = "daemon:register"
+	EventRuntimeRateLimitsUpdated      = "runtime:rate_limits_updated"
 	EventDaemonTaskAvailable           = "daemon:task_available"
 	EventDaemonTaskSupplementAvailable = "daemon:task_supplement_available"
 	EventDaemonRuntimeProfilesChanged  = "daemon:runtime_profiles_changed"

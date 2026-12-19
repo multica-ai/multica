@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, AtSign, BellOff, Blocks, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MENTION_TABS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,184 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.0",
+    date: "2026-12-18",
+    highlights: [
+      {
+        id: "agent-questions",
+        icon: CircleHelp,
+        hero: AGENT_QUESTIONS_HERO,
+        copy: {
+          en: {
+            title: "Answer agents' questions in one click",
+            body: "When an agent needs your decision, it asks on the issue with a question card, which also lands in your inbox. Pick an option or write your own answer, then click Submit answer and the agent continues.",
+          },
+          "zh-Hans": {
+            title: "一键回答智能体的提问",
+            body: "智能体需要你拍板时，会在任务里发出提问卡片，同时出现在你的收件箱。选一个选项或自己写答案，点「提交回答」后智能体就会接着做。",
+          },
+          "zh-Hant": {
+            title: "一鍵回答 AI 代理的提問",
+            body: "AI 代理需要你拍板時，會在任務中發出提問卡片，同時出現在你的收件箱。選一個選項或自己寫答案，點選「提交回答」後 AI 代理就會接著做。",
+          },
+          ja: {
+            title: "エージェントの質問にワンクリックで回答",
+            body: "エージェントが判断を求めるときは、タスクに質問カードを投稿し、インボックスにも届きます。選択肢を選ぶか自分で回答を書き、「回答を送信」をクリックするとエージェントが作業を続けます。",
+          },
+          ko: {
+            title: "에이전트 질문에 한 번에 답하기",
+            body: "에이전트가 결정이 필요하면 태스크에 질문 카드를 올리고 인박스에도 알려 줍니다. 선택지를 고르거나 직접 답을 적은 뒤 '답변 보내기'를 누르면 에이전트가 이어서 작업합니다.",
+          },
+          fr: {
+            title: "Répondez aux questions des agents en un clic",
+            body: "Quand un agent a besoin d'une décision, il pose une carte de question sur la tâche, qui arrive aussi dans votre boîte de réception. Choisissez une option ou écrivez votre réponse, puis cliquez sur Envoyer la réponse : l'agent reprend.",
+          },
+          es: {
+            title: "Responde a las preguntas de los agentes con un clic",
+            body: "Cuando un agente necesita una decisión, publica una tarjeta de pregunta en la tarea, que también llega a tu bandeja de entrada. Elige una opción o escribe tu respuesta y haz clic en Enviar respuesta para que el agente continúe.",
+          },
+          ru: {
+            title: "Отвечайте на вопросы агентов в один клик",
+            body: "Когда агенту нужно ваше решение, он задаёт вопрос карточкой в задаче, и она приходит во «Входящие». Выберите вариант или напишите свой ответ и нажмите «Отправить ответ» — агент продолжит работу.",
+          },
+          "pt-BR": {
+            title: "Responda às perguntas dos agentes com um clique",
+            body: "Quando um agente precisa de uma decisão, ele publica um cartão de pergunta na tarefa, que também chega à sua caixa de entrada. Escolha uma opção ou escreva sua resposta e clique em Enviar resposta para o agente continuar.",
+          },
+        },
+      },
+      {
+        id: "status-auto-start",
+        icon: CirclePause,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=workflows` },
+        copy: {
+          en: {
+            title: "Choose which statuses start agents",
+            body: "Owners and admins can open Settings → Workflows and switch off Auto-start for a status in the Status library. Agents assigned to issues in that status stay paused until the issue moves on.",
+          },
+          "zh-Hans": {
+            title: "选择哪些状态自动触发智能体",
+            body: "所有者和管理员可以在「设置 → 工作流」的「状态库」里关闭某个状态的「自动触发」。分配到这个状态下任务的智能体会保持待命，直到任务移出该状态。",
+          },
+          "zh-Hant": {
+            title: "選擇哪些狀態自動觸發 AI 代理",
+            body: "所有者和管理員可以在「設定 → 工作流」的「狀態庫」中關閉某個狀態的「自動觸發」。指派到這個狀態下任務的 AI 代理會保持待命，直到任務移出該狀態。",
+          },
+          ja: {
+            title: "エージェントを自動開始するステータスを選ぶ",
+            body: "オーナーと管理者は「設定 → ワークフロー」の「ステータスライブラリ」で、ステータスごとに「自動開始」をオフにできます。そのステータスのタスクに割り当てたエージェントは、タスクが移動するまで待機します。",
+          },
+          ko: {
+            title: "에이전트를 자동 시작할 상태 고르기",
+            body: "소유자와 관리자는 '설정 → 워크플로'의 '상태 라이브러리'에서 상태별로 '자동 시작'을 끌 수 있습니다. 그 상태의 태스크에 배정된 에이전트는 태스크가 다른 상태로 옮겨질 때까지 대기합니다.",
+          },
+          fr: {
+            title: "Choisissez les états qui démarrent les agents",
+            body: "Les propriétaires et administrateurs peuvent ouvrir Paramètres → Workflows et désactiver Démarrage auto pour un état dans la Bibliothèque d’états. Les agents assignés aux tâches dans cet état restent en pause jusqu'à ce que la tâche en sorte.",
+          },
+          es: {
+            title: "Elige qué estados inician agentes",
+            body: "Los propietarios y administradores pueden abrir Configuración → Flujos de trabajo y desactivar Inicio auto para un estado en la Biblioteca de estados. Los agentes asignados a tareas en ese estado esperan hasta que la tarea salga de él.",
+          },
+          ru: {
+            title: "Выберите статусы с автозапуском агентов",
+            body: "Владельцы и администраторы могут в разделе «Настройки → Рабочие процессы» отключить «Автозапуск» для статуса в «Библиотеке статусов». Агенты, назначенные на задачи в этом статусе, ждут, пока задача не перейдёт в другой статус.",
+          },
+          "pt-BR": {
+            title: "Escolha quais status iniciam agentes",
+            body: "Proprietários e administradores podem abrir Configurações → Fluxos de trabalho e desativar Início auto para um status na Biblioteca de status. Agentes atribuídos a tarefas nesse status ficam em espera até a tarefa sair dele.",
+          },
+        },
+      },
+      {
+        id: "skill-trigger",
+        icon: Sparkles,
+        hero: SKILL_TRIGGER_HERO,
+        copy: {
+          en: {
+            title: "Type $ to use a skill",
+            body: "In chat or an issue comment, type $ and pick a skill. A workspace skill the agent doesn't have is added for that run only, if both of you can access it.",
+          },
+          "zh-Hans": {
+            title: "输入 $ 调用 skill",
+            body: "在聊天或任务评论中输入 $ 并选择 skill。智能体还没启用的工作区 skill，在双方都有权限时只用于这一次运行。",
+          },
+          "zh-Hant": {
+            title: "輸入 $ 調用 skill",
+            body: "在聊天或任務留言中輸入 $ 並選擇 skill。AI 代理還沒啟用的工作區 skill，在雙方都有權限時只用於這一次執行。",
+          },
+          ja: {
+            title: "$ を入力して skill を使う",
+            body: "チャットやタスクのコメントで $ を入力して skill を選びます。エージェントでまだ有効になっていないワークスペースの skill も、双方に権限があればその実行だけに使われます。",
+          },
+          ko: {
+            title: "$를 입력해 skill 쓰기",
+            body: "채팅이나 태스크 댓글에서 $를 입력하고 skill을 고르세요. 에이전트에 아직 없는 워크스페이스 skill도 양측 권한이 있으면 이번 실행에만 적용됩니다.",
+          },
+          fr: {
+            title: "Tapez $ pour utiliser un skill",
+            body: "Dans une discussion ou un commentaire de tâche, tapez $ et choisissez un skill. Un skill de l'espace que l'agent n'a pas est ajouté pour cette exécution seulement, si vous y avez accès tous les deux.",
+          },
+          es: {
+            title: "Escribe $ para usar una skill",
+            body: "En un chat o en un comentario de una tarea, escribe $ y elige una skill. Una skill del espacio que el agente no tiene se añade solo para esa ejecución, si ambas partes tienen acceso.",
+          },
+          ru: {
+            title: "Введите $, чтобы использовать навык",
+            body: "В чате или комментарии к задаче введите $ и выберите навык. Навык пространства, которого нет у агента, подключается только к этому запуску, если доступ есть у обеих сторон.",
+          },
+          "pt-BR": {
+            title: "Digite $ para usar uma skill",
+            body: "No chat ou em um comentário de tarefa, digite $ e escolha uma skill. Uma skill do espaço que o agente não tem é adicionada só para essa execução, se ambos tiverem acesso.",
+          },
+        },
+      },
+      {
+        id: "mention-tabs",
+        icon: AtSign,
+        hero: MENTION_TABS_HERO,
+        copy: {
+          en: {
+            title: "Tabs in the @ menu",
+            body: "Type @ and switch between All, People, and Issues & Docs at the top of the menu, or with ← and → before you type. To pick a skill, type $ instead.",
+          },
+          "zh-Hans": {
+            title: "@ 菜单支持分类筛选",
+            body: "输入 @ 后，可以在菜单顶部切换「全部」「协作者」「任务/文档」，还没输入内容时也能用 ← 和 → 切换。要指定 skill，请输入 $。",
+          },
+          "zh-Hant": {
+            title: "@ 選單支援分類篩選",
+            body: "輸入 @ 後，可以在選單頂部切換「全部」「協作者」「任務/文件」，還沒輸入內容時也能用 ← 和 → 切換。要指定 skill，請輸入 $。",
+          },
+          ja: {
+            title: "@ メニューを種類で絞り込む",
+            body: "@ を入力すると、メニュー上部で「すべて」「メンバー」「タスク・ドキュメント」を切り替えられます（何も入力していなければ ← と → でも可）。skill を指定するときは $ を入力します。",
+          },
+          ko: {
+            title: "@ 메뉴를 종류별로 거르기",
+            body: "@를 입력한 뒤 메뉴 위쪽에서 전체, 협업자, 이슈·문서를 전환하세요(입력 전이면 ←와 →로도 가능). skill은 $를 입력해 지정합니다.",
+          },
+          fr: {
+            title: "Des onglets dans le menu @",
+            body: "Tapez @, puis passez de Tout à Membres ou à Tâches et docs en haut du menu, ou avec ← et → avant de taper. Pour choisir un skill, tapez $.",
+          },
+          es: {
+            title: "Pestañas en el menú @",
+            body: "Escribe @ y cambia entre Todo, Personas y Tareas y docs en la parte superior del menú, o con ← y → antes de escribir. Para elegir una skill, escribe $.",
+          },
+          ru: {
+            title: "Вкладки в меню @",
+            body: "Введите @ и переключайтесь между вкладками «Все», «Участники» и «Задачи и доки» вверху меню или клавишами ← и →, пока ничего не введено. Чтобы выбрать навык, введите $.",
+          },
+          "pt-BR": {
+            title: "Abas no menu @",
+            body: "Digite @ e alterne entre Tudo, Pessoas e Tarefas e docs no topo do menu, ou com ← e → antes de digitar. Para escolher uma skill, digite $.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.16.0",
     date: "2026-12-15",

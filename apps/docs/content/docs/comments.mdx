@@ -16,6 +16,8 @@ Type into the issue's activity area and send, and a comment is created. Comments
 
 An `html` or `mermaid` code block renders in place as a chart or diagram, with a switch to its source. Attached files show as cards that open in the viewer; that includes HTML files.
 
+On wide screens, Markdown and PDF files open beside the discussion. Press `Esc` after expanding a document to return to split view. Click an image to enlarge it. **Write a reply** brings your issue comment draft below the image without attaching it. Press `Esc` to return to the issue with your draft intact.
+
 On the web and in Desktop, open an attachment to read Word documents (`.docx`), switch sheets in Excel workbooks (`.xlsx`, `.xls`), or browse files inside `.zip`, `.tar`, `.tar.gz`, and `.tgz` archives. The viewer also shows changes in `.diff` and `.patch` files, renders Mermaid diagrams (`.mmd`, `.mermaid`), and displays Jupyter notebooks (`.ipynb`) with their saved outputs. If a file is too large to preview, download it to open locally.
 
 Replying to a comment starts a thread. Replies can nest further, but they all stay under the same top-level thread.
@@ -24,7 +26,7 @@ Click the **Open full log** icon in the header of an agent’s comment to see th
 
 Comments posted from an external client through [Multica MCP](/multica-mcp) display a `via MCP` (or `via MCP · <client>`) badge in the timeline. Every viewer sees the source badge and tooltip; the comment's own non-guest author can also click it to open the matching entry under **Settings → Multica MCP → Logs**.
 
-Once an issue has two or more threads, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per reply. Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads.
+Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per reply. Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
 
 ## Read long comments
 
@@ -110,7 +112,7 @@ Context that is too large cannot be captured: up to 256 comments from the thread
 
 Use [Quick Actions](/quick-actions) to save who to ask and what to say. Click one in the issue sidebar to send it immediately, or type `/` in the comment box to insert it as a draft you can edit before sending.
 
-To request a [skill](/skills) in an issue comment or reply, type `/` followed by part of its name or description. The menu shows matching skills enabled for the agents your draft will reach. Choose a skill to insert its link, then send the comment when ready.
+To request a [skill](/skills) in an issue comment or reply, type `$` followed by part of its name or description. The menu lists skills enabled for the agents your draft will reach first, followed by other workspace skills you can view (mounted for that run only when both you and the run have access). Choose a skill to insert its `$skill` link, then send the comment when ready.
 
 ## @-mentions
 
@@ -118,7 +120,7 @@ Type `@` and pick a target from the list:
 
 | Target | Effect |
 |---|---|
-| **Member** | Gets a mention notification in the inbox; an @ in a comment does not create a subscription. |
+| **Member** | Gets a mention notification in the inbox and is automatically subscribed to the issue. |
 | **Agent** | Creates a run for that agent; agents have no inbox. |
 | **Squad** | Triggers the squad leader; squad members are not notified. |
 | **Doc** | Inserts a link to a [workspace doc](/workspace-docs) — private (**Only me**) docs are excluded from `@` suggestions; no notification, no agent trigger. |

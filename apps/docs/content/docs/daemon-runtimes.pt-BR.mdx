@@ -31,7 +31,7 @@ Para que a equipe possa colaborar, o servidor armazena tarefas, comentários, co
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é necessário.
+O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é necessário. Se o daemon local parar antes de concluir a inicialização, o Desktop pode tentar novamente após confirmar que o processo terminou.
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 | `multica daemon restart` | Reinicia o daemon e detecta novamente as ferramentas locais |
 | `multica daemon stop` | Para o daemon |
 | `multica daemon start --foreground` | Executa no terminal atual, para depuração |
+
+Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerramento normal antes de forçar a saída. No macOS e no Linux, após a saída forçada, a CLI tenta interromper os grupos de processos de agentes registrados por esse daemon e informa um erro se não conseguir confirmar a limpeza. Ao reiniciar depois de uma falha, o daemon também verifica os grupos restantes antes de recuperar as execuções.
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada.
 
@@ -95,8 +97,15 @@ O comando registrado é `multica daemon start --foreground` para aquele perfil, 
 - No Windows, o daemon herda o ambiente do usuário que faz login; adicione os diretórios das CLIs de agentes ao seu `PATH` de usuário do Windows para que o daemon possa encontrá-los ao iniciar a sessão. No macOS e no Linux, a sessão de login recebe apenas o `PATH` capturado do seu shell no momento do `enable` (e atualizado quando o Multica reescreve a entrada); outras variáveis exportadas (chaves de API, `HTTPS_PROXY` etc.) não são herdadas. Salve configurações do daemon com `multica config set` e coloque outras variáveis no ambiente do seu usuário.
 - Uma unit de usuário do systemd inicia no login. Para iniciar no boot sem fazer login, execute `loginctl enable-linger <username>` conforme sugerido pela saída de `enable`.
 - `multica daemon stop` para o daemon em execução, mas mantém o registro.
+- No macOS, e no Linux com uma unit de usuário do systemd, a entrada registrada reinicia o daemon depois de uma atualização da CLI e quando o daemon encerra inesperadamente. Um LaunchAgent registrado por uma CLI mais antiga só passa a fazer isso depois do seu próximo login.
 - Se um arquivo que o Multica não criou já estiver naquele local (sua própria unit do systemd, por exemplo), `enable` e `disable` se recusam a modificá-lo.
 - Um daemon iniciado pelo Desktop é gerenciado pelo Desktop; `daemon start` não exibe dica nem atualiza registro para ele.
+
+### Reiniciar o daemon da CLI [#restarting-cli]
+
+Em **Runtimes**, abra sua máquina e escolha **Reiniciar CLI**. Apenas o proprietário pode reiniciar um processo da CLI compatível, online e identificado sem ambiguidade. O daemon verifica o login antes de parar e relê a configuração ao iniciar. Todos os espaços de trabalho que usam o processo perdem a conexão por um instante. Você pode cancelar enquanto aguarda o fim das execuções. O pedido na fila expira em 30 minutos.
+
+Se a versão for antiga, a máquina estiver offline ou houver vários processos, siga o guia do terminal. Se mudou variáveis de ambiente, execute `multica daemon restart` nesse terminal com o mesmo `--profile` e as opções originais. Use `multica daemon status --output json` antes e depois para verificar se não há tarefas ativas e depois confirmar o novo PID e o status `running`. Em caso de dúvida, confira o status antes de tentar novamente. Verifique o registro e os comandos alternativos e inicie uma nova execução para testar o roteamento de terceiros.
 
 ### Atualizando a CLI pela página Runtimes [#updating-cli]
 
@@ -133,7 +142,7 @@ Quando um limite é atingido, novas execuções continuam entrando na fila. Ajus
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
-Para runtimes do Claude Code e do Codex, a página do runtime também mostra **Limites**: quanto das janelas de sessão de 5 horas e semanal do plano a conta da CLI já usou, quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. A CLI reporta esses valores enquanto executa tarefas, portanto os números refletem a execução mais recente do runtime. Contas baseadas em chave de API não têm limites de plano para exibir.
+Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. Você pode conferir a cota restante na barra de status inferior (**Cota** — seus runtimes online por padrão, e os runtimes offline ou compartilhados em **Outros**), na lista de runtimes ou na página de detalhes do runtime. O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
 
 ## Configuração local de MCP [#local-mcp]
 
@@ -215,7 +224,7 @@ Por isso, o diretório de registros ainda pode aparecer em `multica daemon disk-
 
 ### Cache compartilhado de repositórios
 
-O daemon mantém um cache de repositório bare por repositório do espaço de trabalho, em `.repos/<workspace-id>/` dentro da raiz dos workspaces. Execuções do mesmo espaço de trabalho neste computador o compartilham: cada checkout cria um git worktree a partir do cache e busca apenas novos commits em vez de clonar tudo de novo. Execuções do Codex no Linux e no Windows são a exceção e recebem um clone independente com `.git` dentro do diretório de trabalho, porque o sandbox workspace-write do Codex deixa metadados Git fora do diretório de trabalho como somente leitura.
+O daemon mantém um cache de repositório bare por repositório do espaço de trabalho, em `.repos/<workspace-id>/` dentro da raiz dos workspaces. Execuções do mesmo espaço de trabalho neste computador o compartilham: cada checkout cria um git worktree a partir do cache e busca apenas novos commits em vez de clonar tudo de novo. Novos checkouts de um ID de commit completo já presente no cache ignoram o fetch remoto, portanto `origin/*` pode ficar atrás do remoto até que `git fetch origin` seja executado. Execuções do Codex no Linux e no Windows são a exceção e recebem um clone independente com `.git` dentro do diretório de trabalho, porque o sandbox workspace-write do Codex deixa metadados Git fora do diretório de trabalho como somente leitura.
 
 Novos nomes de diretório de cache usam até 16 caracteres ASCII do nome do repositório mais um hash de 12 caracteres, evitando que URLs remotas longas alonguem os caminhos de metadados do Git no Windows. Durante sincronização ou checkout, um cache existente é movido para o nome curto caso não restem worktrees registrados após a remoção de entradas obsoletas e o destino não exista. Seu conteúdo é preservado sem clonar novamente. Caches com worktrees registrados mantêm seus caminhos originais para que checkouts vinculados continuem funcionando. Se a migração falhar, o daemon registra um aviso e continua usando o cache existente; uma tentativa posterior pode repetir o processo.
 

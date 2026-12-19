@@ -2,15 +2,18 @@ import {
   infiniteQueryOptions,
   queryOptions,
   useQuery,
+  useQueryClient,
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "../api";
+import { useOptionalWS, type WSStatus } from "../realtime/context";
 import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
+  ChatPendingTask,
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
   ChatSession,
@@ -165,7 +168,8 @@ export function chatMessagesPageOptions(sessionId: string, limit = 50) {
 /**
  * Pending task for a chat session — the "is something still running?" signal.
  * Refetched via WS invalidation in useRealtimeSync when chat:message / chat:done
- * / task:completed / task:failed arrive.
+ * / task:completed / task:failed arrive, and by usePendingChatTurnPolling while
+ * the socket is not connected.
  */
 export function pendingChatTaskOptions(sessionId: string) {
   return queryOptions({
@@ -174,6 +178,99 @@ export function pendingChatTaskOptions(sessionId: string) {
     enabled: !!sessionId,
     staleTime: Infinity,
   });
+}
+
+/** How often an open conversation re-reads its running turn while realtime is down. */
+export const PENDING_TURN_POLL_MS = 5_000;
+
+const subscribeNone = () => () => {};
+const offline = (): WSStatus => "offline";
+
+/**
+ * One poll of a running turn. While the server still has it in flight, take
+ * the server's view of it (status, queue order) and refresh its transcript.
+ * Once it has left, load the saved reply before dropping the turn — the order
+ * chat:done uses, so the live row hands over to the reply in place — then
+ * refresh what task:completed would: the session list and the running
+ * indicators. If the history fails to load the turn stays, and the next poll
+ * retries.
+ */
+async function pollPendingChatTurn(
+  qc: QueryClient,
+  wsId: string | null | undefined,
+  sessionId: string,
+  taskId: string,
+): Promise<void> {
+  const pendingKey = chatKeys.pendingTask(sessionId);
+  const before = qc.getQueryData<ChatPendingTask>(pendingKey);
+  const pending = await api.getPendingChatTask(sessionId).catch(() => null);
+  if (!pending) return;
+  if (
+    pending.task_id === taskId ||
+    pending.queued_tasks?.some((queued) => queued.task_id === taskId)
+  ) {
+    // A send or another write during the request is newer than this snapshot.
+    if (qc.getQueryData(pendingKey) === before) qc.setQueryData(pendingKey, pending);
+    void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(pending.task_id ?? taskId) });
+    return;
+  }
+  try {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) }, { throwOnError: true }),
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) }, { throwOnError: true }),
+    ]);
+  } catch {
+    return;
+  }
+  void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(taskId) });
+  await qc.invalidateQueries({ queryKey: pendingKey });
+  if (wsId) {
+    void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
+  }
+}
+
+/**
+ * A running turn moves only on realtime events: its transcript streams as
+ * task:message, and chat:done / task:completed end it. These caches never go
+ * stale on their own, and the reconnect refetch runs only once a socket
+ * authenticates, so a socket that never connects — a self-hosted proxy that
+ * does not forward `/ws`, a `wsUrl` nothing answers — left the turn running
+ * with no output until something else refetched it, such as Stop (#11627).
+ * Poll the turn while the socket is not connected; a connected one costs
+ * nothing.
+ */
+export function usePendingChatTurnPolling(
+  wsId: string | null | undefined,
+  sessionId: string,
+  taskId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const ws = useOptionalWS();
+  const status = useSyncExternalStore(
+    ws?.subscribeStatus ?? subscribeNone,
+    ws?.getStatus ?? offline,
+    offline,
+  );
+  const pollTaskId = ws && status !== "connected" && sessionId && isTaskMessageTaskId(taskId)
+    ? taskId
+    : null;
+  useEffect(() => {
+    if (!pollTaskId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // Chained rather than an interval, so a slow server never has two polls
+    // cancelling each other's refetch.
+    const poll = async () => {
+      await pollPendingChatTurn(qc, wsId, sessionId, pollTaskId);
+      if (!stopped) timer = setTimeout(poll, PENDING_TURN_POLL_MS);
+    };
+    timer = setTimeout(poll, PENDING_TURN_POLL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [qc, wsId, sessionId, pollTaskId]);
 }
 
 /**

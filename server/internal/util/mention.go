@@ -24,6 +24,15 @@ type Mention struct {
 	ID   string // user_id, agent_id, issue_id, or "all"
 }
 
+// MentionOccurrence records one canonical mention link in markdown content
+// along with its exact byte range [Start, End) and raw markdown slice.
+type MentionOccurrence struct {
+	Mention
+	Start int
+	End   int
+	Raw   string
+}
+
 // MentionRe matches [@Label](mention://type/id) or [Label](mention://issue/id) in markdown.
 // The @ prefix is optional to support issue mentions which use [MUL-123](mention://issue/...).
 // Uses .+? (non-greedy) instead of [^\]]* so labels containing square brackets
@@ -50,15 +59,42 @@ func (m Mention) IsMentionAll() bool {
 // Each link must also use MentionRe's canonical inline source form and have
 // visible label text. Reference links and other Markdown link forms are inert.
 func ParseMentions(content string) []Mention {
-	mentions, _ := parseMentions(content, false)
-	return mentions
+	return uniqueMentions(ParseMentionOccurrences(content))
+}
+
+func uniqueMentions(occurrences []MentionOccurrence) []Mention {
+	if len(occurrences) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(occurrences))
+	result := make([]Mention, 0, len(occurrences))
+	for _, occ := range occurrences {
+		key := occ.Type + ":" + occ.ID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, occ.Mention)
+	}
+	return result
+}
+
+// ParseMentionOccurrences extracts every canonical mention link in markdown
+// content in source order with its exact byte range [Start, End). Unlike a
+// line-level regex scan, CommonMark AST parsing isolates each link span so
+// earlier brackets or Markdown links on the same line (e.g. `[Web]` or
+// `[PR #1](https://...)`) never shift a mention's Start offset.
+func ParseMentionOccurrences(content string) []MentionOccurrence {
+	occurrences, _ := parseMentionOccurrences(content, false)
+	return occurrences
 }
 
 // ParseCommentTriggerMentions ignores crossed-out agent and squad requests.
 // Report their presence so a member's edit cannot wake an implicit assignee.
 // Other consumers (including guest validation) still use ParseMentions.
 func ParseCommentTriggerMentions(content string) ([]Mention, bool) {
-	return parseMentions(content, strings.Contains(content, "~~"))
+	occurrences, struck := parseMentionOccurrences(content, strings.Contains(content, "~~"))
+	return uniqueMentions(occurrences), struck
 }
 
 // The clients use remark-gfm with singleTilde disabled. Goldmark's default
@@ -83,7 +119,7 @@ func struckMention(link *ast.Link) bool {
 	return ok && link.ChildCount() == 1
 }
 
-func parseMentions(content string, filterStrikes bool) ([]Mention, bool) {
+func parseMentionOccurrences(content string, filterStrikes bool) ([]MentionOccurrence, bool) {
 	source := []byte(content)
 	links := &mentionLinkParser{InlineParser: parser.NewLinkParser(), spans: make(map[*ast.Link]text.Segment)}
 	inlineParsers := parser.DefaultInlineParsers()
@@ -102,8 +138,7 @@ func parseMentions(content string, filterStrikes bool) ([]Mention, bool) {
 		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 	)
 	doc := markdown.Parse(text.NewReader(source))
-	seen := make(map[string]bool)
-	var result []Mention
+	var result []MentionOccurrence
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -115,7 +150,8 @@ func parseMentions(content string, filterStrikes bool) ([]Mention, bool) {
 		if !ok {
 			return ast.WalkContinue, nil
 		}
-		mention, ok := parseMentionLink(link, links.spans[link], source)
+		span := links.spans[link]
+		mention, ok := parseMentionLink(link, span, source)
 		if !ok {
 			return ast.WalkContinue, nil
 		}
@@ -123,12 +159,12 @@ func parseMentions(content string, filterStrikes bool) ([]Mention, bool) {
 			struck = true
 			return ast.WalkContinue, nil
 		}
-		key := mention.Type + ":" + mention.ID
-		if seen[key] {
-			return ast.WalkContinue, nil
-		}
-		seen[key] = true
-		result = append(result, mention)
+		result = append(result, MentionOccurrence{
+			Mention: mention,
+			Start:   span.Start,
+			End:     span.Stop,
+			Raw:     string(span.Value(source)),
+		})
 		return ast.WalkContinue, nil
 	})
 	return result, struck

@@ -63,6 +63,8 @@ import { AutopilotDemo } from "@/components/demos/autopilot-demo";
 
 Cron 不包含秒，時區使用 `Asia/Shanghai` 這樣的 IANA 名稱。儲存前，用頁面顯示的"接下來"時間核對結果。
 
+預覽顯示排定的時間。[`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables) 預設為 `0`（關閉）。如果伺服器將它設為正值，分鐘欄位包含 `0` 或 `30` 的觸發器會各自套用固定延遲。例如設為 `4m` 時，`*/15 * * * *` 每次觸發的延遲都相同（少於 4 分鐘），包括每小時的第 15 和第 45 分鐘。
+
 <Callout type="info">
 **Multica Cloud**：時間表和 Webhook 發起的執行計入工作區每月的自動化執行次數，每個 UTC 自然月初重設。成員自己點擊的**立即執行**不計入。超出額度後，定時執行會跳過，直到再有可用次數；自動化不會被暫停。見[套餐與計費](/billing#autopilot-runs)。
 </Callout>

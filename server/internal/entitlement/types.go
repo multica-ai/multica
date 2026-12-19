@@ -172,6 +172,10 @@ const (
 	// specific members: creating a skill that way, switching a skill to it,
 	// and adding someone to the list.
 	FeatureSkillAccessMembers FeatureName = "skill_access_members"
+	// FeatureSecretScanning covers comment secret scanning (MUL-10283):
+	// scanning new/edited comments and enabling auto-redact mode. Existing
+	// findings stay readable and can always be redacted or dismissed.
+	FeatureSecretScanning FeatureName = "secret_scanning"
 )
 
 // Features lists every paid feature this consumer understands.
@@ -183,13 +187,14 @@ func Features() []FeatureName {
 		FeatureRuntimeMemberSharing,
 		FeatureTeamAppAccounts,
 		FeatureSkillAccessMembers,
+		FeatureSecretScanning,
 	}
 }
 
 func (n FeatureName) Valid() bool {
 	switch n {
 	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts,
-		FeatureSkillAccessMembers:
+		FeatureSkillAccessMembers, FeatureSecretScanning:
 		return true
 	default:
 		return false

@@ -764,7 +764,7 @@ func (s *AutopilotService) guardAutopilotProjectAccess(ctx context.Context, ap d
 	if !human.Valid {
 		human = ResolveAutopilotTriggerPrincipal(ctx, s.Queries, run.TriggerID, current.ID, current.WorkspaceID)
 	}
-	err = s.TaskSvc.guardRunProjectsAccess(ctx, current.WorkspaceID, leader, human, leader.OwnerID, current.ProjectID)
+	err = guardRunProjectsAccess(ctx, s.TaskSvc.Queries, current.WorkspaceID, leader, human, leader.OwnerID, current.ProjectID)
 	if errors.Is(err, ErrProjectAccessDenied) {
 		return &errDispatchSkipped{
 			reason: "the person this run acts for or the agent's owner cannot access the autopilot's private project",
@@ -1134,6 +1134,10 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	if err != nil {
 		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "workspace fail-closed: no accountable human for autopilot run"), code: dispatch.ReasonAttributionBlocked}
 	}
+	runtimeMCPOverlay, err := s.TaskSvc.buildRuntimeMCPOverlay(ctx, autopilotAttr.UserID, agent)
+	if err != nil {
+		return fmt.Errorf("build runtime mcp overlay: %w", err)
+	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(autopilotAttr)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
 		ID:             dbid.NewV7(),
@@ -1151,6 +1155,8 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 		OriginatorUserID:     autopilotAttr.UserID,
 		AccountableUserID:    autopilotAttr.AccountableUserID,
 		RuleVersionID:        autopilotAttr.RuleVersionID,
+		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     apSource,
 		TriggerEvidenceKind:  apEvidenceKind,
 		TriggerEvidenceRefID: apEvidenceRef,

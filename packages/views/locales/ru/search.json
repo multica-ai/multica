@@ -44,6 +44,7 @@
     "new_autopilot": "Новый автопилот",
     "chat_with_agent": "Чат с агентом",
     "change_theme": "Сменить тему...",
+    "cycle_page_width": "Переключить ширину страницы",
     "send_feedback": "Отправить отзыв",
     "copy_issue_link": "Скопировать ссылку на задачу",
     "copy_identifier": "Скопировать идентификатор ({{identifier}})",
