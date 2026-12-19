@@ -928,6 +928,11 @@ func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
 		return time.Date(y, m, d, inboxMorningHour, 0, 0, 0, now.Location()), nil
 	}
 	match := inboxRelativeTime.FindStringSubmatch(value)
+	if match != nil && (match[2] == "m" || match[2] == "h") {
+		// Normalize spaced units and let ParseDuration check for overflow.
+		value = match[1] + match[2]
+		match = nil
+	}
 	if match == nil {
 		if d, err := time.ParseDuration(value); err == nil && d > 0 {
 			if back {
@@ -945,11 +950,10 @@ func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
 	if back {
 		sign = -1
 	}
-	switch match[2] {
-	case "m":
-		return now.Add(time.Duration(sign*n) * time.Minute), nil
-	case "h":
-		return now.Add(time.Duration(sign*n) * time.Hour), nil
+	// Bound the arithmetic before multiplying weeks or calling AddDate.
+	// No RFC 3339 date can be this many days from another.
+	if n > 10000*366 {
+		return time.Time{}, fmt.Errorf("%q exceeds the RFC 3339 date range", value)
 	}
 	days := n
 	if match[2] == "w" {
@@ -959,6 +963,9 @@ func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
 	if hour := now.Hour(); !back && (hour >= inboxNightStartHour || hour < inboxNightEndHour) {
 		y, m, d := t.Date()
 		t = time.Date(y, m, d, inboxMorningHour, 0, 0, 0, now.Location())
+	}
+	if year := t.UTC().Year(); year < 0 || year > 9999 {
+		return time.Time{}, fmt.Errorf("%q exceeds the RFC 3339 date range", value)
 	}
 	return t, nil
 }

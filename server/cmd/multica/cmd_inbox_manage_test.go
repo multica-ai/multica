@@ -549,6 +549,7 @@ func TestParseInboxTime(t *testing.T) {
 		want  time.Time
 	}{
 		{"2026-12-01T09:00:00Z", afternoon, false, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+		{"30 m", afternoon, false, afternoon.Add(30 * time.Minute)},
 		{"30m", afternoon, false, afternoon.Add(30 * time.Minute)},
 		{"3h", afternoon, false, afternoon.Add(3 * time.Hour)},
 		{"1h30m", afternoon, false, afternoon.Add(90 * time.Minute)},
@@ -568,6 +569,13 @@ func TestParseInboxTime(t *testing.T) {
 	for _, value := range []string{"", "soon", "0d", "-1h", "tomorrow-ish"} {
 		if _, err := parseInboxTime(value, afternoon, false); err == nil {
 			t.Errorf("parseInboxTime(%q) accepted", value)
+		}
+	}
+	for _, value := range []string{"5124100h", "153722868m", "500000w", "2147483647d", "2147483647w"} {
+		for _, back := range []bool{false, true} {
+			if got, err := parseInboxTime(value, afternoon, back); err == nil {
+				t.Errorf("parseInboxTime(%q, back=%v) accepted out-of-range time %v", value, back, got)
+			}
 		}
 	}
 	if _, err := parseInboxTime("tomorrow", afternoon, true); err == nil {
