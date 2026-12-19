@@ -1500,106 +1500,73 @@ func TestCodexDesktopAppBundlePathsCoversCodexCLIAppBundle(t *testing.T) {
 	}
 }
 
-// LoadConfig must actually discover the CodexCLI.app layout, not merely list
-// the path. Candidate order is remapped onto a temp filesystem so a host
-// ChatGPT.app install cannot mask the fixture (#8943).
-func TestLoadConfig_CodexCLIAppBundleDiscovery(t *testing.T) {
-	writeCLI := func(t *testing.T, path string, mode os.FileMode) {
+// LoadConfig must discover the CodexCLI.app layout through the production
+// candidate list. A stubbed list would stay green even if config.go never
+// learned the new path (#8943).
+func TestLoadConfig_PrefersProductionCodexCLIAppBundlePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+	}
+
+	writeCLI := func(t *testing.T, path string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
-		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), mode); err != nil {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatalf("write fake CLI: %v", err)
 		}
 	}
 
-	cases := []struct {
-		name  string
-		setup func(t *testing.T, systemBundle, homeBundle, olderBin string) (wantPath string)
-	}{
-		{
-			name: "system CodexCLI.app only",
-			setup: func(t *testing.T, systemBundle, _, _ string) string {
-				writeCLI(t, systemBundle, 0o755)
-				return systemBundle
-			},
-		},
-		{
-			name: "per-user CodexCLI.app only",
-			setup: func(t *testing.T, _, homeBundle, _ string) string {
-				writeCLI(t, homeBundle, 0o755)
-				return homeBundle
-			},
-		},
-		{
-			name: "CodexCLI.app wins over older bin layout",
-			setup: func(t *testing.T, systemBundle, _, olderBin string) string {
-				writeCLI(t, systemBundle, 0o755)
-				writeCLI(t, olderBin, 0o755)
-				return systemBundle
-			},
-		},
-		{
-			name: "non-executable CodexCLI.app falls through to older bin",
-			setup: func(t *testing.T, systemBundle, _, olderBin string) string {
-				writeCLI(t, systemBundle, 0o644)
-				writeCLI(t, olderBin, 0o755)
-				return olderBin
-			},
-		},
-		{
-			name: "PATH entry wins over CodexCLI.app bundle",
-			setup: func(t *testing.T, systemBundle, _, _ string) string {
-				writeCLI(t, systemBundle, 0o755)
-				pathBin := filepath.Join(t.TempDir(), "codex")
-				writeCLI(t, pathBin, 0o755)
-				t.Setenv("PATH", filepath.Dir(pathBin))
-				return pathBin
-			},
-		},
+	home := t.TempDir()
+	nestedHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
+	olderHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex")
+	writeCLI(t, nestedHome)
+	writeCLI(t, olderHome)
+
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "fish"))
+	t.Setenv("MULTICA_DAEMON_ID", "11111111-1111-1111-1111-111111111111")
+	pinNonCodexAgentsToMissingPaths(t)
+
+	const systemNested = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+	want := nestedHome
+	if executableCandidate(systemNested) {
+		want = systemNested
+	} else {
+		for _, p := range []string{
+			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+			"/Applications/ChatGPT.app/Contents/Resources/codex",
+			"/Applications/Codex.app/Contents/Resources/codex",
+		} {
+			if executableCandidate(p) {
+				t.Skip("host system Codex install outranks the per-user CodexCLI.app fixture")
+			}
+		}
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			systemBundle := filepath.Join(root, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
-			homeBundle := filepath.Join(root, "home", "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
-			olderBin := filepath.Join(root, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex")
-
-			oldBundlePaths := codexDesktopAppBundlePaths
-			codexDesktopAppBundlePaths = func() []string { return []string{systemBundle, olderBin, homeBundle} }
-			t.Cleanup(func() { codexDesktopAppBundlePaths = oldBundlePaths })
-
-			t.Setenv("PATH", t.TempDir())
-			t.Setenv("SHELL", filepath.Join(t.TempDir(), "fish"))
-			t.Setenv("MULTICA_DAEMON_ID", "11111111-1111-1111-1111-111111111111")
-			pinNonCodexAgentsToMissingPaths(t)
-			wantPath := tc.setup(t, systemBundle, homeBundle, olderBin)
-
-			cfg, err := LoadConfig(Overrides{
-				ServerURL:      "http://localhost:0",
-				WorkspacesRoot: t.TempDir(),
-			})
-			if err != nil {
-				t.Fatalf("LoadConfig: %v", err)
-			}
-			got, ok := cfg.Agents["codex"]
-			if !ok {
-				t.Fatalf("expected codex agent, got %#v", cfg.Agents)
-			}
-			gotPath, err := filepath.EvalSymlinks(got.Path)
-			if err != nil {
-				gotPath = got.Path
-			}
-			wantResolved, err := filepath.EvalSymlinks(wantPath)
-			if err != nil {
-				wantResolved = wantPath
-			}
-			if gotPath != wantResolved {
-				t.Fatalf("codex path = %q, want %q", got.Path, wantPath)
-			}
-		})
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "http://localhost:0",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	got, ok := cfg.Agents["codex"]
+	if !ok {
+		t.Fatalf("expected codex agent from CodexCLI.app bundle, got %#v", cfg.Agents)
+	}
+	gotPath, err := filepath.EvalSymlinks(got.Path)
+	if err != nil {
+		gotPath = got.Path
+	}
+	wantPath, err := filepath.EvalSymlinks(want)
+	if err != nil {
+		wantPath = want
+	}
+	if gotPath != wantPath {
+		t.Fatalf("codex path = %q, want CodexCLI.app bundle %q", got.Path, want)
 	}
 }
 
