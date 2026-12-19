@@ -47,8 +47,6 @@ type SideHtml = { left?: string; right?: string };
 export interface DiffLineDecoration {
   /** The line belongs to a saved note's range: drawn with a brand edge. */
   annotated?: boolean;
-  /** The note's numbered marker, on the last line of its range. */
-  marker?: { number: number; label: string; onClick: () => void };
 }
 
 /**
@@ -311,16 +309,6 @@ function DiffSide({
       <pre className="min-h-[1.5rem] min-w-0 flex-1 px-1 py-0.5 font-mono text-caption leading-5 text-foreground whitespace-pre-wrap break-all [overflow-wrap:anywhere]">
         {empty ? null : <DiffParts cell={cell} language={language} lineHtml={html} />}
       </pre>
-      {decoration?.marker ? (
-        <button
-          type="button"
-          aria-label={decoration.marker.label}
-          onClick={decoration.marker.onClick}
-          className="absolute top-0.5 right-1 flex size-5 cursor-pointer items-center justify-center rounded-md bg-brand text-micro font-medium text-brand-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {decoration.marker.number}
-        </button>
-      ) : null}
     </div>
   );
 }
