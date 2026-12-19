@@ -68,10 +68,100 @@ func isProviderContentFilter(lower string) bool {
 	return providerContentFilterRe.MatchString(lower)
 }
 
+// tokenWordRe matches "token" or "tokens" as a word, treating underscores
+// and other non-alphanumeric characters as boundaries. A plain \btoken\b is
+// not enough because "_" is a word character, so "max_tokens" and
+// "token_limit" would not match — those are real token-window evidence. At
+// the same time, identifiers such as "acmetokenproxy" must not count (#12737).
+var tokenWordRe = regexp.MustCompile(`(^|[^0-9a-z])tokens?([^0-9a-z]|$)`)
+
+// quotaAmountLimitRe matches billing fields named *_limit_amount (for example
+// daily_limit_amount, monthly_limit_amount) echoed by gateway quota
+// rejections. The alphanumeric boundary keeps the field name from matching
+// inside a longer identifier.
+var quotaAmountLimitRe = regexp.MustCompile(`(^|[^0-9a-z])[a-z0-9_]*_limit_amount([^0-9a-z]|$)`)
+
+// quotaBillingWitnesses is the shared list of quota/billing phrases used by
+// the token-window precedence guard, rule 4, and NormalizeDaemonReason.
+// Caller pre-lowercases.
+var quotaBillingWitnesses = []string{
+	"insufficient_balance",
+	"insufficient balance",
+	"balance is too low",
+	"monthly usage limit",
+	"usage limit",
+	"you've hit your limit",
+	// Curly apostrophe variant: providers and copy-pasted error
+	// strings sometimes use U+2019 instead of ASCII '. SQL ILIKE
+	// would not match the curly form either, so this is a small
+	// in-flight improvement on top of the SQL classifier.
+	"you\u2019ve hit your limit",
+	// Claude Code's subscription windows: "You've hit your session
+	// limit · resets 2pm (UTC)" and "You've hit your weekly limit
+	// · resets <date>". Matched without the apostrophe so both
+	// quote forms land here.
+	"hit your session limit",
+	"hit your weekly limit",
+	"credits",
+	"quota",
+}
+
+// isQuotaOrBillingWitness reports an explicit quota or billing rejection.
+// Caller pre-lowercases.
+func isQuotaOrBillingWitness(lower string) bool {
+	return containsAny(lower, quotaBillingWitnesses...) || quotaAmountLimitRe.MatchString(lower)
+}
+
+// quotaRejection403Witnesses name an exhausted quota or balance outright for
+// the HTTP 403 billing override. Bare "quota" and "credits" are intentionally
+// absent: a 403 can mention a quota project while being a real access failure
+// ("permission denied for quota project"). Caller pre-lowercases.
+var quotaRejection403Witnesses = []string{
+	"quota exceeded",
+	"exceeded your current quota",
+	"insufficient_balance",
+	"insufficient balance",
+	"balance is too low",
+	"usage limit",
+	"you've hit your limit",
+	"you\u2019ve hit your limit",
+	"hit your session limit",
+	"hit your weekly limit",
+}
+
+// isExhaustedQuotaWitness reports an actually exhausted quota or balance, as
+// opposed to a bare mention of the word "quota". Caller pre-lowercases.
+func isExhaustedQuotaWitness(lower string) bool {
+	return containsAny(lower, quotaRejection403Witnesses...) || quotaAmountLimitRe.MatchString(lower)
+}
+
 // isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
-// old daemons land on the same reason.
+// old daemons land on the same reason. It needs an exhausted-quota/balance
+// witness, not just HTTP 403 plus the word "quota". Explicit context-overflow
+// wording still wins. Per-minute wording yields to the rate-limit path below,
+// except "usage limit", which has always taken precedence over it.
 func isUsageLimit403(lower string) bool {
-	return httpForbiddenCodeRe.MatchString(lower) && strings.Contains(lower, "usage limit")
+	if !httpForbiddenCodeRe.MatchString(lower) || explicitContextOverflow(lower) {
+		return false
+	}
+	if strings.Contains(lower, "usage limit") {
+		return true
+	}
+	return isExhaustedQuotaWitness(lower) && !isTokenRateLimit(lower)
+}
+
+// isPerMinuteQuota403 is the per-minute half of the 403 billing witnesses:
+// "403 quota exceeded for tokens per minute limit" names a TPM/RPM window, not
+// an exhausted balance and not bad credentials. A single request larger than
+// the whole TPM allowance cannot succeed on the next minute, so it stays a
+// resume-unsafe overflow.
+func isPerMinuteQuota403(lower string) bool {
+	return httpForbiddenCodeRe.MatchString(lower) &&
+		!strings.Contains(lower, "usage limit") &&
+		isExhaustedQuotaWitness(lower) &&
+		isTokenRateLimit(lower) &&
+		!explicitContextOverflow(lower) &&
+		!oversizedTPMRequest(lower)
 }
 
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
@@ -87,14 +177,44 @@ func isTokenRateLimit(lower string) bool {
 		tokenRateLimitRe.MatchString(lower)
 }
 
+// tokenLimitWordingRe matches wording that names a token window outright:
+// "token limit", "tokens limit", "token_limit", "token-limit", and
+// "max_tokens limit". "token" must start a word so identifiers never count.
+var tokenLimitWordingRe = regexp.MustCompile(`(^|[^0-9a-z])tokens?[ _-]limit`)
+
+// inputTokensExceedLimitRe matches a provider saying the input or prompt token
+// count is over the limit, even when the payload also carries a quota code.
+var inputTokensExceedLimitRe = regexp.MustCompile(`(^|[^a-z])(input|prompt)[ _-]tokens?([ _-]count)?( of [0-9]+)? exceeds? (the )?limit`)
+
+// tpmLabelRe matches a standalone TPM (tokens per minute) label.
+var tpmLabelRe = regexp.MustCompile(`(^|[^0-9a-z])tpm([^0-9a-z]|$)`)
+
+// oversizedTPMRequest reports OpenAI's "Request too large ... on tokens per
+// min (TPM)" for a single request bigger than the whole per-minute allowance.
+// It needs TPM evidence, not just "request too large": a byte-size 413 is not
+// a token-window overflow.
+func oversizedTPMRequest(lower string) bool {
+	return strings.Contains(lower, "request too large") &&
+		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
+}
+
+// hasExplicitTokenWindowWording reports wording that names a token window
+// outright, so a quota mention elsewhere in the same payload cannot steal a
+// genuine overflow.
+func hasExplicitTokenWindowWording(lower string) bool {
+	return tokenLimitWordingRe.MatchString(lower) ||
+		inputTokensExceedLimitRe.MatchString(lower) ||
+		oversizedTPMRequest(lower)
+}
+
 // isTokenQuotaRejection is the quota case of rule 1's token + limit match.
 // Shared by Classify and NormalizeDaemonReason, like isUsageLimit403, so new
 // and old daemons land on the same reason.
 func isTokenQuotaRejection(lower string) bool {
 	// A request larger than the entire TPM allowance cannot succeed after the
 	// quota resets. Preserve its existing resume-unsafe overflow handling.
-	return strings.Contains(lower, "token") && strings.Contains(lower, "limit") &&
-		isTokenRateLimit(lower) && !strings.Contains(lower, "request too large")
+	return tokenWordRe.MatchString(lower) && strings.Contains(lower, "limit") &&
+		isTokenRateLimit(lower) && !oversizedTPMRequest(lower)
 }
 
 // explicitContextOverflow reports wording that names the context window or the
@@ -185,6 +305,11 @@ func classifyAgentErrorText(lower string) Reason {
 	case isUsageLimit403(lower):
 		return ReasonAgentProviderQuotaLimit
 
+	// A 403 quota rejection that names a per-minute window is a rate limit to
+	// wait out, not an exhausted balance or bad credentials.
+	case isPerMinuteQuota403(lower):
+		return ReasonAgentProviderCapacityOrRateLimit
+
 	// An explicit content-policy verdict is terminal even when the CLI wraps
 	// it in a stream-disconnection or process-exit error, so it must beat
 	// rule 7 (provider_network) and rule 13 (process_failure).
@@ -198,15 +323,29 @@ func classifyAgentErrorText(lower string) Reason {
 	case isTokenQuotaRejection(lower) && !explicitContextOverflow(lower):
 		return ReasonAgentProviderCapacityOrRateLimit
 
+	// 1b. Explicit quota/billing witness beats the generic token + limit arm
+	//     below. A provider identifier containing "token" (for example
+	//     "acmetokenproxy") paired with a billing field such as
+	//     daily_limit_amount must not read as a context window (#12737).
+	//     Explicit context/token-window wording, per-minute TPM/RPM wording,
+	//     and oversized TPM requests keep their own buckets.
+	case isQuotaOrBillingWitness(lower) &&
+		!explicitContextOverflow(lower) &&
+		!isTokenRateLimit(lower) &&
+		!hasExplicitTokenWindowWording(lower) &&
+		!httpAuthCodeRe.MatchString(lower):
+		return ReasonAgentProviderQuotaLimit
+
 	// 1. Context / token window overflow. Checked early so "token
 	//    limit" doesn't get swallowed by the broader "limit" / "quota"
 	//    rule below.
 	case explicitContextOverflow(lower),
-		// SQL had `%token%limit%` — ILIKE wildcard between tokens. We
-		// approximate with both substrings present, which catches "token
-		// limit" and similar wording. Per-minute quota wording goes to rule
-		// 1a above, so it never reaches this clause.
-		strings.Contains(lower, "token") && strings.Contains(lower, "limit"):
+		// SQL had `%token%limit%` — ILIKE wildcard between tokens. Match
+		// token/tokens as a word so identifiers such as "acmetokenproxy" do
+		// not count, while "max_tokens", "token_limit", and "token limit"
+		// still match (#12737). Per-minute quota wording goes to rule 1a
+		// above, so it never reaches this clause.
+		tokenWordRe.MatchString(lower) && strings.Contains(lower, "limit"):
 		return ReasonAgentContextOverflow
 
 	// 2. Missing config / API key. Checked before auth because
@@ -240,29 +379,11 @@ func classifyAgentErrorText(lower string) Reason {
 		return ReasonAgentProviderAuthOrAccess
 
 	// 4. Quota / billing. 402 / insufficient balance / monthly usage
-	//    limit / credits exhausted.
+	//    limit / credits exhausted. The witness list is shared via
+	//    isQuotaOrBillingWitness so the 403 guard, rule 1b and
+	//    NormalizeDaemonReason cannot drift from it.
 	case httpQuotaCodeRe.MatchString(lower),
-		containsAny(lower,
-			"insufficient_balance",
-			"insufficient balance",
-			"balance is too low",
-			"monthly usage limit",
-			"usage limit",
-			"you've hit your limit",
-			// Curly apostrophe variant: providers and copy-pasted error
-			// strings sometimes use U+2019 instead of ASCII '. SQL ILIKE
-			// would not match the curly form either, so this is a small
-			// in-flight improvement on top of the SQL classifier.
-			"you\u2019ve hit your limit",
-			// Claude Code's subscription windows: "You've hit your session
-			// limit \u00b7 resets 2pm (UTC)" and "You've hit your weekly limit
-			// \u00b7 resets <date>". Matched without the apostrophe so both
-			// quote forms land here.
-			"hit your session limit",
-			"hit your weekly limit",
-			"credits",
-			"quota",
-		):
+		isQuotaOrBillingWitness(lower):
 		return ReasonAgentProviderQuotaLimit
 
 	// 5. Capacity / rate limit. 429 / 529 / overloaded / rate limit, and
@@ -834,6 +955,13 @@ var legacyTokenRateLimitReasons = map[string]bool{
 	string(ReasonAgentContextOverflow): true,
 }
 
+// legacyQuotaWitnessReasons are the buckets an older daemon lands a
+// quota/billing rejection in when its rule 1 read "token" inside a provider
+// identifier and "limit" inside a billing field (#12737).
+var legacyQuotaWitnessReasons = map[string]bool{
+	string(ReasonAgentContextOverflow): true,
+}
+
 // NormalizeDaemonReason upgrades a failure_reason reported by an older daemon
 // onto the taxonomy this server understands, using the raw error text as the
 // witness. It returns the reason unchanged when nothing applies.
@@ -862,8 +990,13 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), concurrentRequestLimitWitness) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
-		return ReasonAgentProviderQuotaLimit
+	if rawLower := strings.ToLower(rawError); legacyUsageLimit403Reasons[reason] {
+		if isUsageLimit403(rawLower) {
+			return ReasonAgentProviderQuotaLimit
+		}
+		if isPerMinuteQuota403(rawLower) {
+			return ReasonAgentProviderCapacityOrRateLimit
+		}
 	}
 	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
 		return ReasonAgentProviderContentFilter
@@ -877,6 +1010,14 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if rawLower := strings.ToLower(rawError); legacyTokenRateLimitReasons[reason] &&
 		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
 		return ReasonAgentProviderCapacityOrRateLimit
+	}
+	// #12737: an older daemon whose rule 1 matched "token" inside a provider
+	// identifier reports context_overflow for an explicit quota/billing
+	// rejection. Relabel it only when the current classifier still lands on
+	// quota, so genuine token-window overflows keep their label.
+	if legacyQuotaWitnessReasons[reason] &&
+		Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
 	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {

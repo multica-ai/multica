@@ -1,6 +1,9 @@
 package taskfailure
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestClassifyEmptyAndWhitespace pins the empty/whitespace contract.
 // Daemon callers should never hand us empty error text — but if they
@@ -742,6 +745,101 @@ func TestTokenQuotaRequestSize(t *testing.T) {
 				t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestClassifyProviderIdentifierContainingTokenIsQuota pins #12737: a provider
+// identifier containing "token" paired with a billing field such as
+// daily_limit_amount must classify as a quota rejection, not a context window.
+// Genuine token-window wording (including max_tokens and token_limit) keeps
+// its overflow classification, and per-minute TPM/RPM wording stays capacity.
+func TestClassifyProviderIdentifierContainingTokenIsQuota(t *testing.T) {
+	t.Parallel()
+
+	const issue403 = "Failed to authenticate. API Error: 403 acmetokenproxy: [trace_id: abc123] Access forbidden: api key quota exceeded, key_id=key_123, daily_limit_amount=0 , monthly_limit_amount=1000 , total_limit_amount=0 (HTTP 403)"
+	withoutTokenSlug := strings.Replace(issue403, "acmetokenproxy", "acme", 1)
+
+	cases := []struct {
+		name string
+		in   string
+		want Reason
+	}{
+		{"issue 403 string with token in provider id", issue403, ReasonAgentProviderQuotaLimit},
+		{"same string without token in provider id", withoutTokenSlug, ReasonAgentProviderQuotaLimit},
+		{"quota witness beats provider token identifier and usage limit", "acmetokenproxy: usage limit reached, token budget 0 left", ReasonAgentProviderQuotaLimit},
+		{"explicit token limit keeps overflow despite quota mention", "acmetokenproxy: token limit reached; check your quota", ReasonAgentContextOverflow},
+		{"max_tokens still context overflow", "Response exceeded max_tokens limit for this model", ReasonAgentContextOverflow},
+		{"token_limit still context overflow", "token_limit exceeded for the conversation", ReasonAgentContextOverflow},
+		{"token limit still context overflow", "you exceeded the token limit", ReasonAgentContextOverflow},
+		{"explicit overflow beats quota witness", "prompt is too long: 250000 tokens > 200000 maximum (quota also reported)", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness prompt too long", "API Error: 403 acmetokenproxy: api key quota exceeded; prompt is too long: 250000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness context length", "API Error: 403 acmetokenproxy: quota exceeded; context length exceeded for model gpt-4", ReasonAgentContextOverflow},
+		{"explicit overflow beats 403 quota witness context window", "API Error: 403 acmetokenproxy: quota exceeded; The model has reached its context window limit.", ReasonAgentContextOverflow},
+		{"TPM wording still capacity", "Token usage exceeds the current model TPM (tokens per minute) limit 1000000", ReasonAgentProviderCapacityOrRateLimit},
+		{"RPM wording still capacity", "Token usage exceeds the RPM (requests per minute) limit 60", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 without quota witness stays auth", "Failed to authenticate. API Error: 403 acmetokenproxy: Access forbidden (HTTP 403)", ReasonAgentProviderAuthOrAccess},
+		{"403 quota project permission error stays auth", "HTTP 403: permission denied for quota project; caller lacks serviceusage.services.use", ReasonAgentProviderAuthOrAccess},
+		{"403 insufficient balance beats auth", "API Error: 403 insufficient balance, please recharge", ReasonAgentProviderQuotaLimit},
+		{"403 per-minute token quota stays capacity", "HTTP 403: quota exceeded for tokens per minute limit", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 per-minute quota without limit word stays capacity", "HTTP 403: quota exceeded for tokens per minute", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 per-minute request quota stays capacity", "HTTP 403: quota exceeded for requests per minute", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 RPM quota stays capacity", "HTTP 403: quota exceeded (RPM: 60)", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 usage limit keeps quota precedence over per-minute wording", "API Error: 403 You've reached your usage limit (60 requests per minute)", ReasonAgentProviderQuotaLimit},
+		{"403 oversized TPM request stays overflow", "API Error: 403 quota exceeded: Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.", ReasonAgentContextOverflow},
+		{"input token exceed limit with quota code stays overflow", `{"error":{"message":"Input token exceed the limit","type":"invalid_request_error","code":"quota_limit_reached"}}`, ReasonAgentContextOverflow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(tc.in); got != tc.want {
+				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	for _, raw := range []string{issue403, withoutTokenSlug} {
+		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", raw, got, ReasonAgentProviderQuotaLimit)
+		}
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "you exceeded the token limit"); got != ReasonAgentContextOverflow {
+		t.Errorf("NormalizeDaemonReason relabelled ordinary token overflow to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 250000 tokens > 200000 maximum (quota also reported)"); got != ReasonAgentContextOverflow {
+		t.Errorf("NormalizeDaemonReason relabelled explicit overflow to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "acmetokenproxy: token limit reached; check your quota"); got != ReasonAgentContextOverflow {
+		t.Errorf("NormalizeDaemonReason relabelled explicit token limit overflow to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "API Error: 403 quota exceeded: Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 45000"); got != ReasonAgentContextOverflow {
+		t.Errorf("NormalizeDaemonReason relabelled oversized TPM overflow to %q", got)
+	}
+	for _, raw := range []string{
+		"HTTP 403: quota exceeded for tokens per minute limit",
+		"HTTP 403: quota exceeded for requests per minute",
+	} {
+		for _, reason := range []string{
+			string(ReasonAgentContextOverflow),
+			string(ReasonAgentProviderAuthOrAccess),
+			string(ReasonAgentUnknown),
+			"agent_error",
+		} {
+			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderCapacityOrRateLimit {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderCapacityOrRateLimit)
+			}
+		}
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderAuthOrAccess), "HTTP 403: permission denied for quota project; caller lacks serviceusage.services.use"); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason changed quota-project auth error to %q", got)
+	}
+	for _, raw := range []string{
+		"API Error: 403 acmetokenproxy: api key quota exceeded; prompt is too long: 250000 tokens > 200000 maximum",
+		"API Error: 403 acmetokenproxy: quota exceeded; context length exceeded for model gpt-4",
+		"API Error: 403 acmetokenproxy: quota exceeded; The model has reached its context window limit.",
+	} {
+		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentContextOverflow {
+			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", raw, got, ReasonAgentContextOverflow)
+		}
 	}
 }
 
