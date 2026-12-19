@@ -30,6 +30,7 @@ func (l *dbAuditLogger) RecordDrop(ctx context.Context, p AuditDropParams) error
 		ChannelChatID:    textIfNonEmpty(string(p.ChatID)),
 		ChannelEventID:   textIfNonEmpty(p.LarkEventID),
 		ChannelMessageID: textIfNonEmpty(p.LarkMessageID),
+		ChannelSenderID:  textIfNonEmpty(string(p.SenderOpenID)),
 	})
 }
 

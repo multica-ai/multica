@@ -25,6 +25,38 @@ describe("Lark receipt response compatibility", () => {
 
 
 afterEach(() => vi.unstubAllGlobals());
+describe("Lark group open access response compatibility", () => {
+  // The switch widens who can reach the agent, so anything unreadable has to
+  // read as off rather than as an unknown state.
+  it.each([undefined, null, "yes", 1, {}])("reads %s as off", (value) => {
+    expect(LarkInstallationSchema.parse({ ...installation, group_open_access_enabled: value }).group_open_access_enabled).toBe(false);
+  });
+  it("keeps the switch and who last flipped it", () => {
+    const parsed = LarkInstallationSchema.parse({
+      ...installation,
+      group_open_access_enabled: true,
+      group_open_access_updated_at: "2026-11-10T00:00:00Z",
+      group_open_access_updated_by: "user-1",
+    });
+    expect(parsed.group_open_access_enabled).toBe(true);
+    expect(parsed.group_open_access_updated_at).toBe("2026-11-10T00:00:00Z");
+    expect(parsed.group_open_access_updated_by).toBe("user-1");
+  });
+});
+
+it("sends the group open-access switch as a PUT and parses the updated installation", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ ...installation, group_open_access_enabled: true }), { status: 200 }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const updated = await new ApiClient("https://api.example.test").setLarkInstallationGroupOpenAccess("ws", "inst", true);
+  expect(updated.group_open_access_enabled).toBe(true);
+  const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("https://api.example.test/api/workspaces/ws/lark/installations/inst/group-open-access");
+  expect(init.method).toBe("PUT");
+  expect(JSON.parse(String(init.body))).toEqual({ enabled: true });
+});
+
 it("parses receipt evidence at the API boundary", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ configured: true, installations: [{ ...installation, first_message_received_at: "invalid" }] }), { status: 200 })));
   const response = await new ApiClient("https://api.example.test").listLarkInstallations("ws");

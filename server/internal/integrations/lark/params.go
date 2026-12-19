@@ -110,6 +110,28 @@ type RecordInboundDropParams struct {
 	ChannelChatID    pgtype.Text
 	ChannelEventID   pgtype.Text
 	ChannelMessageID pgtype.Text
+	ChannelSenderID  pgtype.Text
+}
+
+// RecordInboundAcceptedParams writes the audit row for an inbound event the
+// pipeline admitted under an identity other than a bound workspace member.
+// ActorKind names that identity; no message body is recorded.
+type RecordInboundAcceptedParams struct {
+	EventType        string
+	ActorKind        string
+	InstallationID   pgtype.UUID
+	ChannelChatID    pgtype.Text
+	ChannelEventID   pgtype.Text
+	ChannelMessageID pgtype.Text
+	ChannelSenderID  pgtype.Text
+}
+
+// SetGroupOpenAccessParams turns an installation's group open access on or off.
+type SetGroupOpenAccessParams struct {
+	ID          pgtype.UUID
+	WorkspaceID pgtype.UUID
+	Enabled     bool
+	UpdatedBy   pgtype.UUID
 }
 
 // CreateBindingTokenParams mints a short-lived channel binding token.

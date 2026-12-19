@@ -187,6 +187,23 @@ func (s *ChannelStore) SetLarkInstallationStatus(ctx context.Context, arg SetIns
 	})
 }
 
+// SetLarkGroupOpenAccess turns the installation's group open access on or off
+// and returns the row as it now stands. Workspace-scoped, so an id from another
+// workspace updates nothing.
+func (s *ChannelStore) SetLarkGroupOpenAccess(ctx context.Context, arg SetGroupOpenAccessParams) (Installation, error) {
+	row, err := s.Queries.SetChannelInstallationGroupOpenAccess(ctx, db.SetChannelInstallationGroupOpenAccessParams{
+		ID:          arg.ID,
+		WorkspaceID: arg.WorkspaceID,
+		ChannelType: channelTypeFeishu,
+		Enabled:     arg.Enabled,
+		UpdatedBy:   arg.UpdatedBy,
+	})
+	if err != nil {
+		return Installation{}, err
+	}
+	return installationFromRow(row)
+}
+
 // SetLarkInstallationBotUnionID patches only identity metadata so a concurrent
 // inbound receipt or rebind cannot be overwritten with a stale config snapshot.
 func (s *ChannelStore) SetLarkInstallationBotUnionID(ctx context.Context, arg SetInstallationBotUnionIDParams) error {
@@ -329,11 +346,28 @@ func (s *ChannelStore) RecordLarkInboundDrop(ctx context.Context, arg RecordInbo
 		ID:               dbid.NewV7(),
 		ChannelType:      channelTypeFeishu,
 		EventType:        arg.EventType,
-		DropReason:       arg.DropReason,
+		DropReason:       textIfNonEmpty(arg.DropReason),
 		InstallationID:   arg.InstallationID,
 		ChannelChatID:    arg.ChannelChatID,
 		ChannelEventID:   arg.ChannelEventID,
 		ChannelMessageID: arg.ChannelMessageID,
+		ChannelSenderID:  arg.ChannelSenderID,
+	})
+}
+
+// RecordLarkInboundAccepted audits an inbound event the pipeline admitted under
+// an identity other than a bound workspace member.
+func (s *ChannelStore) RecordLarkInboundAccepted(ctx context.Context, arg RecordInboundAcceptedParams) error {
+	return s.Queries.RecordChannelInboundAccepted(ctx, db.RecordChannelInboundAcceptedParams{
+		ID:               dbid.NewV7(),
+		ChannelType:      channelTypeFeishu,
+		EventType:        arg.EventType,
+		ActorKind:        textIfNonEmpty(arg.ActorKind),
+		InstallationID:   arg.InstallationID,
+		ChannelChatID:    arg.ChannelChatID,
+		ChannelEventID:   arg.ChannelEventID,
+		ChannelMessageID: arg.ChannelMessageID,
+		ChannelSenderID:  arg.ChannelSenderID,
 	})
 }
 

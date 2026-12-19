@@ -832,7 +832,16 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 		}
 		return db.ChatWakeup{}, err
 	}
-	prepared, err := s.Tasks.PrepareChatTaskEnqueue(ctx, w.AgentID, w.RequesterID)
+	// A wakeup created during a turn a group stranger started keeps that
+	// turn's limits when it fires: its reply lands in the same group chat, so
+	// the requester's connected apps must not come with it. The source task's
+	// context generation is where that verdict was snapshotted; a wakeup with
+	// no channel source task is an ordinary member's.
+	openAccess, err := s.Tasks.Queries.IsChannelChatTaskOpenAccess(ctx, w.SourceTaskID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, err
+	}
+	prepared, err := s.Tasks.PrepareChatTaskEnqueue(ctx, w.AgentID, w.RequesterID, ChatTaskEnqueueOptions{WithoutInitiatorApps: openAccess})
 	if errors.Is(err, ErrChatTaskAgentArchived) || errors.Is(err, ErrChatTaskAgentNoRuntime) {
 		return refuse("dispatch_failed", errChatWakeupNoAgent)
 	}

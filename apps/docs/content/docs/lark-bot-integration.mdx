@@ -51,7 +51,7 @@ Return to Feishu and send the message again.
 </Step>
 </Steps>
 
-This binding is how Multica knows which workspace member a message comes from. Non-members cannot use the Bot.
+This binding is how Multica knows which workspace member a message comes from. Non-members cannot use the Bot unless group open access is turned on for it, as described below.
 
 ## Hand work to the agent in Feishu
 
@@ -67,6 +67,11 @@ In both direct messages and group chats, each run's prompt also lists the Feishu
 
 When several messages are combined into one run, `message_id` identifies the last message in that batch and `sender_open_id` identifies that message's sender. A recovered older topic run may include `thread_id` without `message_id`.
 
+### Let anyone in a group chat @-mention the Bot
+
+Every Bot has a **Let anyone in group chats @-mention this bot** switch in the agent's **Messaging** section. It is off by default. Turned on, anyone in a group chat that Bot is in can @-mention it and get a reply without joining the workspace or binding an account. The agent's owner and workspace owners and admins can flip it; the change takes effect on the next message, in every group chat that Bot is in.
+
+Such a message runs with the workspace permissions of the person who installed the Bot, so it reaches whatever that account reaches. The run it starts cannot use that person's connected apps, and private chats still require account binding. Each of these messages is recorded with its sender, group, and time.
 ### Create an issue
 
 Send:

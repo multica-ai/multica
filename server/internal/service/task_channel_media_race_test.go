@@ -145,7 +145,7 @@ func TestEnqueueChannelChatTask_ContextClearFailureRollsBackTaskAndSeal(t *testi
 			}
 			_, err := svc.EnqueueChannelChatTask(ctx, db.ChatSession{
 				ID: util.MustParseUUID(chatSessionID), AgentID: util.MustParseUUID(agentID),
-			}, util.MustParseUUID(userID), false, 1, util.MustParseUUID(bindingID), routeRevision)
+			}, util.MustParseUUID(userID), false, 1, util.MustParseUUID(bindingID), routeRevision, ChatTaskEnqueueOptions{})
 			if !errors.Is(err, injectedErr) {
 				t.Fatalf("EnqueueChannelChatTask error = %v, want injected clear failure", err)
 			}
@@ -189,7 +189,7 @@ func TestEnqueueChannelChatTask_RejectsRetiredBinding(t *testing.T) {
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	_, err := svc.EnqueueChannelChatTask(ctx, db.ChatSession{
 		ID: util.MustParseUUID(chatSessionID), AgentID: util.MustParseUUID(agentID),
-	}, util.MustParseUUID(userID), false, 1, pgtype.UUID{}, 0)
+	}, util.MustParseUUID(userID), false, 1, pgtype.UUID{}, 0, ChatTaskEnqueueOptions{})
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("EnqueueChannelChatTask error = %v, want missing binding", err)
 	}
@@ -221,7 +221,7 @@ func TestEnqueueChannelChatTask_RejectsMismatchedActiveRouteProof(t *testing.T) 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	_, err := svc.EnqueueChannelChatTask(ctx, db.ChatSession{
 		ID: util.MustParseUUID(chatSessionID), AgentID: util.MustParseUUID(agentID),
-	}, util.MustParseUUID(userID), false, 1, util.MustParseUUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), routeRevision)
+	}, util.MustParseUUID(userID), false, 1, util.MustParseUUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), routeRevision, ChatTaskEnqueueOptions{})
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("EnqueueChannelChatTask error = %v, want route mismatch", err)
 	}
@@ -260,7 +260,7 @@ func TestEnqueueChannelChatTask_AllowsMatchingRetiredRouteForPendingInput(t *tes
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueChannelChatTask(ctx, db.ChatSession{
 		ID: util.MustParseUUID(chatSessionID), AgentID: util.MustParseUUID(agentID),
-	}, util.MustParseUUID(userID), false, 1, util.MustParseUUID(bindingID), routeRevision)
+	}, util.MustParseUUID(userID), false, 1, util.MustParseUUID(bindingID), routeRevision, ChatTaskEnqueueOptions{})
 	if err != nil {
 		t.Fatalf("EnqueueChannelChatTask: %v", err)
 	}
