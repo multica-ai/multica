@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NodeViewWrapper, NodeViewContent } from "@tiptap/react";
+import { useNodeViewEditable } from "../document-reading-mode";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeSelection } from "@tiptap/pm/state";
 import { Check, ChevronDown, Search } from "@multica/ui/icons";
@@ -116,6 +117,7 @@ function CodeBlockView(props: NodeViewProps) {
  * renames in place.
  */
 function DynamicCodeBlockView({ node, editor, getPos, selected, updateAttributes }: NodeViewProps) {
+  const editable = useNodeViewEditable(editor);
   const text = node.textContent;
   // A new, empty block has nothing to preview; it opens where it is written.
   const [view, setView] = useState<DynamicBlockView>(() => (text.trim() ? "preview" : "source"));
@@ -176,7 +178,7 @@ function DynamicCodeBlockView({ node, editor, getPos, selected, updateAttributes
     ),
     view,
     onViewChange: showView,
-    onTitleChange: editor.isEditable
+    onTitleChange: editable
       ? (next) => updateAttributes({ meta: withFenceTitle(meta, next) })
       : undefined,
     selected,

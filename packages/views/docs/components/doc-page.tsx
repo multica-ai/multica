@@ -6,7 +6,9 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Globe,
+  BookOpen,
   History,
+  Pencil,
   Link as LinkIcon,
   Lock,
   MessageSquare,
@@ -69,6 +71,7 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
+import { DocReadCommentAction } from "./doc-read-comment-action";
 import {
   DOC_COMMENT_MAX_QUOTE,
   captureDocAnchor,
@@ -169,6 +172,7 @@ function DocTitleInput({
   placeholder,
   ariaLabel,
   autoFocus,
+  readOnly,
   onChange,
   onBlur,
 }: {
@@ -176,6 +180,7 @@ function DocTitleInput({
   placeholder: string;
   ariaLabel: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   onBlur?: () => void;
 }) {
@@ -190,6 +195,8 @@ function DocTitleInput({
     >
       <textarea
         aria-label={ariaLabel}
+        readOnly={readOnly}
+        spellCheck={readOnly ? false : undefined}
         rows={1}
         value={value}
         autoFocus={autoFocus}
@@ -323,6 +330,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
+  const [reading, setReading] = useState(false);
   const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   const queryClient = useQueryClient();
@@ -438,25 +446,26 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
     setCommentsOpen(true);
     highlights.reveal(id);
   };
+  const startComment = useCallback((anchor: DocAnchor) => {
+    if (docAnchorTooLong(anchor)) {
+      toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+      return false;
+    }
+    setNewAnchor(anchor);
+    setActiveThread(null);
+    setCommentsOpen(true);
+    return true;
+  }, [t]);
   const commentAction = useMemo(
     () => ({
       label: t(($) => $.comments.add),
       onSelect: () => {
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
-        if (!anchor) return false;
-        // Say so before the comment is typed, not when it fails to post.
-        if (docAnchorTooLong(anchor)) {
-          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
-          return false;
-        }
-        setNewAnchor(anchor);
-        setActiveThread(null);
-        setCommentsOpen(true);
-        return true;
+        return anchor ? startComment(anchor) : false;
       },
     }),
-    [t],
+    [t, startComment],
   );
   // A click inside highlighted text opens its discussion; a click anywhere
   // else in the text lets go of the open one.
@@ -535,6 +544,14 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
             </span>
             )}
             {isPrivate && <DocVisibilityPopover docId={doc.id} />}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setReading((value) => !value)}
+            >
+              {reading ? <Pencil /> : <BookOpen />}
+              {reading ? t(($) => $.editor.edit) : t(($) => $.editor.read)}
+            </Button>
             <TooltipHint label={t(($) => $.comments.title)} side="bottom">
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
@@ -684,6 +701,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               <DocTitleInput
                 ariaLabel={t(($) => $.editor.title_label)}
                 value={titleValue}
+                readOnly={reading}
                 // A doc just created from the tree is blank: start in its title.
                 autoFocus={!doc.title && !doc.content}
                 placeholder={t(($) => $.untitled)}
@@ -744,6 +762,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           key={live.generation}
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
+                          documentReadingMode={reading}
                           selectionAction={commentAction}
                           docIssueCreate={docIssueCreate}
                           placeholder={t(($) => $.editor.placeholder)}
@@ -760,6 +779,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 ) : (
                 <ContentEditor
                   ref={soloEditor}
+                  documentReadingMode={reading}
                   selectionAction={commentAction}
                   docIssueCreate={docIssueCreate}
                   value={draft.content}
@@ -775,6 +795,9 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 />
                 )}
               </motion.div>
+              {reading && (
+                <DocReadCommentAction bodyRef={bodyRef} onComment={startComment} />
+              )}
             </div>
           </div>
           {/* The discussions panel takes the right side; the outline yields. */}
