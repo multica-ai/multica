@@ -343,6 +343,13 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // after commit.
 func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
+		// UpdateIssue writes nothing when the new parent was deleted after the
+		// caller checked it (MUL-11573): tell that apart from a stale revision.
+		if _, parentErr := q.GetIssue(ctx, params.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+			return db.Issue{}, nil, errIssueParentGone
+		}
+	}
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
 	}
@@ -4217,6 +4224,10 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
+// errIssueParentGone reports an update whose new parent was deleted between
+// the handler's check and the write.
+var errIssueParentGone = errors.New("parent issue not found in this workspace")
+
 // errIssueDescriptionRevisionConflict: a description written from a
 // description_base_revision that is no longer current, without the live
 // session that could merge it.
@@ -4761,9 +4772,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeRevisionConflict(w, "issue_description", prevIssue.ID, *req.DescriptionBaseRevision, prevIssue.DescriptionRevision)
 			return
 		}
+		if errors.Is(err, errIssueParentGone) {
+			writeError(w, http.StatusBadRequest, errIssueParentGone.Error())
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
-			if reloadErr == nil {
+			if reloadErr == nil && current.Revision != *req.ExpectedRevision {
 				writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
 				return
 			}
@@ -5128,6 +5143,10 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete issue")
 		return
 	}
+	if len(deleteResult.Gone) > 0 {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
 
 	h.processChildEvents(r.Context(), issue.ParentIssueID)
 	h.deleteS3Objects(r.Context(), deleteResult.AttachmentURLs)
@@ -5157,6 +5176,9 @@ type issueDeleteResult struct {
 	// ClearedDuplicates lost their duplicate mark because their original was
 	// deleted. They stay cancelled.
 	ClearedDuplicates []clearedDuplicate
+	// Gone are the issues a concurrent delete removed first. Nothing was done
+	// for them; the rest of the batch was deleted.
+	Gone []pgtype.UUID
 }
 
 // clearedDuplicate pairs a duplicate whose mark a delete cleared with the
@@ -5206,7 +5228,13 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	for _, issue := range issues {
 		if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
 			ID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		}); err != nil {
+		}); errors.Is(err, pgx.ErrNoRows) {
+			// Another delete held the graph lock this one waited for and took
+			// the issue. Failing would roll back the rest of the batch after
+			// purgeIssueTasks already removed their tasks.
+			result.Gone = append(result.Gone, issue.ID)
+			continue
+		} else if err != nil {
 			return issueDeleteResult{}, fmt.Errorf("lock issue for delete: %w", err)
 		}
 		detached, err := qtx.DetachDirectChildIssues(ctx, db.DetachDirectChildIssuesParams{
@@ -5822,6 +5850,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				skip(issueID, identifier, skipErr.code, skipErr.message)
 				continue
 			}
+			if errors.Is(err, errIssueParentGone) {
+				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)
 			skip(issueID, identifier, "write_failed", "failed to write this issue")
 			continue
@@ -6071,13 +6103,27 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.deleteS3Objects(r.Context(), deleteResult.AttachmentURLs)
+	// An issue a concurrent delete took first is reported like one that was
+	// not found up front; that delete announced it.
+	gone := make(map[string]bool, len(deleteResult.Gone))
+	for _, id := range deleteResult.Gone {
+		gone[uuidToString(id)] = true
+	}
+	for i, result := range results {
+		if result.Outcome == batchOutcomeDeleted && gone[result.IssueID] {
+			results[i] = batchIssueResult{IssueID: result.IssueID, Outcome: batchOutcomeSkipped, Code: "not_found", Message: "issue not found"}
+		}
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	for _, issue := range issues {
+		if gone[uuidToString(issue.ID)] {
+			continue
+		}
 		h.publish(protocol.EventIssueDeleted, workspaceID, actorType, actorID, map[string]any{"issue_id": uuidToString(issue.ID), "project_id": uuidToPtr(issue.ProjectID)})
 	}
 	h.publishIssueSnapshots(r.Context(), deleteResult.DetachedChildren, actorType, actorID)
 	h.publishClearedDuplicates(r.Context(), deleteResult.ClearedDuplicates, actorType, actorID)
-	deleted := len(issues)
+	deleted := len(issues) - len(deleteResult.Gone)
 
 	slog.Info("batch delete issues", append(logger.RequestAttrs(r), "count", deleted)...)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "results": results})
