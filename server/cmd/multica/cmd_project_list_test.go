@@ -109,3 +109,36 @@ func TestProjectListRejectsAnOutOfRangeLimit(t *testing.T) {
 		t.Fatal("--limit 500 should be rejected")
 	}
 }
+
+func TestProjectListArchivedAdvancesPastFilteredProjects(t *testing.T) {
+	live := map[string]any{"id": "live"}
+	archived := map[string]any{"id": "old", "archived_at": "2026-11-01T00:00:00Z"}
+	for _, tc := range []struct {
+		name      string
+		projects  []any
+		wantCount int
+	}{
+		{"all filtered", []any{live, map[string]any{"id": "other"}}, 0},
+		{"mixed", []any{live, archived}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newProjectListTestServer(t, map[string]any{"projects": tc.projects, "total": 5, "has_more": true})
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			out, err := runProjectListWithFlags(t, map[string][]string{"output": {"json"}, "archived": {"true"}, "limit": {"2"}, "offset": {"2"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var projects []map[string]any
+			if err := json.Unmarshal([]byte(out), &projects); err != nil {
+				t.Fatal(err)
+			}
+			if len(projects) != tc.wantCount || (len(projects) > 0 && projects[0]["id"] != "old") {
+				t.Fatalf("unexpected archived projects: %s", out)
+			}
+			if got := stderr.read(); !strings.Contains(got, "next page: --offset 4") {
+				t.Fatalf("expected next offset 4 after two server rows, got %q", got)
+			}
+		})
+	}
+}
