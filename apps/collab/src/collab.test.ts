@@ -1068,6 +1068,46 @@ describe("access after joining", () => {
     }
   });
 
+  it("follows the permission of a refreshed ticket in both directions", async () => {
+    resetDoc("Hello");
+    let readOnly = true;
+    const mint = () =>
+      signTicket(
+        { document: NAME, workspaceId: "ws", actor: ada, readOnly, expiresAt: Math.floor(Date.now() / 1000) + 60 },
+        SECRET,
+      );
+    const editorDoc = new Y.Doc();
+    const editor = new HocuspocusProvider({ url: accessUrl, name: NAME, document: editorDoc, token: mint });
+    providers.push(editor);
+    const watcherDoc = new Y.Doc();
+    const watcher = new HocuspocusProvider({ url: accessUrl, name: NAME, document: watcherDoc, token: () => ticket(bob) });
+    providers.push(watcher);
+    await waitFor(() => editor.isSynced && watcher.isSynced);
+
+    // Read-only: the edit never reaches the server.
+    typeInto(editorDoc, 0, 5, "!");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(markdown(watcherDoc)).toBe("Hello");
+
+    // A ticket that now grants write access lifts the restriction.
+    readOnly = false;
+    await editor.sendToken();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Yjs updates are sequential per client, so resync to deliver the edits the
+    // server refused while read-only along with this one.
+    editor.startSync();
+    typeInto(editorDoc, 0, 0, "?");
+    await waitFor(() => markdown(watcherDoc).includes("?"));
+
+    // And a later read-only ticket takes it away again.
+    readOnly = true;
+    await editor.sendToken();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    typeInto(editorDoc, 0, 0, "#");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(markdown(watcherDoc)).not.toContain("#");
+  });
+
   it("turns away a ticket minted before a revocation, and lets a fresh one in", async () => {
     resetDoc("Hello");
     const now = Date.now();
