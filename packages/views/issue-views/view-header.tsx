@@ -127,6 +127,7 @@ export function IssueViewHeader({
   hideCreate = false,
   afterTitle,
   trailing,
+  search,
 }: {
   controller: IssueSurfaceController;
   base: IssueViewHeaderBase;
@@ -140,6 +141,8 @@ export function IssueViewHeader({
   afterTitle?: ReactNode;
   /** Layout toggles at the far end, e.g. the project's properties panel. */
   trailing?: ReactNode;
+  /** Search follows the actions, wrapping below them in narrow issue panes. */
+  search?: ReactNode;
 }) {
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
@@ -364,7 +367,10 @@ export function IssueViewHeader({
 
   return (
     <>
-      <PageHeader className="@container/issue-header">
+      <PageHeader className={cn(
+        "@container/issue-header",
+        search && "@max-[36rem]/issue-page:h-auto @max-[36rem]/issue-page:flex-wrap @max-[36rem]/issue-page:gap-y-1 @max-[36rem]/issue-page:py-2",
+      )}>
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
           {renaming && activeView ? (
             <span className="flex min-w-0 shrink-0 items-center gap-2">
@@ -580,6 +586,8 @@ export function IssueViewHeader({
             </>
           )}
         </div>
+
+        {search && <div className="shrink-0 @max-[36rem]/issue-page:w-full">{search}</div>}
 
         <DeleteViewDialog
           view={deleteTarget}
