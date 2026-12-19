@@ -280,6 +280,19 @@ multica chat wakeup list
 
 用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。
 
+## Telepathy [#telepathy]
+
+在任务或聊天运行中，智能体可以不结束本轮，直接给这轮运行所服务的人发消息；见 [Telepathy](/mentioning-agents#telepathy)。`send` 会立即返回消息 ID，回复会在下一步以 `Telepathy reply to your message <id>` 开头的消息送达这轮运行。
+
+```bash
+multica telepathy send "Which region should the export use?"
+multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
+multica telepathy wait <telepathy-id> --timeout 10m
+multica telepathy read <telepathy-id>
+```
+
+`--wait` 会阻塞到回复到达，并把回复打印到 stdout。它在服务端等待，而不是轮询。如果到了 `--timeout` 仍没有回复，命令以状态码 `6` 退出；消息仍保持打开，之后的回复依然会送达这轮运行。把 shell 工具自身的超时设得比 `--timeout` 更长。`--sensitive-reply` 请求一个在历史记录里只保留为占位符的值：正在进行的运行会随回复拿到这个值，之后的运行可用 `telepathy read` 读取一次。
+
 ## 智能体和 skill
 
 ```bash
@@ -450,6 +463,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | --- | --- |
 | `issue` | 创建、更新、分配和搜索任务；管理评论、订阅、标签、属性、唤醒、时间线与执行记录 |
 | `project` | 管理项目、项目资源和项目使用的工作流 |
+| `telepathy` | 给正在进行的智能体运行所服务的人发消息，并在同一轮运行里收到回复（仅限智能体运行内） |
 | `inbox` | 读取和管理自己的通知：列出、标为已读、归档、稍后提醒 |
 | `workflow` | 管理工作流：状态以及每个状态交给谁处理 |
 | `issue-status` | 管理工作区状态目录：状态及其颜色和图标 |
@@ -599,6 +613,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `briefs <squad>` | 查看每个智能体成员实际收到的小队内容；需要有管理该小队的权限 | `--agent`（名称或 ID） |
 | | `member list/add/set-role/remove` | 管理小队成员 | |
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
+| `telepathy` | `send [message]`、`wait <id>`、`read <id>` | 给正在进行的运行所服务的人发消息，并在同一轮运行里收到回复；参见 [Telepathy](#telepathy) | `send`：`--content` / `--content-stdin` / `--content-file`、`--sensitive-reply`、`--wait`、`--timeout`、`--output`；`wait`：`--timeout` |
 | `chat` | `history`、`thread [id]` | 读取智能体当前正在处理的外部聊天会话 | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |

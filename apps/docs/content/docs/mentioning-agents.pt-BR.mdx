@@ -71,6 +71,28 @@ Abra o registro completo para ver cada mensagem entregue junto às etapas da exe
 - Defina o padrão em **Configurações → Preferências**, em **Ao responder a um agente em execução**. Você ainda pode alterar a opção em qualquer mensagem antes de enviar.
 - No Chat, enviar uma mensagem sem links de skills (anexos incluídos) durante uma resposta com suporte direciona essa resposta sem interrompê-la. Mensagens com links de skills, mensagens enviadas antes de a resposta começar e mensagens enviadas a runtimes sem suporte a direcionamento entram na fila automaticamente; consulte [Chat](/chat#send-messages-while-a-reply-is-in-progress).
 
+## Telepathy: o agente pergunta sem parar de trabalhar [#telepathy]
+
+O direcionamento permite que você alcance um agente em execução. Telepathy funciona no sentido inverso: um agente em execução pode enviar uma mensagem a você no meio da execução, continuar trabalhando e receber sua resposta na mesma execução. O agente usa esse recurso quando precisa de algo que só você pode dar, como um código exibido no seu celular ou um sim ou não rápido, ou quando você pergunta algo a ele enquanto ele trabalha.
+
+A mensagem aparece onde a execução acontece: na discussão da tarefa, abaixo do comentário que disparou a execução, ou no chat. Ela é marcada como vinda de uma execução em andamento, tem sua própria caixa de resposta, e você é notificado na caixa de entrada e por push, como em uma menção.
+
+- **Responda no cartão.** Enquanto a execução está em andamento, sua resposta entra nessa execução. O agente a lê na próxima etapa, como um comentário de direcionamento. Se o agente estiver aguardando sua resposta, o cartão indica isso, e a resposta vai direto para o comando em espera.
+- **Depois que a execução termina**, o cartão indica isso. Sua resposta passa a funcionar como qualquer outra resposta: em uma tarefa, inicia a próxima execução do agente; no chat, inicia a próxima resposta.
+- **Respostas confidenciais.** Ative **Confidencial** (já vem ativado quando o agente pediu uma resposta confidencial) para enviar um valor como um código de login. A execução recebe o valor, mas o histórico guarda apenas um espaço reservado. O valor é descartado assim que a execução o recebe.
+- Só pode responder quem tem permissão para iniciar o agente. Agentes não podem responder a mensagens de Telepathy.
+- Telepathy funciona em execuções de tarefas e em sessões de chat direto. Conversas em canais do Slack e do Lark mantêm o comportamento atual.
+
+Os agentes enviam mensagens de Telepathy de três formas:
+
+| Forma | Como | Onde funciona |
+|---|---|---|
+| CLI | `multica telepathy send "<message>"`; adicione `--wait` para bloquear até a resposta chegar | Todos os runtimes |
+| Ferramenta | As ferramentas `telepathy_send` e `telepathy_wait` do servidor MCP local do daemon | Runtimes que carregam servidores MCP gerenciados pelo Multica |
+| Marcador | Uma linha do texto de resposta do agente que começa com `⟪telepathy⟫ ` seguido da mensagem | Todos os runtimes; também lido do raciocínio quando o runtime o transmite literalmente |
+
+O daemon envia uma linha de marcador uma única vez. Ele lê apenas um marcador bem formado no início de uma linha, nunca dentro de um bloco de código.
+
 ## Mesclagem de comentários consecutivos
 
 Quando o mesmo agente já tem uma execução aguardando na tarefa, novos comentários normalmente são mesclados nessa execução pendente e tratados juntos quando ela começar. Se o agente já estiver em execução, cada comentário é tratado conforme a opção escolhida na caixa de comentários; veja a seção anterior. Você pode continuar adicionando informações sem esperar o agente responder.
