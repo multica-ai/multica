@@ -202,6 +202,7 @@ type Message struct {
 	Sticker   *struct{}   `json:"sticker,omitempty"`
 	// ForwardOrigin is set on a message the sender forwarded instead of wrote.
 	ForwardOrigin *struct{} `json:"forward_origin,omitempty"`
+	serviceEvents
 }
 
 // ExternalReply is the replied-to message when it is in another chat or forum
