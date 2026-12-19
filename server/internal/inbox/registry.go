@@ -49,13 +49,14 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
+	"issue_subscribed": "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
 	"quick_create_done":        "",
 	"quick_create_failed":      "",
 	"quick_create_unconfirmed": "",
+	"quick_create_cancelled":   "",
 	"autopilot_paused":         "",
 	"autopilot_quota_exceeded": "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
@@ -64,7 +65,7 @@ var typeGroups = map[string]string{
 	"blockers_done":                 "",
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
-	"app_action_requested":  "",
+	"app_action_requested": "",
 	// An agent asked this person a question on an issue (MUL-7067) and
 	// ended its turn waiting for the answer.
 	"agent_question":        "",
