@@ -748,6 +748,62 @@ func TestUpdateIssue_ParentDeletedWhileTheUpdateWaits(t *testing.T) {
 	}
 }
 
+// A sub-issue created under a parent that is being deleted waits for the delete
+// and writes nothing (CreateIssue's FOR KEY SHARE on the parent). The sub-issue
+// takes its parent's project, which still exists, so the response must name the
+// parent rather than the project.
+func TestCreateIssue_ParentDeletedWhileTheCreateWaits(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	var projectID string
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO project (workspace_id, title) VALUES ($1, 'parent deleted during a create') RETURNING id`,
+		testWorkspaceID,
+	).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID) })
+	parentID := createTestIssue(t, "parent deleted during a create", "todo", "low")
+	t.Cleanup(func() { deleteTestIssue(t, parentID) })
+	if _, err := testPool.Exec(ctx, `UPDATE issue SET project_id = $2 WHERE id = $1`, parentID, projectID); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := testHandler.Queries.GetIssue(ctx, parseUUID(parentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	holder, holderPID := holdIssueDelete(t, parent)
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.CreateIssue(w, newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+			"title": "sub-issue of a parent being deleted", "status": "todo", "priority": "low", "parent_issue_id": parentID,
+		}))
+	}()
+	waitForBackendBlockedBy(t, ctx, holderPID)
+	if err := deleteIssueRows(ctx, testHandler.Queries.WithTx(holder), parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "parent issue not found") {
+		t.Fatalf("create = %d %s, want 400 parent issue not found", w.Code, w.Body.String())
+	}
+	var left int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM issue WHERE project_id = $1`, projectID).Scan(&left); err != nil {
+		t.Fatal(err)
+	} else if left != 0 {
+		t.Errorf("the create left %d issue(s) in the project", left)
+	}
+}
+
 // A batch delete purges its issues' tasks before it waits for the graph lock.
 // An issue another delete removes while it waits is skipped, like one that was
 // not found up front, and the rest of the batch is still deleted: failing the

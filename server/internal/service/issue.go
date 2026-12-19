@@ -501,6 +501,16 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		})
 	}
 	if err != nil {
+		// The insert writes nothing when its workspace, project or the parent
+		// checked above was deleted in the meantime (CreateIssue's FOR KEY SHARE
+		// on each). A parent that is gone is reported as one first: a sub-issue
+		// takes its parent's project, so the project check below would
+		// otherwise claim it.
+		if errors.Is(err, pgx.ErrNoRows) && p.ParentIssueID.Valid {
+			if _, parentErr := qtx.GetIssue(ctx, p.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+				return IssueCreateResult{}, ErrParentIssueNotFound
+			}
+		}
 		// The insert locks the project row and writes nothing when the project
 		// was deleted after the check above (MUL-11572).
 		if projectID.Valid && errors.Is(err, pgx.ErrNoRows) {
@@ -509,14 +519,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_properties_size_limit" {
 			return IssueCreateResult{}, ErrIssuePropertiesTooLarge
-		}
-		// The insert writes nothing when its workspace or the parent checked
-		// above was deleted in the meantime (CreateIssue's FOR KEY SHARE on
-		// both). Only a parent that is gone is reported as one.
-		if errors.Is(err, pgx.ErrNoRows) && p.ParentIssueID.Valid {
-			if _, parentErr := qtx.GetIssue(ctx, p.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
-				return IssueCreateResult{}, ErrParentIssueNotFound
-			}
 		}
 		// Typed before it is returned so both halves can act on it: Create decides
 		// whether to heal and retry, and the transport reports a board-integrity
