@@ -12,6 +12,8 @@ Par défaut, Multica connecte les utilisateurs au moyen de codes de vérificatio
 
 Une fois que l'utilisateur a saisi une adresse e-mail, Multica envoie un code de vérification à 6 chiffres (au plus un code toutes les 60 secondes par adresse ; toute nouvelle demande invalide les codes précédents non utilisés). Le code est valable 10 minutes et autorise jusqu'à 5 tentatives ; 10 échecs consécutifs sur un ou plusieurs codes verrouillent la vérification pour cette adresse pendant 15 minutes. Les codes sont stockés sous forme de condensats HMAC-SHA256 liés à l'adresse (`MULTICA_VERIFICATION_CODE_SECRET`, ou dérivés de `JWT_SECRET` s'il est vide). Une fois le code vérifié, le navigateur reçoit un cookie de connexion.
 
+Pour les comptes existants, les e-mails de vérification utilisent la langue enregistrée du destinataire : anglais, chinois simplifié ou chinois traditionnel. Les nouveaux comptes, les comptes sans langue enregistrée et les autres langues reçoivent les e-mails en anglais. La langue choisie dans le navigateur ne s'applique aux e-mails qu'une fois enregistrée dans le compte.
+
 Les e-mails peuvent être envoyés via Resend ou SMTP. Lorsque les deux sont configurés, `SMTP_HOST` est prioritaire.
 
 ### Utiliser Resend

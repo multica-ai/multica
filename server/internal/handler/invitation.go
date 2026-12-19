@@ -292,8 +292,10 @@ func (h *Handler) CreateInvitation(w http.ResponseWriter, r *http.Request) {
 			inviterName = inviter.Name
 		}
 		invID := uuidToString(inv.ID)
+		language := existingUser.Language.String
 		go func() {
-			if err := h.EmailService.SendInvitationEmail(email, inviterName, workspaceName, invID); err != nil {
+			// Use the invitee's preference, not the inviter's UI language.
+			if err := h.EmailService.SendInvitationEmail(email, inviterName, workspaceName, invID, language); err != nil {
 				slog.Warn("failed to send invitation email", "email", email, "error", err)
 			}
 		}()
