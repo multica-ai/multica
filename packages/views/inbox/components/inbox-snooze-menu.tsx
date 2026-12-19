@@ -56,8 +56,18 @@ export function SnoozeMenuItems({
 }: SnoozeActions & { primitives: MenuPrimitives; onClose: () => void }) {
   const { t } = useT("inbox");
   const [query, setQuery] = useState("");
-  const { options, typed } = useSnoozeChoices(query);
-  const invalid = !!query.trim() && !typed;
+  const { candidates, filteredOptions, error, hasQuery } = useSnoozeChoices(query);
+  const invalid = !!error;
+  const primaryUntil = candidates[0]?.until ?? (hasQuery ? filteredOptions[0]?.until : undefined);
+
+  const errorMessage =
+    error === "past"
+      ? t(($) => $.snooze.input_past)
+      : error === "too_far"
+        ? t(($) => $.snooze.input_too_far)
+        : error
+          ? t(($) => $.snooze.input_invalid)
+          : null;
 
   return (
     <>
@@ -81,27 +91,44 @@ export function SnoozeMenuItems({
           }
           if (["Escape", "Tab", "ArrowDown", "ArrowUp"].includes(event.key)) return;
           event.stopPropagation();
-          if (event.key === "Enter" && typed && typed.until.getTime() > Date.now()) {
+          if (event.key === "Enter" && primaryUntil && primaryUntil.getTime() > Date.now()) {
             event.preventDefault();
-            onSnooze(typed.until);
+            onSnooze(primaryUntil);
             onClose();
           }
         }}
       />
       <P.Separator />
-      {typed && (
-        <P.Item aria-live="polite" className="bg-surface-hover" onClick={() => onSnooze(typed.until)}>
-          <Clock className="size-3.5" />
-          {typed.label}
-          <CornerDownLeft className="ml-auto size-3.5 text-muted-foreground" />
+      {candidates.map((candidate, index) => (
+        <P.Item
+          key={candidate.id}
+          aria-live={index === 0 ? "polite" : undefined}
+          className={index === 0 ? "bg-surface-hover" : undefined}
+          onClick={() => onSnooze(candidate.until)}
+        >
+          <Clock className="size-3.5 shrink-0 text-brand" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{candidate.label}</span>
+            {candidate.note && (
+              <span className="block truncate text-caption text-muted-foreground">
+                {candidate.note}
+              </span>
+            )}
+          </span>
+          {index === 0 && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
         </P.Item>
-      )}
-      {invalid && (
-        <p role="status" className="px-2 py-1.5 text-caption text-muted-foreground">
-          {t(($) => $.snooze.input_invalid)}
+      ))}
+      {errorMessage && (
+        <p
+          role="status"
+          className={`px-2 py-1.5 text-caption ${
+            error === "past" || error === "too_far" ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {errorMessage}
         </p>
       )}
-      {(onCancel || onUnsnooze) && (
+      {!hasQuery && (onCancel || onUnsnooze) && (
         <>
           {onCancel && (
             <P.Item onClick={onCancel}>
@@ -118,15 +145,24 @@ export function SnoozeMenuItems({
           <P.Separator />
         </>
       )}
-      {options.map(({ preset, label, hint, until }) => (
-        <P.Item key={preset} onClick={() => onSnooze(until)}>
-          <Clock className="size-3.5 text-muted-foreground" />
-          <span className="min-w-0 flex-1">{label}</span>
-          <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
-            {hint}
-          </span>
-        </P.Item>
-      ))}
+      {candidates.length > 0 && filteredOptions.length > 0 && <P.Separator />}
+      {filteredOptions.map(({ preset, label, hint, until }, index) => {
+        const isTopFiltered = hasQuery && candidates.length === 0 && index === 0;
+        return (
+          <P.Item
+            key={preset}
+            className={isTopFiltered ? "bg-surface-hover" : undefined}
+            onClick={() => onSnooze(until)}
+          >
+            <Clock className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 flex-1">{label}</span>
+            <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+              {hint}
+            </span>
+            {isTopFiltered && <CornerDownLeft className="size-3.5 shrink-0 text-muted-foreground" />}
+          </P.Item>
+        );
+      })}
       <P.Item onClick={() => openSnoozeDialog(onSnooze)}>
         <CalendarDays className="size-3.5 text-muted-foreground" />
         {t(($) => $.snooze.pick_time)}

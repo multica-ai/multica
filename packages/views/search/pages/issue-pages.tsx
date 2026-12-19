@@ -18,7 +18,6 @@ import { issueLabelsOptions, labelListOptions } from "@multica/core/labels/queri
 import { useAttachLabelToIssue, useDetachLabel } from "@multica/core/labels/mutations";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
-import type { InboxSnoozePreset } from "@multica/core/inbox/snooze";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { selectableProjects } from "@multica/core/projects";
@@ -585,21 +584,11 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
   );
 }
 
-const SNOOZE_PRESET_KEYWORDS: Record<InboxSnoozePreset, string[]> = {
-  hours_1: ["in 1 hour", "1 hour", "1h", "1小时", "1小时后"],
-  hours_3: ["in 3 hours", "3 hours", "3h", "3小时", "3小时后"],
-  today: ["today", "this morning", "morning", "今天", "今早", "今天上午"],
-  evening: ["evening", "tonight", "今晚", "傍晚"],
-  tomorrow: ["tomorrow", "tomorrow morning", "morning", "1 day", "明天", "明早", "明天上午", "1天"],
-  next_week: ["next week", "next monday", "monday", "1 week", "1w", "下周", "下周一", "1周"],
-  next_month: ["next month", "1 month", "下个月", "一个月后"],
-};
-
 export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const palette = usePalette();
-  const { options, typed } = useSnoozeChoices(query);
+  const { candidates, options, error } = useSnoozeChoices(query);
   const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
@@ -609,8 +598,9 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     id: string;
     label: string;
     hint?: string;
+    note?: string;
     keywords: string[];
-    icon: "cancel" | "unsnooze" | "preset";
+    icon: "cancel" | "unsnooze" | "preset" | "parsed";
     run: () => void;
   };
 
@@ -633,12 +623,12 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
       run: () => unsnoozeIssue(issue.id),
     });
   }
-  for (const { preset, label, hint, until } of options) {
+  for (const { preset, label, hint, until, keywords } of options) {
     entries.push({
       id: preset,
       label,
       hint,
-      keywords: [preset.replace(/_/g, " "), ...SNOOZE_PRESET_KEYWORDS[preset]],
+      keywords: [preset.replace(/_/g, " "), ...keywords],
       icon: "preset",
       run: () => snooze(until),
     });
@@ -658,15 +648,26 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     (entry) => entry.keywords,
   );
 
-  if (typed) {
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const candidate = candidates[i]!;
     visible.unshift({
-      id: "typed",
-      label: typed.label,
+      id: candidate.id,
+      label: candidate.label,
+      note: candidate.note,
       keywords: [],
-      icon: "preset",
-      run: () => snooze(typed.until),
+      icon: "parsed",
+      run: () => snooze(candidate.until),
     });
   }
+
+  const errorMessage =
+    visible.length === 0 && error
+      ? error === "past"
+        ? t(($) => $.snooze.input_past)
+        : error === "too_far"
+          ? t(($) => $.snooze.input_too_far)
+          : t(($) => $.snooze.input_invalid)
+      : null;
 
   return (
     <PaletteGroup heading={snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}>
@@ -687,14 +688,17 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
           ) : entry.icon === "unsnooze" ? (
             <Undo2 className={ROW_ICON_CLASS} />
           ) : (
-            <Clock className={ROW_ICON_CLASS} />
+            <Clock className={entry.icon === "parsed" ? "size-4 shrink-0 text-brand" : ROW_ICON_CLASS} />
           )}
           <span className="min-w-0 flex-1 truncate">
-            {entry.id === "typed" ? entry.label : <HighlightText text={entry.label} query={query} />}
+            {entry.icon === "parsed" ? entry.label : <HighlightText text={entry.label} query={query} />}
           </span>
-          {entry.hint && <RowHint>{entry.hint}</RowHint>}
+          {(entry.note || entry.hint) && <RowHint>{entry.note ?? entry.hint}</RowHint>}
         </CommandPrimitive.Item>
       ))}
+      {errorMessage && (
+        <div className="px-2 py-2 text-caption text-muted-foreground">{errorMessage}</div>
+      )}
     </PaletteGroup>
   );
 }

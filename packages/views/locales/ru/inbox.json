@@ -240,8 +240,8 @@
     "tomorrow": "Завтра",
     "next_week": "Следующая неделя",
     "next_month": "Через месяц",
-    "input_placeholder": "Например, 16:00, 2d, 5w...",
-    "input_invalid": "Укажите время или срок в пределах года.",
+    "input_placeholder": "Например, monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Время не распознано. Попробуйте monday, fri 3pm, 2d или dec 25.",
     "pick_time": "Другая дата...",
     "picker_title": "Отложить уведомление до",
     "previous_month_button": "Предыдущий месяц",
@@ -267,7 +267,11 @@
     "view_empty": "Ничего не отложено",
     "view_empty_description": "Отложите issue во входящих — оно подождёт здесь, пока не придёт время вернуться.",
     "cancel": "Отменить откладывание",
-    "toast_cancelled": "Откладывание отменено"
+    "toast_cancelled": "Откладывание отменено",
+    "input_past": "Это время уже прошло. Укажите время в будущем.",
+    "input_too_far": "Превышен лимит в 1 год. Укажите время в пределах года.",
+    "disambiguate_tomorrow_monday": "Завтра (начало следующей недели)",
+    "disambiguate_following_monday": "Следующий понедельник"
   },
   "auto_archive_prompt": {
     "title": "Архивируйте уведомления, когда задача обработана",

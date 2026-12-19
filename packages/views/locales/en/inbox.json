@@ -230,8 +230,8 @@
     "tomorrow": "Tomorrow",
     "next_week": "Next week",
     "next_month": "A month from now",
-    "input_placeholder": "Try 4 pm, 2 days, in 5 weeks...",
-    "input_invalid": "Enter a time or duration within a year.",
+    "input_placeholder": "Try monday, fri 3pm, 2 days, dec 25...",
+    "input_invalid": "Unrecognized time. Try monday, fri 3pm, 2 days, or dec 25.",
     "pick_time": "Custom...",
     "picker_title": "Snooze notification until",
     "previous_month_button": "Previous month",
@@ -255,7 +255,11 @@
     "view_empty": "Nothing snoozed",
     "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back.",
     "cancel": "Cancel snooze",
-    "toast_cancelled": "Snooze cancelled"
+    "toast_cancelled": "Snooze cancelled",
+    "input_past": "Time is in the past. Enter a future time.",
+    "input_too_far": "Exceeds the 1-year limit. Enter a time within a year.",
+    "disambiguate_tomorrow_monday": "Tomorrow (start of next week)",
+    "disambiguate_following_monday": "Following Monday"
   },
   "auto_archive_prompt": {
     "title": "Archive notifications once you've handled them",
