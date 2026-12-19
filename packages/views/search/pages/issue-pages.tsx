@@ -7,7 +7,8 @@ import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, Use
 import { Command as CommandPrimitive } from "cmdk";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, formatDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { parseNaturalDateOnly } from "@multica/core/time/natural";
 import {
   sharedWorkflowStatusKeys,
   stepHandsOff,
@@ -30,7 +31,7 @@ import { useIssueStatusOptions } from "../../issues/utils/status-options";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { openSnoozeDialog, useSnoozeChoices } from "../../inbox/components/use-snooze-choices";
 import { useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { HighlightText } from "../highlight-text";
 import { noteInboxBarActionFromPalette, useIssueTargetWriter, targetIssues } from "../issue-target";
 import { scoreRow, scoreText } from "../matching";
@@ -389,23 +390,97 @@ export function IssueLabelsPage({ target, query }: { target: IssueTarget; query:
 export function IssueDueDatePage({ target, query }: { target: IssueTarget; query: string }) {
   const { t } = useT("search");
   const { t: tIssues } = useT("issues");
+  const { t: tInbox } = useT("inbox");
+  const locale = useLocale();
   const palette = usePalette();
   const writer = useIssueTargetWriter(target);
   const hasDueDate = writer.issues.some((issue) => !!issue.due_date);
+  const now = new Date();
   const today = todayDateOnly();
-  const options = filterByLabel(
-    [
-      { id: "today", label: tIssues(($) => $.actions.due_today), value: today as string | null },
-      { id: "tomorrow", label: tIssues(($) => $.actions.due_tomorrow), value: addDaysDateOnly(1) },
-      { id: "next-week", label: tIssues(($) => $.actions.due_next_week), value: addDaysDateOnly(7) },
-      ...(hasDueDate ? [{ id: "clear", label: tIssues(($) => $.actions.due_clear), value: null }] : []),
-    ],
+  const parsed = query.trim() ? parseNaturalDateOnly(query, now, { locale }) : { candidates: [] };
+  const parsedValues = new Set(parsed.candidates.map((c) => c.dateOnly));
+
+  type DueOption = {
+    id: string;
+    label: string;
+    value: string | null;
+    hint?: string;
+    keywords: string[];
+    parsed?: boolean;
+  };
+
+  const presetOptions: DueOption[] = [
+    {
+      id: "today",
+      label: tIssues(($) => $.actions.due_today),
+      value: today,
+      hint: today,
+      keywords: ["today", "今天"],
+    },
+    {
+      id: "tomorrow",
+      label: tIssues(($) => $.actions.due_tomorrow),
+      value: addDaysDateOnly(1),
+      hint: addDaysDateOnly(1),
+      keywords: ["tomorrow", "tom", "tmr", "明天"],
+    },
+    {
+      id: "next-week",
+      label: tIssues(($) => $.actions.due_next_week),
+      value: addDaysDateOnly(7),
+      hint: addDaysDateOnly(7),
+      keywords: ["next week", "in 1 week", "1w", "下周"],
+    },
+    ...(hasDueDate
+      ? [
+          {
+            id: "clear",
+            label: tIssues(($) => $.actions.due_clear),
+            value: null,
+            keywords: ["clear", "none", "remove", "清除", "无"],
+          },
+        ]
+      : []),
+  ].filter((option) => option.value === null || !parsedValues.has(option.value));
+
+  const visible = filterByLabel(
+    presetOptions,
     query,
     (o) => o.label,
+    (o) => o.keywords,
   );
+
+  for (let i = parsed.candidates.length - 1; i >= 0; i--) {
+    const candidate = parsed.candidates[i]!;
+    const label = formatDateOnly(
+      candidate.dateOnly,
+      {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        ...(candidate.date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const }),
+      },
+      locale,
+    );
+    const note =
+      candidate.disambiguation === "tomorrow_monday"
+        ? tInbox(($) => $.snooze.disambiguate_tomorrow_monday)
+        : candidate.disambiguation === "following_monday"
+          ? tInbox(($) => $.snooze.disambiguate_following_monday)
+          : undefined;
+    visible.unshift({
+      id: i === 0 ? "typed" : `typed-${i}`,
+      label,
+      value: candidate.dateOnly,
+      hint: note ? `${note} · ${candidate.dateOnly}` : candidate.dateOnly,
+      keywords: [],
+      parsed: true,
+    });
+  }
+
   return (
     <PaletteGroup heading={t(($) => $.pages.due_date)}>
-      {options.map((option) => (
+      {visible.map((option) => (
         <CommandPrimitive.Item
           data-mc="palette-item"
           data-type="option"
@@ -418,14 +493,14 @@ export function IssueDueDatePage({ target, query }: { target: IssueTarget; query
           className={ROW_CLASS}
         >
           {option.value ? (
-            <CalendarClock className={ROW_ICON_CLASS} />
+            <CalendarClock className={option.parsed ? "size-4 shrink-0 text-brand" : ROW_ICON_CLASS} />
           ) : (
             <CalendarX className={ROW_ICON_CLASS} />
           )}
           <span className="min-w-0 flex-1 truncate">
-            <HighlightText text={option.label} query={query} />
+            {option.parsed ? option.label : <HighlightText text={option.label} query={query} />}
           </span>
-          {option.value && <RowHint>{option.value}</RowHint>}
+          {option.hint && <RowHint>{option.hint}</RowHint>}
         </CommandPrimitive.Item>
       ))}
     </PaletteGroup>

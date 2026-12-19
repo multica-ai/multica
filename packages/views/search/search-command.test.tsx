@@ -1305,8 +1305,28 @@ describe("SearchCommand", () => {
         expect(renderedValues()).toEqual(["snooze:typed"]);
         expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
         await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "monday");
+        expect(renderedValues()).toEqual(["snooze:typed"]);
+        expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
         await user.click(await rowText("Custom..."));
         expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("parses natural language dates on the Due Date subpage", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "due date");
+        await user.click(await rowText("Set due date..."));
+        await user.type(screen.getByRole("combobox"), "friday");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-25")).toBeInTheDocument();
       } finally {
         vi.useRealTimers();
       }

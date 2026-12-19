@@ -208,6 +208,34 @@ describe("WakeupCreateForm", () => {
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ kind: "at", mode: "once" })));
   });
+
+  it("parses natural language custom wakeup times instead of native datetime-local", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      await renderForm();
+      await chooseCondition("在某个时间");
+      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
+
+      const timeInput = screen.getByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...");
+      fireEvent.change(timeInput, { target: { value: "下周三下午3点" } });
+      fireEvent.change(screen.getByLabelText("唤醒后要做什么"), { target: { value: "跟进进度" } });
+      fireEvent.click(screen.getByRole("button", { name: /创建/ }));
+
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: "at",
+            mode: "once",
+            at: new Date(2026, 11, 23, 15, 0).toISOString(),
+          }),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("platform conditions in the form", () => {
