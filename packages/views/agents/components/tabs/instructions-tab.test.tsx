@@ -110,6 +110,31 @@ describe("InstructionsTab", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("keeps the new agent's matching draft dirty when the previous save resolves", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const onSaved = vi.fn();
+    const editor = (agent: Agent) => (
+      <InstructionsTab agent={agent} onSave={() => pending} onSaved={onSaved} />
+    );
+    const { rerender } = renderWithI18n(editor(baseAgent));
+    const user = await typeInstructions("Shared draft");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const other = { ...baseAgent, id: "agent-2", instructions: "Original B" };
+    rerender(editor(other));
+    // Matching text alone must never let A's save confirm B's edit.
+    await typeInstructions("Shared draft");
+    await act(async () => finish());
+
+    expect(onSaved).not.toHaveBeenCalled();
+    rerender(editor({ ...other, instructions: "Updated B" }));
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Shared draft");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText("Instructions")).toHaveValue("Updated B");
+  });
+
   it("syncs another agent's server copy while an earlier save is in flight", async () => {
     let finish!: () => void;
     const onSave = vi.fn(
