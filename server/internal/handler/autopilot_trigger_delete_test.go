@@ -16,7 +16,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// The relationships whose foreign keys migration 870 dropped. Deleting a trigger
+// The relationships whose foreign keys migration 873 dropped. Deleting a trigger
 // must leave none of these pointing at a deleted row, with no cascade to help.
 var (
 	runTriggerRef       = testutil.Reference{Table: "autopilot_run", Column: "trigger_id", Parent: "autopilot_trigger"}

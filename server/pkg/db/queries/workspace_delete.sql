@@ -318,7 +318,7 @@ DELETE FROM task_token WHERE agent_id = $1;
 -- The task half of this step now lives in DetachTaskBatchReferences, which runs
 -- once per bounded batch instead of once for a whole workspace's task set.
 --
--- webhook_delivery.replayed_from_delivery_id needs no step here: migration 870
+-- webhook_delivery.replayed_from_delivery_id needs no step here: migration 873
 -- dropped its foreign key, and DeleteWorkspaceLeafData deletes every delivery
 -- of the workspace in one statement, replays together with their originals.
 WITH detached_comments AS (

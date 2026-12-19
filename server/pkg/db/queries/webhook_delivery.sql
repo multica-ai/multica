@@ -9,11 +9,13 @@
 --
 -- Takes the workspace write fence (see LockWorkspaceForDelete), then the
 -- same FOR KEY SHARE lock on the trigger row: trigger_id has no foreign key
--- (migration 870). The workspace comes first because teardown locks the
+-- (migration 873). The workspace comes first because teardown locks the
 -- workspace and then deletes its triggers; the other order could deadlock.
 -- DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
 -- that took the lock first is committed before that cleanup reads, and one
--- that waits finds the trigger gone and writes no row (pgx.ErrNoRows).
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows). The
+-- trigger must also belong to the delivery's autopilot, which that cleanup's
+-- autopilot_id filter relies on.
 -- A replay copies its original's trigger_id, and deliveries are only ever
 -- deleted together with their trigger or their workspace, so the same lock
 -- keeps replayed_from_delivery_id from outliving the original.
@@ -33,6 +35,7 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (
     SELECT 1 FROM autopilot_trigger
     WHERE autopilot_trigger.id = $3
+      AND autopilot_trigger.autopilot_id = $2
     FOR KEY SHARE
 )
 RETURNING *;

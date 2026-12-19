@@ -233,6 +233,7 @@ SELECT
 WHERE $4::uuid IS NULL OR EXISTS (
     SELECT 1 FROM autopilot_trigger
     WHERE autopilot_trigger.id = $4
+      AND autopilot_trigger.autopilot_id = $1
     FOR KEY SHARE
 )
 RETURNING id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key
@@ -272,12 +273,13 @@ type CreateAutopilotRunParams struct {
 // autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 // request reuse its run.
 //
-// trigger_id has no foreign key (migration 870), so a run that names a trigger
+// trigger_id has no foreign key (migration 873), so a run that names a trigger
 // takes the FOR KEY SHARE lock on the trigger row that the key used to take.
 // DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
 // that took the lock first is committed before that cleanup reads, and one
 // that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
-// key's 23503 used to refuse it.
+// key's 23503 used to refuse it. The trigger must also belong to the run's
+// autopilot, which that cleanup's autopilot_id filter relies on.
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
 	row := q.db.QueryRow(ctx, createAutopilotRun,
 		arg.AutopilotID,
@@ -626,7 +628,7 @@ const deleteAutopilotTrigger = `-- name: DeleteAutopilotTrigger :exec
 DELETE FROM autopilot_trigger WHERE id = $1
 `
 
-// No foreign key points at autopilot_trigger any more (migration 870): run
+// No foreign key points at autopilot_trigger any more (migration 873): run
 // DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
 // this, in the same transaction. Deleting the trigger first is what makes that
 // cleanup complete; see CreateAutopilotRun.
