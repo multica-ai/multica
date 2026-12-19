@@ -3,8 +3,11 @@
 Asking a person for a decision with a question card (MUL-7067).
 
 When the brief offers `multica issue question ask`, a decision only a person
-can make becomes a question card instead of prose. People pick options or
-write their own answer and submit the card once; the first answer wins.
+can make becomes a question card instead of prose: ask when a wrong guess
+would cost more than the interruption, guess and say so when it is cheap to
+redo. Asking does not stall the issue; the card ends your run and the answer
+starts the next one. People pick options or write their own answer and
+submit the card once; the first answer wins.
 
 ```bash
 multica issue question ask <issue-id> --file questions.json --content-file why.md --parent <comment-id>

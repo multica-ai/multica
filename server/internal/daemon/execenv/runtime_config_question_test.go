@@ -13,7 +13,7 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 
 	for _, provider := range []string{"claude", "codex"} {
 		off := buildMetaSkillContent(provider, issue)
-		if strings.Contains(off, "multica issue question ask") || strings.Contains(off, askQuestionSectionHeading) {
+		if strings.Contains(off, "multica issue question ask") || strings.Contains(off, askQuestionSectionHeading) || strings.Contains(off, "is not a blocker") {
 			t.Fatalf("%s: brief mentions questions although the server did not offer them", provider)
 		}
 
@@ -25,6 +25,12 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			askQuestionSectionHeading,
 			"A posted question IS your reply for that thread",
 			"it replaces the `blocked` route",
+			// The gate names the trade-off and routes prose questions to the card.
+			"Guess instead only when a wrong guess is cheap to redo",
+			"goes on a card, not into comment text",
+			"Asking does not stall the issue",
+			// The status rule read before the section points at the card.
+			"→ `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments. A decision a person must make is not a blocker",
 		} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("%s: brief missing %q", provider, want)
@@ -61,5 +67,32 @@ func TestBriefWithAgentQuestionsByteIdenticalAcrossTriggers(t *testing.T) {
 	commented.TriggerThreadID = "thread-1"
 	if got := buildMetaSkillContent("claude", commented); got != want {
 		t.Fatal("brief changed with the trigger comment")
+	}
+}
+
+// The "cannot proceed" status rule is read before the question section, so
+// each of its three forms points at the card when questions are on, and none
+// of them does when they are off.
+func TestBriefCannotProceedRulePointsAtQuestionCard(t *testing.T) {
+	t.Parallel()
+	const clause = "A decision a person must make is not a blocker: ask it on a card (`### Asking for a decision`) and leave the status alone."
+	base := TaskContextForEnv{IssueID: "11111111-2222-3333-4444-555555555555", AgentID: "agent-1", AgentName: "Eve"}
+	forms := map[string]func(c *TaskContextForEnv){
+		"built-in":   func(c *TaskContextForEnv) {},
+		"workflow":   func(c *TaskContextForEnv) { c.HasProjectWorkflow = true },
+		"status-map": func(c *TaskContextForEnv) { c.HasProjectWorkflow = true; c.ProjectWorkflowStatusMap = true },
+	}
+	for name, set := range forms {
+		off := base
+		set(&off)
+		if strings.Contains(buildMetaSkillContent("claude", off), clause) {
+			t.Errorf("%s: cannot-proceed rule points at a question card the brief does not teach", name)
+		}
+		on := off
+		on.AgentQuestionsEnabled = true
+		brief := buildMetaSkillContent("claude", on)
+		if !strings.Contains(brief, "- You cannot proceed without something you are missing → ") || !strings.Contains(brief, " "+clause+"\n") {
+			t.Errorf("%s: cannot-proceed rule missing the question-card clause", name)
+		}
 	}
 }
