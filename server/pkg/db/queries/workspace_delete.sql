@@ -485,6 +485,12 @@ deleted_squad_members AS (
 deleted_project_resources AS (
     DELETE FROM project_resource WHERE workspace_id = $1
 ),
+deleted_feishu_result_deliveries AS (
+    DELETE FROM feishu_result_delivery WHERE workspace_id = $1
+),
+deleted_feishu_result_subscriptions AS (
+    DELETE FROM feishu_result_subscription WHERE workspace_id = $1
+),
 deleted_autopilot_collaborators AS (
     DELETE FROM autopilot_collaborator
     WHERE autopilot_id IN (SELECT id FROM ws_autopilots)

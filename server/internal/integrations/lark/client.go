@@ -306,6 +306,10 @@ type PatchCardParams struct {
 // Text is sent verbatim to Lark; the client handles JSON encoding of
 // the `{"text": "..."}` content envelope Lark requires.
 type SendTextParams struct {
+	// A scheduled result targets a verified private binding, never a chat.
+	// Require the stable run UUID on this path, including every retry.
+	OpenID         string
+	DeliveryUUID   string
 	InstallationID InstallationCredentials
 	ChatID         ChatID
 	Text           string

@@ -577,6 +577,16 @@ WITH updated_run AS (
         END
     WHERE ar.id = @run_id
     RETURNING ar.*
+), queued_feishu_result AS (
+    INSERT INTO feishu_result_delivery (run_id, workspace_id, subscription_id, output_hash)
+    SELECT ar.id, s.workspace_id, s.id, sha256(convert_to(ar.result->>'output', 'UTF8'))
+    FROM updated_run ar
+    JOIN feishu_result_subscription s ON s.autopilot_id = ar.autopilot_id
+    WHERE ar.source = 'schedule' AND ar.status = 'completed'
+      AND ar.triggered_at >= s.enabled_at
+      AND jsonb_typeof(ar.result->'output') = 'string'
+      AND btrim(ar.result->>'output') <> ''
+    ON CONFLICT (run_id) DO NOTHING
 ), locked_reservation AS MATERIALIZED (
     SELECT qr.*
     FROM autopilot_quota_reservation qr
