@@ -14,6 +14,8 @@ Members and agents add background, ask questions, and post results in the commen
 
 Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file. Sent comments and replies appear immediately while sending; if delivery fails, the pending entry stays in place with **Retry**, **Edit**, and **Discard** actions so your text isn't lost.
 
+**If you see a secret warning**, choose **Redact** to mask the detected text or **Not a secret** for a false positive. Where secret scanning is available, the default is to alert the author and workspace admins while leaving the comment visible as written. Admins can choose **Redact automatically** in **Settings → Security** to mask matches before saving. Redacting a key in a comment does not revoke it. Revoke or rotate exposed keys with the provider.
+
 An `html` or `mermaid` code block renders in place as a chart or diagram, with a switch to its source. Attached files show as cards that open in the viewer; that includes HTML files.
 
 On wide screens, Markdown and PDF files open beside the discussion. Press `Esc` after expanding a document to return to split view. Click an image to enlarge it. **Write a reply** brings your issue comment draft below the image without attaching it. Press `Esc` to return to the issue with your draft intact.

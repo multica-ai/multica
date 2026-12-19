@@ -399,6 +399,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` にはメンバーまたはエージェントの名前を指定します。`--default-branch-hint` はリポジトリの既定ブランチをエージェントに伝えるだけで、ブランチは切り替えません。
 - ワークスペースの `--context` は、ワークスペース内のすべてのエージェントに渡されます。`--slug` は作成後に変更できません。`--issue-prefix` は大文字に変換され、変更すると既存のすべてのタスクが振り直され、外部から参照している古い番号は使えなくなります。
 - `--issue-title-template` で置き換えられるのは `{{date}}`（UTC、`YYYY-MM-DD`）だけで、ほかの `{{...}}` は拒否されます。スケジュールトリガーの `--timezone` は既定で UTC です。
+- `autopilot trigger-update <autopilot-id> <trigger-id>` に `--cron` または `--timezone` を付けて[スケジュール](/autopilots)を変更します。`--enabled=false` でそのトリガーだけを無効にできます。省略した項目の値は変わりません。
 
 ### Webhook イベントフィルター [#webhook-event-filters]
 
@@ -520,6 +521,8 @@ CLI の設定ファイルには、あなたとして Multica にアクセスで�
 
 CSV 形式からの移行: 2 つのファイルを添付する場合は `--attachment a,b` を `--attachment a --attachment b` に書き換えてください。前者は現在 `a,b` という名前の単一ファイルを指します。従来の回避策だった `--attachment '"report,final.csv"'` の余分な CSV 引用符は取り除き、ファイル名自体に二重引用符が含まれる場合を除いて `--attachment 'report,final.csv'` と指定してください。
 
+`multica attachment download <attachment-id> -o ./attachments` は必要に応じてディレクトリを作成します。`-o`（`--output-dir`）を省略すると、現在のディレクトリに保存します。ダウンロードが成功すると同名のファイルは上書きされます。HTTP の部分応答、100 MiB を超えるダウンロード、返された `size_bytes` と実際のバイト数の不一致は書き込み前にエラーになります。
+
 ### Core
 
 | コマンド | サブコマンド | 用途 | 主なフラグ |
@@ -589,7 +592,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `workspace` | `list/get/create/update/switch` | ワークスペースを管理。`switch` は現在のプロファイルのデフォルトワークスペースを設定。エージェントの実行では `list` は自身のワークスペースのみ | `create`: `--name`、`--slug`（いずれも必須）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` は slug 以外の同じ項目を変更 |
 | | `mcp list/add/update/remove` | ワークスペースの MCP サーバーライブラリを管理 | 書き込みは owner/admin のみ。ここに追加したサーバーはどのエージェントにも割り当てられません — `multica agent mcp add` で割り当てます。`list` は名前と transport のみを表示し、保存されたエントリは書き込み専用でどのロールにも返りません。`--server-config-file` / `--server-config-stdin` はトークンをシェル履歴から守ります |
 | | `member list/invite <email>` | メンバーの表示と招待 | `invite`: `--role`（member または admin。デフォルトは member） |
-| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理し、ローカルにチェックアウト | `--url`（繰り返し可）；`add`: `--sparse-paths`、`--clear-sparse-paths`；`checkout`: `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | スキルを管理 | `get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
 | | `import` | URL またはローカルファイルからスキルをインポート | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
 | | `search <query>` | スキルを検索 | |
@@ -634,7 +637,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `user` | `profile get/update` | 現在のユーザーのプロフィールを表示・更新 | |
 | `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力）、`--remote`（別のデバイスのブラウザで承認し、コードを貼り付けてサインイン） |
 | `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `--remote`、`self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
-| `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルのダウンロードとアップロード | `download`: `--output-dir`；`upload`: `--task` |
+| `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルをダウンロード、またはチャットの返信にローカルファイルを添付 | `download`: `-o` / `--output-dir`；`upload`: `--task` |
 | `config` | `show`、`set <key> <value>` | 現在のプロファイルのローカル設定を表示・編集 | 優先順位: コマンドラインフラグ > 環境変数 > `config.json` > 組み込みデフォルト。空文字列を設定すると値をクリア |
 | `update` | — | CLI を最新バージョンに更新 | |
 | `version` | — | バージョン情報を表示 | `--output`（`text` または `json`） |

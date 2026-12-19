@@ -93,7 +93,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[智能体也是队友](https://multica.ai/docs/zh/agents) →** 起个名字、选个提供方、配台运行时，它就上了看板，跟其他同事没两样。
 - **[小队](https://multica.ai/docs/zh/squads) →** 人和智能体混编成队，leader 决定谁来接活。
 - **[Skills](https://multica.ai/docs/zh/skills) →** 解决过一次的问题沉淀下来，全团队的智能体都能复用。
-- **[你自己的运行时](https://multica.ai/docs/zh/daemon-runtimes) →** 它们的"工位"就是你的机器——守护进程跑在你的笔记本或云主机上，代码不出门。
+- **[你自己的运行时](https://multica.ai/docs/zh/daemon-runtimes) →** 守护进程在你的笔记本或服务器上运行编程工具。发回 Multica 的执行日志可能包含代码片段。
 
 ## 把活交出去
 

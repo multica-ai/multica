@@ -390,6 +390,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` 接受成員或 AI 代理的名稱。`--default-branch-hint` 只告訴 AI 代理倉庫的預設分支，不會切換分支。
 - 工作區的 `--context` 會提供給工作區裡的每個 AI 代理。`--slug` 建立後不能修改；`--issue-prefix` 會轉成大寫，修改它會給所有現有任務重新編號，外部引用裡的舊編號隨之失效。
 - `--issue-title-template` 只替換 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 會被拒絕。定時觸發器的 `--timezone` 預設 UTC。
+- 用 `autopilot trigger-update <autopilot-id> <trigger-id>` 搭配 `--cron` 或 `--timezone` 修改[時間表](/autopilots)，也可以用 `--enabled=false` 單獨停用這個觸發器。未指定的欄位保留原值。
 
 ### Webhook 事件過濾 [#webhook-event-filters]
 
@@ -511,6 +512,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 從舊 CSV 解析方式遷移：要新增兩個檔案，將 `--attachment a,b` 改為 `--attachment a --attachment b`。前一種寫法現在只選擇名為 `a,b` 的單個檔案。舊用法 `--attachment '"report,final.csv"'` 中額外的 CSV 雙引號也須移除，改用 `--attachment 'report,final.csv'`；只有檔名本身包含雙引號時才保留。
 
+`multica attachment download <attachment-id> -o ./attachments` 會在需要時建立目錄。省略 `-o`（`--output-dir`）會儲存到目前目錄。下載成功會覆寫同名檔案。遇到 HTTP 部分回應、下載超過 100 MiB 或位元組數與傳回的 `size_bytes` 不符時，CLI 會在寫入前報錯。
+
 ### Core
 
 | 命令 | 子命令 | 用途 | 關鍵 flag |
@@ -580,7 +583,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `workspace` | `list/get/create/update/switch` | 管理工作區；`switch` 設定當前 profile 的預設工作區；AI 代理執行時 `list` 只回傳所在工作區 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同類欄位 |
 | | `mcp list/add/update/remove` | 管理工作區的 MCP 服務庫 | 寫操作需要 owner/admin。這裡新增的服務不會分配給任何 agent——用 `multica agent mcp add` 分配給某個 agent。`list` 只列出名稱與 transport；儲存的條目是只寫的，任何角色都讀不回。`--server-config-file` / `--server-config-stdin` 避免 token 進入 shell 歷史 |
 | | `member list/invite <email>` | 檢視成員、發出邀請 | `invite`：`--role`（member 或 admin，預設 member） |
-| `repo` | `list/add/remove/checkout` | 管理工作區倉庫並檢出到本機 | `--url`（可重複）；`add`：`--sparse-paths`、`--clear-sparse-paths`；`checkout`：`--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | 管理工作區儲存庫。`checkout <url>` 僅在 AI 代理執行期間可用 | `add` / `remove` 可重複指定 `--url`。單一 URL 的 `add` 還支援 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支援 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `import` | 從 URL 或本地檔案匯入 skill | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，預設 `fail`） |
 | | `search <query>` | 搜尋 skill | |
@@ -625,7 +628,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
 | `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
 | `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
-| `attachment` | `download <attachment-id>`、`upload <path>` | 下載或上傳附件 | `download`：`--output-dir`；`upload`：`--task` |
+| `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 檢視版本資訊 | `--output`（`text` 或 `json`） |

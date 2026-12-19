@@ -82,13 +82,22 @@ cd multica
 make selfhost
 ```
 
-`make selfhost` automatically creates `.env` from the example, generates a random `JWT_SECRET`, and starts all services via Docker Compose.
+When `.env` is missing, `make selfhost` and `make selfhost-build` copy `.env.example` and generate random values for `JWT_SECRET`, `POSTGRES_PASSWORD` and `MULTICA_VCS_SECRET_KEY`. They reuse an existing `.env`.
 
 By default it pulls the latest stable release images from GHCR. To build the backend/web from your current checkout instead, run `make selfhost-build`.
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-Once ready:
+Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
+
+Check [readiness](SELF_HOSTING_ADVANCED.md#health-check) before signing in. Use the published backend port if you changed it. Wait for HTTP 200 with both `db` and `migrations` set to `ok`.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps --all
+curl -fsS http://localhost:8080/readyz
+```
+
+Use the following addresses with the default ports.
 
 - **Frontend:** http://localhost:3000
 - **Backend API:** http://localhost:8080

@@ -104,7 +104,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
-- **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** A mesa deles é a sua máquina — um daemon no seu notebook ou servidor na nuvem. O código nunca sai de lá.
+- **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** O daemon executa suas ferramentas no seu notebook ou servidor. Os logs de execução enviados ao Multica podem conter trechos de código.
 
 ## Passe o trabalho adiante.
 

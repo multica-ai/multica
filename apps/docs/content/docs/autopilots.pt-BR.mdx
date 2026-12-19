@@ -47,6 +47,8 @@ O modo **Somente executar** exige que o runtime esteja disponível no momento do
 
 O editor de programação permite escolher horário de execução, dias de repetição, janela de horário e fuso horário, além de pré-visualizar os próximos horários de execução. Uma automação pode ter várias programações. Para alterar, habilitar ou desabilitar um gatilho, clique no botão de edição na linha dele em **Gatilhos**, ou use `autopilot trigger-update` da CLI — veja [Usando a CLI](/cli) para os parâmetros.
 
+Ao alterar a expressão cron ou o fuso horário em vigor, o novo agendamento só vale para horários futuros. Por exemplo, se às 10h você antecipar uma execução diária das 11h para as 9h, a próxima execução será amanhã às 9h. Renomear o gatilho não afeta a recuperação de horários perdidos. O agendador ainda pode repetir uma tentativa de disparo que já havia assumido.
+
 Para regras mais complexas, edite diretamente o cron padrão de 5 campos:
 
 ```text
