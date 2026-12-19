@@ -170,6 +170,9 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1106_intent_event_intent_idx":                              "idx_intent_event_intent_created",
+	"1104_issue_intent_intent_idx":                              "idx_issue_intent_intent",
+	"1102_intent_workspace_idx":                                 "idx_intent_workspace_position",
 	"1062_browser_push_expires_idx":                             "idx_browser_push_expires",
 	"1061_browser_push_user_idx":                                "idx_browser_push_user",
 	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
@@ -194,9 +197,6 @@ var concurrentIndexCleanups = map[string]string{
 	"905_workspace_invitation_workspace_idx":                    "idx_workspace_invitation_workspace",
 	"904_feedback_workspace_idx":                                "idx_feedback_workspace",
 	"873_inbox_archived_by_issue_idx":                           "idx_inbox_archived_by_issue",
-	"865_intent_event_intent_idx":                               "idx_intent_event_intent_created",
-	"863_issue_intent_intent_idx":                               "idx_issue_intent_intent",
-	"861_intent_workspace_idx":                                  "idx_intent_workspace_position",
 	"868_attachment_issue_workspace_idx":                        "idx_attachment_issue_workspace",
 	"861_secret_finding_issue_idx":                              "idx_secret_finding_issue",
 	"860_secret_finding_workspace_status_idx":                   "idx_secret_finding_workspace_status",
