@@ -58,6 +58,14 @@
     "zoom_actual": "実際のサイズ"
   },
   "attachment": {
+    "properties_and_files": "プロパティと成果物",
+    "back_to": "{{name}} に戻る",
+    "write_reply": "返信を書く",
+    "hide_reply": "入力欄を閉じる",
+    "comment_on": "{{name}} にコメント",
+    "message_to": "{{name}} にメッセージを送信",
+    "back_to_split": "分割表示に戻る",
+    "resize_preview": "プレビューの幅を調整",
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
     "preparing_download": "ファイルを準備中…",
     "download_ready": "{{filename}} の準備ができました",

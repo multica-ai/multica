@@ -1667,7 +1667,7 @@
     "not_merged_action": "Quitar",
     "issue_disabled": "El auto-completado está desactivado para esta tarea",
     "issue_disabled_action": "Activar",
-    "unlinked_moved": "{{pr}} eliminado. Todos los PR restantes están fusionados, así que la tarea pasó a {{status}}.",
+    "unlinked_moved": "{{pr}} eliminado · pasó a {{status}}",
     "waiting_to_one": "Pasa a {{status}} cuando {{prs}} se fusione",
     "waiting_to_other": "Pasa a {{status}} cuando {{prs}} se fusionen",
     "all_merged_to": "Todos los PR fusionados. El próximo PR fusionado mueve esta tarea a {{status}}.",

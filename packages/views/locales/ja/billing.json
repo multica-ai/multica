@@ -129,7 +129,8 @@
         "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
         "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
         "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
-        "business_dashboard": "365 日間の分析履歴"
+        "business_dashboard": "365 日間の分析履歴",
+        "business_secret_scanning": "コメントのシークレットスキャン"
       }
     },
     "management": {

@@ -816,13 +816,6 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 			},
 		},
 		{
-			name: "quick-create",
-			ctx: TaskContextForEnv{
-				QuickCreatePrompt: "create me an issue",
-				WorkspaceContext:  wsContext,
-			},
-		},
-		{
 			name: "autopilot run-only",
 			ctx: TaskContextForEnv{
 				AutopilotRunID:   "run-1",
@@ -2746,7 +2739,8 @@ func TestInjectRuntimeConfigSkillRootIsolation(t *testing.T) {
 		provider string
 		skill    SkillContextForEnv
 	}{
-		{"claude", hidden}, {"codebuddy", visible}, {"codex", visible}, {"traecli", visible},
+		{"claude", hidden}, {"claude", SkillContextForEnv{Name: "Deploy", Ephemeral: true}},
+		{"codebuddy", visible}, {"codex", visible}, {"traecli", visible},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			task := TaskContextForEnv{IssueID: "issue", AgentSkills: []SkillContextForEnv{tc.skill}}

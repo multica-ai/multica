@@ -22,7 +22,6 @@ import { useIsGuest } from "@multica/core/permissions";
 import type { InboxItem, Issue, IssueStatus, IssueStatusCategory } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
-import { useStatusLabel } from "../../issues/utils/status-label";
 import {
   beginInboxUndoAction,
   dismissInboxUndo,
@@ -351,7 +350,6 @@ export function useMarkDoneArchive() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   const { push } = useNavigation();
-  const statusLabelOf = useStatusLabel(wsId);
 
   const pushRef = useRef(push);
   pushRef.current = push;
@@ -368,10 +366,7 @@ export function useMarkDoneArchive() {
       settleMarkDoneAction(vars.actionId, { kind: "full", doneRevision });
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
       const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
-      toastInboxUndo(t(($) => $.toasts.done_archived, { label: vars.label }), {
-        description: t(($) => $.toasts.done_archived_undo_hint, {
-          status: statusLabelOf(vars.prevStatus),
-        }),
+      toastInboxUndo(t(($) => $.toasts.done_archived), {
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
         turn: record?.undoTurn ?? beginInboxUndoAction(),
@@ -399,10 +394,7 @@ export function useMarkDoneArchive() {
       returnRow(vars.issueId);
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
       const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
-      toastInboxUndo(t(($) => $.errors.done_archived_partial, { label: vars.label }), {
-        description: t(($) => $.toasts.done_archived_partial_undo_hint, {
-          status: statusLabelOf(vars.prevStatus),
-        }),
+      toastInboxUndo(t(($) => $.errors.done_archived_partial), {
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
         turn: record?.undoTurn ?? beginInboxUndoAction(),

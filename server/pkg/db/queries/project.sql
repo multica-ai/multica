@@ -124,3 +124,10 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
   )
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT sqlc.arg('row_limit');
+
+-- name: LockAutopilotProject :one
+-- Concurrent saves may share the lock, but archiving must wait until the
+-- autopilot is visible to the archive transaction's pause sweep.
+SELECT archived_at FROM project
+WHERE id = $1 AND workspace_id = $2
+FOR SHARE;

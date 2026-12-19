@@ -152,7 +152,7 @@ func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, needs iss
 		})
 	}
 	queueRead(b, &blockers.rows, &blockers.err, func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
-		return q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueIds: ids})
+		return listIssueBlockersForIssue(ctx, q, issue.WorkspaceID, issue.ID)
 	})
 	if needs.Dependents {
 		queueRead(b, &d.dependents, &d.dependentsErr, func(ctx context.Context, q *db.Queries) ([]db.ListIssueDependentsRow, error) {

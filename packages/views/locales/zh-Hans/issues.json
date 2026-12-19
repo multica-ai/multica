@@ -1682,7 +1682,7 @@
     "source_auto": "自动关联",
     "unlink": "移除关联",
     "unlinked": "已移除 {{pr}}",
-    "unlinked_moved": "已移除 {{pr}}。其余 PR 均已合并，任务已改为 {{status}}。",
+    "unlinked_moved": "已移除 {{pr}}，已改为 {{status}}",
     "unlink_failed": "移除关联失败。",
     "undo": "撤销",
     "disable": "此任务合并后不改状态",
