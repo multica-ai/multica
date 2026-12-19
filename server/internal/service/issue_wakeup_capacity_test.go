@@ -225,7 +225,7 @@ func TestIssueWakeupActivationCapacityAndReenable(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "issue_wakeup_active_limit" {
 		t.Fatalf("capacity not enforced: %v", err)
 	}
-	disabled, err := s.Disable(context.Background(), issue, first.ID, parseTestUUID(t, f.UserID))
+	disabled, err := s.Disable(context.Background(), issue, first.ID, parseTestUUID(t, f.UserID), pgtype.UUID{})
 	if err != nil {
 		t.Fatal(err)
 	}
