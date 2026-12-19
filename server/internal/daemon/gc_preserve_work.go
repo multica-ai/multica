@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 )
 
 // Inspect every checkout, including linked worktrees and nested repositories.
@@ -53,6 +54,61 @@ func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, er
 		if unpushed != "" {
 			return "unpushed commits", nil
 		}
+		if reason, err := taskGitWorktreeRetentionReason(ctx, checkout, taskDir); reason != "" || err != nil {
+			return reason, err
+		}
+	}
+	return "", nil
+}
+
+// Removing a primary checkout also removes the shared Git metadata of its
+// linked worktrees. Their detached HEADs need not appear in local branch refs.
+// A checkout whose common directory is outside this task does not own that
+// metadata and can still be removed under the existing work-preservation rules.
+func taskGitWorktreeRetentionReason(ctx context.Context, checkout, taskDir string) (string, error) {
+	commonDir, err := runGitGCReadOnlyCommandContext(ctx, checkout, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "repository worktrees unavailable", fmt.Errorf("resolve common Git directory: %w", err)
+	}
+	if commonDir == "" {
+		return "repository worktrees unavailable", fmt.Errorf("empty common Git directory")
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(checkout, commonDir)
+	}
+	commonDir, err = canonicalPath(commonDir)
+	if err != nil {
+		return "repository worktrees unavailable", err
+	}
+	root, err := canonicalPath(taskDir)
+	if err != nil {
+		return "repository worktrees unavailable", err
+	}
+	if !isPathWithin(root, commonDir) {
+		return "", nil
+	}
+	out, err := runGitGCReadOnlyCommandContext(ctx, checkout, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "repository worktrees unavailable", err
+	}
+	found := false
+	for _, record := range strings.Split(out, "\x00") {
+		path, ok := strings.CutPrefix(record, "worktree ")
+		if !ok {
+			continue
+		}
+		found = true
+		path, err = canonicalPath(path)
+		if err != nil {
+			// Stale registrations are retained too; inspection never prunes.
+			return "repository worktrees unavailable", err
+		}
+		if !isPathWithin(root, path) {
+			return "external linked worktree", nil
+		}
+	}
+	if !found {
+		return "repository worktrees unavailable", fmt.Errorf("no registered worktrees")
 	}
 	return "", nil
 }
