@@ -370,6 +370,16 @@ func seedDelegatedFailureFixtureIn(t *testing.T, pool *pgxpool.Pool) (*delegated
 
 func (f *delegatedFailureFixture) insertWorkerTask(t *testing.T, status, evidenceKind string, attempt, maxAttempts int32) pgtype.UUID {
 	t.Helper()
+	return f.insertWorkerTaskOnIssue(t, f.workerIssue, status, evidenceKind, attempt, maxAttempts)
+}
+
+// insertWorkerTaskOnIssue places the failing run on issueID. The default
+// helper uses a different issue than the source run, which is the cross-issue
+// delegation chain; a leader failure that must be refused as a hierarchy
+// inversion has to sit on the SAME issue as its source (test cases that need
+// that pass f.issueID).
+func (f *delegatedFailureFixture) insertWorkerTaskOnIssue(t *testing.T, issueID, status, evidenceKind string, attempt, maxAttempts int32) pgtype.UUID {
+	t.Helper()
 	var taskID pgtype.UUID
 	if err := f.pool.QueryRow(context.Background(), `
 		INSERT INTO agent_task_queue (
@@ -378,7 +388,7 @@ func (f *delegatedFailureFixture) insertWorkerTask(t *testing.T, status, evidenc
 			delegated_from_task_id, trigger_evidence_kind
 		)
 		VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $7, 'delegation', $8, NULLIF($9, ''))
-		RETURNING id`, f.worker, f.runtimeID, f.workerIssue, status, attempt, maxAttempts, f.userID, f.sourceTask, evidenceKind).Scan(&taskID); err != nil {
+		RETURNING id`, f.worker, f.runtimeID, issueID, status, attempt, maxAttempts, f.userID, f.sourceTask, evidenceKind).Scan(&taskID); err != nil {
 		t.Fatalf("seed worker task: %v", err)
 	}
 	return taskID
@@ -1385,6 +1395,212 @@ func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
 	}
 	if usageSquad != squadID {
 		t.Fatalf("recovery run squad usage = %q, want %s", usageSquad, squadID)
+	}
+}
+
+// A leader run's delegated_from_task_id is the wakeup edge back to the member
+// that woke it, not a delegation edge to the coordinator above it. When both
+// runs act on the SAME issue, recovering that failure hands coordination to a
+// member and ping-pongs leader/worker failures, so a failed leader run must
+// produce neither a recovery task nor a pending outbox signal.
+//
+// The same-issue part is the whole point: a leader failure on a delegated
+// sub-issue has its source on the parent issue and still recovers — see
+// TestLeaderFailureOnDelegatedSubIssueStillRecovers.
+func TestLeaderTaskFailureDoesNotWakeDelegatedFailureRecovery(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	failedID := f.insertWorkerTaskOnIssue(t, f.issueID, "running", "comment", 1, 2)
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET is_leader_task = true WHERE id = $1`, failedID); err != nil {
+		t.Fatalf("mark leader task: %v", err)
+	}
+
+	if _, err := svc.FailTask(ctx, failedID, "leader run failed", "", "", "", "agent_error.process_failure", false, "", ""); err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+	if n := f.recoveryTasks(t, failedID); n != 0 {
+		t.Fatalf("recovery tasks for a failed leader run = %d, want 0", n)
+	}
+	var comments int
+	if err := f.pool.QueryRow(ctx, `
+		SELECT count(*) FROM comment
+		WHERE author_type = 'system' AND type = 'progress_update' AND source_task_id = $1`, failedID).Scan(&comments); err != nil {
+		t.Fatalf("count recovery comments: %v", err)
+	}
+	if comments != 0 {
+		t.Fatalf("recovery comments for a failed leader run = %d, want 0", comments)
+	}
+	pending, err := svc.Queries.ListPendingDelegatedFailureRecoveries(ctx, 1000)
+	if err != nil {
+		t.Fatalf("list pending recoveries: %v", err)
+	}
+	for _, comment := range pending {
+		if comment.SourceTaskID == failedID {
+			t.Fatalf("failed leader run left a pending recovery signal %s", util.UUIDToString(comment.ID))
+		}
+	}
+}
+
+// This covers the plain edge: a member run fails, its delegated_from_task_id
+// points at an ordinary coordinator run (IsLeaderTask = false on both sides),
+// and the failure must still hand the obligation back to that coordinator. The
+// leader-source variant of the same edge — where the run being recovered is a
+// leader but the failed run is a member — is covered by
+// TestMemberFailureRecoversToLeaderSource; this test pins only the shape where
+// no leader identity is involved at all.
+func TestWorkerFailureStillWakesCoordinatorRecovery(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	failedID := f.insertWorkerTask(t, "running", "comment", 1, 2)
+
+	if _, err := svc.FailTask(ctx, failedID, "worker run failed", "", "", "", "agent_error.process_failure", false, "", ""); err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+	if n := f.recoveryTasks(t, failedID); n != 1 {
+		t.Fatalf("recovery tasks for a failed member run = %d, want 1", n)
+	}
+	var commentID pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `
+		SELECT id FROM comment
+		WHERE author_type = 'system' AND type = 'progress_update' AND source_task_id = $1`, failedID).Scan(&commentID); err != nil {
+		t.Fatalf("load recovery comment: %v", err)
+	}
+	// The answered signal is already owned by the recovery task, so it is not
+	// pending; what matters is that the legitimate edge still produced it and
+	// did not retire it.
+	if f.settled(t, commentID) {
+		t.Fatal("member failure recovery signal was retired")
+	}
+}
+
+// The legitimate reverse edge with a leader on the source side: the failed run
+// is an ordinary member run (IsLeaderTask = false) whose delegated_from_task_id
+// points at a run that executed in the squad-leader role. That is what a leader
+// dispatching work to a member looks like, and the failure must go back to the
+// coordinator — the gate keys on the failed task's role, not the source's.
+// Killing this edge (for example by gating on source.IsLeaderTask too) would
+// silently drop every member failure that its leader dispatched.
+func TestMemberFailureRecoversToLeaderSource(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET is_leader_task = true WHERE id = $1`, f.sourceTask); err != nil {
+		t.Fatalf("mark source task as a leader run: %v", err)
+	}
+	failedID := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+
+	target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+	if err != nil || target == nil || !created {
+		t.Fatalf("member failure with a leader source: target=%v created=%v err=%v, want a new signal",
+			target != nil, created, err)
+	}
+	if util.UUIDToString(target.agent.ID) != f.coordinator {
+		t.Fatalf("recovery target = %s, want the source run's agent %s", util.UUIDToString(target.agent.ID), f.coordinator)
+	}
+	if f.settled(t, target.comment.ID) {
+		t.Fatal("the member-to-leader edge must not be retired")
+	}
+
+	sweepDelegatedFailureRecoveries(t, svc)
+	if n := f.recoveryTasks(t, failedID); n != 1 {
+		t.Fatalf("recovery tasks for a member failure with a leader source = %d, want 1", n)
+	}
+}
+
+// Recovery signals created before the hierarchy gate already exist in the
+// outbox. The gate can never dispatch them, so dispatch must retire them
+// instead of replaying an obligation that is permanently undeliverable. Seeded
+// on the source issue, which is the shape the gate refuses.
+func TestLegacyLeaderRecoverySignalIsRetired(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	failedID := f.insertWorkerTaskOnIssue(t, f.issueID, "failed", "comment", 1, 2)
+	if _, err := f.pool.Exec(ctx, `
+		UPDATE agent_task_queue
+		SET is_leader_task = true, failure_reason = 'agent_error.process_failure',
+		    error = 'leader exited', completed_at = now()
+		WHERE id = $1`, failedID); err != nil {
+		t.Fatalf("mark failed leader task: %v", err)
+	}
+	var commentID pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, type, source_task_id)
+		VALUES ($1, $2, 'system', '00000000-0000-0000-0000-000000000000',
+		        'legacy leader recovery signal', 'progress_update', $3)
+		RETURNING id`, f.workspaceID, f.issueID, failedID).Scan(&commentID); err != nil {
+		t.Fatalf("seed legacy leader recovery comment: %v", err)
+	}
+	if f.settled(t, commentID) {
+		t.Fatal("seeded legacy signal is already settled")
+	}
+	if !f.pending(t, svc, commentID) {
+		t.Fatal("seeded legacy signal is not pending before dispatch")
+	}
+	// The sweep is the entry point that used to report this as an idle tick:
+	// the signal was neither replayed nor exhausted, so it vanished from the
+	// counters while the outbox silently drained.
+	result, err := svc.RecoverPendingDelegatedFailures(ctx, 100)
+	if err != nil {
+		t.Fatalf("sweep legacy leader recovery: %v", err)
+	}
+	if result.Retired < 1 {
+		t.Fatalf("sweep retired = %d, want at least the seeded leader signal", result.Retired)
+	}
+	if !f.settled(t, commentID) {
+		t.Fatal("legacy leader recovery signal was not retired")
+	}
+	if f.pending(t, svc, commentID) {
+		t.Fatal("retired legacy leader recovery signal is still pending")
+	}
+	if n := f.recoveryTasks(t, failedID); n != 0 {
+		t.Fatalf("recovery tasks from legacy leader signal = %d, want 0", n)
+	}
+
+	// A concurrent replica settles the same signal first. The loser's update
+	// affects no row: that is not an error, and it must not be counted as a
+	// retirement this caller performed.
+	comment, err := svc.Queries.GetComment(ctx, commentID)
+	if err != nil {
+		t.Fatalf("reload retired recovery comment: %v", err)
+	}
+	if outcome, err := svc.dispatchDelegatedFailureRecoveryComment(ctx, comment, pgtype.UUID{}); err != nil || outcome != delegatedFailureRecoveryCovered {
+		t.Fatalf("repeat dispatch of a settled leader signal = %v, %v; want covered", outcome, err)
+	}
+}
+
+// The other side of the same-issue test: a squad leader failing on a
+// quick_create/agent_create SUB-issue it was enqueued for. Its
+// delegated_from_task_id points at the run that created the sub-issue, which
+// lives on the PARENT issue, so recovering it walks back up the delegation
+// chain and cannot alternate with the level it came from. That handoff is what
+// the creating run expects, so it must still produce a signal and a recovery
+// task even though the failed run held leader authority.
+func TestLeaderFailureOnDelegatedSubIssueStillRecovers(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET is_leader_task = true WHERE id = $1`, f.sourceTask); err != nil {
+		t.Fatalf("mark creating run as a leader run: %v", err)
+	}
+	// f.workerIssue is the sub-issue; its source run sits on f.issueID.
+	failedID := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET is_leader_task = true WHERE id = $1`, failedID); err != nil {
+		t.Fatalf("mark sub-issue leader run: %v", err)
+	}
+
+	target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+	if err != nil || target == nil || !created {
+		t.Fatalf("leader failure on a delegated sub-issue: target=%v created=%v err=%v, want a new signal",
+			target != nil, created, err)
+	}
+	if util.UUIDToString(target.agent.ID) != f.coordinator {
+		t.Fatalf("recovery target = %s, want the creating run's agent %s", util.UUIDToString(target.agent.ID), f.coordinator)
+	}
+	if f.settled(t, target.comment.ID) {
+		t.Fatal("the cross-issue delegation edge must not be retired")
+	}
+
+	sweepDelegatedFailureRecoveries(t, svc)
+	if n := f.recoveryTasks(t, failedID); n != 1 {
+		t.Fatalf("recovery tasks for a sub-issue leader failure = %d, want 1", n)
 	}
 }
 
