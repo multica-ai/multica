@@ -42,6 +42,8 @@ func newCrashFixture(t *testing.T, tool string) *crashFixture {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api/me":
+			_, _ = w.Write([]byte(`{"id":"crash-account"}`))
 		case r.URL.Path == "/api/daemon/workspaces":
 			_, _ = w.Write([]byte(`[{"id":"ws-1","name":"crash"}]`))
 		case r.URL.Path == "/api/daemon/register":
@@ -105,6 +107,13 @@ func crashFixtureDaemon(dir, serverURL, profile string) *Daemon {
 // it the normal way.
 func (f *crashFixture) start(t *testing.T, profile string) {
 	t.Helper()
+	if err := f.tryStart(t, profile); err != nil {
+		t.Fatalf("daemon stopped during startup: %v", err)
+	}
+}
+
+func (f *crashFixture) tryStart(t *testing.T, profile string) error {
+	t.Helper()
 	t.Setenv("HOME", f.dir)
 	before := f.recovered.Load()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -119,7 +128,10 @@ func (f *crashFixture) start(t *testing.T, profile string) {
 	for !d.ready.Load() {
 		select {
 		case err := <-done:
-			t.Fatalf("daemon stopped during startup: %v", err)
+			if err == nil {
+				t.Fatal("daemon exited before becoming ready")
+			}
+			return err
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -128,6 +140,7 @@ func (f *crashFixture) start(t *testing.T, profile string) {
 	if f.recovered.Load() == before {
 		t.Fatal("daemon became ready without recovering orphaned tasks")
 	}
+	return nil
 }
 
 // startCrashingDaemon runs a real daemon with one working agent in another
@@ -256,10 +269,16 @@ func TestStartLeavesAgentsOfOtherDaemonsRunning(t *testing.T) {
 	f := newCrashFixture(t, "sleep 600")
 	pgid, crash := f.startCrashingDaemon(t)
 
-	// The same identity, while the daemon that owns the agent still runs.
-	f.start(t, "crash")
-	if !processGroupAlive(pgid) {
-		t.Fatal("stopped an agent whose daemon is still running")
+	// Neither the same profile nor another profile can take over a live runtime.
+	before := f.recovered.Load()
+	for _, profile := range []string{"crash", "other"} {
+		err := f.tryStart(t, profile)
+		if err == nil || !strings.Contains(err.Error(), `already served by profile "crash"`) {
+			t.Fatalf("profile %q: expected runtime ownership refusal, got %v", profile, err)
+		}
+		if f.recovered.Load() != before || !processGroupAlive(pgid) {
+			t.Fatalf("profile %q recovered tasks or stopped the live agent", profile)
+		}
 	}
 	crash()
 	// Another profile on the same machine, even with the same directories.

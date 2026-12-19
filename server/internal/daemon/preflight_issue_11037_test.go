@@ -12,12 +12,15 @@ import (
 )
 
 func TestPreflightIssue11037RecoversFromEmptyForbidden(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
 	defer noSleepRetry(t)()
 	var workspaceRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tokens/current/renew":
 			_, _ = w.Write([]byte(`{"renewed":false}`))
+		case "/api/me":
+			_, _ = w.Write([]byte(`{"id":"owner"}`))
 		case "/api/daemon/workspaces":
 			switch workspaceRequests.Add(1) {
 			case 1, 2:
@@ -37,15 +40,18 @@ func TestPreflightIssue11037RecoversFromEmptyForbidden(t *testing.T) {
 
 	d := &Daemon{client: NewClient(server.URL), logger: captureLogger(&bytes.Buffer{})}
 	d.client.SetToken("mul_test")
-	if err := d.preflightAuth(context.Background()); err != nil {
+	ownership, err := d.preflightAuth(context.Background())
+	if err != nil {
 		t.Fatalf("startup must recover after the transient response: %v", err)
 	}
+	defer ownership.Close()
 	if got := workspaceRequests.Load(); got != 4 {
 		t.Fatalf("workspace requests = %d, want 4", got)
 	}
 }
 
 func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
 	defer noSleepRetry(t)()
 	for _, tc := range []struct {
 		name     string
@@ -63,6 +69,8 @@ func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/tokens/current/renew":
 					_, _ = w.Write([]byte(`{"renewed":false}`))
+				case "/api/me":
+					_, _ = w.Write([]byte(`{"id":"owner"}`))
 				case "/api/daemon/workspaces":
 					workspaceRequests.Add(1)
 					w.WriteHeader(tc.status)
@@ -76,7 +84,7 @@ func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
 
 			d := &Daemon{client: NewClient(server.URL), logger: captureLogger(&bytes.Buffer{})}
 			d.client.SetToken("mul_test")
-			err := d.preflightAuth(context.Background())
+			_, err := d.preflightAuth(context.Background())
 			var response *requestError
 			if !errors.As(err, &response) || response.StatusCode != tc.status || response.Body != tc.body {
 				t.Fatalf("expected refusal %d %q, got %v", tc.status, tc.body, err)
@@ -84,6 +92,11 @@ func TestPreflightIssue11037PreservesRefusal(t *testing.T) {
 			if got := workspaceRequests.Load(); got != tc.attempts {
 				t.Fatalf("workspace requests = %d, want %d", got, tc.attempts)
 			}
+			ownership, err := d.acquireRuntimeOwnership(t.Context())
+			if err != nil {
+				t.Fatalf("failed startup must release runtime ownership: %v", err)
+			}
+			ownership.Close()
 		})
 	}
 }
@@ -125,12 +138,17 @@ func TestStartupWorkspaceRetryKeepsErrorWhenBudgetExpires(t *testing.T) {
 }
 
 func TestPreflightWorkspaceRetryStopsOnShutdown(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var workspaceRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tokens/current/renew" {
 			_, _ = w.Write([]byte(`{"renewed":false}`))
+			return
+		}
+		if r.URL.Path == "/api/me" {
+			_, _ = w.Write([]byte(`{"id":"owner"}`))
 			return
 		}
 		workspaceRequests.Add(1)
@@ -149,7 +167,7 @@ func TestPreflightWorkspaceRetryStopsOnShutdown(t *testing.T) {
 	t.Cleanup(func() { retrySleep = previousSleep })
 	d := &Daemon{client: NewClient(server.URL), logger: captureLogger(&bytes.Buffer{})}
 	d.client.SetToken("mul_test")
-	if err := d.preflightAuth(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := d.preflightAuth(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("startup after shutdown = %v, want context cancellation", err)
 	}
 	select {
