@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ApiError } from "@multica/core/api";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { renderWithI18n } from "../../test/i18n";
@@ -241,22 +242,23 @@ describe("WakeupCreateForm", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      const user = userEvent.setup();
       await renderForm();
       await chooseCondition("在某个时间");
-      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
+      await user.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
 
       const timeInput = screen.getByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...");
       fireEvent.change(timeInput, { target: { value: "fri 3pm" } });
 
       // Switch to 1h preset and back to custom — saved draft value must display again.
-      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 自定义时间/ }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: "1 小时后" }));
+      await user.click(screen.getByRole("button", { name: /在某个时间: 自定义时间/ }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "1 小时后" }));
       await waitFor(() =>
         expect(screen.queryByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...")).toBeNull(),
       );
-      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
-      fireEvent.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
+      await user.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
+      await user.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
 
       const restoredInput = await screen.findByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...");
       expect((restoredInput as HTMLInputElement).value).toMatch(/12月25日|Dec 25/);
