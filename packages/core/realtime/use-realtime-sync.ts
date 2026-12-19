@@ -96,6 +96,7 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
+import { patchAgentStatusFromEvent } from "../workspace/ws-updaters";
 import { memberLimitKeys } from "../billing/member-limit";
 import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
@@ -1478,8 +1479,9 @@ export function useRealtimeSync(
       // The agent list (with the agent details under it) and the runtime
       // lists also stay mounted in every tab, and every runtime that goes
       // offline or comes back sends daemon:register to the whole workspace,
-      // so they take the same coalesced refresh. agent:* includes the
-      // agent:status sent whenever a run starts or ends.
+      // so they take the same coalesced refresh. Task-lifecycle `agent:status`
+      // events (status_only: true) only change status and updated_at, so patch
+      // cached rows in place instead of refetching the full list.
       if (
         prefix === "agent" ||
         prefix === "daemon" ||
@@ -1488,15 +1490,22 @@ export function useRealtimeSync(
       ) {
         const wsId = getCurrentWsId();
         if (wsId) {
-          // daemon:*: shared agents may carry a redacted runtime liveness
-          // projection, so the agent list refreshes even when the private
-          // runtime is absent from this member's runtime list.
-          // skill:updated / skill:deleted: agent lists and details embed
-          // skill summaries (description, restricted flag) used by the skills
-          // tab and duplication; an edit or a visibility change rewrites them.
-          const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
-          if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
-          markForCoalescedRefresh(qc, wsId, filters);
+          if (
+            msg.type === "agent:status" &&
+            patchAgentStatusFromEvent(qc, wsId, msg.payload)
+          ) {
+            // Cached list and detail rows were updated in place.
+          } else {
+            // daemon:*: shared agents may carry a redacted runtime liveness
+            // projection, so the agent list refreshes even when the private
+            // runtime is absent from this member's runtime list.
+            // skill:updated / skill:deleted: agent lists and details embed
+            // skill summaries (description, restricted flag) used by the skills
+            // tab and duplication; an edit or a visibility change rewrites them.
+            const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
+            if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
+            markForCoalescedRefresh(qc, wsId, filters);
+          }
         }
       }
       if (prefix === "inbox") {
