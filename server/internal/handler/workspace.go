@@ -1328,8 +1328,8 @@ func (h *Handler) purgeWorkspaceBulkData(ctx context.Context, workspaceID pgtype
 	if err := h.purgeWorkspaceAgentTasks(ctx, workspaceID); err != nil {
 		return "purge tasks", err
 	}
-	if err := h.purgeWorkspaceIssueFeed(ctx, workspaceID); err != nil {
-		return "purge issue activity", err
+	if err := h.purgeWorkspaceIssueLeaves(ctx, workspaceID); err != nil {
+		return "purge issue leaf rows", err
 	}
 	return "", nil
 }
@@ -1419,22 +1419,45 @@ func (h *Handler) purgeOwnerTasks(ctx context.Context, kind workspaceTaskOwnerKi
 	}
 }
 
-// purgeWorkspaceIssueFeed deletes the workspace's issue activity and inbox rows
-// one page of issues per transaction (DeleteWorkspaceIssueFeedBatch).
-func (h *Handler) purgeWorkspaceIssueFeed(ctx context.Context, workspaceID pgtype.UUID) error {
-	issues, err := h.Queries.ListWorkspaceIssueIDFirstPage(ctx, db.ListWorkspaceIssueIDFirstPageParams{
+// purgeWorkspaceIssueLeaves deletes the leaf rows of the workspace's issues
+// (activity, inbox rows, reactions) one page of issues per transaction
+// (DeleteWorkspaceIssueLeafBatch).
+func (h *Handler) purgeWorkspaceIssueLeaves(ctx context.Context, workspaceID pgtype.UUID) error {
+	return walkWorkspaceIssuePages(ctx, h.Queries, workspaceID, func(page []pgtype.UUID) error {
+		if err := h.inWorkspaceDeleteBatch(ctx, func(qtx *db.Queries) error {
+			return qtx.DeleteWorkspaceIssueLeafBatch(ctx, db.DeleteWorkspaceIssueLeafBatchParams{
+				IssueIds: page, WorkspaceID: workspaceID,
+			})
+		}); err != nil {
+			return fmt.Errorf("delete issue leaf page: %w", err)
+		}
+		return nil
+	})
+}
+
+// deleteWorkspaceIssueLeaves is purgeWorkspaceIssueLeaves inside the teardown
+// transaction: it catches the leaf rows written between the purge and the
+// workspace lock, after which the write fence admits no more.
+func deleteWorkspaceIssueLeaves(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID) error {
+	return walkWorkspaceIssuePages(ctx, qtx, workspaceID, func(page []pgtype.UUID) error {
+		return qtx.DeleteWorkspaceIssueLeafBatch(ctx, db.DeleteWorkspaceIssueLeafBatchParams{
+			IssueIds: page, WorkspaceID: workspaceID,
+		})
+	})
+}
+
+// walkWorkspaceIssuePages calls fn with the workspace's issue ids, one keyset
+// page of workspaceDeleteOwnerPageSize at a time.
+func walkWorkspaceIssuePages(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, fn func([]pgtype.UUID) error) error {
+	issues, err := q.ListWorkspaceIssueIDFirstPage(ctx, db.ListWorkspaceIssueIDFirstPageParams{
 		WorkspaceID: workspaceID, Limit: workspaceDeleteOwnerPageSize,
 	})
 	for err == nil && len(issues) > 0 {
 		page := issues
-		if err := h.inWorkspaceDeleteBatch(ctx, func(qtx *db.Queries) error {
-			return qtx.DeleteWorkspaceIssueFeedBatch(ctx, db.DeleteWorkspaceIssueFeedBatchParams{
-				IssueIds: page, WorkspaceID: workspaceID,
-			})
-		}); err != nil {
-			return fmt.Errorf("delete issue activity page: %w", err)
+		if err := fn(page); err != nil {
+			return err
 		}
-		issues, err = h.Queries.ListWorkspaceIssueIDPage(ctx, db.ListWorkspaceIssueIDPageParams{
+		issues, err = q.ListWorkspaceIssueIDPage(ctx, db.ListWorkspaceIssueIDPageParams{
 			WorkspaceID: workspaceID, ID: page[len(page)-1], Limit: workspaceDeleteOwnerPageSize,
 		})
 	}
@@ -1675,7 +1698,8 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	// sessions that already exist: a CreateChatSession committing inside the
 	// delete window would otherwise slip in a session nobody locked, and its
 	// restore would outlive the cascade the same way. Holding the workspace row
-	// FOR UPDATE blocks that insert on its workspace FK (FOR KEY SHARE).
+	// FOR UPDATE blocks that insert on the workspace write fence (FOR KEY SHARE,
+	// see LockWorkspaceForDelete), as it does every other workspace-owned write.
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return timings, workspaceDeleteStepError{step: "begin", err: err}
@@ -1783,6 +1807,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 				_, err := tx.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, wsID)
 				return err
 			},
+		},
+		{
+			name: "delete issue leaf rows",
+			run:  func() error { return deleteWorkspaceIssueLeaves(ctx, qtx, wsID) },
 		},
 		{
 			name: "delete leaf data",
