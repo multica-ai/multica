@@ -30,6 +30,7 @@ func TestChatLastMessagePreview(t *testing.T) {
 			strings.Repeat("a", chatLastMessagePreviewMaxRunes-1) + " b",
 			strings.Repeat("a", chatLastMessagePreviewMaxRunes-1)},
 		{"capped by runes, not bytes", long, string([]rune(long)[:chatLastMessagePreviewMaxRunes])},
+		{"Telepathy markers dropped", "⟪telepathy:share⟫ Heads up: 90% full.\n<<telepathy>> Clear it?", "Heads up: 90% full. Clear it?"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
