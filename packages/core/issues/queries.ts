@@ -1,10 +1,12 @@
 import {
+  focusManager,
   infiniteQueryOptions,
   keepPreviousData,
   queryOptions,
   type QueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { isUnavailableIssueError } from "./read-state";
 import type {
   Issue,
   IssueAssigneeType,
@@ -484,10 +486,25 @@ export function sidebarIssuesOptions(
   });
 }
 
+// Mounted detail views (issue page, side peek, pinned sidebar items, team rows)
+// stay mounted across workspace navigation. A hidden tab skips WS-reconnect and
+// browser-`online` refetches and catches up via `refetchOnWindowFocus` once
+// shown. Because global `staleTime` is `Infinity`, focusing a tab that did not
+// miss an invalidation fires no request.
+function refetchDetailOnReconnectWhileShown(): boolean {
+  return focusManager.isFocused();
+}
+
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
     queryFn: () => api.getIssue(id),
+    refetchOnWindowFocus: (query) =>
+      !(
+        query.state.data === undefined &&
+        isUnavailableIssueError(query.state.error)
+      ),
+    refetchOnReconnect: refetchDetailOnReconnectWhileShown,
   });
 }
 

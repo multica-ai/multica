@@ -4,7 +4,7 @@ import { ApiError } from "../api/errors";
 import type { Issue } from "../types";
 
 /** Only authentication and opaque access/not-found refusals imply unavailable. */
-function isUnavailable(error: unknown): boolean {
+export function isUnavailableIssueError(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404);
 }
 
@@ -19,7 +19,7 @@ export function useIssueReadState(
   const pending = useRef<{ scope: string } | null>(null);
   const isRetrying = attempt?.scope === scope;
   const failed = query.data === undefined && query.isError;
-  const notFound = failed && isUnavailable(query.error);
+  const notFound = failed && isUnavailableIssueError(query.error);
   const loadFailed = query.data === undefined && ((failed && !notFound) || isRetrying);
 
   const retry = async () => {

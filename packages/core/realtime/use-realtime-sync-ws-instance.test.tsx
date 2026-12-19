@@ -155,17 +155,18 @@ describe("useRealtimeSync — ws instance change", () => {
     rerender({ ws: ws2 });
 
     // Should have called invalidateQueries for all workspace-scoped keys
-    // (18 workspace-scoped [incl. property definitions, workflows, saved views
-    // view preferences, and docs] + 5 per-issue prefixes + the workspace
-    // working-agents projection + 6 per-chat prefixes + 1 workspaceKeys.list()
-    // + 1 cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 36 calls). The agent
-    // and runtime lists go through the coalesced refresh instead.
+    // (19 workspace-scoped [incl. split issue non-detail + detail pass,
+    // property definitions, workflows, saved views, view preferences, and docs]
+    // + 5 per-issue prefixes + the workspace working-agents projection + 6
+    // per-chat prefixes + 1 workspaceKeys.list() + 1 cross-workspace inbox
+    // unread summary + 1 issue unread marks + 1 subscribed issue ids + 1
+    // account invitation list = 37 calls). The agent and runtime lists go
+    // through the coalesced refresh instead.
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(36));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(37));
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
