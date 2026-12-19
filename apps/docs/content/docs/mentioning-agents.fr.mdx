@@ -80,6 +80,8 @@ La réorientation vous permet de joindre un agent en cours d'exécution. Telepat
 
 L'agent se sert aussi de Telepathy pour répondre quand vous lui demandez quelque chose pendant qu'il travaille.
 
+Telepathy a son propre style partout où il apparaît : un accent violet et une icône d'ondes, avec la mention **Telepathy · exécution en cours**, ou **Telepathy · exécution terminée** une fois l'exécution finie. Vous le voyez sur la carte, sur l'étape dans les étapes en direct et la transcription de l'exécution, sur l'élément de la boîte de réception et dans le titre de la notification.
+
 Le message apparaît là où se déroule l'exécution : dans le fil de la tâche, sous le commentaire qui a déclenché l'exécution, ou dans le chat. Il est signalé comme provenant d'une exécution en cours, possède sa propre zone de réponse, et vous êtes notifié dans votre boîte de réception et par notification push, comme pour une mention.
 
 - **Répondre sur la carte.** Tant que l'exécution est en cours, votre réponse rejoint cette exécution. L'agent la lit à l'étape suivante, comme un commentaire de réorientation. Si l'agent attend votre réponse, la carte l'indique, et la réponse va directement à la commande en attente.
@@ -94,7 +96,7 @@ Les agents envoient des messages Telepathy de trois façons :
 |---|---|---|
 | CLI | `multica telepathy send "<message>"`, avec `--kind share` pour un message Pour info ; ajoutez `--wait` à une question pour bloquer jusqu'à l'arrivée de la réponse | Tous les runtimes |
 | Outil | L'outil `telepathy_send` (avec `kind` : `ask` ou `share`) et `telepathy_wait` du serveur MCP local du daemon | Les runtimes qui chargent les serveurs MCP gérés par Multica |
-| Marqueur | Une ligne du texte de réponse de l'agent qui commence par `⟪telepathy⟫ ` (une question) ou `⟪telepathy:share⟫ ` (un message Pour info) suivi du message | Tous les runtimes ; lu aussi dans le raisonnement quand le runtime le diffuse mot pour mot |
+| Marqueur | Une ligne du texte de réponse de l'agent qui commence par `⟪telepathy⟫ ` (une question) ou `⟪telepathy:share⟫ ` (un message Pour info) suivi du message | Tous les runtimes, dans le texte écrit ; dans le raisonnement seulement sur Oh-My-Pi, qui le diffuse mot pour mot (le raisonnement de Claude Code arrive au daemon sans texte) |
 
 Le daemon n'envoie une ligne de marqueur qu'une seule fois. Il ne lit qu'un marqueur bien formé en début de ligne, jamais à l'intérieur d'un bloc de code.
 

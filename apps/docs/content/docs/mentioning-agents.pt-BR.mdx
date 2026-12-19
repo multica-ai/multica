@@ -80,6 +80,8 @@ O direcionamento permite que você alcance um agente em execução. Telepathy fu
 
 O agente também usa Telepathy para responder quando você pergunta algo a ele enquanto ele trabalha.
 
+Telepathy tem um visual próprio onde quer que apareça: um destaque violeta e um ícone de ondas, com o rótulo **Telepathy · execução ativa**, ou **Telepathy · execução encerrada** quando a execução termina. Você o vê no cartão, na etapa entre as etapas ao vivo e na transcrição da execução, no item da caixa de entrada e no título da notificação.
+
 A mensagem aparece onde a execução acontece: na discussão da tarefa, abaixo do comentário que disparou a execução, ou no chat. Ela é marcada como vinda de uma execução em andamento, tem sua própria caixa de resposta, e você é notificado na caixa de entrada e por push, como em uma menção.
 
 - **Responda no cartão.** Enquanto a execução está em andamento, sua resposta entra nessa execução. O agente a lê na próxima etapa, como um comentário de direcionamento. Se o agente estiver aguardando sua resposta, o cartão indica isso, e a resposta vai direto para o comando em espera.
@@ -94,7 +96,7 @@ Os agentes enviam mensagens de Telepathy de três formas:
 |---|---|---|
 | CLI | `multica telepathy send "<message>"`, com `--kind share` para um aviso; adicione `--wait` a uma pergunta para bloquear até a resposta chegar | Todos os runtimes |
 | Ferramenta | A ferramenta `telepathy_send` (com `kind`: `ask` ou `share`) e `telepathy_wait` do servidor MCP local do daemon | Runtimes que carregam servidores MCP gerenciados pelo Multica |
-| Marcador | Uma linha do texto de resposta do agente que começa com `⟪telepathy⟫ ` (uma pergunta) ou `⟪telepathy:share⟫ ` (um aviso) seguido da mensagem | Todos os runtimes; também lido do raciocínio quando o runtime o transmite literalmente |
+| Marcador | Uma linha do texto de resposta do agente que começa com `⟪telepathy⟫ ` (uma pergunta) ou `⟪telepathy:share⟫ ` (um aviso) seguido da mensagem | Todos os runtimes, no texto escrito; no raciocínio só no Oh-My-Pi, que o transmite literalmente (o raciocínio do Claude Code chega ao daemon sem texto) |
 
 O daemon envia uma linha de marcador uma única vez. Ele lê apenas um marcador bem formado no início de uma linha, nunca dentro de um bloco de código.
 
