@@ -302,22 +302,67 @@ func finishUndecidedRefresh(m *Manager, addr address) {
 }
 
 // TestScheduleChaseBounded proves the chase window terminates (acceptance
-// criterion 7): after maxChaseAttempts the address stops being rescheduled.
+// criterion 7): consecutive timed retries stop after maxChaseAttempts.
 func TestScheduleChaseBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := NewManager(enabledClient(t), nil, nil, nil)
 		addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1}
-		for i := range maxChaseAttempts {
-			finishUndecidedRefresh(m, addr)
-			if m.attempts[addr] != i+1 {
-				t.Fatalf("attempt %d recorded as %d", i+1, m.attempts[addr])
-			}
-		}
 		finishUndecidedRefresh(m, addr)
+		retries := 0
+		for {
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if len(m.queue) == 0 {
+				break
+			}
+			if <-m.queue != addr {
+				t.Fatal("chase queued the wrong address")
+			}
+			retries++
+			// The retried fetch is still undecided.
+			m.mu.Lock()
+			m.inFlight[addr] = true
+			m.mu.Unlock()
+			m.finish(addr, true)
+		}
+		if retries != maxChaseAttempts {
+			t.Fatalf("chase ran %d timed retries, want %d", retries, maxChaseAttempts)
+		}
+		if len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+			t.Fatal("chase past the cap retained state")
+		}
+	})
+}
+
+// TestChaseBurstKeepsScheduledRetry: undecided webhook refreshes count toward
+// the cap, but reaching it must not cancel the retry already scheduled.
+func TestChaseBurstKeepsScheduledRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1}
+		for range maxChaseAttempts + 1 {
+			finishUndecidedRefresh(m, addr)
+		}
+		m.mu.Lock()
+		attempts, scheduled := m.attempts[addr], m.chaseTimers[addr] != nil
+		m.mu.Unlock()
+		if attempts != maxChaseAttempts || !scheduled {
+			t.Fatalf("burst left attempts=%d scheduled=%v, want capped count and the first retry", attempts, scheduled)
+		}
+		time.Sleep(m.chaseBackoff[0])
+		synctest.Wait()
+		if len(m.queue) != 1 || <-m.queue != addr {
+			t.Fatal("burst canceled the scheduled retry")
+		}
+		// The retry is still undecided; the window is exhausted, so it stops.
+		m.mu.Lock()
+		m.inFlight[addr] = true
+		m.mu.Unlock()
+		m.finish(addr, true)
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		if len(m.attempts)+len(m.chaseTimers)+len(m.queue) != 0 {
-			t.Fatal("chase past the cap retained state or queued a refresh")
+		if len(m.queue)+len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+			t.Fatal("exhausted chase kept retrying or retained state")
 		}
 	})
 }

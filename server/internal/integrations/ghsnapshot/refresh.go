@@ -699,16 +699,23 @@ func (m *Manager) cancelChaseLocked(addr address) {
 // by maxChaseAttempts so an endlessly-pending CI or a wedged mergeability
 // verdict can never spin forever (acceptance criterion 7).
 func (m *Manager) scheduleChaseLocked(addr address) {
-	attempt := m.attempts[addr]
-	if attempt >= maxChaseAttempts || (m.ctx != nil && m.ctx.Err() != nil) {
+	if m.ctx != nil && m.ctx.Err() != nil {
 		m.cancelChaseLocked(addr)
 		return
 	}
-	// Count every undecided refresh, but keep the earliest deadline.
-	m.attempts[addr] = attempt + 1
+	attempt := m.attempts[addr]
 	if m.chaseTimers[addr] != nil {
+		// Count every undecided refresh, but keep the earliest deadline. The
+		// cap only stops new retries: a burst of undecided webhooks must not
+		// cancel the retry that is already scheduled.
+		m.attempts[addr] = min(attempt+1, maxChaseAttempts)
 		return
 	}
+	if attempt >= maxChaseAttempts {
+		m.cancelChaseLocked(addr)
+		return
+	}
+	m.attempts[addr] = attempt + 1
 	delay := m.chaseBackoff[min(attempt, len(m.chaseBackoff)-1)]
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
