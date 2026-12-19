@@ -18,6 +18,7 @@ const flushRunbook = vi.hoisted(() => vi.fn<() => string | null>(() => null));
 const mockCreateAutopilot = vi.hoisted(() => vi.fn());
 const mockUpdateAutopilot = vi.hoisted(() => vi.fn());
 
+vi.mock("@multica/core/auth", () => ({ useAuthStore: () => undefined }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
 

@@ -20,13 +20,21 @@ func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue
 	if accepted.WorkspaceID != issue.WorkspaceID || accepted.IssueID != issue.ID {
 		return db.AgentTaskQueue{}, fmt.Errorf("accepted comment scope does not match issue")
 	}
+	if accepted.RuntimeRequesterUserID.Valid && (accepted.ActorType != "member" || accepted.RuntimeRequesterUserID != accepted.ActorID) {
+		return db.AgentTaskQueue{}, ErrAttributionFailClosed
+	}
+	originatorOverride := accepted.RuntimeRequesterUserID
+	var stickySourceTaskID pgtype.UUID
+	if !originatorOverride.Valid {
+		stickySourceTaskID = accepted.RuntimeSourceTaskID
+	}
 	if issueAssignee && !squadID.Valid {
 		if issue.AssigneeID != accepted.AgentID {
 			return db.AgentTaskQueue{}, fmt.Errorf("accepted comment recipient is no longer assigned")
 		}
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, originatorOverride, stickySourceTaskID, pgtype.Timestamptz{}, origin, false, false, &accepted)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, &accepted)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, originatorOverride, stickySourceTaskID, origin, false, false, &accepted)
 }
 
 func (s *TaskService) attributionForAcceptedComment(ctx context.Context, accepted db.CommentDeliveryObligation, source attribution.Source) (attribution.Result, error) {
@@ -64,7 +72,7 @@ func acceptedCommentAgentRunnable(agent db.Agent) error {
 	if agent.ArchivedAt.Valid {
 		return ErrAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	if !AgentHasRuntimeBinding(agent) {
 		return ErrAgentNoRuntime
 	}
 	return nil
@@ -72,7 +80,10 @@ func acceptedCommentAgentRunnable(agent db.Agent) error {
 
 // WithAcceptedCommentWrite holds the accepted input through the queue mutation.
 // Prepare overlays before calling it, and publish events only after it returns.
-func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Issue, expectedAgent db.Agent, accepted db.CommentDeliveryObligation, originator, accountable pgtype.UUID, write func(*db.Queries, pgtype.Text) error) error {
+// targetRuntimeID names the runtime row the queue write targets for a smart
+// agent (or pgtype.UUID{} when the write does not bind a runtime row); fixed
+// agents always fence their bound agent.RuntimeID.
+func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Issue, expectedAgent db.Agent, accepted db.CommentDeliveryObligation, targetRuntimeID, originator, accountable pgtype.UUID, write func(*db.Queries, pgtype.Text) error) error {
 	if s.TxStarter == nil {
 		return fmt.Errorf("accepted comment write requires a transaction")
 	}
@@ -91,7 +102,11 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if err := acceptedCommentAgentRunnable(agent); err != nil {
 		return err
 	}
-	locked, err := q.LockCommentDeliveryOwners(ctx, db.LockCommentDeliveryOwnersParams{AgentID: agent.ID, IssueID: accepted.IssueID, RuntimeID: agent.RuntimeID})
+	ownerRuntimeID := targetRuntimeID
+	if agent.ShareRuntime {
+		ownerRuntimeID = agent.RuntimeID
+	}
+	locked, err := q.LockCommentDeliveryOwners(ctx, db.LockCommentDeliveryOwnersParams{AgentID: agent.ID, IssueID: accepted.IssueID, RuntimeID: ownerRuntimeID})
 	if err != nil {
 		return err
 	}
@@ -117,7 +132,15 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if err := acceptedCommentAgentRunnable(agent); err != nil {
 		return err
 	}
-	if agent.OwnerID != expectedAgent.OwnerID || agent.RuntimeID != expectedAgent.RuntimeID || agent.PermissionMode != expectedAgent.PermissionMode || !agent.UpdatedAt.Time.Equal(expectedAgent.UpdatedAt.Time) {
+	if agent.OwnerID != expectedAgent.OwnerID ||
+		agent.RuntimeID != expectedAgent.RuntimeID ||
+		agent.ShareRuntime != expectedAgent.ShareRuntime ||
+		agent.RecommendedCli != expectedAgent.RecommendedCli ||
+		agent.PermissionMode != expectedAgent.PermissionMode ||
+		!agent.UpdatedAt.Time.Equal(expectedAgent.UpdatedAt.Time) {
+		return ErrCommentDeliveryChanged
+	}
+	if !agent.ShareRuntime && accepted.RuntimeRequesterUserID.Valid && (accepted.ActorType != "member" || accepted.RuntimeRequesterUserID != accepted.ActorID) {
 		return ErrCommentDeliveryChanged
 	}
 	currentIssue, err := q.GetIssue(ctx, accepted.IssueID)

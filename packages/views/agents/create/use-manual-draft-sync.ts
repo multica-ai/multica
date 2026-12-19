@@ -14,6 +14,7 @@ import {
   toStoredAgentDraft,
   useManualAgentDraftStore,
   type AgentDraft,
+  type StoredAgentDraft,
 } from "@multica/core/agents";
 
 /**
@@ -40,15 +41,29 @@ export function useManualDraftSync(options: {
   /** False until a duplicate has finished seeding; saving before then would
    *  persist the empty form the seed is about to replace. */
   ready: boolean;
+  /** False while an initial preference seed is resolving so an untouched or
+   *  partially seeded form is not written over storage prematurely. */
+  saveReady?: boolean;
+  /** Serialized auto-seeded baseline; drafts still matching it are not saved. */
+  baselineDraft?: StoredAgentDraft | null;
   /** The runtime chosen in step 1. It outranks the stored draft's, whose
    *  per-runtime fields are dropped when the two differ. */
   runtimeId?: string | null;
-}): void {
-  const { duplicateId, draft, setDraft, ready, runtimeId } = options;
+}): { restored: boolean; restoredFromStorage: boolean } {
+  const {
+    duplicateId,
+    draft,
+    setDraft,
+    ready,
+    saveReady = true,
+    baselineDraft,
+    runtimeId,
+  } = options;
   const owner = manualDraftOwner(duplicateId);
 
   const setStored = useManualAgentDraftStore((state) => state.setDraft);
   const [restored, setRestored] = useState(false);
+  const [restoredFromStorage, setRestoredFromStorage] = useState(false);
 
   useEffect(() => {
     if (restored || !ready) return;
@@ -60,6 +75,7 @@ export function useManualDraftSync(options: {
       const persisted = useManualAgentDraftStore.getState().draft.byOwner[owner];
       if (persisted) {
         const stored = fromStoredAgentDraft(persisted.draft, persisted.runtimeId);
+        setRestoredFromStorage(true);
         setDraft(
           runtimeId && runtimeId !== stored.runtimeId
             ? applyDraftRuntimeChange(stored, runtimeId)
@@ -74,15 +90,22 @@ export function useManualDraftSync(options: {
   }, [owner, ready, restored, runtimeId, setDraft]);
 
   useEffect(() => {
-    if (!restored) return;
+    if (!restored || !saveReady) return;
     const current = useManualAgentDraftStore.getState().draft;
     setStored(
-      setManualDraftEntry(current, owner, {
-        runtimeId: draft.runtimeId,
-        draft: toStoredAgentDraft(draft, null),
-      }),
+      setManualDraftEntry(
+        current,
+        owner,
+        {
+          runtimeId: draft.runtimeId,
+          draft: toStoredAgentDraft(draft, null),
+        },
+        baselineDraft,
+      ),
     );
-  }, [draft, owner, restored, setStored]);
+  }, [baselineDraft, draft, owner, restored, saveReady, setStored]);
+
+  return { restored, restoredFromStorage };
 }
 
 /** Drops this flow's slot once its agent exists, leaving other flows alone. */

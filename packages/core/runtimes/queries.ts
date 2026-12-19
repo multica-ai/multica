@@ -7,6 +7,8 @@ export const runtimeKeys = {
   listMine: (wsId: string) => [...runtimeKeys.all(wsId), "list", "mine"] as const,
   restart: (wsId: string, ownerId: string, machine: string) =>
     [...runtimeKeys.all(wsId), "restart", ownerId, machine] as const,
+  preference: (wsId: string) =>
+    [...runtimeKeys.all(wsId), "preference"] as const,
   usage: (rid: string, days: number, tz: string) =>
     ["runtimes", "usage", rid, days, tz] as const,
   usageByAgent: (rid: string, days: number, tz: string) =>
@@ -74,5 +76,12 @@ export function runtimeListOptions(wsId: string, owner?: "me", wsSlug?: string) 
   return queryOptions({
     queryKey: owner === "me" ? runtimeKeys.listMine(wsId) : runtimeKeys.list(wsId),
     queryFn: () => api.listRuntimes({ workspace_id: wsId, owner }, wsSlug),
+  });
+}
+
+export function userRuntimePreferenceOptions(wsId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.preference(wsId),
+    queryFn: () => api.getUserRuntimePreference(),
   });
 }

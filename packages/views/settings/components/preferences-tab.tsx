@@ -49,6 +49,7 @@ import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
+import { RuntimePreferenceSection } from "./runtime-preference-section";
 import {
   SettingsCard,
   SettingsRow,
@@ -112,6 +113,8 @@ export function PreferencesTab() {
       >
         <IssueFieldsMatrix />
       </SettingsSection>
+
+      <RuntimePreferenceSection />
     </SettingsTab>
   );
 }

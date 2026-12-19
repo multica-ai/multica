@@ -3,6 +3,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
+import { useCommentRuntimeOriginator } from "./comment-runtime-originator";
 import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Card } from "@multica/ui/components/ui/card";
@@ -179,12 +180,20 @@ interface CommentCardProps {
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
     attachments?: Attachment[],
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
   ) => Promise<string | boolean>;
   onReplyAccepted?: (commentId: string) => void;
   onRetryPendingComment?: (clientId: string) => void;
   onEditPendingComment?: (clientId: string) => void;
   onDiscardPendingComment?: (clientId: string) => void;
-  onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
+  onEdit: (
+    commentId: string,
+    content: string,
+    attachmentIds: string[],
+    suppressAgentIds: string[] | undefined,
+    contentBase: string | undefined,
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
+  ) => Promise<void>;
   onDelete: (commentId: string) => void;
   onToggleReaction: (commentId: string, emoji: string) => void;
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
@@ -417,7 +426,14 @@ const NEVER_STEER = () => false;
 function useEditAttachmentState(
   issueId: string,
   entry: TimelineEntry,
-  onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>,
+  onEdit: (
+    commentId: string,
+    content: string,
+    attachmentIds: string[],
+    suppressAgentIds?: string[],
+    contentBase?: string,
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
+  ) => Promise<void>,
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
@@ -425,6 +441,7 @@ function useEditAttachmentState(
   const [initialValue, setInitialValue] = useState(entry.content ?? "");
   const [initialContentBase, setInitialContentBase] = useState(entry.content ?? "");
   const [revisionConflict, setRevisionConflict] = useState(false);
+  const runtimeOriginator = useCommentRuntimeOriginator(`edit:${issueId}:${entry.id}` as const);
   const editorRef = useRef<ContentEditorRef>(null);
   // Saving mid-upload would persist the edit without the file the user just
   // pasted in — same failure as posting a new comment.
@@ -477,6 +494,7 @@ function useEditAttachmentState(
   );
 
   const resetState = () => {
+    runtimeOriginator.clear();
     setEditing(false);
     setRevisionConflict(false);
     setContent(entry.content ?? "");
@@ -552,7 +570,7 @@ function useEditAttachmentState(
       const attachmentsChanged = !sameIdSet(activeIds, (entry.attachments ?? []).map((a) => a.id));
       // Nothing changed — close the editor without a write. Accepted, so
       // onAccepted resets the edit state.
-      if (trimmed === (entry.content ?? "").trim() && !attachmentsChanged) {
+      if (trimmed === (entry.content ?? "").trim() && !attachmentsChanged && runtimeOriginator.requestArgs(trimmed).length === 0) {
         return true;
       }
       const { suppressAgentIds } = routing;
@@ -563,6 +581,7 @@ function useEditAttachmentState(
           activeIds,
           suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
           initialContentBase,
+          ...runtimeOriginator.requestArgs(trimmed),
         );
         setRevisionConflict(false);
         return true;
@@ -597,6 +616,7 @@ function useEditAttachmentState(
 
   return {
     editing,
+    runtimeOriginator,
     saving,
     uploading: gate.uploading,
     onUploadingChange: gate.onUploadingChange,
@@ -929,7 +949,14 @@ function CommentRow({
   hasReplies?: boolean;
   /** True when this row is the deep-link target currently being highlighted. */
   isHighlighted?: boolean;
-  onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
+  onEdit: (
+    commentId: string,
+    content: string,
+    attachmentIds: string[],
+    suppressAgentIds: string[] | undefined,
+    contentBase: string | undefined,
+    ...routingArgs: import("./comment-runtime-originator").CommentRoutingArgs
+  ) => Promise<void>;
   onDelete: (commentId: string) => void;
   onToggleReaction: (commentId: string, emoji: string) => void;
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
@@ -1161,6 +1188,7 @@ function CommentRow({
               placeholder={t(($) => $.comment.edit_placeholder)}
               onUpdate={(md) => {
                 edit.setContent(md);
+                      edit.runtimeOriginator.prune(md);
                 if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
                 else edit.clearDraft(edit.draftKey);
               }}
@@ -1169,6 +1197,8 @@ function CommentRow({
               onUploadingChange={edit.onUploadingChange}
               debounceMs={100}
               currentIssueId={issueId}
+              enableRuntimeAgentMentions
+                    onMentionSelect={edit.runtimeOriginator.select}
               attachments={edit.editorAttachments}
             />
           </div>
@@ -1921,6 +1951,7 @@ function CommentCardImpl({
                     placeholder={t(($) => $.comment.edit_placeholder)}
                     onUpdate={(md) => {
                       edit.setContent(md);
+                      edit.runtimeOriginator.prune(md);
                       if (md.trim().length > 0) edit.setDraft(edit.draftKey, md);
                       else edit.clearDraft(edit.draftKey);
                     }}
@@ -1929,6 +1960,8 @@ function CommentCardImpl({
                     onUploadingChange={edit.onUploadingChange}
                     debounceMs={100}
                     currentIssueId={issueId}
+                    enableRuntimeAgentMentions
+                    onMentionSelect={edit.runtimeOriginator.select}
                     attachments={edit.editorAttachments}
                   />
                 </div>
@@ -2098,12 +2131,12 @@ function CommentCardImpl({
                   draftKey={threadDraftKey}
                   onEditAnnotation={(id) => annotation.editAnnotation(id, true)}
                   steerByDefault={steerThreadRunByDefault}
-                  onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments) => {
+                  onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments, ...routingArgs) => {
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;
                     if (isReplyTargetMissing(targetId)) return Promise.resolve(false);
-                    return attachments?.length
-                      ? onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, attachments)
+                    return attachments?.length || routingArgs.length
+                      ? onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds, attachments, ...routingArgs)
                       : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds);
                   }}
                   optimistic
