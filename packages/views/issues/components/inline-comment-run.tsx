@@ -25,7 +25,8 @@ import { TruncatedTooltip } from "@multica/ui/components/common/truncated-toolti
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
-import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
+import { buildSteps, groupSteps, isCallStep, isGroupRow, telepathyCallStep, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
+import { TelepathyStepContent } from "../../common/telepathy-step";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { runOutputKey } from "../utils/timeline-row-content";
@@ -266,7 +267,17 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const pendingCall = lastPendingCall(steps);
   const current = pendingCall ?? latest;
   // Keep the last activity visible after a tool returns, until new progress arrives.
-  const activitySummary = current && isCallStep(current)
+  const currentCall = current && isCallStep(current) ? current : null;
+  const currentTelepathy = currentCall ? telepathyCallStep(currentCall) : null;
+  // A Telepathy step says so: "Telepathy · <message>", or that the agent is
+  // holding for the reply.
+  const telepathyDetail = currentTelepathy
+    && (currentTelepathy.action === "wait" || (currentTelepathy.waits && !currentCall?.result)
+      ? t(($) => $.telepathy.step_waiting)
+      : redactSecrets(currentTelepathy.message));
+  const activitySummary = currentTelepathy
+    ? [t(($) => $.telepathy.label), telepathyDetail].filter(Boolean).join(" · ")
+    : current && isCallStep(current)
     ? redactSecrets(traceToolArgSummary(current.call?.input, { formatText }) || current.tool)
     : current?.kind === "text" ? redactSecrets(formatText(current.item.content ?? ""))
     : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
@@ -558,13 +569,19 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : t(($) => $.inline_run.error);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
+  // A Telepathy send or wait is a message to the person: its own accent and
+  // label in place of the tool line.
+  const telepathy = call ? telepathyCallStep(row) : null;
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
-    <TruncatedTooltip content={tooltip}>
+    <TruncatedTooltip content={telepathy ? telepathy.message : tooltip}>
       <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        {telepathy ? <TelepathyStepContent step={telepathy} live={live} waiting={pending} />
+          : <>
         {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
-        {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+          </>}
+        {(grouped || (call && !telepathy)) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
           {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
         </span>}
         <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />

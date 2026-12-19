@@ -542,6 +542,8 @@ export interface ChatMessageEventPayload {
   content: string;
   task_id?: string;
   created_at: string;
+  /** Set for a message that is not an ordinary one, such as `"telepathy"`. */
+  message_kind?: string;
 }
 
 /** Owner-only system alert, also received while connected to another workspace. */
@@ -551,6 +553,8 @@ export interface ChatReplyNotificationPayload {
   message_id: string;
   title: string;
   body: string;
+  /** The alerted message's kind, when the server sends it (`"telepathy"`). */
+  message_kind?: string;
 }
 
 export interface ChatDonePayload {

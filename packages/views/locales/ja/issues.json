@@ -2280,6 +2280,15 @@
     "reply": "返信",
     "send_failed": "返信を送信できませんでした。もう一度お試しください。",
     "not_allowed": "{{name}} の実行には返信できません。",
-    "sensitive_reply_sent": "機密の返信を実行に送信しました"
+    "sensitive_reply_sent": "機密の返信を実行に送信しました",
+    "header_live": "Telepathy · 進行中の実行",
+    "header_ended": "Telepathy · 実行終了",
+    "group_ask_live": "{{name}} からの Telepathy の質問、進行中の実行",
+    "group_ask_ended": "{{name}} からの Telepathy の質問、実行終了",
+    "group_share_live": "{{name}} からの Telepathy のお知らせ、進行中の実行",
+    "group_share_ended": "{{name}} からの Telepathy のお知らせ、実行終了",
+    "step_waiting": "返信を待っています",
+    "marker_ask": "Telepathy の質問",
+    "marker_share": "Telepathy のお知らせ"
   }
 }

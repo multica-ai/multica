@@ -71,6 +71,9 @@ import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
+import { TelepathyRichContent } from "../telepathy-marked-content";
+import { TelepathyStepContent } from "../telepathy-step";
+import { TelepathyIcon, telepathyTone } from "../telepathy-tone";
 import { api } from "@multica/core/api";
 import {
   useTranscriptViewStore,
@@ -94,6 +97,7 @@ import {
   buildSteps,
   isCallStep,
   isGroupRow,
+  telepathyCallStep,
   rowCalls,
   toolKindTotals,
   type TraceCallStep,
@@ -258,6 +262,7 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
     return <Bot className={className} />;
   }
 
+  if (telepathyCallStep(step)) return <TelepathyIcon className={className} />;
   // Tool names differ per provider, so the input's shape picks the glyph.
   const input = step.call?.input;
   if (input) {
@@ -1818,7 +1823,7 @@ function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
       <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
       <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1 pr-2">
-        <RichContent
+        <TelepathyRichContent
           content={row.item.content ?? ""}
           density="compact"
           className="transcript-prose max-w-[62rem]"
@@ -1860,6 +1865,32 @@ function StepRow({
     : firstLineOf((row as TraceMessageStep).item.content);
   const pending = call !== null && isLive && !call.result;
   const selected = selectedSeq === row.seq;
+  const telepathy = call ? telepathyCallStep(call) : null;
+
+  if (telepathy) {
+    // A message to the person, not a tool call: its own icon, accent and
+    // label, the kind and the message, with the call one click away in the
+    // inspector like every other step.
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect(row.seq)}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors",
+          selected ? "bg-brand/8" : cn(telepathyTone.surface, "hover:bg-accent/40"),
+        )}
+      >
+        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+        <span
+          aria-hidden
+          className={cn("mt-0.5 w-0.5 self-stretch rounded-full", selected ? "bg-brand" : telepathyTone.rail)}
+        />
+        <TelepathyStepContent step={telepathy} live={isLive} waiting={pending} className="pt-px" />
+        <DurationCell ms={call?.durationMs} pending={pending} />
+      </button>
+    );
+  }
 
   return (
     <button

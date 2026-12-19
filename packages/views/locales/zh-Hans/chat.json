@@ -231,7 +231,9 @@
       "searching_code": "搜索代码",
       "making_edits": "修改文件",
       "searching_web": "搜索网页",
-      "fallback": "处理中"
+      "fallback": "处理中",
+      "telepathy_send": "正在发送 Telepathy 消息",
+      "telepathy_wait": "正在等你回复"
     }
   },
   "list": {

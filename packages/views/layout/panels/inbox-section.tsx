@@ -10,6 +10,8 @@ import { AlarmClock, Archive, ArchiveRestore, BellOff, BookCheck, Check, CheckCh
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { TelepathyIcon, telepathyTone } from "../../common/telepathy-tone";
+import { telepathyInboxKind } from "../../inbox/components/inbox-display";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
@@ -1102,6 +1104,25 @@ const InboxRow = memo(function InboxRow({
     </span>
   );
   const statusText = status && <span className="sr-only">, {statusLabelOf(status)}</span>;
+  // A live run's message keeps Telepathy's mark on the row itself, so it
+  // never reads as an ordinary notification, compact or not.
+  const telepathyKind = telepathyInboxKind(item);
+  const telepathyLabel =
+    telepathyKind === "ask"
+      ? t(($) => $.labels.telepathy_ask)
+      : telepathyKind === "share"
+        ? t(($) => $.labels.telepathy_share)
+        : t(($) => $.labels.telepathy);
+  const telepathyMark = item.type === "telepathy" && (
+    <span
+      data-testid="telepathy-inbox-mark"
+      data-telepathy-kind={telepathyKind ?? undefined}
+      className="flex shrink-0 items-center"
+    >
+      <TelepathyIcon aria-hidden className={cn("size-3.5", telepathyTone.icon)} />
+      <span className="sr-only">{telepathyLabel}, </span>
+    </span>
+  );
   const titleText = (
     <ShimmerText
       active={running}
@@ -1183,6 +1204,7 @@ const InboxRow = memo(function InboxRow({
           >
             {compact ? (
               <>
+                {telepathyMark}
                 {titleText}
                 {statusText}
                 {agentBadge}
@@ -1204,6 +1226,7 @@ const InboxRow = memo(function InboxRow({
             ) : (
               <>
                 <span className="flex min-w-0 items-center gap-2 leading-5">
+                  {telepathyMark}
                   {titleText}
                   {statusText}
                   {agentBadge || time}

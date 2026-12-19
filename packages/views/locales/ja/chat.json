@@ -231,7 +231,9 @@
       "searching_code": "コードを検索中",
       "making_edits": "編集中",
       "searching_web": "ウェブを検索中",
-      "fallback": "作業中"
+      "fallback": "作業中",
+      "telepathy_send": "Telepathy メッセージを送信中",
+      "telepathy_wait": "あなたの返信を待っています"
     }
   },
   "list": {

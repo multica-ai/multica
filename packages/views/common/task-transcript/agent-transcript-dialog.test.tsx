@@ -514,6 +514,49 @@ describe("AgentTranscriptDialog", () => {
     expect(useTranscriptViewStore.getState().selectedFilterKeys).toEqual(["tool:Bash"]);
   });
 
+  it("draws Telepathy sends and waits as Telepathy steps, never folded, with the detail one click away", () => {
+    renderDialog(
+      [
+        { seq: 1, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_send", callId: "c1", input: { message: "Which region?" } },
+        { seq: 2, type: "tool_result", tool: "mcp__multica-telepathy__telepathy_send", callId: "c1", output: "Sent (id tp-1)." },
+        { seq: 3, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_send", callId: "c2", input: { message: "Tests pass", kind: "share" } },
+        { seq: 4, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_send", callId: "c3", input: { message: "Deploying now", kind: "share" } },
+        { seq: 5, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_wait", callId: "c4", input: { id: "tp-1" } },
+        { seq: 6, type: "tool_use", tool: "Bash", callId: "c5", input: { command: "ls" } },
+      ],
+      { isLive: true },
+    );
+
+    const steps = screen.getAllByTestId("telepathy-step");
+    // Three sends in a row stay three rows; same-tool folding never hides one.
+    expect(steps.map((step) => step.getAttribute("data-telepathy-action"))).toEqual(["send", "send", "send", "wait"]);
+    expect(steps.map((step) => step.getAttribute("data-telepathy-kind"))).toEqual(["ask", "share", "share", "ask"]);
+    expect(steps[0]).toHaveTextContent("Telepathy · live run");
+    expect(steps[0]).toHaveTextContent("Question");
+    expect(steps[0]).toHaveTextContent("Which region?");
+    expect(steps[1]).toHaveTextContent("FYI");
+    expect(steps[3]).toHaveTextContent("Waiting for the reply");
+    expect(steps[0]!.querySelector(".icon-waves")).not.toBeNull();
+    expect(steps[0]!.closest("button")!.className).toContain("bg-pr-merged/5");
+    // An ordinary command is still an ordinary step.
+    expect(screen.getAllByRole("button", { name: /^Bash/ })).toHaveLength(1);
+
+    fireEvent.click(steps[0]!.closest("button")!);
+    expect(screen.getByText("Sent (id tp-1).")).toBeInTheDocument();
+  });
+
+  it("says a Telepathy step's run has ended once it has, and draws marker lines in prose as chips", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "multica telepathy send --kind share 'Shipped'" } },
+      { seq: 2, type: "text", content: "Done.\n\n⟪telepathy⟫ Can I close the issue?" },
+    ]);
+    expect(screen.getByTestId("telepathy-step")).toHaveTextContent("Telepathy · run ended");
+    const chip = screen.getByTestId("telepathy-marker-chip");
+    expect(chip).toHaveAttribute("data-telepathy-kind", "ask");
+    expect(chip).toHaveTextContent("Can I close the issue?");
+    expect(screen.getByTestId("rich-content")).toHaveTextContent("Done.");
+  });
+
   it("folds a call and its result into one step instead of two rows", () => {
     renderDialog([
       { seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls" } },

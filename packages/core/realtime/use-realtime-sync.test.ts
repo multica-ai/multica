@@ -1034,6 +1034,29 @@ describe("handleInboxNew", () => {
 
     expect(webBanners).toHaveLength(0);
   });
+
+  it("titles a Telepathy item's banner Telepathy · {agent}", async () => {
+    const qc = createQueryClient();
+    qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace()]);
+    qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
+      preferences: { system_notifications: "all" },
+    });
+    qc.setQueryData(workspaceKeys.agents("ws-a"), [{ id: "agent-1", name: "Lambda" }]);
+    const showNotification = stubDesktopAPI();
+
+    await handleInboxNew(
+      qc,
+      inboxItem({ type: "telepathy", actor_type: "agent", actor_id: "agent-1", title: "Fix login", body: "Which region?" }),
+    );
+    await handleInboxNew(
+      qc,
+      inboxItem({ id: "item-2", type: "telepathy", actor_type: "agent", actor_id: "agent-9", title: "Fix login" }),
+    );
+
+    expect(showNotification).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: "Telepathy · Lambda", body: "Which region?" }));
+    // The agent list does not hold this agent: the issue title stands in.
+    expect(showNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: "Telepathy · Fix login" }));
+  });
 });
 
 describe("chat quick-actions supplement flow", () => {

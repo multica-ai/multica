@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, CheckCircle2, Hourglass, Loader2, Lock, Waves } from "@multica/ui/icons";
+import { ArrowUp, CheckCircle2, Hourglass, Loader2, Lock } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
@@ -9,15 +9,19 @@ import { isTelepathyShare, type TelepathyLiveness } from "@multica/core/telepath
 import { isImeComposing } from "@multica/core/utils";
 import type { Telepathy, TelepathyDelivery } from "@multica/core/types";
 import { useT } from "../i18n";
+import { TelepathyIcon, telepathyTone } from "./telepathy-tone";
 
 // Telepathy: a running agent's message to the person it works for, sent
 // without ending its turn. The card shows the message where it was sent (an
 // issue thread or a chat) and carries its own reply box; the server routes a
 // reply to the waiting agent, into the live run, or into a new run.
 //
-// An ask wants something from the person, so while it is open the card takes
-// the warning tone, strongest while the agent holds for the reply. A share is
-// FYI: it stays calm, and its reply box opens only on Reply.
+// Every card carries Telepathy's own accent (see telepathy-tone): a tinted
+// header band naming it "Telepathy · live run" or "Telepathy · run ended", so
+// it never reads as an ordinary comment or reply. An ask wants something from
+// the person, so while it is open the card's border takes the warning tone,
+// strongest while the agent holds for the reply. A share is FYI: it stays
+// calm, and its reply box opens only on Reply.
 
 export interface TelepathyCardProps {
   telepathy: Telepathy;
@@ -110,9 +114,18 @@ export function TelepathyCard({
     ? t(($) => $.telepathy.sensitive_placeholder)
     : t(($) => $.telepathy.reply_placeholder, { name: agentName });
   const delivered = answered ? deliveryLabel(t, telepathy.reply?.delivery) : null;
+  const groupLabel = share
+    ? liveness.live
+      ? t(($) => $.telepathy.group_share_live, { name: agentName })
+      : t(($) => $.telepathy.group_share_ended, { name: agentName })
+    : liveness.live
+      ? t(($) => $.telepathy.group_ask_live, { name: agentName })
+      : t(($) => $.telepathy.group_ask_ended, { name: agentName });
 
   return (
     <div
+      role="group"
+      aria-label={groupLabel}
       data-testid="telepathy-card"
       data-telepathy-id={telepathy.id}
       data-telepathy-status={telepathy.status}
@@ -124,17 +137,26 @@ export function TelepathyCard({
           ? "border-warning/60 bg-warning/5"
           : openAsk
             ? "border-warning/40 bg-background"
-            : "border-brand/28 bg-background dark:border-brand/45",
+            : cn(telepathyTone.border, "bg-background"),
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-1.5 px-3 pt-2.5 text-caption text-muted-foreground">
-        <Waves aria-hidden className="size-3.5 shrink-0 text-brand" />
-        <span className="shrink-0 font-medium text-foreground">{t(($) => $.telepathy.label)}</span>
+      <div
+        data-testid="telepathy-card-header"
+        className={cn(
+          "flex min-w-0 items-center gap-1.5 border-b px-3 py-1.5 text-caption text-muted-foreground",
+          telepathyTone.band,
+          telepathyTone.border,
+        )}
+      >
+        <TelepathyIcon aria-hidden className={cn("size-3.5 shrink-0", telepathyTone.icon)} />
+        <span className={cn("shrink-0 font-semibold", telepathyTone.text)}>
+          {liveness.live ? t(($) => $.telepathy.header_live) : t(($) => $.telepathy.header_ended)}
+        </span>
         <Badge
           data-testid="telepathy-kind"
           variant="secondary"
-          className={cn("ml-0.5", openAsk && "bg-warning/10 text-warning")}
+          className={cn("ml-0.5", openAsk ? "bg-warning/15 text-foreground" : telepathyTone.badge)}
         >
           {share ? t(($) => $.telepathy.kind_share) : t(($) => $.telepathy.kind_ask)}
         </Badge>
@@ -142,10 +164,11 @@ export function TelepathyCard({
         <span className={cn("truncate", !avatar && "ml-1")}>{t(($) => $.telepathy.from, { name: agentName })}</span>
       </div>
 
-      <div className="px-3 pt-1.5 pb-2.5 text-body">{children}</div>
+      <div className="px-3 pt-2 pb-2.5 text-body">{children}</div>
 
       <div
         data-testid="telepathy-state"
+        aria-live="polite"
         className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-t border-border/60 px-3 py-2 text-caption text-muted-foreground"
       >
         {answered && (
@@ -175,8 +198,8 @@ export function TelepathyCard({
                   <>
                     <span aria-hidden>·</span>
                     {waitingAsk ? (
-                      <span data-testid="telepathy-waiting" className="inline-flex items-center gap-1 font-semibold text-warning">
-                        <Hourglass aria-hidden className="size-3.5 shrink-0" />
+                      <span data-testid="telepathy-waiting" className="inline-flex items-center gap-1 font-semibold text-foreground">
+                        <Hourglass aria-hidden className="size-3.5 shrink-0 text-warning" />
                         {t(($) => $.telepathy.waiting)}
                       </span>
                     ) : (
@@ -224,7 +247,7 @@ export function TelepathyCard({
               className={cn(
                 "inline-flex h-11 shrink-0 items-center gap-1 rounded-button-sm px-2 text-label font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:h-8",
                 sensitive
-                  ? "bg-brand/12 text-foreground"
+                  ? cn(telepathyTone.band, "text-foreground")
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >

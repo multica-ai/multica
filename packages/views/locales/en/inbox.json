@@ -144,7 +144,10 @@
     "created_with_agent": "Created with agent: {{identifier}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
-    "children_done_stage": "Stage {{stage}}'s sub-issues finished"
+    "children_done_stage": "Stage {{stage}}'s sub-issues finished",
+    "telepathy_ask": "Telepathy · Question",
+    "telepathy_share": "Telepathy · FYI",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Retry started with the original context",

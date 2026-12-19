@@ -2381,6 +2381,15 @@
     "reply": "Reply",
     "send_failed": "Couldn't send your reply. Try again.",
     "not_allowed": "You can't reply to {{name}}'s run.",
-    "sensitive_reply_sent": "Sensitive reply sent to the run"
+    "sensitive_reply_sent": "Sensitive reply sent to the run",
+    "header_live": "Telepathy · live run",
+    "header_ended": "Telepathy · run ended",
+    "group_ask_live": "Telepathy question from {{name}}, live run",
+    "group_ask_ended": "Telepathy question from {{name}}, run ended",
+    "group_share_live": "Telepathy FYI from {{name}}, live run",
+    "group_share_ended": "Telepathy FYI from {{name}}, run ended",
+    "step_waiting": "Waiting for the reply",
+    "marker_ask": "Telepathy question",
+    "marker_share": "Telepathy FYI"
   }
 }

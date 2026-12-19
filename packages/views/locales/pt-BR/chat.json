@@ -236,7 +236,9 @@
       "searching_code": "Buscando no código",
       "making_edits": "Fazendo edições",
       "searching_web": "Buscando na web",
-      "fallback": "Trabalhando"
+      "fallback": "Trabalhando",
+      "telepathy_send": "Enviando uma mensagem do Telepathy",
+      "telepathy_wait": "Aguardando sua resposta"
     }
   },
   "list": {
