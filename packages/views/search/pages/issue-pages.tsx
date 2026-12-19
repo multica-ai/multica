@@ -663,7 +663,7 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const palette = usePalette();
-  const { candidates, filteredOptions, error } = useSnoozeChoices(query);
+  const { candidates, filteredOptions, error, hasQuery } = useSnoozeChoices(query);
   const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
@@ -699,6 +699,28 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     });
   }
 
+  const matchedControls = filterByLabel(
+    controlEntries,
+    query,
+    (entry) => entry.label,
+    (entry) => entry.keywords,
+  );
+  const customEntry: SnoozeEntry = {
+    id: "custom",
+    label: t(($) => $.snooze.pick_time),
+    keywords: ["custom", "date", "calendar", "自定义", "日期"],
+    icon: "custom",
+    run: () => openSnoozeDialog(snooze),
+  };
+  const customMatchedByQuery =
+    hasQuery &&
+    filterByLabel(
+      [customEntry],
+      query,
+      (entry) => entry.label,
+      (entry) => entry.keywords,
+    ).length > 0;
+
   const visible: SnoozeEntry[] = [
     ...candidates.map((candidate) => ({
       id: candidate.id,
@@ -708,12 +730,7 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
       icon: "parsed" as const,
       run: () => snooze(candidate.until),
     })),
-    ...filterByLabel(
-      controlEntries,
-      query,
-      (entry) => entry.label,
-      (entry) => entry.keywords,
-    ),
+    ...matchedControls,
     ...filteredOptions.map(({ preset, label, hint, until, keywords }) => ({
       id: preset,
       label,
@@ -722,18 +739,14 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
       icon: "preset" as const,
       run: () => snooze(until),
     })),
-    {
-      id: "custom",
-      label: t(($) => $.snooze.pick_time),
-      keywords: ["custom", "date", "calendar", "自定义", "日期"],
-      icon: "custom" as const,
-      run: () => openSnoozeDialog(snooze),
-    },
+    customEntry,
   ];
 
-  const hasNonCustomMatch = candidates.length > 0 || filteredOptions.length > 0;
+  const hasNonCustomMatch =
+    candidates.length > 0 || matchedControls.length > 0 || filteredOptions.length > 0;
+  const hasAnyMatch = hasNonCustomMatch || customMatchedByQuery;
   const errorMessage =
-    !hasNonCustomMatch && error
+    !hasAnyMatch && error
       ? error === "past"
         ? t(($) => $.snooze.input_past)
         : error === "too_far"
@@ -757,6 +770,9 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
         <CommandPrimitive.Item
           data-mc="palette-item"
           data-type="option"
+          data-no-auto-select={
+            entry.icon === "custom" && hasQuery && !hasAnyMatch ? "true" : undefined
+          }
           key={entry.id}
           value={`snooze:${entry.id}`}
           onSelect={() => {

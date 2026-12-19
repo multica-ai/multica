@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 
 let menu: HTMLElement;
 
@@ -62,5 +68,36 @@ describe("Popover with a context menu", () => {
     fireEvent.click(item);
 
     await waitFor(() => expect(field.isConnected).toBe(false));
+  });
+
+  it("stays open when focus moves into a nested DropdownMenu after the insideReactTree tick clears", async () => {
+    render(
+      <Popover defaultOpen>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent>
+          <input aria-label="Inside field" />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<button type="button">Preset</button>} />
+            <DropdownMenuContent>
+              <DropdownMenuItem>1 hour</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </PopoverContent>
+      </Popover>,
+    );
+
+    const field = screen.getByRole("textbox", { name: "Inside field" });
+    field.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Preset" }));
+    const item = await screen.findByRole("menuitem", { name: "1 hour" });
+
+    // Wait past Base UI's 0ms clearInsideReactTree timer, then move focus
+    // from the popover field into the portaled nested menu item.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    field.focus();
+    item.focus();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(field.isConnected).toBe(true);
   });
 });

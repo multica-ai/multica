@@ -308,6 +308,7 @@ export function isNaturalTimePrefix(input: string): boolean {
     return true;
   }
   if (/^\d{4}-(?:\d{1,2}-?)?$/.test(normalized)) return true;
+  if (/^\d{4}年(?:\d{1,2}月?)?$/.test(normalized)) return true;
   if (/^\d{1,2}[/月]$/.test(normalized)) return true;
   if (/^(?:周|週|星期|礼拜|禮拜)$/.test(normalized)) return true;
   if (/\s+at$/.test(normalized)) return true;
@@ -513,7 +514,7 @@ function parseCoreRules(
 
   // 3. Forward durations (with optional clock time tail for day+ units)
   const duration =
-    /^(?:in\s+)?([+-]?\d+(?:\.\d+)?|[一两兩二三四五六七八九十])\s*(?:个|個)?(m|min(?:ute)?s?|h|hrs?|hours?|d|days?|w|weeks?|mo|months?|y|years?|分钟|分鐘|小时|小時|天|周|週|月|年)(?:后|後)?(?:\s+(.+))?$/.exec(
+    /^(?:in\s+)?([+-]?\d+(?:\.\d+)?|[一两兩二三四五六七八九十])\s*(个|個)?\s*(m|min(?:ute)?s?|h|hrs?|hours?|d|days?|w|weeks?|mo|months?|y|years?|分钟|分鐘|小时|小時|天|周|週|月|年)(后|後)?(?:\s+(.+))?$/.exec(
       text,
     );
   if (duration) {
@@ -521,9 +522,22 @@ function parseCoreRules(
     if (rawNum.startsWith("-")) {
       return { candidates: [], error: mode === "future_datetime" ? "past" : "unrecognized" };
     }
+    const classifier = duration[2] ?? "";
+    const unit = duration[3]!;
+    const suffix = duration[4] ?? "";
+    const tailStr = duration[5]?.trim() ?? "";
+
+    // Bare "12月" or "2027年" are incomplete Chinese calendar dates (not "+12 months" / "+2027 years").
+    // Require classifier ("个/個") or suffix ("后/後") for Chinese month durations,
+    // and require suffix ("后/後") for 4-digit or bare year-prefix inputs like "2027年".
+    if (unit === "月" && !classifier && !suffix) {
+      return { candidates: [], error: "unrecognized" };
+    }
+    if (unit === "年" && !suffix && /^\d{4}$/.test(rawNum)) {
+      return { candidates: [], error: "unrecognized" };
+    }
+
     const amount = parseAmount(rawNum);
-    const unit = duration[2]!;
-    const tailStr = duration[3]?.trim() ?? "";
     const tail = tailStr ? parseTimeTail(tailStr) : null;
     if (tailStr && !tail) return { candidates: [], error: "unrecognized" };
     if (amount === null || amount <= 0) {
@@ -551,51 +565,56 @@ function parseCoreRules(
     if (whole !== amount) return { candidates: [], error: "unrecognized" };
     if (whole > 100_000) return { candidates: [], error: "too_far" };
 
-    const target = new Date(now);
+    // Resolve target local calendar day via noon anchor to avoid DST shifts on intermediate dates.
+    let targetYear = now.getFullYear();
+    let targetMonth = now.getMonth();
+    let targetDay = now.getDate();
     if (/^(?:d|days?|天)$/.test(unit)) {
-      target.setDate(now.getDate() + whole);
+      const anchor = new Date(targetYear, targetMonth, targetDay + whole, 12, 0, 0, 0);
+      targetYear = anchor.getFullYear();
+      targetMonth = anchor.getMonth();
+      targetDay = anchor.getDate();
     } else if (/^(?:w|weeks?|周|週)$/.test(unit)) {
-      target.setDate(now.getDate() + whole * 7);
+      const anchor = new Date(targetYear, targetMonth, targetDay + whole * 7, 12, 0, 0, 0);
+      targetYear = anchor.getFullYear();
+      targetMonth = anchor.getMonth();
+      targetDay = anchor.getDate();
     } else if (/^(?:mo|months?|月)$/.test(unit)) {
-      const mTarget = now.getMonth() + whole;
-      const last = new Date(now.getFullYear(), mTarget + 1, 0).getDate();
-      target.setMonth(mTarget, Math.min(now.getDate(), last));
+      const monthAnchor = new Date(targetYear, targetMonth + whole, 1, 12, 0, 0, 0);
+      targetYear = monthAnchor.getFullYear();
+      targetMonth = monthAnchor.getMonth();
+      const last = new Date(targetYear, targetMonth + 1, 0).getDate();
+      targetDay = Math.min(now.getDate(), last);
     } else if (/^(?:y|years?|年)$/.test(unit)) {
-      target.setFullYear(now.getFullYear() + whole);
+      targetYear = targetYear + whole;
+      const last = new Date(targetYear, targetMonth + 1, 0).getDate();
+      targetDay = Math.min(now.getDate(), last);
     } else {
       return { candidates: [], error: "unrecognized" };
     }
-    if (!Number.isFinite(target.getTime())) {
+    if (!Number.isFinite(targetYear)) {
       return { candidates: [], error: "too_far" };
     }
 
     if (mode === "date_only") {
-      target.setHours(0, 0, 0, 0);
-      return { candidates: [{ date: target }] };
+      const date = buildLocalWallDate(targetYear, targetMonth, targetDay, 0, 0);
+      return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (tail) {
-      const wall = buildLocalWallDate(
-        target.getFullYear(),
-        target.getMonth(),
-        target.getDate(),
-        tail.hour,
-        tail.minute,
-      );
+      const wall = buildLocalWallDate(targetYear, targetMonth, targetDay, tail.hour, tail.minute);
       return wall ? { candidates: [{ date: wall }] } : { candidates: [], error: "unrecognized" };
     }
     // Late-night day+ snoozes (22:00–06:00) snap to 9:00 AM instead of waking in the middle of the night.
-    if (now.getHours() >= LATE_NIGHT_START_HOUR || now.getHours() < LATE_NIGHT_END_HOUR) {
-      const morning = buildLocalWallDate(
-        target.getFullYear(),
-        target.getMonth(),
-        target.getDate(),
-        DEFAULT_NATURAL_MORNING_HOUR,
-        0,
-      );
-      return morning ? { candidates: [{ date: morning }] } : { candidates: [], error: "unrecognized" };
-    }
-    target.setSeconds(0, 0);
-    return { candidates: [{ date: target }] };
+    const keepHour =
+      now.getHours() >= LATE_NIGHT_START_HOUR || now.getHours() < LATE_NIGHT_END_HOUR
+        ? DEFAULT_NATURAL_MORNING_HOUR
+        : now.getHours();
+    const keepMinute =
+      now.getHours() >= LATE_NIGHT_START_HOUR || now.getHours() < LATE_NIGHT_END_HOUR
+        ? 0
+        : now.getMinutes();
+    const wall = buildLocalWallDate(targetYear, targetMonth, targetDay, keepHour, keepMinute);
+    return wall ? { candidates: [{ date: wall }] } : { candidates: [], error: "unrecognized" };
   }
 
   // 4. Explicit past relative words
@@ -722,31 +741,29 @@ function parseCoreRules(
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (word === "next month" || word === "下个月" || word === "下個月" || word === "下月") {
-      const y = now.getFullYear();
-      const m = now.getMonth();
-      const lastDayNextMonth = new Date(y, m + 2, 0).getDate();
-      const next = new Date(
-        y,
-        m + 1,
+      const nextMonthAnchor = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const ny = nextMonthAnchor.getFullYear();
+      const nm = nextMonthAnchor.getMonth();
+      const lastDayNextMonth = new Date(ny, nm + 1, 0).getDate();
+      const date = buildLocalWallDate(
+        ny,
+        nm,
         Math.min(now.getDate(), lastDayNextMonth),
         hour(DEFAULT_NATURAL_MORNING_HOUR),
         minute,
-        0,
-        0,
       );
-      return { candidates: [{ date: next }] };
+      return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (word === "下月初") {
-      const next = new Date(
-        now.getFullYear(),
-        now.getMonth() + 1,
+      const nextMonthAnchor = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const date = buildLocalWallDate(
+        nextMonthAnchor.getFullYear(),
+        nextMonthAnchor.getMonth(),
         1,
         hour(DEFAULT_NATURAL_MORNING_HOUR),
         minute,
-        0,
-        0,
       );
-      return { candidates: [{ date: next }] };
+      return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (
       word === "weekend" ||
@@ -776,8 +793,11 @@ function parseCoreRules(
       const lastDay = new Date(y, m + 1, 0).getDate();
       let date = buildLocalWallDate(y, m, lastDay, hour(DEFAULT_NATURAL_MORNING_HOUR), minute);
       if (date && mode === "future_datetime" && date <= now) {
-        const nextLast = new Date(y, m + 2, 0).getDate();
-        date = buildLocalWallDate(y, m + 1, nextLast, hour(DEFAULT_NATURAL_MORNING_HOUR), minute);
+        const nextMonthAnchor = new Date(y, m + 1, 1);
+        const ny = nextMonthAnchor.getFullYear();
+        const nm = nextMonthAnchor.getMonth();
+        const nextLast = new Date(ny, nm + 1, 0).getDate();
+        date = buildLocalWallDate(ny, nm, nextLast, hour(DEFAULT_NATURAL_MORNING_HOUR), minute);
       }
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
@@ -898,7 +918,7 @@ function parseCoreRules(
 }
 
 const EXPLICIT_PAST_QUALIFIER_RE =
-  /(?:^|\s)(?:last|past|yesterday|ago|hier|dernier|derni[eè]re|ayer|pasad[oa]|ontem|passad[oa]|вчера|прошл\p{L}*)|(?:上个?|上周|上週|上星期|昨日|昨天|前天|先週|先月|前$)/iu;
+  /(?:^|\s)(?:last|past|yesterday|ago|hier|dernier|derni[eè]re|ayer|pasad[oa]|ontem|passad[oa]|вчера|прошл\p{L}*)|(?:上个?|上周|上週|上星期|上礼拜|上禮拜|昨日|昨天|前天|先週|先月|前$)/iu;
 
 function parseWithChrono(
   rawInput: string,
@@ -945,12 +965,19 @@ function parseWithChrono(
         DEFAULT_NATURAL_MORNING_HOUR,
         0,
       );
+      // Only roll an unqualified weekday matching TODAY whose default 9:00 AM
+      // already passed — never roll explicit past weekdays ("last friday",
+      // "vendredi dernier") forward into the future.
       if (
+        forwardDate &&
         date &&
         date <= now &&
         !start.isCertain("year") &&
         start.isCertain("weekday") &&
-        !start.isCertain("day")
+        !start.isCertain("day") &&
+        raw.getFullYear() === now.getFullYear() &&
+        raw.getMonth() === now.getMonth() &&
+        raw.getDate() === now.getDate()
       ) {
         date = buildOffsetLocalDate(now, 7, DEFAULT_NATURAL_MORNING_HOUR, 0);
       }

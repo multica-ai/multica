@@ -274,11 +274,87 @@ describe("regression tests from Phase 3 review", () => {
   });
 
   it("detects in-progress prefixes without swallowing complete invalid input", () => {
-    for (const prefix of ["mond", "tomo", "next ", "in 2", "fri at", "2027-", "12月", "下周"]) {
+    for (const prefix of ["mond", "tomo", "next ", "in 2", "fri at", "2027-", "2027年", "12月", "下周"]) {
       expect(isNaturalTimePrefix(prefix)).toBe(true);
     }
     for (const complete of ["60 周后", "yesterday", "2028-01-01", "asdfgh", "hello monday"]) {
       expect(isNaturalTimePrefix(complete)).toBe(false);
+    }
+  });
+
+  it("rejects explicit past weekdays as past in future_datetime while keeping them in date_only", () => {
+    expect(parseNaturalDateTime("last friday", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [],
+      error: "past",
+    });
+    expect(
+      parseNaturalDateTime("vendredi dernier", sundayEarly, { locale: "fr", maxDays: 366 }),
+    ).toEqual({
+      candidates: [],
+      error: "past",
+    });
+    expect(parseNaturalDateOnly("last friday", sundayEarly)).toEqual({
+      candidates: [{ dateOnly: "2026-12-18", date: at(2026, 12, 18, 0, 0) }],
+    });
+    expect(parseNaturalDateOnly("vendredi dernier", sundayEarly, { locale: "fr" })).toEqual({
+      candidates: [{ dateOnly: "2026-12-18", date: at(2026, 12, 18, 0, 0) }],
+    });
+    // Unqualified French weekday matching today after 09:00 still rolls +7 days.
+    expect(
+      parseNaturalDateTime("vendredi", fridayEvening, { locale: "fr", maxDays: 366 }),
+    ).toEqual({
+      candidates: [{ date: at(2026, 12, 25, 9, 0) }],
+    });
+  });
+
+  it("treats bare Chinese month/year prefixes like '12月' and '2027年' as incomplete dates, not durations", () => {
+    const dec23 = at(2026, 12, 23, 10, 0);
+    expect(parseNaturalDateOnly("12月", dec23, { locale: "zh-Hans" })).toEqual({
+      candidates: [],
+      error: "unrecognized",
+    });
+    expect(parseNaturalDateTime("12月", dec23, { locale: "zh-Hans" })).toEqual({
+      candidates: [],
+      error: "unrecognized",
+    });
+    expect(parseNaturalDateOnly("2027年", dec23, { locale: "zh-Hans" })).toEqual({
+      candidates: [],
+      error: "unrecognized",
+    });
+    expect(parseNaturalDateOnly("12个月后", dec23, { locale: "zh-Hans" })).toEqual({
+      candidates: [{ dateOnly: "2027-12-23", date: at(2027, 12, 23, 0, 0) }],
+    });
+    expect(parseNaturalDateOnly("12个月", dec23, { locale: "zh-Hans" })).toEqual({
+      candidates: [{ dateOnly: "2027-12-23", date: at(2027, 12, 23, 0, 0) }],
+    });
+  });
+
+  it("rolls eom and next month cleanly across December -> January year boundary", () => {
+    const dec31Afternoon = at(2026, 12, 31, 14, 20);
+    expect(parseNaturalDateTime("eom", dec31Afternoon, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2027, 1, 31, 9, 0) }],
+    });
+    expect(parseNaturalDateTime("next month", dec31Afternoon, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2027, 1, 31, 9, 0) }],
+    });
+    expect(parseNaturalDateTime("下月初", dec31Afternoon, { locale: "zh-Hans", maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2027, 1, 1, 9, 0) }],
+    });
+  });
+
+  it("rejects DST-skipped local wall times produced by next month / explicit date", () => {
+    const probe = new Date(2027, 2, 14, 2, 30, 0, 0);
+    if (probe.getHours() !== 2 || probe.getMinutes() !== 30) {
+      // Running in a timezone with a spring-forward gap on 2027-03-14 02:30 (e.g. America/New_York).
+      const feb14 = at(2027, 2, 14, 10, 0);
+      expect(parseNaturalDateTime("next month 02:30", feb14)).toEqual({
+        candidates: [],
+        error: "unrecognized",
+      });
+      expect(parseNaturalDateTime("2027-03-14 02:30", feb14)).toEqual({
+        candidates: [],
+        error: "unrecognized",
+      });
     }
   });
 });

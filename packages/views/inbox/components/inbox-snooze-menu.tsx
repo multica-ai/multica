@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { isImeComposing } from "@multica/core/utils";
 import { CalendarDays, Clock, CornerDownLeft, Undo2, X } from "@multica/ui/icons";
 import {
@@ -13,6 +13,9 @@ import { useT } from "../../i18n";
 import { openSnoozeDialog, useSnoozeChoices } from "./use-snooze-choices";
 
 export const SNOOZE_MENU_CLASS = "w-80 max-w-[calc(100vw-1rem)]";
+
+const SNOOZE_ROW_CLASS =
+  "relative flex w-full cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors outline-hidden select-none hover:bg-menu-item-hover hover:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
 interface SnoozeActions {
   onSnooze: (until: Date) => void;
@@ -55,9 +58,21 @@ export function SnoozeMenuItems({
   onCancel,
 }: SnoozeActions & { primitives: MenuPrimitives; onClose: () => void }) {
   const { t } = useT("inbox");
+  const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const { candidates, filteredOptions, error, hasQuery } = useSnoozeChoices(query);
   const invalid = !!error;
+
+  // Keep focus inside the input even when opened as a keyboard submenu (ArrowRight).
+  // Rows are rendered as plain role="menuitem" buttons rather than MenuPrimitive.Item
+  // so Base UI's listNavigation / typeahead never steals focus from the input.
+  useEffect(() => {
+    inputRef.current?.focus();
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   const hasAutoHighlight = hasQuery && (candidates.length > 0 || filteredOptions.length > 0);
   const defaultIndex = hasAutoHighlight ? 0 : -1;
@@ -124,8 +139,19 @@ export function SnoozeMenuItems({
   let cursor = 0;
 
   return (
-    <>
+    <div
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" &&
+          event.key !== "Tab" &&
+          !(event.key === "ArrowLeft" && query === "")
+        ) {
+          event.stopPropagation();
+        }
+      }}
+    >
       <input
+        ref={inputRef}
         autoFocus
         type="text"
         autoComplete="off"
@@ -148,7 +174,17 @@ export function SnoozeMenuItems({
             event.stopPropagation();
             return;
           }
-          if (["Escape", "Tab", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+          if (event.key === "Escape" || event.key === "Tab") return;
+          if (event.key === "ArrowLeft") {
+            // Allow ArrowLeft to close a nested submenu when the input is empty.
+            if (query === "") return;
+            event.stopPropagation();
+            return;
+          }
+          if (event.key === "ArrowRight") {
+            event.stopPropagation();
+            return;
+          }
           if (event.key === "ArrowDown") {
             event.preventDefault();
             event.stopPropagation();
@@ -178,13 +214,18 @@ export function SnoozeMenuItems({
       {candidates.map((candidate, index) => {
         const itemIdx = cursor++;
         const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
         return (
-          <P.Item
+          <button
             key={candidate.id}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
             aria-live={index === 0 ? "polite" : undefined}
-            className={isActive ? "bg-surface-hover" : undefined}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => setActiveIndex(itemIdx)}
-            onClick={() => onSnooze(candidate.until)}
+            onClick={() => runAction(action)}
           >
             <Clock className="size-3.5 shrink-0 text-brand" />
             <span className="min-w-0 flex-1">
@@ -196,7 +237,7 @@ export function SnoozeMenuItems({
               )}
             </span>
             {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
-          </P.Item>
+          </button>
         );
       })}
       {errorMessage && (
@@ -214,69 +255,89 @@ export function SnoozeMenuItems({
           {onCancel && (() => {
             const itemIdx = cursor++;
             const isActive = itemIdx === activeIndex;
+            const action = actions[itemIdx]!;
             return (
-              <P.Item
-                className={isActive ? "bg-surface-hover" : undefined}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setActiveIndex(itemIdx)}
-                onClick={onCancel}
+                onClick={() => runAction(action)}
               >
                 <X className="size-3.5" />
                 {t(($) => $.snooze.cancel)}
-              </P.Item>
+              </button>
             );
           })()}
           {onUnsnooze && (() => {
             const itemIdx = cursor++;
             const isActive = itemIdx === activeIndex;
+            const action = actions[itemIdx]!;
             return (
-              <P.Item
-                className={isActive ? "bg-surface-hover" : undefined}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setActiveIndex(itemIdx)}
-                onClick={onUnsnooze}
+                onClick={() => runAction(action)}
               >
                 <Undo2 className="size-3.5" />
                 {t(($) => $.snooze.unsnooze)}
-              </P.Item>
+              </button>
             );
           })()}
           <P.Separator />
         </>
       )}
       {candidates.length > 0 && filteredOptions.length > 0 && <P.Separator />}
-      {filteredOptions.map(({ preset, label, hint, until }) => {
+      {filteredOptions.map(({ preset, label, hint }) => {
         const itemIdx = cursor++;
         const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
         return (
-          <P.Item
+          <button
             key={preset}
-            className={isActive ? "bg-surface-hover" : undefined}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => setActiveIndex(itemIdx)}
-            onClick={() => onSnooze(until)}
+            onClick={() => runAction(action)}
           >
             <Clock className="size-3.5 text-muted-foreground" />
             <span className="min-w-0 flex-1">{label}</span>
             <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
               {hint}
             </span>
-            {isActive && <CornerDownLeft className="size-3.5 shrink-0 text-muted-foreground" />}
-          </P.Item>
+            {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
+          </button>
         );
       })}
       {(() => {
         const itemIdx = cursor++;
         const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
         return (
-          <P.Item
-            className={isActive ? "bg-surface-hover" : undefined}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => setActiveIndex(itemIdx)}
-            onClick={() => openSnoozeDialog(onSnooze)}
+            onClick={() => runAction(action)}
           >
             <CalendarDays className="size-3.5 text-muted-foreground" />
             <span className="min-w-0 flex-1">{t(($) => $.snooze.pick_time)}</span>
-            {isActive && <CornerDownLeft className="size-3.5 shrink-0 text-muted-foreground" />}
-          </P.Item>
+            {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
+          </button>
         );
       })()}
-    </>
+    </div>
   );
 }

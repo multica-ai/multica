@@ -16,11 +16,22 @@ const OwnerContext = React.createContext<Register | null>(null)
 
 export const ContextMenuOwnerProvider = OwnerContext.Provider
 
-/** Whether a dismissal came from a context menu opened on one of `owned`. */
+/**
+ * Whether a dismissal came from a nested popup (DropdownMenu / Popover) or
+ * context menu owned by one of `owned`. Nested Base UI popups portal to
+ * `document.body`, so under load their focus/click timing can outlive Base UI's
+ * 0ms `insideReactTree` window and trigger a spurious `focus-out` or
+ * `outside-press` on the enclosing Popover.
+ */
 function fromOwnContextMenu(owned: Set<Element>, details: OpenChangeDetails) {
   const { reason, event } = details
   if (reason !== "outside-press" && reason !== "focus-out") return false
   const target = event instanceof FocusEvent ? event.relatedTarget : event?.target
+  if (target instanceof Node) {
+    for (const element of owned) {
+      if (element.contains(target)) return true
+    }
+  }
   const origin = contextMenuOrigin(target ?? null)
   if (origin === target || !(origin instanceof Element)) return false
   for (const element of owned) {
