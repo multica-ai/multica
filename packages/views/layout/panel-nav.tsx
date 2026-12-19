@@ -270,7 +270,12 @@ export function PanelStickyCollapse({
   }, [active, id, scrollRef, stickyFooter, settled]);
 
   const Tag = as;
-  const bleedClass = bleed === "tree" ? "-ml-[9px] -mr-2 pr-2 pl-[9px]" : "-mx-2 px-2";
+  const endBleed =
+    "-me-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))] pe-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))]";
+  const bleedClass =
+    bleed === "tree"
+      ? `-ml-[9px] pl-[9px] ${endBleed}`
+      : `-ms-[var(--sb-pad,0.5rem)] ps-[var(--sb-pad,0.5rem)] ${endBleed}`;
 
   if (!active) {
     return (
