@@ -2561,3 +2561,23 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalDeliveryIsScopedToTheClaim(t *testing.T) {
+	var task Task
+	if err := json.Unmarshal([]byte(`{"id":"run","issue_id":"work","final_delivery_eligible":true}`), &task); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"codex", "claude", "antigravity"} {
+		prompt := BuildPrompt(task, provider)
+		for _, part := range []string{"MULTICA_CLI_PATH", "comment add --help", "--final-delivery", "only to the last", "omit `--compact`", "without the delivery flag"} {
+			if !strings.Contains(prompt, part) {
+				t.Errorf("%s missing %q", provider, part)
+			}
+		}
+	}
+	// Old servers omit the capability. Task prose is not evidence of delegation.
+	legacy := Task{ID: "other", IssueID: "work", HandoffNote: "Delegated review"}
+	if strings.Contains(BuildPrompt(legacy, "codex"), "--final-delivery") {
+		t.Fatal("legacy claim opted into final delivery")
+	}
+}

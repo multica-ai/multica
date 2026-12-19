@@ -7349,6 +7349,10 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 	if hasRetry {
 		return nil, nil
 	}
+	delivered, err := deliveredBeforeFailure(ctx, q, failed)
+	if err != nil || delivered {
+		return nil, err
+	}
 	source, err := q.GetAgentTask(ctx, failed.DelegatedFromTaskID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -402,6 +402,9 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	// Claim-only. Older daemons ignore this and older servers omit it.
+	FinalDeliveryEligible bool `json:"final_delivery_eligible,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller

@@ -565,6 +565,7 @@ func newIssueCommentAddTestCmd() *cobra.Command {
 	cmd.Flags().String("parent", "", "")
 	cmd.Flags().StringSlice("steer", nil, "")
 	cmd.Flags().Bool("steer-active", false, "")
+	cmd.Flags().Bool("final-delivery", false, "")
 	cmd.Flags().String("idempotency-key", "", "")
 	cmd.Flags().String("output", "json", "")
 	return cmd
@@ -584,6 +585,7 @@ func TestRunIssueCommentAddIdempotencyKey(t *testing.T) {
 	}
 
 	var keys []string
+	var final bool
 	replay := false
 	uploads, lookups := 0, 0
 	var lookupKey, lookupParent string
@@ -610,6 +612,13 @@ func TestRunIssueCommentAddIdempotencyKey(t *testing.T) {
 			w.Header().Set("Idempotent-Replayed", "true")
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			var post struct {
+				Final bool `json:"final_delivery"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&post); err != nil {
+				t.Error(err)
+			}
+			final = post.Final
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			if replay {
 				w.Header().Set("Idempotent-Replayed", "true")
@@ -703,6 +712,17 @@ func TestRunIssueCommentAddIdempotencyKey(t *testing.T) {
 	run(body, "shot.png")
 	if last() == first {
 		t.Fatalf("another run reused the key %q", first)
+	}
+	ordinary := last()
+	body["final-delivery"] = "true"
+	run(body, "shot.png")
+	if !final || last() == ordinary || last() == "" {
+		t.Fatal("expected a separate, keyed final delivery")
+	}
+	key := last()
+	run(body, "shot.png")
+	if key != last() {
+		t.Fatal("final delivery retry changed key")
 	}
 }
 
