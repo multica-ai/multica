@@ -1808,7 +1808,7 @@ function RunOutcomeRow({
                     <Loader2
                       aria-hidden
                       data-testid="file-entry-collecting-spinner"
-                      className="h-3 w-3 animate-spin text-muted-foreground"
+                      className="h-3 w-3 animate-spin motion-reduce:animate-none text-muted-foreground"
                     />
                   ) : (
                     <FilePen aria-hidden className="h-3 w-3 text-muted-foreground" />
