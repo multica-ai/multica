@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const autopilotTriggerForeignKeysVersion = "870_drop_autopilot_trigger_foreign_keys"
+const autopilotTriggerForeignKeysVersion = "873_drop_autopilot_trigger_foreign_keys"
 
-// TestAutopilotTriggerForeignKeysMigration runs 870 against the 042/093 shape
+// TestAutopilotTriggerForeignKeysMigration runs 873 against the 042/093 shape
 // of the three keys it retires, next to two keys it must leave alone.
 func TestAutopilotTriggerForeignKeysMigration(t *testing.T) {
 	ctx := t.Context()

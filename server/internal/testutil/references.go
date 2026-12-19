@@ -22,7 +22,8 @@ func (r Reference) String() string {
 }
 
 // ForeignKey returns the name of a foreign key that still enforces ref, or ""
-// when the database leaves the relationship to the application.
+// when the database leaves the relationship to the application. A table name
+// that does not resolve fails the query rather than reading as "no key".
 func (f *Fixture) ForeignKey(t TB, ref Reference) string {
 	t.Helper()
 	var name string
@@ -31,8 +32,8 @@ SELECT COALESCE(min(c.conname), '')
 FROM pg_constraint c
 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
 WHERE c.contype = 'f'
-  AND c.conrelid = to_regclass($1)
-  AND c.confrelid = to_regclass($2)
+  AND c.conrelid = $1::regclass
+  AND c.confrelid = $2::regclass
   AND a.attname = $3
 `, quoteIdent(ref.Table), quoteIdent(ref.Parent), ref.Column).Scan(&name)
 	return name

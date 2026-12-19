@@ -7,11 +7,13 @@
 -- (trigger_id, dedupe_key) raises 23505 and the handler treats it as
 -- "duplicate" rather than an error.
 --
--- trigger_id has no foreign key (migration 870), so the statement takes the
+-- trigger_id has no foreign key (migration 873), so the statement takes the
 -- FOR KEY SHARE lock on the trigger row that the key used to take.
 -- DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
 -- that took the lock first is committed before that cleanup reads, and one
--- that waits finds the trigger gone and writes no row (pgx.ErrNoRows).
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows). The
+-- trigger must also belong to the delivery's autopilot, which that cleanup's
+-- autopilot_id filter relies on.
 -- A replay copies its original's trigger_id, and deliveries are only ever
 -- deleted together with their trigger or their workspace, so the same lock
 -- keeps replayed_from_delivery_id from outliving the original.
@@ -30,6 +32,7 @@ SELECT
 WHERE EXISTS (
     SELECT 1 FROM autopilot_trigger
     WHERE autopilot_trigger.id = $3
+      AND autopilot_trigger.autopilot_id = $2
     FOR KEY SHARE
 )
 RETURNING *;
