@@ -75,6 +75,7 @@ import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
 import { formatElapsedMs, formatMessageTime } from "../lib/format";
 import {
   canonicalAnswerText,
+  countProcessSteps,
   extractCopyText,
   liftLatestNarration,
   splitTimeline,
@@ -1386,7 +1387,7 @@ function TimelineView({
             isStreaming={false}
             attachments={attachments}
             phase="settled"
-            stepCount={middle.length}
+            stepCount={countProcessSteps(middle)}
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
@@ -1435,6 +1436,7 @@ function TimelineView({
           isStreaming={!!isStreaming}
           attachments={attachments}
           phase={phase}
+          stepCount={countProcessSteps(fold)}
         />
       )}
       {narration.length > 0 && (
@@ -1524,7 +1526,7 @@ function OuterProcessFold({
     if (wasStreaming.current && !isStreaming) setOpen(false);
     wasStreaming.current = !!isStreaming;
   }, [isStreaming]);
-  const displayedStepCount = stepCount ?? items.length;
+  const displayedStepCount = stepCount ?? countProcessSteps(items);
   const badgeKinds = useMemo(() => {
     const seen: ProcessBadgeKind[] = [];
     for (const item of items) {

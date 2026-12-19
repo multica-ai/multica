@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
+import { buildSteps } from "../../common/task-transcript/build-steps";
 import { stripChatQuickActionsProtocol } from "./quick-actions";
 
 /**
@@ -31,6 +32,19 @@ export function splitTimeline(items: ChatTimelineItem[]): {
     middle: items.slice(firstNonTextIdx, lastNonTextIdx + 1),
     final: items.slice(lastNonTextIdx + 1),
   };
+}
+
+/**
+ * How many steps the chat process fold should advertise.
+ *
+ * The fold is carved from the raw timeline, which stores a tool call and its
+ * result as two rows. Counting those rows makes "N steps" disagree with the
+ * task transcript, where {@link buildSteps} already folds a pair into one
+ * call. Thinking, text, errors, in-flight calls, and unmatched results stay
+ * one step each.
+ */
+export function countProcessSteps(items: ChatTimelineItem[]): number {
+  return buildSteps(items).length;
 }
 
 /**

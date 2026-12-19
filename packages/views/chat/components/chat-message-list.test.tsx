@@ -181,7 +181,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const qc = new QueryClient();
     renderList(qc);
 
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     const footerBefore = foldTrigger.closest("div");
 
     pushTaskMessage(
@@ -190,9 +190,42 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // The fold re-renders in place: same DOM node, updated count.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("div")).toBe(footerBefore);
     expect(document.contains(foldTrigger)).toBe(true);
+  });
+
+  it("counts a tool call and its result as one process step", async () => {
+    const qc = new QueryClient();
+    // Interleave thinking with tool pairs so adjacent thinking fragments are
+    // not coalesced by buildTimeline — the same pattern as a real run.
+    const messages: TaskMessagePayload[] = [];
+    let seq = 0;
+    for (let i = 0; i < 40; i++) {
+      if (i < 25) {
+        messages.push(taskMsg(seq++, "thinking", { content: "thought " + String(i) }));
+      }
+      const call_id = "call-" + String(i);
+      messages.push(taskMsg(seq++, "tool_use", { tool: "Read", input: { path: "/x" }, call_id }));
+      messages.push(taskMsg(seq++, "tool_result", { tool: "Read", output: "ok", call_id }));
+    }
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), messages);
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    // 25 thinking + 40 calls. The raw timeline has 105 rows; the fold
+    // previously advertised that as "104/105 steps".
+    expect(await screen.findByText("65 steps")).toBeInTheDocument();
+    expect(screen.queryByText("105 steps")).not.toBeInTheDocument();
+    expect(screen.queryByText("104 steps")).not.toBeInTheDocument();
   });
 
   it("keeps a manually expanded streaming fold open across messages and collapses it on settle", async () => {
@@ -201,7 +234,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const view = sessionView(qc);
     const { rerender } = render(view([], { task_id: TASK_ID, status: "running" }));
 
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     expect(foldTrigger.closest("button")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Bash result: ok")).not.toBeInTheDocument();
     act(() => {
@@ -215,7 +248,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // A streamed message must not reset the user's expanded state.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("button")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Bash result: ok")).toBeInTheDocument();
 
@@ -228,7 +261,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       task_id: TASK_ID,
       created_at: "2026-09-17T00:00:00Z",
     }], null));
-    const settledTrigger = await screen.findByText("3 steps");
+    const settledTrigger = await screen.findByText("2 steps");
     expect(settledTrigger.closest("button")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Bash result: ok")).not.toBeInTheDocument();
   });
@@ -242,7 +275,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     }));
     pushTaskMessage(qc, taskMsg(4, "tool_result", { output: "" }));
 
-    const fold = (await screen.findByText("4 steps")).closest("button");
+    const fold = (await screen.findByText("3 steps")).closest("button");
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent(/exec_command.*git diff --quiet/);
     expect(fold).not.toHaveTextContent("Result");
@@ -587,7 +620,7 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("3 steps"));
+    fireEvent.click(await screen.findByText("2 steps"));
 
     expect(screen.getByText("mcp__treg__call")).toBeInTheDocument();
     expect(screen.getByText("zerobounce.people.email.verify")).toBeInTheDocument();
