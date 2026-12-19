@@ -60,6 +60,7 @@ import type {
 import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
 import { commentToTimelineEntry } from "./comment-thread";
+import { answeredTelepathy } from "../telepathy";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
 import { configStore } from "../config";
 import {
@@ -1353,6 +1354,78 @@ export function useAnswerCommentQuestion(issueId: string) {
         return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
       });
       // The answer starts the asking agent's next run.
+      qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
+}
+
+export interface IssueTelepathyReplyVariables {
+  /** The agent's carrier comment; the reply is posted under it. */
+  carrierCommentId: string;
+  telepathyId: string;
+  content: string;
+  sensitive: boolean;
+}
+
+/**
+ * Reply to a Telepathy message on an issue. Not optimistic: the reply is
+ * posted, then the server's comment goes into the timeline (deduped against
+ * the `comment:created` broadcast) and the carrier is marked answered from
+ * the server's answer. A failure refetches the timeline so the card shows
+ * the carrier as the server has it.
+ */
+export function useReplyToIssueTelepathy(issueId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ carrierCommentId, telepathyId, content, sensitive }: IssueTelepathyReplyVariables) =>
+      api.replyToIssueTelepathy(issueId, carrierCommentId, content, { telepathy_id: telepathyId, sensitive }),
+    onSuccess: (comment, vars) => {
+      if (!comment.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+        return;
+      }
+      if (comment.issue_revision) {
+        onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
+      } else {
+        invalidateIssueOwnerProjections(qc, wsId, issueId);
+      }
+      invalidateLastActivitySortedIssueLists(qc, wsId);
+      flushIssueProjectionRefresh(qc, wsId);
+      const replyEntry = commentToTimelineEntry(comment);
+      const telepathyReply = comment.telepathy_reply ?? {
+        telepathy_id: vars.telepathyId,
+        sensitive: vars.sensitive,
+      };
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
+        if (!old) return old;
+        let next = old.map((e) => {
+          if (e.id === vars.carrierCommentId && e.telepathy?.id === vars.telepathyId) {
+            return {
+              ...e,
+              telepathy: answeredTelepathy(e.telepathy, {
+                author_id: comment.author_id,
+                comment_id: comment.id,
+                sensitive: telepathyReply.sensitive,
+                delivery: telepathyReply.delivery,
+                replied_at: comment.created_at,
+              }),
+            };
+          }
+          // The broadcast may have landed first without the reply marker.
+          if (e.id === comment.id && !e.telepathy_reply) return { ...e, telepathy_reply: telepathyReply };
+          return e;
+        });
+        if (!next.some((e) => e.id === replyEntry.id)) {
+          next = sortTimelineEntriesAsc([...next, { ...replyEntry, telepathy_reply: telepathyReply }]);
+        }
+        return next;
+      });
+      // A reply goes into the live run or starts a new one.
       qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
     },
     onError: () => {

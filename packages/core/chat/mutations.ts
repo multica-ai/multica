@@ -3,6 +3,9 @@ import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
 import { createLogger } from "../logger";
+import { useAuthStore } from "../auth";
+import { answeredTelepathy } from "../telepathy";
+import { patchChatMessageInCaches, upsertChatMessageToCaches } from "./message-cache";
 import type {
   ChatSession,
   ChatPinnedAgent,
@@ -558,6 +561,68 @@ export function useRegenerateChatQuickActions() {
           ctx.previous ?? null,
         );
       }
+    },
+  });
+}
+
+export interface ChatTelepathyReplyVariables {
+  sessionId: string;
+  /** The agent's Telepathy message being answered. */
+  carrierMessageId: string;
+  telepathyId: string;
+  content: string;
+  sensitive: boolean;
+}
+
+/**
+ * Reply to a Telepathy message in a chat. Not optimistic: once the server
+ * accepts the reply, the new user message goes into the caches (a sensitive
+ * value never does; its row renders from `telepathy_reply`), the carrier is
+ * marked answered, and the transcript and in-flight task refetch, since a
+ * reply to an ended run starts a new one.
+ */
+export function useReplyToChatTelepathy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, telepathyId, content, sensitive }: ChatTelepathyReplyVariables) =>
+      api.replyToChatTelepathy(sessionId, content, { telepathy_id: telepathyId, sensitive }),
+    onSuccess: (result, vars) => {
+      const { sessionId } = vars;
+      const telepathyReply = result.telepathy_reply ?? {
+        telepathy_id: vars.telepathyId,
+        sensitive: vars.sensitive,
+      };
+      const repliedAt = result.created_at ?? new Date().toISOString();
+      upsertChatMessageToCaches(qc, sessionId, {
+        id: result.message_id,
+        chat_session_id: sessionId,
+        role: "user",
+        content: vars.sensitive ? "" : vars.content,
+        task_id: result.task_id ?? null,
+        created_at: repliedAt,
+        telepathy_reply: telepathyReply,
+      });
+      patchChatMessageInCaches(qc, sessionId, vars.carrierMessageId, (message) =>
+        message.telepathy?.id === vars.telepathyId
+          ? {
+              ...message,
+              telepathy: answeredTelepathy(message.telepathy, {
+                author_id: useAuthStore.getState?.()?.user?.id ?? "",
+                chat_message_id: result.message_id,
+                sensitive: telepathyReply.sensitive,
+                delivery: telepathyReply.delivery,
+                replied_at: repliedAt,
+              }),
+            }
+          : message,
+      );
+      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
+    },
+    onError: (err, { sessionId }) => {
+      logger.warn("replyToChatTelepathy.error", { sessionId, err });
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
     },
   });
 }

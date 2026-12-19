@@ -224,6 +224,17 @@ export type {
   ChatWakeupTiming,
   ChatWakeupStatus,
 } from "./chat";
+export type {
+  Telepathy,
+  TelepathyDelivery,
+  TelepathyFields,
+  TelepathyReply,
+  TelepathyReplyInput,
+  TelepathyReplyRecord,
+  TelepathySource,
+  TelepathyStatus,
+  TelepathyChatReplyResponse,
+} from "./telepathy";
 export type { StorageAdapter } from "./storage";
 export type {
   Project,

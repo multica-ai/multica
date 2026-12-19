@@ -125,6 +125,7 @@
     "app_tool_calls_quota_exceeded": "Лимит вызовов приложений исчерпан",
     "app_action_requested": "Требуется ваше подтверждение",
     "agent_question": "Ждёт вашего ответа",
+    "telepathy": "Сообщение из текущего запуска",
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
     "app_action_result": "Результат действия приложения",

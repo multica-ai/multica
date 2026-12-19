@@ -53,6 +53,7 @@ export type InboxItemType =
   // app call, or to connect their account.
   | "app_action_requested"
   | "agent_question"
+  | "telepathy"
   | "app_action_reminder"
   | "app_connect_requested"
   | "app_action_result";

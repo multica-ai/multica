@@ -2359,5 +2359,26 @@
     "banner_unavailable": "{{name}} está pausado em {{status}} (runtime indisponível)",
     "banner_move_and_start": "Mover para A fazer e iniciar",
     "banner_move_to_todo": "Mover para A fazer"
+  },
+  "telepathy": {
+    "label": "Telepathy",
+    "from": "de {{name}}",
+    "live": "Vai para a execução em andamento",
+    "waiting": "O agente está esperando sua resposta",
+    "ended": "A execução terminou. Sua resposta inicia uma nova.",
+    "answered_by": "Respondido por {{name}}",
+    "answered": "Respondido",
+    "delivery_wait": "Recebido enquanto o agente esperava",
+    "delivery_run": "Entregue à execução em andamento",
+    "delivery_follow_up": "Iniciou uma nova execução",
+    "reply_placeholder": "Responder a {{name}}",
+    "sensitive_placeholder": "Resposta confidencial",
+    "sensitive": "Confidencial",
+    "sensitive_hint": "Oculta o que você digita e deixa fora do histórico",
+    "send": "Enviar resposta",
+    "reply": "Responder",
+    "send_failed": "Não foi possível enviar sua resposta. Tente novamente.",
+    "not_allowed": "Você não pode responder à execução de {{name}}.",
+    "sensitive_reply_sent": "Resposta confidencial enviada à execução"
   }
 }
