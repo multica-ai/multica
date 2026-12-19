@@ -81,17 +81,19 @@ func (q *Queries) AddReaction(ctx context.Context, arg AddReactionParams) (AddRe
 
 const deleteCommentReactions = `-- name: DeleteCommentReactions :exec
 DELETE FROM comment_reaction
-WHERE comment_id = $1 AND workspace_id = $2
+WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
 `
 
 type DeleteCommentReactionsParams struct {
-	CommentID   pgtype.UUID `json:"comment_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentIds  []pgtype.UUID `json:"comment_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 }
 
-// Part of the comment delete transaction: reactions go with the comment.
+// Part of the comment delete transaction: reactions go with the comments it
+// deleted or tombstoned. It replaces the ON DELETE CASCADE of
+// comment_reaction.comment_id (MUL-11572).
 func (q *Queries) DeleteCommentReactions(ctx context.Context, arg DeleteCommentReactionsParams) error {
-	_, err := q.db.Exec(ctx, deleteCommentReactions, arg.CommentID, arg.WorkspaceID)
+	_, err := q.db.Exec(ctx, deleteCommentReactions, arg.CommentIds, arg.WorkspaceID)
 	return err
 }
 

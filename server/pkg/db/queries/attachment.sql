@@ -1,5 +1,10 @@
 -- name: CreateAttachment :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).
+-- chat_session_id has no foreign key to lean on (MUL-11572), so a chat upload
+-- also takes the FOR KEY SHARE lock on its session that the key used to take,
+-- after the workspace's (teardown's workspace -> chat_session order), and
+-- writes no row (pgx.ErrNoRows) once the session is gone. A comment upload
+-- holds the comment's lock already (withLiveCommentLock).
 WITH inserted AS (
   INSERT INTO attachment (
     id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
@@ -11,6 +16,9 @@ WITH inserted AS (
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+    AND (sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
+    ))
   RETURNING *
 ), bumped_issue AS (
   UPDATE issue
@@ -88,10 +96,12 @@ WHERE c.issue_id = $1
   AND a.issue_id IS DISTINCT FROM $1;
 
 -- name: DeleteCommentAttachments :many
--- Part of the comment delete transaction: removes the deleted comment's
--- attachments and returns their storage URLs for cleanup after commit.
+-- Part of the comment delete transaction: removes the attachments of the
+-- comments it deleted or tombstoned and returns their storage URLs for cleanup
+-- after commit. It replaces the ON DELETE CASCADE of attachment.comment_id
+-- (MUL-11572).
 DELETE FROM attachment
-WHERE comment_id = @comment_id AND workspace_id = @workspace_id
+WHERE comment_id = ANY(@comment_ids::uuid[]) AND workspace_id = @workspace_id
 RETURNING url;
 
 -- name: LinkAttachmentsToComment :exec
@@ -159,10 +169,13 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND uploader_id = sqlc.arg(uploader_id);
 
 -- name: LinkAttachmentsToChatMessage :many
+-- Neither the session nor the message has a foreign key to lean on
+-- (MUL-11572): the statement takes FOR KEY SHARE on both, as the keys did, and
+-- links nothing once either is gone.
 UPDATE attachment
 SET chat_message_id = sqlc.arg(chat_message_id),
     chat_session_id = sqlc.arg(chat_session_id)
-WHERE workspace_id = sqlc.arg(workspace_id)
+WHERE attachment.workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
@@ -174,12 +187,18 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND uploader_type = sqlc.arg(uploader_type)
   AND uploader_id = sqlc.arg(uploader_id)
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
+  AND EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.arg(chat_session_id) FOR KEY SHARE
+  )
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = sqlc.arg(chat_message_id) FOR KEY SHARE
+  )
 RETURNING id;
 
 -- name: DetachAttachmentsFromUserChatMessageByTask :many
--- When an empty chat task is cancelled, its user message is deleted. The
--- attachment FK is ON DELETE CASCADE, so without this the bound rows would be
--- destroyed and a restored draft could never re-bind them. Detach first
+-- When an empty chat task is cancelled, its user message is deleted, and the
+-- delete takes the message's attachments with it (DeleteChatMessageAttachments),
+-- so without this a restored draft could never re-bind them. Detach first
 -- (chat_message_id -> NULL, keep chat_session_id) so the rows survive as
 -- workspace/session-scoped unattached attachments and re-send can re-link them.
 UPDATE attachment
@@ -205,16 +224,31 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 -- Bind a chat agent's task-scoped attachments to the assistant reply it just
 -- produced. Only rows still unclaimed by any owner (issue/comment/chat_message)
 -- are eligible, so an attachment already linked elsewhere is never stolen.
--- Returns the bound ids for logging.
+-- Returns the bound ids for logging. Locks the message FOR KEY SHARE as the
+-- dropped attachment.chat_message_id foreign key did (MUL-11572).
 UPDATE attachment
 SET chat_message_id = sqlc.arg(chat_message_id)
-WHERE workspace_id = sqlc.arg(workspace_id)
-  AND task_id = sqlc.arg(task_id)
+WHERE attachment.workspace_id = sqlc.arg(workspace_id)
+  AND attachment.task_id = sqlc.arg(task_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
   AND source_context_id IS NULL
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = sqlc.arg(chat_message_id) FOR KEY SHARE
+  )
 RETURNING id;
+
+-- name: DeleteChatMessageAttachments :many
+-- Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
+-- deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
+-- Run it before the message delete: while the key still cascades, that delete
+-- would take the files first and their URLs would be lost. Lock the message
+-- before this (LockUserChatInputByTask), so a writer binding a file to it has
+-- committed. Returns the storage URLs for cleanup after commit.
+DELETE FROM attachment
+WHERE chat_message_id = ANY(@chat_message_ids::uuid[])
+RETURNING url;
 
 -- name: ListAttachmentsByChatMessage :many
 SELECT * FROM attachment

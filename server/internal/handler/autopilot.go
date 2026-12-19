@@ -1262,8 +1262,12 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
 	}
+	// Deleting the project clears project_id without touching updated_at,
+	// so compare it too: writing back the snapshot's project_id would point
+	// the autopilot at a project that no longer exists (MUL-11572).
 	if lockedPrev.UpdatedAt.Valid != prev.UpdatedAt.Valid ||
-		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) {
+		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) ||
+		lockedPrev.ProjectID != prev.ProjectID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "the autopilot changed while it was being edited; reload and try again.",
 			"code":  "autopilot_update_conflict",

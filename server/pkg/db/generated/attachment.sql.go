@@ -14,12 +14,15 @@ import (
 const bindChatAttachmentsToMessage = `-- name: BindChatAttachmentsToMessage :many
 UPDATE attachment
 SET chat_message_id = $1
-WHERE workspace_id = $2
-  AND task_id = $3
+WHERE attachment.workspace_id = $2
+  AND attachment.task_id = $3
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
   AND source_context_id IS NULL
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = $1 FOR KEY SHARE
+  )
 RETURNING id
 `
 
@@ -32,7 +35,8 @@ type BindChatAttachmentsToMessageParams struct {
 // Bind a chat agent's task-scoped attachments to the assistant reply it just
 // produced. Only rows still unclaimed by any owner (issue/comment/chat_message)
 // are eligible, so an attachment already linked elsewhere is never stolen.
-// Returns the bound ids for logging.
+// Returns the bound ids for logging. Locks the message FOR KEY SHARE as the
+// dropped attachment.chat_message_id foreign key did (MUL-11572).
 func (q *Queries) BindChatAttachmentsToMessage(ctx context.Context, arg BindChatAttachmentsToMessageParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, bindChatAttachmentsToMessage, arg.ChatMessageID, arg.WorkspaceID, arg.TaskID)
 	if err != nil {
@@ -131,6 +135,9 @@ WITH inserted AS (
     $3, $4, $5, $6, $7, $8,
     $14, $15
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+    AND ($11::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM chat_session WHERE chat_session.id = $11 FOR KEY SHARE
+    ))
   RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 ), bumped_issue AS (
   UPDATE issue
@@ -190,6 +197,11 @@ type CreateAttachmentRow struct {
 }
 
 // Takes the workspace write fence (see LockWorkspaceForDelete).
+// chat_session_id has no foreign key to lean on (MUL-11572), so a chat upload
+// also takes the FOR KEY SHARE lock on its session that the key used to take,
+// after the workspace's (teardown's workspace -> chat_session order), and
+// writes no row (pgx.ErrNoRows) once the session is gone. A comment upload
+// holds the comment's lock already (withLiveCommentLock).
 func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (CreateAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, createAttachment,
 		arg.ID,
@@ -384,21 +396,55 @@ func (q *Queries) DeleteAttachmentsBySourceContext(ctx context.Context, arg Dele
 	return items, nil
 }
 
+const deleteChatMessageAttachments = `-- name: DeleteChatMessageAttachments :many
+DELETE FROM attachment
+WHERE chat_message_id = ANY($1::uuid[])
+RETURNING url
+`
+
+// Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
+// deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
+// Run it before the message delete: while the key still cascades, that delete
+// would take the files first and their URLs would be lost. Lock the message
+// before this (LockUserChatInputByTask), so a writer binding a file to it has
+// committed. Returns the storage URLs for cleanup after commit.
+func (q *Queries) DeleteChatMessageAttachments(ctx context.Context, chatMessageIds []pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteChatMessageAttachments, chatMessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteCommentAttachments = `-- name: DeleteCommentAttachments :many
 DELETE FROM attachment
-WHERE comment_id = $1 AND workspace_id = $2
+WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
 RETURNING url
 `
 
 type DeleteCommentAttachmentsParams struct {
-	CommentID   pgtype.UUID `json:"comment_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentIds  []pgtype.UUID `json:"comment_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 }
 
-// Part of the comment delete transaction: removes the deleted comment's
-// attachments and returns their storage URLs for cleanup after commit.
+// Part of the comment delete transaction: removes the attachments of the
+// comments it deleted or tombstoned and returns their storage URLs for cleanup
+// after commit. It replaces the ON DELETE CASCADE of attachment.comment_id
+// (MUL-11572).
 func (q *Queries) DeleteCommentAttachments(ctx context.Context, arg DeleteCommentAttachmentsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteCommentAttachments, arg.CommentID, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, deleteCommentAttachments, arg.CommentIds, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -437,9 +483,9 @@ WHERE chat_message_id IN (
 RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 `
 
-// When an empty chat task is cancelled, its user message is deleted. The
-// attachment FK is ON DELETE CASCADE, so without this the bound rows would be
-// destroyed and a restored draft could never re-bind them. Detach first
+// When an empty chat task is cancelled, its user message is deleted, and the
+// delete takes the message's attachments with it (DeleteChatMessageAttachments),
+// so without this a restored draft could never re-bind them. Detach first
 // (chat_message_id -> NULL, keep chat_session_id) so the rows survive as
 // workspace/session-scoped unattached attachments and re-send can re-link them.
 func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context, taskID pgtype.UUID) ([]Attachment, error) {
@@ -555,7 +601,7 @@ const linkAttachmentsToChatMessage = `-- name: LinkAttachmentsToChatMessage :man
 UPDATE attachment
 SET chat_message_id = $1,
     chat_session_id = $2
-WHERE workspace_id = $3
+WHERE attachment.workspace_id = $3
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
@@ -567,6 +613,12 @@ WHERE workspace_id = $3
   AND uploader_type = $4
   AND uploader_id = $5
   AND id = ANY($6::uuid[])
+  AND EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = $2 FOR KEY SHARE
+  )
+  AND EXISTS (
+    SELECT 1 FROM chat_message WHERE chat_message.id = $1 FOR KEY SHARE
+  )
 RETURNING id
 `
 
@@ -579,6 +631,9 @@ type LinkAttachmentsToChatMessageParams struct {
 	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
 }
 
+// Neither the session nor the message has a foreign key to lean on
+// (MUL-11572): the statement takes FOR KEY SHARE on both, as the keys did, and
+// links nothing once either is gone.
 func (q *Queries) LinkAttachmentsToChatMessage(ctx context.Context, arg LinkAttachmentsToChatMessageParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, linkAttachmentsToChatMessage,
 		arg.ChatMessageID,

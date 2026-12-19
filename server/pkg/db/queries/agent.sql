@@ -430,6 +430,11 @@ LIMIT @page_limit;
 -- existing callers omit it and continue to insert queued tasks.
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
 -- wait refreshes the runtime used by INSERT. Materialize that locked route once.
+-- trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+-- the comment is gone. The check reads enqueue_agent, so it runs after
+-- lock_task_owner_rows has locked the issue: a comment delete holds the issue
+-- and then the comment, and locking the comment first would deadlock with it.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -483,6 +488,14 @@ SELECT
     sqlc.narg(fire_at),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = sqlc.narg(trigger_comment_id)
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: CreateDeferredChannelIssueTask :one
@@ -493,6 +506,11 @@ RETURNING *;
 -- Channel /issue media resolves after issue creation. Persist the assigned
 -- issue task up front for crash safety, but keep it inert until attachment
 -- binding settles or the fire_at fallback is promoted by the normal sweeper.
+-- trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+-- the comment is gone. The check reads enqueue_agent, so it runs after
+-- lock_task_owner_rows has locked the issue: a comment delete holds the issue
+-- and then the comment, and locking the comment first would deadlock with it.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -536,6 +554,14 @@ SELECT
     (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id)),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = sqlc.narg(trigger_comment_id)
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: PromoteDeferredChannelIssueTask :one
@@ -638,6 +664,12 @@ WHERE id = $1 AND issue_id IS NULL
 -- Chat retry priority keeps older input ahead of newer turns. A non-NULL fire_at
 -- defers dispatch until promotion. max_attempts optionally persists the effective
 -- ceiling; it does not re-enable tasks whose retry budget was disabled.
+--
+-- The copied trigger_comment_id and chat_session_id have no foreign keys to
+-- lean on (MUL-11572): the retry takes FOR KEY SHARE on each, as the keys did,
+-- after the owner rows (the CASE fixes that order; a comment delete holds the
+-- issue before the comment), and is not written once either is gone. Their
+-- deletes clear these columns on the parent, so that only happens in a race.
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, chat_session_id, autopilot_run_id,
     doc_id, doc_thread_id, doc_comment_id,
@@ -683,7 +715,15 @@ SELECT
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
-  AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+      THEN (p.trigger_comment_id IS NULL OR EXISTS (
+                SELECT 1 FROM comment WHERE comment.id = p.trigger_comment_id FOR KEY SHARE
+            ))
+       AND (p.chat_session_id IS NULL OR EXISTS (
+                SELECT 1 FROM chat_session WHERE chat_session.id = p.chat_session_id FOR KEY SHARE
+            ))
+      ELSE FALSE
+  END
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
@@ -814,6 +854,13 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
+
+-- name: DetachTasksFromComments :exec
+-- Replaces the ON DELETE SET NULL of agent_task_queue.trigger_comment_id for
+-- the comments a delete removed (MUL-11572): their runs outlive them as
+-- history. Runs after CancelAgentTasksByTriggerComment, which reads the column.
+UPDATE agent_task_queue SET trigger_comment_id = NULL
+WHERE trigger_comment_id = ANY(@comment_ids::uuid[]);
 
 -- name: CountRunsTakingComment :one
 -- Whether a run of the agent on the issue has taken a comment: an active task
@@ -2136,7 +2183,12 @@ SET coalesced_comment_ids = (
     trigger_evidence_ref_id = sqlc.narg('new_trigger_evidence_ref_id')::uuid,
     runtime_mcp_overlay = sqlc.narg('new_runtime_mcp_overlay'),
     runtime_connected_apps = sqlc.narg('new_runtime_connected_apps')
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = @new_trigger_comment_id::uuid FOR KEY SHARE
+)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
@@ -2231,7 +2283,10 @@ SET coalesced_comment_ids = (
     ),
     trigger_comment_id = @comment_id::uuid,
     trigger_summary = sqlc.narg('trigger_summary')
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE EXISTS (SELECT 1 FROM comment WHERE comment.id = @comment_id::uuid FOR KEY SHARE)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
@@ -3209,7 +3264,12 @@ SET coalesced_comment_ids = CASE
         WHEN sqlc.narg('new_trigger_comment_id')::uuid IS NULL THEN runtime_connected_apps
         ELSE sqlc.narg('new_runtime_connected_apps')
     END
-WHERE id = (
+-- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+-- SHARE, as the key did, and merge nothing once it is gone.
+WHERE (sqlc.narg('new_trigger_comment_id')::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = sqlc.narg('new_trigger_comment_id')::uuid FOR KEY SHARE
+))
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = @issue_id::uuid

@@ -663,13 +663,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.ChatSessionID.Valid && (isForeignKeyViolation(err) || errors.Is(err, pgx.ErrNoRows)) {
+			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
 				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it), or its whole workspace was, which
-				// the workspace write fence reports as no row. Nothing can
-				// reference the object, so it goes too. A failed delete leaves
-				// an object nothing points at; it is logged at error level so
-				// it can be removed.
+				// their account, deleted it), or its whole workspace was:
+				// CreateAttachment found no session or workspace to lock and
+				// wrote no row. Nothing can reference the object, so it goes
+				// too. A failed delete leaves an object nothing points at; it is
+				// logged at error level so it can be removed.
 				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
 					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
 				}

@@ -236,6 +236,11 @@ WITH touched_issue AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, id)
     SELECT ti.id, ti.workspace_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid[], $14::jsonb, $15::jsonb, COALESCE($16::uuid, gen_random_uuid())
     FROM touched_issue ti
+    WHERE $7::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM comment parent
+        WHERE parent.id = $7 AND parent.workspace_id = ti.workspace_id
+        FOR KEY SHARE
+    )
     RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
 )
 SELECT inserted_comment.id, inserted_comment.issue_id, inserted_comment.author_type, inserted_comment.author_id, inserted_comment.content, inserted_comment.type, inserted_comment.created_at, inserted_comment.updated_at, inserted_comment.parent_id, inserted_comment.workspace_id, inserted_comment.resolved_at, inserted_comment.resolved_by_type, inserted_comment.resolved_by_id, inserted_comment.source_task_id, inserted_comment.quick_action_id, inserted_comment.via_plugin_id, inserted_comment.revision, inserted_comment.recovery_settled_at, inserted_comment.deleted_at, inserted_comment.suppressed_agent_ids, inserted_comment.pinned_at, inserted_comment.pinned_by_type, inserted_comment.pinned_by_id, inserted_comment.actor_source, inserted_comment.actor_source_label, inserted_comment.question, inserted_comment.question_answer, inserted_comment.question_answered_at, inserted_comment.question_answer_comment_id, touched_issue.revision AS issue_revision,
@@ -322,6 +327,13 @@ type CreateCommentRow struct {
 // runs, so a comment either commits before that lock or finds its issue gone.
 // Taking the workspace row here as well would lock issue then workspace, the
 // opposite of teardown's order.
+//
+// parent_id has no foreign key to lean on (MUL-11572): a reply takes the FOR
+// KEY SHARE lock on its parent that the key used to take, after the issue
+// (the issue -> comment order every comment mutation shares), and is not
+// written once the parent is gone. The deleting transaction holds the issue,
+// so such a reply only gets here after it commits; it then gets
+// pgx.ErrNoRows, though the issue touch above has already run.
 func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error) {
 	row := q.db.QueryRow(ctx, createComment,
 		arg.IssueID,
@@ -396,9 +408,11 @@ type DeleteLeafCommentRow struct {
 	ParentID pgtype.UUID `json:"parent_id"`
 }
 
-// Removes a comment that has no replies. The NOT EXISTS guard keeps this
-// statement from ever reaching the legacy parent_id cascade: a comment with a
-// reply is tombstoned instead, never deleted with its replies.
+// Removes a comment that has no replies. The NOT EXISTS guard keeps a comment
+// with a reply from being deleted with its replies: it is tombstoned instead.
+// The delete transaction holds the comment's issue, which every reply insert
+// updates first, so no reply can appear behind the check. The caller removes
+// the comment's attachments, reactions and task references (MUL-11572).
 func (q *Queries) DeleteLeafComment(ctx context.Context, arg DeleteLeafCommentParams) (DeleteLeafCommentRow, error) {
 	row := q.db.QueryRow(ctx, deleteLeafComment, arg.ID, arg.WorkspaceID)
 	var i DeleteLeafCommentRow

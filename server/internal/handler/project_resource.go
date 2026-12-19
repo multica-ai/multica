@@ -633,6 +633,11 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "this resource is already attached to the project")
 			return
 		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The project was deleted after it was loaded above.
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create project resource")
 		return
 	}

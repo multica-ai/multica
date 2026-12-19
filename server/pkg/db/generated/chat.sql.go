@@ -246,7 +246,7 @@ INSERT INTO chat_message (
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
     channel_context_revision, id, wakeup_id
 )
-VALUES (
+SELECT
     $1, $2, $3, $4, $5, $6,
     COALESCE($7::text, 'message'),
     COALESCE($8::jsonb, '[]'::jsonb),
@@ -262,7 +262,7 @@ VALUES (
     $11,
     COALESCE($12::uuid, gen_random_uuid()),
     $13::uuid
-)
+WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id
 `
 
@@ -285,6 +285,11 @@ type CreateChatMessageParams struct {
 // message_kind and quick_actions default via COALESCE so every existing caller
 // (which omits it) keeps writing ordinary messages; the empty-reply path passes
 // 'no_response' to mark a visible turn with no text output (MUL-4351).
+//
+// chat_session_id has no foreign key to lean on (MUL-11572), so the statement
+// takes the FOR KEY SHARE lock on the session that the key used to take. A
+// write racing the session's delete waits for it and then writes no row
+// (pgx.ErrNoRows, where the key raised 23503).
 func (q *Queries) CreateChatMessage(ctx context.Context, arg CreateChatMessageParams) (ChatMessage, error) {
 	row := q.db.QueryRow(ctx, createChatMessage,
 		arg.ChatSessionID,
@@ -409,6 +414,9 @@ SELECT
     COALESCE($15::uuid, gen_random_uuid()),
     $16::jsonb
 FROM enqueue_agent
+WHERE $4::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = $4 FOR KEY SHARE
+)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -439,6 +447,12 @@ type CreateChatTaskParams struct {
 // The chat sender (initiator) is a direct_human originator and accountable;
 // attribution provenance is stamped so this path is not a NULL-source enqueue
 // bypass (MUL-4302 §2).
+//
+// chat_session_id has no foreign key to lean on (MUL-11572): the statement
+// takes FOR KEY SHARE on the session, as the key did, and writes no row once
+// the session is gone. The check does not depend on the agent row, so it may
+// lock the session first, which is the chat_session -> agent order every chat
+// path already takes (LockChatSessionForEnqueue, the session delete).
 func (q *Queries) CreateChatTask(ctx context.Context, arg CreateChatTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createChatTask,
 		arg.AgentID,
@@ -534,13 +548,15 @@ func (q *Queries) CreateChatTask(ctx context.Context, arg CreateChatTaskParams) 
 
 const createMikaOnboardingOpening = `-- name: CreateMikaOnboardingOpening :one
 INSERT INTO chat_message (chat_session_id, role, content, message_kind, created_at, id)
-VALUES (
+SELECT
     $1,
     'assistant',
     $2,
     'onboarding_opening',
     $3::timestamptz + interval '1 microsecond',
     COALESCE($4::uuid, gen_random_uuid())
+WHERE EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE
 )
 RETURNING id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id
 `
@@ -564,6 +580,8 @@ type CreateMikaOnboardingOpeningParams struct {
 //
 // task_id stays NULL: no agent run produced this row, and nothing may treat it
 // as a turn to regenerate or resume.
+//
+// Locks the session FOR KEY SHARE as CreateChatMessage does (MUL-11572).
 func (q *Queries) CreateMikaOnboardingOpening(ctx context.Context, arg CreateMikaOnboardingOpeningParams) (ChatMessage, error) {
 	row := q.db.QueryRow(ctx, createMikaOnboardingOpening,
 		arg.ChatSessionID,
@@ -746,6 +764,25 @@ func (q *Queries) DeleteChatDraftRestoresBySystemRuntimeAgents(ctx context.Conte
 	return err
 }
 
+const deleteChatMessagesByID = `-- name: DeleteChatMessagesByID :exec
+DELETE FROM chat_message WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteChatMessagesByID(ctx context.Context, ids []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatMessagesByID, ids)
+	return err
+}
+
+const deleteChatMessagesBySession = `-- name: DeleteChatMessagesBySession :exec
+DELETE FROM chat_message WHERE chat_session_id = $1
+`
+
+// Replaces the ON DELETE CASCADE of chat_message.chat_session_id.
+func (q *Queries) DeleteChatMessagesBySession(ctx context.Context, chatSessionID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatMessagesBySession, chatSessionID)
+	return err
+}
+
 const deleteChatSession = `-- name: DeleteChatSession :exec
 DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2
 `
@@ -755,71 +792,84 @@ type DeleteChatSessionParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
-// Hard delete. chat_message rows cascade via FK ON DELETE CASCADE; the
-// chat_session_id on agent_task_queue is set NULL by FK so completed/failed
-// task history survives the session being removed. Callers MUST run inside
-// the same transaction that holds LockChatSessionForDelete and that has
-// already cancelled any in-flight tasks (see CancelAgentTasksByChatSession)
-// so the daemon does not keep running work whose result has nowhere to
-// land. workspace_id in the WHERE clause is a SQL-layer tenant guard; see
-// DeleteIssue.
+// Hard delete. Callers MUST run inside the same transaction that holds
+// LockChatSessionForDelete, that has already cancelled any in-flight tasks
+// (see CancelAgentTasksByChatSession) so the daemon does not keep running work
+// whose result has nowhere to land, and that has removed everything keyed by
+// the session: DeleteChatSessionAttachments, DeleteChatMessagesBySession,
+// DetachTasksFromChatSession and DeleteLegacyLarkChatSessionRows replace the
+// legacy foreign keys' delete actions (MUL-11572). workspace_id in the WHERE
+// clause is a SQL-layer tenant guard; see DeleteIssue.
 func (q *Queries) DeleteChatSession(ctx context.Context, arg DeleteChatSessionParams) error {
 	_, err := q.db.Exec(ctx, deleteChatSession, arg.ID, arg.WorkspaceID)
 	return err
 }
 
-const deleteUserChatMessageByTask = `-- name: DeleteUserChatMessageByTask :one
-DELETE FROM chat_message AS message
-WHERE message.task_id = $1
-  AND message.role = 'user'
-  AND message.message_kind <> 'onboarding_kickoff'
-  -- A wakeup turn's input is the platform's, never a draft to restore.
-  AND message.message_kind <> 'wakeup'
-  -- Guidance already accepted into a run is conversation history, not the
-  -- original draft restored by Stop. A requeued message is editable normally.
-  AND NOT EXISTS (
-      SELECT 1 FROM chat_task_supplement s
-      WHERE s.message_id = message.id AND s.status <> 'requeued'
-  )
-RETURNING message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id
+const deleteChatSessionAttachments = `-- name: DeleteChatSessionAttachments :many
+DELETE FROM attachment
+WHERE chat_session_id = $1
+   OR chat_message_id = ANY($2::uuid[])
+RETURNING url
 `
 
-// Deletes the MEMBER-TYPED input of a cancelled/edited turn.
-//
-// The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
-// first real turn owns two user rows — the member's message and the adopted
-// kickoff — so an unqualified delete would take the kickoff with it. That row
-// is the only copy of the onboarding context and of "you have already greeted
-// them", so losing it makes Mika introduce herself a second time, and the
-// RETURNING row would be an arbitrary one of the two: cancel could hand the
-// member the product's internal prompt as their restored draft, and silently
-// drop what they actually typed. Callers release the kickoff separately
-// (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
-func (q *Queries) DeleteUserChatMessageByTask(ctx context.Context, taskID pgtype.UUID) (ChatMessage, error) {
-	row := q.db.QueryRow(ctx, deleteUserChatMessageByTask, taskID)
-	var i ChatMessage
-	err := row.Scan(
-		&i.ID,
-		&i.ChatSessionID,
-		&i.Role,
-		&i.Content,
-		&i.TaskID,
-		&i.CreatedAt,
-		&i.FailureReason,
-		&i.ElapsedMs,
-		&i.MessageKind,
-		&i.ChannelMediaPendingUntil,
-		&i.ChannelIngested,
-		&i.QuickActions,
-		&i.ChannelContextRevision,
-		&i.ChannelOutboundType,
-		&i.ChannelOutboundInstallationID,
-		&i.ChannelOutboundChatID,
-		&i.ChannelOutboundMessageIds,
-		&i.ChannelTypingSettled,
-		&i.WakeupID,
-	)
-	return i, err
+type DeleteChatSessionAttachmentsParams struct {
+	ChatSessionID  pgtype.UUID   `json:"chat_session_id"`
+	ChatMessageIds []pgtype.UUID `json:"chat_message_ids"`
+}
+
+// Replaces the ON DELETE CASCADE of attachment.chat_session_id and, for the
+// session's messages, of attachment.chat_message_id. An agent's reply files
+// are bound to their message without the session, hence both. Returns the
+// storage URLs for cleanup after commit. Two equality lookups, each on its own
+// partial index.
+func (q *Queries) DeleteChatSessionAttachments(ctx context.Context, arg DeleteChatSessionAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteChatSessionAttachments, arg.ChatSessionID, arg.ChatMessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteLegacyLarkChatSessionRows = `-- name: DeleteLegacyLarkChatSessionRows :exec
+WITH deleted_bindings AS (
+    DELETE FROM lark_chat_session_binding AS b WHERE b.chat_session_id = $1
+)
+DELETE FROM lark_outbound_card_message AS m WHERE m.chat_session_id = $1
+`
+
+// Replaces the ON DELETE CASCADE of the two lark_* tables that still name a
+// session. Nothing has written them since migration 124 moved the data to
+// the channel_* tables, so no write can race this; they only hold rows from
+// before it.
+func (q *Queries) DeleteLegacyLarkChatSessionRows(ctx context.Context, chatSessionID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteLegacyLarkChatSessionRows, chatSessionID)
+	return err
+}
+
+const detachTasksFromChatSession = `-- name: DetachTasksFromChatSession :exec
+UPDATE agent_task_queue SET chat_session_id = NULL
+WHERE chat_session_id = $1
+`
+
+// Replaces the ON DELETE SET NULL of agent_task_queue.chat_session_id: the
+// session's runs outlive it as history. The delete path has already locked
+// every one of these rows (CancelAgentTasksByChatSession,
+// PurgeChatSessionTaskContent).
+func (q *Queries) DetachTasksFromChatSession(ctx context.Context, chatSessionID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, detachTasksFromChatSession, chatSessionID)
+	return err
 }
 
 const getChannelMediaPendingUntil = `-- name: GetChannelMediaPendingUntil :one
@@ -2720,6 +2770,36 @@ func (q *Queries) ListUnownedChannelChatContextRevisions(ctx context.Context, ch
 	return items, nil
 }
 
+const lockChatMessagesBySession = `-- name: LockChatMessagesBySession :many
+SELECT id FROM chat_message WHERE chat_session_id = $1
+FOR UPDATE
+`
+
+// The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
+// a writer that locked a message to bind a file, so the attachment delete
+// that follows sees what that writer committed. The files go before the
+// messages: while attachment.chat_message_id still cascades, deleting the
+// messages first would take the files with them before their URLs are read.
+func (q *Queries) LockChatMessagesBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockChatMessagesBySession, chatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChatSessionForAppend = `-- name: LockChatSessionForAppend :one
 SELECT id FROM chat_session
 WHERE id = $1
@@ -2745,10 +2825,11 @@ FOR UPDATE
 // Acquires an exclusive (FOR UPDATE) row lock on chat_session(id). Used by
 // the delete path so that a concurrent SendChatMessage cannot enqueue a new
 // agent_task_queue row referencing this session between our cancel and
-// delete steps. The FK from agent_task_queue.chat_session_id takes a
-// KEY SHARE lock on the parent row during INSERT validation, which
-// conflicts with FOR UPDATE — concurrent inserts block here and then fail
-// their FK check after we commit the delete.
+// delete steps. Every statement that writes a row naming the session
+// (CreateChatMessage, CreateChatTask, CreateAttachment,
+// LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
+// with FOR UPDATE: a concurrent write blocks here and then writes no row once
+// the delete commits (MUL-11572; the foreign keys used to do this).
 func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForDelete, id)
 	var id_2 pgtype.UUID
@@ -2995,6 +3076,78 @@ func (q *Queries) LockChatSessionsByWorkspace(ctx context.Context, workspaceID p
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserChatInputByTask = `-- name: LockUserChatInputByTask :many
+SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id FROM chat_message AS message
+WHERE message.task_id = $1
+  AND message.role = 'user'
+  AND message.message_kind <> 'onboarding_kickoff'
+  -- A wakeup turn's input is the platform's, never a draft to restore.
+  AND message.message_kind <> 'wakeup'
+  -- Guidance already accepted into a run is conversation history, not the
+  -- original draft restored by Stop. A requeued message is editable normally.
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_task_supplement s
+      WHERE s.message_id = message.id AND s.status <> 'requeued'
+  )
+FOR UPDATE OF message
+`
+
+// Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
+// delete with DeleteChatMessagesByID. Locking first lets the caller delete the
+// input's files before the rows (MUL-11572): while attachment.chat_message_id
+// still cascades, deleting a row first would take its files with it before
+// their URLs are read, and once it no longer does, the lock waits for a
+// writer binding a file to it.
+//
+// The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
+// first real turn owns two user rows — the member's message and the adopted
+// kickoff — so an unqualified delete would take the kickoff with it. That row
+// is the only copy of the onboarding context and of "you have already greeted
+// them", so losing it makes Mika introduce herself a second time, and the
+// restored row would be an arbitrary one of the two: cancel could hand the
+// member the product's internal prompt as their restored draft, and silently
+// drop what they actually typed. Callers release the kickoff separately
+// (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
+func (q *Queries) LockUserChatInputByTask(ctx context.Context, taskID pgtype.UUID) ([]ChatMessage, error) {
+	rows, err := q.db.Query(ctx, lockUserChatInputByTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatMessage{}
+	for rows.Next() {
+		var i ChatMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChatSessionID,
+			&i.Role,
+			&i.Content,
+			&i.TaskID,
+			&i.CreatedAt,
+			&i.FailureReason,
+			&i.ElapsedMs,
+			&i.MessageKind,
+			&i.ChannelMediaPendingUntil,
+			&i.ChannelIngested,
+			&i.QuickActions,
+			&i.ChannelContextRevision,
+			&i.ChannelOutboundType,
+			&i.ChannelOutboundInstallationID,
+			&i.ChannelOutboundChatID,
+			&i.ChannelOutboundMessageIds,
+			&i.ChannelTypingSettled,
+			&i.WakeupID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

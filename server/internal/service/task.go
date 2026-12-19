@@ -3240,9 +3240,12 @@ type CancelledChatMessageResult struct {
 	Content        string
 	RestoreToInput bool
 	// Attachments are the rows detached from the deleted user message so they
-	// survive the ON DELETE CASCADE and can re-bind when the restored draft is
-	// re-sent.
+	// survive its deletion and can re-bind when the restored draft is re-sent.
 	Attachments []db.Attachment
+	// DeletedAttachmentURLs are the files deleted with the message (a removed
+	// queued turn keeps none). The caller deletes the stored objects once the
+	// transaction has committed.
+	DeletedAttachmentURLs []string
 }
 
 type CancelTaskResult struct {
@@ -3497,8 +3500,11 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 // CancelQueuedChatTasks atomically cancels every queued follow-up in a chat
 // session. The session lock preserves the delete path's session -> agent -> task
 // order; the agent lock then prevents ClaimTask from promoting a row mid-update.
-func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agentID pgtype.UUID) error {
-	var tasks []db.AgentTaskQueue
+func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agentID pgtype.UUID) ([]string, error) {
+	var (
+		tasks       []db.AgentTaskQueue
+		deletedURLs []string
+	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if _, err := qtx.LockChatSessionForDelete(ctx, sessionID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -3518,13 +3524,17 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 			return err
 		}
 		for _, task := range tasks {
-			if _, err := s.settleQueuedChatInput(ctx, qtx, task, "remove"); err != nil {
+			cancelled, err := s.settleQueuedChatInput(ctx, qtx, task, "remove")
+			if err != nil {
 				return err
+			}
+			if cancelled != nil {
+				deletedURLs = append(deletedURLs, cancelled.DeletedAttachmentURLs...)
 			}
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
 	for _, task := range tasks {
@@ -3538,7 +3548,7 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}
 	s.notifyTasksFinished(tasks)
-	return nil
+	return deletedURLs, nil
 }
 
 // lockChatSessionForTaskWrite takes the chat_session row a task belongs to. It
@@ -3644,7 +3654,7 @@ func (s *TaskService) settleQueuedChatInput(
 			return nil, fmt.Errorf("detach edited queued chat attachments: %w", err)
 		}
 	}
-	deleted, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
+	deleted, deletedURLs, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -3652,9 +3662,10 @@ func (s *TaskService) settleQueuedChatInput(
 		return nil, fmt.Errorf("delete queued chat input: %w", err)
 	}
 	cancelled := &CancelledChatMessageResult{
-		ChatSessionID: util.UUIDToString(deleted.ChatSessionID),
-		MessageID:     util.UUIDToString(deleted.ID),
-		Content:       deleted.Content,
+		ChatSessionID:         util.UUIDToString(deleted.ChatSessionID),
+		MessageID:             util.UUIDToString(deleted.ID),
+		Content:               deleted.Content,
+		DeletedAttachmentURLs: deletedURLs,
 	}
 	if action == "remove" {
 		return cancelled, nil
@@ -3684,11 +3695,34 @@ func (s *TaskService) settleQueuedChatInput(
 // The two must happen together: deleting the input while leaving the kickoff
 // bound to the dead task would strand the onboarding context on a run that
 // will never happen.
-func deleteUserChatInput(ctx context.Context, qtx *db.Queries, inputOwnerID pgtype.UUID) (db.ChatMessage, error) {
+//
+// Files still bound to the input are deleted with it (no foreign key cascades
+// them any more, MUL-11572); their URLs are returned so the caller can delete
+// the stored objects after commit. Callers that restore a draft detach the
+// files first, so they get none back.
+func deleteUserChatInput(ctx context.Context, qtx *db.Queries, inputOwnerID pgtype.UUID) (db.ChatMessage, []string, error) {
 	if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, inputOwnerID); err != nil {
-		return db.ChatMessage{}, fmt.Errorf("release onboarding kickoff: %w", err)
+		return db.ChatMessage{}, nil, fmt.Errorf("release onboarding kickoff: %w", err)
 	}
-	return qtx.DeleteUserChatMessageByTask(ctx, inputOwnerID)
+	input, err := qtx.LockUserChatInputByTask(ctx, inputOwnerID)
+	if err != nil {
+		return db.ChatMessage{}, nil, err
+	}
+	if len(input) == 0 {
+		return db.ChatMessage{}, nil, pgx.ErrNoRows
+	}
+	ids := make([]pgtype.UUID, len(input))
+	for i, message := range input {
+		ids[i] = message.ID
+	}
+	urls, err := qtx.DeleteChatMessageAttachments(ctx, ids)
+	if err != nil {
+		return db.ChatMessage{}, nil, fmt.Errorf("delete chat input attachments: %w", err)
+	}
+	if err := qtx.DeleteChatMessagesByID(ctx, ids); err != nil {
+		return db.ChatMessage{}, nil, err
+	}
+	return input[0], urls, nil
 }
 
 func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.AgentTaskQueue, opts CancelTaskOptions) *CancelledChatMessageResult {
@@ -3757,13 +3791,13 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		if restorable {
 			inputOwnerID := chatInputOwnerID(task)
 			// Detach attachments BEFORE deleting the user message — the
-			// attachment FK is ON DELETE CASCADE, so deleting first would
-			// destroy rows the restored draft needs to re-bind.
+			// delete removes the files still bound to it, which the restored
+			// draft needs to re-bind.
 			detached, err := qtx.DetachAttachmentsFromUserChatMessageByTask(ctx, inputOwnerID)
 			if err != nil {
 				return fmt.Errorf("detach cancelled chat message attachments: %w", err)
 			}
-			deleted, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
+			deleted, _, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -3973,7 +4007,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 			if err != nil {
 				return fmt.Errorf("detach cancelled chat message attachments: %w", err)
 			}
-			deleted, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
+			deleted, _, err := deleteUserChatInput(ctx, qtx, inputOwnerID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				payload.Outcome = ""
 				return nil

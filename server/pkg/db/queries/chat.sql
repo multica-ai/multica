@@ -377,10 +377,11 @@ WHERE t.id = sqlc.arg('task_id')
 -- Acquires an exclusive (FOR UPDATE) row lock on chat_session(id). Used by
 -- the delete path so that a concurrent SendChatMessage cannot enqueue a new
 -- agent_task_queue row referencing this session between our cancel and
--- delete steps. The FK from agent_task_queue.chat_session_id takes a
--- KEY SHARE lock on the parent row during INSERT validation, which
--- conflicts with FOR UPDATE — concurrent inserts block here and then fail
--- their FK check after we commit the delete.
+-- delete steps. Every statement that writes a row naming the session
+-- (CreateChatMessage, CreateChatTask, CreateAttachment,
+-- LinkAttachmentsToChatMessage) takes FOR KEY SHARE on it, which conflicts
+-- with FOR UPDATE: a concurrent write blocks here and then writes no row once
+-- the delete commits (MUL-11572; the foreign keys used to do this).
 SELECT id FROM chat_session
 WHERE id = $1
 FOR UPDATE;
@@ -481,15 +482,57 @@ WHERE id = $1
 FOR UPDATE;
 
 -- name: DeleteChatSession :exec
--- Hard delete. chat_message rows cascade via FK ON DELETE CASCADE; the
--- chat_session_id on agent_task_queue is set NULL by FK so completed/failed
--- task history survives the session being removed. Callers MUST run inside
--- the same transaction that holds LockChatSessionForDelete and that has
--- already cancelled any in-flight tasks (see CancelAgentTasksByChatSession)
--- so the daemon does not keep running work whose result has nowhere to
--- land. workspace_id in the WHERE clause is a SQL-layer tenant guard; see
--- DeleteIssue.
+-- Hard delete. Callers MUST run inside the same transaction that holds
+-- LockChatSessionForDelete, that has already cancelled any in-flight tasks
+-- (see CancelAgentTasksByChatSession) so the daemon does not keep running work
+-- whose result has nowhere to land, and that has removed everything keyed by
+-- the session: DeleteChatSessionAttachments, DeleteChatMessagesBySession,
+-- DetachTasksFromChatSession and DeleteLegacyLarkChatSessionRows replace the
+-- legacy foreign keys' delete actions (MUL-11572). workspace_id in the WHERE
+-- clause is a SQL-layer tenant guard; see DeleteIssue.
 DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
+
+-- name: LockChatMessagesBySession :many
+-- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
+-- a writer that locked a message to bind a file, so the attachment delete
+-- that follows sees what that writer committed. The files go before the
+-- messages: while attachment.chat_message_id still cascades, deleting the
+-- messages first would take the files with them before their URLs are read.
+SELECT id FROM chat_message WHERE chat_session_id = $1
+FOR UPDATE;
+
+-- name: DeleteChatMessagesBySession :exec
+-- Replaces the ON DELETE CASCADE of chat_message.chat_session_id.
+DELETE FROM chat_message WHERE chat_session_id = $1;
+
+-- name: DeleteChatSessionAttachments :many
+-- Replaces the ON DELETE CASCADE of attachment.chat_session_id and, for the
+-- session's messages, of attachment.chat_message_id. An agent's reply files
+-- are bound to their message without the session, hence both. Returns the
+-- storage URLs for cleanup after commit. Two equality lookups, each on its own
+-- partial index.
+DELETE FROM attachment
+WHERE chat_session_id = sqlc.arg(chat_session_id)
+   OR chat_message_id = ANY(sqlc.arg(chat_message_ids)::uuid[])
+RETURNING url;
+
+-- name: DetachTasksFromChatSession :exec
+-- Replaces the ON DELETE SET NULL of agent_task_queue.chat_session_id: the
+-- session's runs outlive it as history. The delete path has already locked
+-- every one of these rows (CancelAgentTasksByChatSession,
+-- PurgeChatSessionTaskContent).
+UPDATE agent_task_queue SET chat_session_id = NULL
+WHERE chat_session_id = $1;
+
+-- name: DeleteLegacyLarkChatSessionRows :exec
+-- Replaces the ON DELETE CASCADE of the two lark_* tables that still name a
+-- session. Nothing has written them since migration 124 moved the data to
+-- the channel_* tables, so no write can race this; they only hold rows from
+-- before it.
+WITH deleted_bindings AS (
+    DELETE FROM lark_chat_session_binding AS b WHERE b.chat_session_id = $1
+)
+DELETE FROM lark_outbound_card_message AS m WHERE m.chat_session_id = $1;
 
 -- name: TouchChatSession :exec
 UPDATE chat_session SET updated_at = now()
@@ -499,12 +542,17 @@ WHERE id = $1;
 -- message_kind and quick_actions default via COALESCE so every existing caller
 -- (which omits it) keeps writing ordinary messages; the empty-reply path passes
 -- 'no_response' to mark a visible turn with no text output (MUL-4351).
+--
+-- chat_session_id has no foreign key to lean on (MUL-11572), so the statement
+-- takes the FOR KEY SHARE lock on the session that the key used to take. A
+-- write racing the session's delete waits for it and then writes no row
+-- (pgx.ErrNoRows, where the key raised 23503).
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
     channel_context_revision, id, wakeup_id
 )
-VALUES (
+SELECT
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
     COALESCE(sqlc.narg(message_kind)::text, 'message'),
     COALESCE(sqlc.narg(quick_actions)::jsonb, '[]'::jsonb),
@@ -520,7 +568,7 @@ VALUES (
     sqlc.narg(channel_context_revision),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg(wakeup_id)::uuid
-)
+WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: TaskHasChannelIngestedMessages :one
@@ -776,19 +824,24 @@ WHERE task.id = @task_id
   AND (task.fire_at IS NULL OR task.fire_at < pending.max_until)
 RETURNING task.*;
 
--- name: DeleteUserChatMessageByTask :one
--- Deletes the MEMBER-TYPED input of a cancelled/edited turn.
+-- name: LockUserChatInputByTask :many
+-- Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
+-- delete with DeleteChatMessagesByID. Locking first lets the caller delete the
+-- input's files before the rows (MUL-11572): while attachment.chat_message_id
+-- still cascades, deleting a row first would take its files with it before
+-- their URLs are read, and once it no longer does, the lock waits for a
+-- writer binding a file to it.
 --
 -- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 -- first real turn owns two user rows — the member's message and the adopted
 -- kickoff — so an unqualified delete would take the kickoff with it. That row
 -- is the only copy of the onboarding context and of "you have already greeted
 -- them", so losing it makes Mika introduce herself a second time, and the
--- RETURNING row would be an arbitrary one of the two: cancel could hand the
+-- restored row would be an arbitrary one of the two: cancel could hand the
 -- member the product's internal prompt as their restored draft, and silently
 -- drop what they actually typed. Callers release the kickoff separately
 -- (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
-DELETE FROM chat_message AS message
+SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
   AND message.message_kind <> 'onboarding_kickoff'
@@ -800,7 +853,10 @@ WHERE message.task_id = $1
       SELECT 1 FROM chat_task_supplement s
       WHERE s.message_id = message.id AND s.status <> 'requeued'
   )
-RETURNING message.*;
+FOR UPDATE OF message;
+
+-- name: DeleteChatMessagesByID :exec
+DELETE FROM chat_message WHERE id = ANY(@ids::uuid[]);
 
 -- name: ReleaseOnboardingKickoffFromTask :exec
 -- Hands an adopted kickoff on to the session's next un-started turn when its
@@ -1157,6 +1213,12 @@ WHERE id = $1;
 -- The chat sender (initiator) is a direct_human originator and accountable;
 -- attribution provenance is stamped so this path is not a NULL-source enqueue
 -- bypass (MUL-4302 §2).
+--
+-- chat_session_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the session, as the key did, and writes no row once
+-- the session is gone. The check does not depend on the agent row, so it may
+-- lock the session first, which is the chat_session -> agent order every chat
+-- path already takes (LockChatSessionForEnqueue, the session delete).
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -1187,6 +1249,9 @@ SELECT
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg('context')::jsonb
 FROM enqueue_agent
+WHERE sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: PromoteChannelChatTasksIfMediaReady :many
@@ -1716,14 +1781,18 @@ SELECT
 --
 -- task_id stays NULL: no agent run produced this row, and nothing may treat it
 -- as a turn to regenerate or resume.
+--
+-- Locks the session FOR KEY SHARE as CreateChatMessage does (MUL-11572).
 INSERT INTO chat_message (chat_session_id, role, content, message_kind, created_at, id)
-VALUES (
+SELECT
     sqlc.arg(chat_session_id),
     'assistant',
     sqlc.arg(content),
     'onboarding_opening',
     sqlc.arg(kickoff_created_at)::timestamptz + interval '1 microsecond',
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (
+    SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.arg(chat_session_id) FOR KEY SHARE
 )
 RETURNING *;
 
