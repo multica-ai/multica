@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # 查看和搜索
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "登录失败"
 
 # 创建和修改
@@ -356,6 +357,8 @@ multica runtime profile create --display-name "内部 Claude 封装" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[重启 CLI 守护进程](/daemon-runtimes#restarting-cli)可重读本地配置并检查运行时注册结果。
+
 `daemon autostart` 为当前 profile 登记开机自启，平台差异见[开机自启](/daemon-runtimes#autostart)。`runtime usage` 默认统计 90 天，`--days` 最多 365。`runtime update` 让那台电脑上的守护进程把 CLI 更新到指定版本。与在**运行时**页面点击**更新**（忙碌时会[排队等待空闲](/daemon-runtimes#updating-cli)）不同，该请求不会排队：如果机器正在执行任务，这次更新会直接失败，而不会等待。`--wait` 等待更新结束；更新失败、更新超时或等待本身超时时，命令会以非零状态退出。`runtime profile create` 用 `--runtime-type` 指定兼容的工具（旧的 `--protocol-family` 仍可用）。`--command-name` 只填可执行文件；固定参数用 `--fixed-args` 设置，值是 JSON 字符串数组，写法同 `--custom-args`。`update` 时两个参数各改各的：只改 `--command-name` 会保留原有固定参数，`--fixed-args '[]'` 会清空固定参数。 `runtime profile create` 默认绑定当前机器；使用 `--daemon-id <id>` 可以选择另一台已登记的本地机器。 旧配置可以通过 `multica runtime profile update <profile-id> --daemon-id <id>` 绑定机器。
 
 默认不能删除仍绑定活跃智能体的运行时。`multica runtime delete <id> --cascade` 会解绑这些智能体、保留其配置与历史记录，并取消它们的活动运行。
@@ -522,9 +525,9 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
-| | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | `--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
-| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
-| | `update <id>` | 更新任务字段 | 与 `create` 同类字段，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--no-start`、`--duplicate-of` |
+| | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | 仅适用于 JSON 输出。`--fields`（用逗号分隔字段名）、`--compact`（省略 `null`、空数组和空对象）、`--resolve-properties`（在保存的 id 旁附上属性、选项和成员名称） |
+| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--no-start`（只跳过创建时的运行，后续解除阻塞仍可启动）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
+| | `update <id>` | 更新任务字段 | 除 `--allow-duplicate` 和 `--property` 外与 `create` 同类，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--duplicate-of` |
 | | `edit-description <id>` | 精确替换任务描述中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填）、`--new` / `--new-file`（必填）、`--replace-all` |
 | | `batch update <id>...` | 对多条任务应用相同修改 | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | 永久删除一条或多条任务 | `--yes` 跳过确认；接受任务编号或完整 UUID; `--dry-run` |
@@ -612,7 +615,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
 | `daemon` | `start` | 启动本机守护进程 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` 表示不设上限）、`--max-concurrent-tasks`、`--no-auto-update`；均有对应的 `MULTICA_*` 环境变量 |
-| | `stop` / `status` / `restart` | 停止、查看状态、重启（`restart` 与 `start` 同一套 flag） | |
+| | `stop` / `status` / `restart` | 停止、查看状态、重启（`restart` 与 `start` 同一套 flag） | `stop --force` 先等待正常退出，超时后再强制终止 |
 | | `logs` | 查看守护进程日志 | `--follow`、`--lines` |
 | | `disk-usage` | 查看本机磁盘占用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手动清理守护进程工作区与仓库缓存（守护进程托管任务内不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |

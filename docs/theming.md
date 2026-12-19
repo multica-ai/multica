@@ -809,8 +809,16 @@ and dark differ, both defaults are given.
 | `--space-xl` | `2rem` | Spacing step: an object page's top padding, the issue page's padding. |
 | `--page-padding-x` | `var(--space-md, 1rem)` | Side padding of page headers, the toolbars under them and full-width lists. |
 | `--sidebar-panel-width` | `280px` | Starting width of the navigation panel, kept between 200px and 320px. Once the person drags its edge, their width wins. |
-| `--content-max-width` | `clamp(56rem, 70cqi, 70rem)` | Widest the reading column gets on an issue page and in chat. |
+| `--content-max-width` | `clamp(56rem, 70cqi, 70rem)` | Widest the reading column gets on an issue page, document, and in chat. |
 | `--object-page-max-width` | `760px` | Widest the body of a project, agent, squad, runtime or other object page gets. |
+| `--reading-gutter-compact` | `2.25rem` on issues (`@xl`), `2rem` on docs (`@xl`) and chat (`@2xl`), `var(--space-lg, 1.5rem)` on narrow docs and object pages | Side padding of reading columns on narrow/split panes (issue, document, chat, and object pages). |
+| `--reading-gutter-desktop` | `max(3.5rem, var(--space-xl, 2rem))` on issues, `4rem` on docs, `3rem` on chat | Side padding of reading columns on wide panes (`@4xl`: issue, document, and chat). |
+| `--detail-page-padding-y` | `var(--space-xl, 2rem)` | Top and bottom padding of issue, document, and object detail pages. |
+| `--detail-section-gap` | `2rem` | Vertical gap between major sections on detail pages. |
+| `--chat-message-padding-y` | `0.5rem` | Top and bottom padding of each message row in chat. |
+| `--comment-card-padding-x` | `1rem` | Side padding inside comment cards. |
+| `--comment-card-padding-y` | `0.75rem` | Top and bottom padding inside comment cards. |
+| `--comment-body-indent` | `2rem` | Left indent of comment bodies under the author avatar on wide panes. |
 
 ### Issues
 

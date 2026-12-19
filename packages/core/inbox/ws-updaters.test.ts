@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   cancelInboxLists,
+  inboxEventChangesSnoozed,
   onInboxInvalidate,
   onInboxIssueDeleted,
   onInboxIssuesDeleted,
@@ -12,7 +13,7 @@ import {
   patchInboxIssueProjection,
 } from "./ws-updaters";
 import { inboxKeys } from "./queries";
-import type { InboxItem } from "../types";
+import type { InboxItem, SnoozedInboxIssue } from "../types";
 
 const wsId = "ws-1";
 
@@ -123,6 +124,40 @@ describe("onInboxInvalidate", () => {
     await onInboxInvalidate(qc, wsId);
 
     expect(summaryQuery?.state.isInvalidated).toBe(false);
+  });
+});
+
+describe("inboxEventChangesSnoozed", () => {
+  const snoozedEntry: SnoozedInboxIssue = {
+    issue_id: "issue-snoozed",
+    item_id: "n-snoozed",
+    snoozed_until: "2099-01-01T00:00:00Z",
+    snoozed_at: "2026-09-11T00:00:00Z",
+    updates: 0,
+  };
+  const withSnoozed = (entries: SnoozedInboxIssue[] | undefined) => {
+    const qc = new QueryClient();
+    if (entries) qc.setQueryData(inboxKeys.snoozed(wsId), entries);
+    return qc;
+  };
+
+  it.each([
+    ["inbox:read", { item_id: "n1" }, [snoozedEntry], false],
+    ["inbox:batch-read", { count: 0 }, [snoozedEntry], false],
+    ["inbox:archived", { issue_id: "issue-other" }, [snoozedEntry], false],
+    ["inbox:archived", { issue_id: "issue-snoozed" }, [snoozedEntry], true],
+    ["inbox:batch-archived", { issue_id: "issue-other" }, [snoozedEntry], false],
+    // No issue named: any entry may be the one.
+    ["inbox:deleted", { item_id: "n1" }, [snoozedEntry], true],
+    ["inbox:batch-archived", { count: 4 }, [snoozedEntry], true],
+    ["inbox:deleted", { item_id: "n1" }, [], false],
+    // Not loaded yet: may hold anything.
+    ["inbox:archived", { issue_id: "issue-other" }, undefined, true],
+    ["inbox:snoozed", { issue_id: "issue-other" }, [], true],
+    ["inbox:unsnoozed", { issue_id: "issue-other" }, [], true],
+  ] as const)("%s %j with list %j → %s", (type, payload, entries, expected) => {
+    const qc = withSnoozed(entries ? [...entries] : undefined);
+    expect(inboxEventChangesSnoozed(qc, wsId, type, payload)).toBe(expected);
   });
 });
 

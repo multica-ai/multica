@@ -251,34 +251,6 @@ func (q *Queries) DeleteChatAppBindingsByUser(ctx context.Context, userID pgtype
 	return err
 }
 
-const deleteChatAttachmentsBySession = `-- name: DeleteChatAttachmentsBySession :many
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url
-`
-
-// Files attached in a chat, returned so their stored objects can be removed
-// once the deletion commits.
-func (q *Queries) DeleteChatAttachmentsBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteChatAttachmentsBySession, chatSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deleteDaemonTokensByOwner = `-- name: DeleteDaemonTokensByOwner :many
 DELETE FROM daemon_token
 WHERE owner_id = $1

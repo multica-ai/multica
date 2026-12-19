@@ -42,6 +42,7 @@
     "new_autopilot": "New autopilot",
     "chat_with_agent": "Chat with an agent",
     "change_theme": "Change theme...",
+    "cycle_page_width": "Cycle page width",
     "send_feedback": "Send feedback",
     "copy_issue_link": "Copy issue link",
     "copy_identifier": "Copy identifier ({{identifier}})",

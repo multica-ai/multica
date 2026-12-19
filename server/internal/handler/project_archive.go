@@ -22,18 +22,26 @@ func writeProjectArchived(w http.ResponseWriter) {
 	writeErrorCode(w, http.StatusConflict, projectArchivedCode, "project is archived; restore it before adding issues")
 }
 
-// projectIsArchived reports whether a workspace project is archived. A
-// project that cannot be read reports false: callers have already validated
-// existence and only need the archive bit.
-func (h *Handler) projectIsArchived(ctx context.Context, q *db.Queries, projectID, workspaceID pgtype.UUID) bool {
+// Lock the destination inside the save transaction, before any autopilot
+// row lock. ArchiveProject takes the project and autopilot in that order.
+func lockAutopilotProject(w http.ResponseWriter, r *http.Request, q *db.Queries, projectID, workspaceID pgtype.UUID) bool {
 	if !projectID.Valid {
+		return true
+	}
+	archived, err := q.LockAutopilotProject(r.Context(), db.LockAutopilotProjectParams{ID: projectID, WorkspaceID: workspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusBadRequest, "project_id must reference a project in this workspace")
 		return false
 	}
-	project, err := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
-		ID:          projectID,
-		WorkspaceID: workspaceID,
-	})
-	return err == nil && project.ArchivedAt.Valid
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check autopilot project")
+		return false
+	}
+	if archived.Valid {
+		writeProjectArchived(w)
+		return false
+	}
+	return true
 }
 
 // ArchiveProjectResponse is the archived project plus the autopilots the

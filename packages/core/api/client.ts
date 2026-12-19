@@ -143,6 +143,7 @@ import type {
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
   ChatPinnedAgent,
@@ -441,8 +442,11 @@ import {
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
+  WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
+  RuntimeRestartSchema,
+  type RuntimeRestart,
   SearchIssuesResponseSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
@@ -673,6 +677,8 @@ import {
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
+  GithubStarCheckResponseSchema,
+  GithubStarActionResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -1698,6 +1704,34 @@ export class ApiClient {
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/star-prompt/dismiss",
     });
+  }
+
+  async checkGithubStarViaDaemon(): Promise<{
+    status: "starred" | "not_starred" | "unavailable";
+    probe_token?: string;
+  }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/check", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarCheckResponseSchema,
+      { status: "unavailable" },
+      { endpoint: "POST /api/me/star-prompt/github-star/check" },
+    );
+  }
+
+  async starGithubRepoViaDaemon(probeToken: string): Promise<{ ok: boolean }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/star", {
+      method: "POST",
+      body: JSON.stringify({ probe_token: probeToken }),
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarActionResponseSchema,
+      { ok: false },
+      { endpoint: "POST /api/me/star-prompt/github-star/star" },
+    );
   }
 
   // Account deletion (MUL-10578). Session-only on the server: a personal
@@ -3382,6 +3416,16 @@ export class ApiClient {
     );
   }
 
+  async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {
+    const raw = await this.fetch<unknown>("/api/runtimes/rate-limits");
+    return parseWithFallback<WorkspaceRuntimeRateLimitsResponse>(
+      raw,
+      WorkspaceRuntimeRateLimitsResponseSchema,
+      { rate_limits: {} },
+      { endpoint: "GET /api/runtimes/rate-limits" },
+    );
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },
@@ -3527,6 +3571,22 @@ export class ApiClient {
       DashboardFailureBySquadListSchema,
       "GET /api/dashboard/failures/by-squad",
     );
+  }
+
+  async runtimeRestart(
+    runtimeId: string,
+    action?: { instance_id: string; previous_id: string } | { cancel: string },
+  ): Promise<RuntimeRestart | null> {
+    const cancel = action && "cancel" in action
+      ? "/" + encodeURIComponent(action.cancel) + "/cancel"
+      : "";
+    const raw = await this.fetch<unknown>(
+      "/api/runtimes/" + encodeURIComponent(runtimeId) + "/restart" + cancel,
+      action ? { method: "POST", body: cancel ? undefined : JSON.stringify(action) } : undefined,
+    );
+    return parseWithFallback<RuntimeRestart | null>(raw, RuntimeRestartSchema, null, {
+      endpoint: "/api/runtimes/:id/restart",
+    });
   }
 
   // queue_when_busy: a busy daemon holds the update and installs it once

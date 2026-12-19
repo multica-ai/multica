@@ -144,8 +144,8 @@ export function ProjectDetailSkeleton({
             <Skeleton className="size-7 rounded-md" />
           </div>
         </PageHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div className={OBJECT_PAGE_BODY}>
             <div className="flex items-center gap-3">
               <Skeleton className="size-12 shrink-0 rounded-xl" />
               <Skeleton className="h-7 w-56" />

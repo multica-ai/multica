@@ -13,6 +13,7 @@ import { ChatBar } from "../chat/components/chat-bar";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
+import { RuntimeQuotaStatus } from "../runtimes/components/bottom-bar-quota";
 import { useAppShell } from "./app-shell-context";
 import { useTeamAgentStatus } from "./panels/team-status";
 
@@ -122,6 +123,7 @@ export function AppBottomBar() {
       <div className="flex min-w-0 items-center gap-1">
         {!guest && <TrialStatus wsId={wsId} />}
         {!guest && <TeamStatus wsId={wsId} />}
+        {!guest && <RuntimeQuotaStatus wsId={wsId} />}
       </div>
       {!guest && showChat && <ChatBar />}
     </footer>

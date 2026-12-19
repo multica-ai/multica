@@ -1421,12 +1421,10 @@ func (h *Handler) purgeOwnerTasks(ctx context.Context, kind workspaceTaskOwnerKi
 
 // purgeWorkspaceIssueFeed deletes the workspace's issue activity and inbox rows
 // one page of issues per transaction (DeleteWorkspaceIssueFeedBatch).
+// Reactions are left to the teardown transaction: deleting one writes a wakeup
+// receipt that only that transaction cleans up (DeleteWorkspaceIssueReactionBatch).
 func (h *Handler) purgeWorkspaceIssueFeed(ctx context.Context, workspaceID pgtype.UUID) error {
-	issues, err := h.Queries.ListWorkspaceIssueIDFirstPage(ctx, db.ListWorkspaceIssueIDFirstPageParams{
-		WorkspaceID: workspaceID, Limit: workspaceDeleteOwnerPageSize,
-	})
-	for err == nil && len(issues) > 0 {
-		page := issues
+	return walkWorkspaceIssuePages(ctx, h.Queries, workspaceID, func(page []pgtype.UUID) error {
 		if err := h.inWorkspaceDeleteBatch(ctx, func(qtx *db.Queries) error {
 			return qtx.DeleteWorkspaceIssueFeedBatch(ctx, db.DeleteWorkspaceIssueFeedBatchParams{
 				IssueIds: page, WorkspaceID: workspaceID,
@@ -1434,7 +1432,39 @@ func (h *Handler) purgeWorkspaceIssueFeed(ctx context.Context, workspaceID pgtyp
 		}); err != nil {
 			return fmt.Errorf("delete issue activity page: %w", err)
 		}
-		issues, err = h.Queries.ListWorkspaceIssueIDPage(ctx, db.ListWorkspaceIssueIDPageParams{
+		return nil
+	})
+}
+
+// deleteWorkspaceIssueLeaves deletes, inside the teardown transaction, the
+// activity and inbox rows written since purgeWorkspaceIssueFeed and every
+// issue and comment reaction, one page of issues at a time. After the
+// workspace lock the write fence admits no more.
+func deleteWorkspaceIssueLeaves(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID) error {
+	return walkWorkspaceIssuePages(ctx, qtx, workspaceID, func(page []pgtype.UUID) error {
+		if err := qtx.DeleteWorkspaceIssueFeedBatch(ctx, db.DeleteWorkspaceIssueFeedBatchParams{
+			IssueIds: page, WorkspaceID: workspaceID,
+		}); err != nil {
+			return err
+		}
+		return qtx.DeleteWorkspaceIssueReactionBatch(ctx, db.DeleteWorkspaceIssueReactionBatchParams{
+			IssueIds: page, WorkspaceID: workspaceID,
+		})
+	})
+}
+
+// walkWorkspaceIssuePages calls fn with the workspace's issue ids, one keyset
+// page of workspaceDeleteOwnerPageSize at a time.
+func walkWorkspaceIssuePages(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, fn func([]pgtype.UUID) error) error {
+	issues, err := q.ListWorkspaceIssueIDFirstPage(ctx, db.ListWorkspaceIssueIDFirstPageParams{
+		WorkspaceID: workspaceID, Limit: workspaceDeleteOwnerPageSize,
+	})
+	for err == nil && len(issues) > 0 {
+		page := issues
+		if err := fn(page); err != nil {
+			return err
+		}
+		issues, err = q.ListWorkspaceIssueIDPage(ctx, db.ListWorkspaceIssueIDPageParams{
 			WorkspaceID: workspaceID, ID: page[len(page)-1], Limit: workspaceDeleteOwnerPageSize,
 		})
 	}
@@ -1675,7 +1705,8 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	// sessions that already exist: a CreateChatSession committing inside the
 	// delete window would otherwise slip in a session nobody locked, and its
 	// restore would outlive the cascade the same way. Holding the workspace row
-	// FOR UPDATE blocks that insert on its workspace FK (FOR KEY SHARE).
+	// FOR UPDATE blocks that insert on the workspace write fence (FOR KEY SHARE,
+	// see LockWorkspaceForDelete), as it does every other workspace-owned write.
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return timings, workspaceDeleteStepError{step: "begin", err: err}
@@ -1783,6 +1814,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 				_, err := tx.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, wsID)
 				return err
 			},
+		},
+		{
+			name: "delete issue leaf rows",
+			run:  func() error { return deleteWorkspaceIssueLeaves(ctx, qtx, wsID) },
 		},
 		{
 			name: "delete leaf data",

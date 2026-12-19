@@ -136,6 +136,8 @@ WHERE id = $1 AND workspace_id = $2;
 -- member's runtime by re-registering its (daemon_id, provider). Daemon-token
 -- registration passes NULL here and NULL owner_id, which keeps the existing
 -- owner via the COALESCE below.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent_runtime (
     workspace_id,
     daemon_id,
@@ -147,10 +149,11 @@ INSERT INTO agent_runtime (
     metadata,
     owner_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     @workspace_id, @daemon_id, @name, @runtime_mode, @provider, @status,
     @device_info, @metadata, @owner_id, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 -- Built-in runtimes carry no profile_id. The arbiter is the partial unique
 -- index from migration 121 (WHERE profile_id IS NULL); the predicate must be
 -- spelled out so Postgres selects that partial index, not the custom-runtime
@@ -177,7 +180,8 @@ RETURNING *, (xmax = 0) AS inserted;
 -- profiles of the same protocol family. provider carries the base runtime
 -- identity so ResolveBackend applies its descriptor; profile_id preserves
 -- custom-profile provenance. (xmax = 0) AS inserted mirrors UpsertAgentRuntime,
--- and the required_owner_id fence matches it too.
+-- and the required_owner_id fence matches it too. So does the workspace
+-- write fence (see LockWorkspaceForDelete).
 INSERT INTO agent_runtime (
     workspace_id,
     daemon_id,
@@ -190,10 +194,11 @@ INSERT INTO agent_runtime (
     owner_id,
     profile_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     @workspace_id, @daemon_id, @name, @runtime_mode, @provider, @status,
     @device_info, @metadata, @owner_id, @profile_id, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, profile_id) WHERE profile_id IS NOT NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -847,3 +852,17 @@ SET metadata = jsonb_set(
     updated_at = now()
 WHERE id = @id
   AND workspace_id = @workspace_id;
+
+-- name: ListOnlinePersonalLocalRuntimes :many
+-- Online local runtimes owned by a specific user in workspaces they still
+-- belong to. Strictly excludes cloud/sandbox runtimes and runtimes owned by
+-- any other member (even public/shared ones or workspace admin access).
+-- Liveness is read from agent_runtime.status (the liveness authority);
+-- last_seen_at only breaks ties.
+SELECT ar.id, ar.workspace_id, ar.daemon_id, ar.owner_id, ar.runtime_mode, ar.status, ar.metadata, ar.last_seen_at
+FROM agent_runtime ar
+INNER JOIN member m ON m.workspace_id = ar.workspace_id AND m.user_id = ar.owner_id
+WHERE ar.owner_id = @user_id
+  AND ar.runtime_mode = 'local'
+  AND ar.status = 'online'
+ORDER BY ar.last_seen_at DESC NULLS LAST, ar.updated_at DESC;

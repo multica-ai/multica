@@ -41,11 +41,12 @@ export function PanelHeader({
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
 }) {
-  // `pr-2.5` centres a 28px action on the same line as a section's 24px
-  // action (`PanelBody px-2` + `PanelSection pr-1`), so the trailing column
-  // does not step between the header and the sections under it.
+  // `pe-panel-header` centres a 28px action on the same line as a section's
+  // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
+  // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
+  // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 pl-5 pr-2.5">
+    <div className="flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header">
       {leading}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* A control passed as the title truncates its own label; clipping
@@ -98,7 +99,7 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 [&>section:first-child]:mt-0"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel pb-4 [&>section:first-child]:mt-0"
     >
       <PanelScrollContext.Provider value={ref}>{children}</PanelScrollContext.Provider>
     </div>

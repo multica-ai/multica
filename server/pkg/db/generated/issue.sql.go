@@ -224,10 +224,15 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, properties, last_activity_at, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, COALESCE($17::jsonb, '{}'::jsonb), now(), COALESCE($18::uuid, gen_random_uuid())
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueParams struct {
@@ -251,6 +256,10 @@ type CreateIssueParams struct {
 	ID            pgtype.UUID `json:"id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+// has no foreign key to lean on either (MUL-11572): the statement also takes
+// the FOR KEY SHARE lock on the project that the key used to take, after the
+// workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssue,
 		arg.WorkspaceID,
@@ -316,10 +325,15 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, $17, $18, COALESCE($19::jsonb, '{}'::jsonb), now(), COALESCE($20::uuid, gen_random_uuid()), $21
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueWithOriginParams struct {
@@ -346,6 +360,10 @@ type CreateIssueWithOriginParams struct {
 	RequesterUserID pgtype.UUID `json:"requester_user_id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+// has no foreign key to lean on either (MUL-11572): the statement also takes
+// the FOR KEY SHARE lock on the project that the key used to take, after the
+// workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 func (q *Queries) CreateIssueWithOrigin(ctx context.Context, arg CreateIssueWithOriginParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssueWithOrigin,
 		arg.WorkspaceID,
@@ -2461,6 +2479,20 @@ WHERE i.id = changed.id
   -- from the same snapshot; EvalPlanQual re-evaluates this target-row predicate
   -- after waiting for the first writer, leaving the stale writer with 0 rows.
   AND ($2::bigint IS NULL OR i.revision = $2::bigint)
+  -- project_id has no foreign key to lean on (MUL-11572): moving the issue
+  -- into a project takes the FOR KEY SHARE lock on it that the key used to
+  -- take, after the issue row (candidate), and writes nothing (pgx.ErrNoRows)
+  -- once the project is gone. Like the key, an unchanged project is not
+  -- checked.
+  AND (
+    changed.next_project_id IS NULL
+    OR changed.next_project_id IS NOT DISTINCT FROM changed.project_id
+    OR EXISTS (
+      SELECT 1 FROM project
+      WHERE project.id = changed.next_project_id AND project.workspace_id = changed.workspace_id
+      FOR KEY SHARE
+    )
+  )
 RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 

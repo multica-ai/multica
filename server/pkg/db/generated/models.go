@@ -448,7 +448,8 @@ type AutopilotTrigger struct {
 	// Actor type of created_by_id: member | agent. Only 'member' yields a run principal. NULL only for a legacy trigger that neither backfill (migrations 449, 467) could fill.
 	CreatedByType pgtype.Text `json:"created_by_type"`
 	// The member a schedule/webhook run fires AS: dispatch admission, the task's originator/accountable, and every delegated run all resolve to this one human (MUL-6951). For a trigger created since MUL-6951 it is the creator, written at creation. For a legacy trigger it is a best-effort principal inferred once by backfill and frozen (the last publisher, migration 449, else the autopilot's creator, migration 467), not proof of who created it. Ordinary edits never rewrite it, so editing the trigger cannot re-authorize its runs as the editor. NULL means no principal and the dispatch fails closed. No FK; workspace membership is re-validated on every dispatch.
-	CreatedByID pgtype.UUID `json:"created_by_id"`
+	CreatedByID       pgtype.UUID        `json:"created_by_id"`
+	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
 }
 
 type ChannelBindingToken struct {
@@ -821,6 +822,23 @@ type Comment struct {
 	QuestionAnswer          []byte             `json:"question_answer"`
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+}
+
+type CommentDeliveryObligation struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	CommentID        pgtype.UUID        `json:"comment_id"`
+	AgentID          pgtype.UUID        `json:"agent_id"`
+	CommentRevision  int64              `json:"comment_revision"`
+	CommentContent   string             `json:"comment_content"`
+	InputUpdatedAt   pgtype.Timestamptz `json:"input_updated_at"`
+	ActorType        string             `json:"actor_type"`
+	ActorID          pgtype.UUID        `json:"actor_id"`
+	OriginatorUserID pgtype.UUID        `json:"originator_user_id"`
+	AuthoringTaskID  pgtype.UUID        `json:"authoring_task_id"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	NextAttemptAt    pgtype.Timestamptz `json:"next_attempt_at"`
+	LeaseUntil       pgtype.Timestamptz `json:"lease_until"`
 }
 
 type CommentIdempotencyReceipt struct {
@@ -1450,7 +1468,7 @@ type IssueStatus struct {
 	CreatedAt            pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 	Icon                 string             `json:"icon"`
-	ParksAgent           bool               `json:"parks_agent"`
+	ParksAgent           pgtype.Bool        `json:"parks_agent"`
 	ParksAgentDisabledAt pgtype.Timestamptz `json:"parks_agent_disabled_at"`
 }
 
@@ -2104,6 +2122,32 @@ type SeatCapacityOutbox struct {
 	DeadLetteredAt pgtype.Timestamptz `json:"dead_lettered_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SecretFinding struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	AuthorType      string             `json:"author_type"`
+	AuthorID        pgtype.UUID        `json:"author_id"`
+	Rule            string             `json:"rule"`
+	Masked          string             `json:"masked"`
+	Fingerprint     string             `json:"fingerprint"`
+	Status          string             `json:"status"`
+	CommentRevision int64              `json:"comment_revision"`
+	ResolvedByType  pgtype.Text        `json:"resolved_by_type"`
+	ResolvedByID    pgtype.UUID        `json:"resolved_by_id"`
+	ResolvedAt      pgtype.Timestamptz `json:"resolved_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SecretScanSetting struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Mode        string             `json:"mode"`
+	Salt        []byte             `json:"salt"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type SiteCounter struct {

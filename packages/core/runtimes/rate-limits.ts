@@ -5,8 +5,13 @@ import type { RuntimeRateLimitWindow } from "../types";
 // them. These helpers turn one reported window into what the UI shows: tone,
 // whether usage runs ahead of the time elapsed, and when it would run out.
 
-/** Providers whose CLI reports rate limits that the daemon forwards. */
-const RATE_LIMIT_PROVIDERS = new Set(["claude", "codex"]);
+/** Providers whose CLI or official read-only probe reports subscription rate limits. */
+const RATE_LIMIT_PROVIDERS = new Set([
+  "claude",
+  "codex",
+  "antigravity",
+  "grok",
+]);
 
 export function runtimeReportsRateLimits(provider: string): boolean {
   return RATE_LIMIT_PROVIDERS.has(provider);
@@ -25,6 +30,8 @@ export interface RateLimitWindowView {
   window: RuntimeRateLimitWindow;
   /** Reported share used, 0-100. Undefined when the CLI did not say. */
   used?: number;
+  /** Reported share remaining, 0-100. Undefined when reset or unreported. */
+  remaining?: number;
   /** The window reset after the report, so its usage belongs to the last one. */
   hasReset: boolean;
   /** At or past the limit: the provider rejected requests or usage hit 100%. */
@@ -32,6 +39,8 @@ export interface RateLimitWindowView {
   tone: RateLimitTone;
   /** Share of the window elapsed when the usage was reported, 0-100. */
   elapsedPercent?: number;
+  /** Share of the window remaining when the usage was reported, 0-100. */
+  remainingTimePercent?: number;
   /** Points by which usage ran ahead of the elapsed time (only when ahead). */
   aheadOfPace?: number;
   /** Minutes from now until the window runs out at the reported pace (only when ahead). */
@@ -68,7 +77,15 @@ export function describeRateLimitWindow(
     tone = "warning";
   }
 
-  const view: RateLimitWindowView = { window, used, hasReset, limited, tone };
+  const remaining = hasReset
+    ? undefined
+    : limited
+      ? 0
+      : used !== undefined
+        ? Math.max(0, Math.min(100, 100 - used))
+        : undefined;
+
+  const view: RateLimitWindowView = { window, used, remaining, hasReset, limited, tone };
   if (resetMs !== undefined && !hasReset) {
     view.resetsInMinutes = Math.max(0, Math.round((resetMs - now) / 60_000));
   }
@@ -78,6 +95,7 @@ export function describeRateLimitWindow(
   const startMs = resetMs - windowMs;
   const elapsed = Math.min(1, Math.max(0, (observedMs - startMs) / windowMs));
   view.elapsedPercent = elapsed * 100;
+  view.remainingTimePercent = (1 - elapsed) * 100;
   if (used === undefined || limited || elapsed < MIN_ELAPSED_FOR_PACE) return view;
 
   const ahead = used - view.elapsedPercent;

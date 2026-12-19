@@ -130,10 +130,11 @@ func AutopilotScheduleDispatchJob(
 // autopilotTriggerConfig is the per-tick view of one trigger that the
 // planner hook needs (cron + timezone + bootstrap floor).
 type autopilotTriggerConfig struct {
-	TriggerID      string
-	CronExpression string
-	Timezone       string
-	CreatedAt      time.Time
+	TriggerID         string
+	CronExpression    string
+	Timezone          string
+	CreatedAt         time.Time
+	ScheduleChangedAt time.Time
 	// LastFiredAt is autopilot_trigger.last_fired_at; zero if the
 	// trigger has never fired (or under no scheduler so far). Used by
 	// the planner hook to anchor cold-start enumeration so that
@@ -210,12 +211,17 @@ func autopilotScopes(
 			if r.LastFiredAt.Valid {
 				lastFiredAt = r.LastFiredAt.Time.UTC()
 			}
+			var changedAt time.Time
+			if r.ScheduleChangedAt.Valid {
+				changedAt = r.ScheduleChangedAt.Time.UTC()
+			}
 			next[id] = autopilotTriggerConfig{
-				TriggerID:      id,
-				CronExpression: cron,
-				Timezone:       tz,
-				CreatedAt:      createdAt,
-				LastFiredAt:    lastFiredAt,
+				ScheduleChangedAt: changedAt,
+				TriggerID:         id,
+				CronExpression:    cron,
+				Timezone:          tz,
+				CreatedAt:         createdAt,
+				LastFiredAt:       lastFiredAt,
 			}
 			scopes = append(scopes, Scope{Kind: ScopeKindAutopilotTrigger, ID: id})
 		}
@@ -301,6 +307,11 @@ func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration)
 			after = cfg.LastFiredAt
 		default:
 			after = cfg.CreatedAt
+		}
+		// The current cron and timezone cannot create new occurrences before
+		// they took effect. Already claimed retries are handled above.
+		if cfg.ScheduleChangedAt.After(after) {
+			after = cfg.ScheduleChangedAt
 		}
 		dueBy := now.Add(-autopilotScheduleOffset(cfg.TriggerID, cfg.CronExpression, jitter))
 		// Enumerate only dispatchable history so the 1024-entry cap cannot

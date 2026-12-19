@@ -211,7 +211,7 @@ describe("IssueInboxBar", () => {
     state.snooze.mockRejectedValueOnce(new Error("snooze failed"));
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("snooze failed"));
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
@@ -225,7 +225,7 @@ describe("IssueInboxBar", () => {
   it("keeps the last row on a later side-effect archive after undoing snooze", async () => {
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
 
@@ -397,7 +397,7 @@ describe("IssueInboxBar", () => {
   it("snoozes and moves on to the next notification", async () => {
     const nav = setup();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n-1", until: expect.any(Date) });
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
   });
@@ -641,7 +641,7 @@ describe("IssueInboxBar", () => {
   it("still only snoozes with H there", async () => {
     await setupTheirs();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    expect(await screen.findByRole("menuitem", { name: /^In 1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^An hour from now/ })).toBeInTheDocument();
     expect(state.unsubscribeArchive).not.toHaveBeenCalled();
     expect(state.archiveInbox).not.toHaveBeenCalled();
   });
@@ -706,7 +706,7 @@ describe("IssueInboxBar", () => {
     });
     expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Back / }));
-    expect(await screen.findByText("Change time")).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Change time" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Bring back now/ }));
     expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" });
   });
@@ -852,7 +852,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-1",
         issueId: "issue-1",
         prevStatus: "in_progress",
-        label: "Issue title",
         returnHref: "/acme/inbox?issue=issue-1",
       }),
     );
@@ -868,7 +867,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-2",
         issueId: "issue-2",
         prevStatus: "in_progress",
-        label: "Issue title",
         returnHref: "/acme/inbox?issue=issue-2",
       }),
     );
@@ -925,7 +923,6 @@ describe("IssueInboxBar once an action is undone", () => {
         id: "n-1",
         issueId: "issue-1",
         prevStatus: "in_progress",
-        label: "Issue title",
       }),
     );
   });

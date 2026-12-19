@@ -31,7 +31,7 @@ Multica 记录和协调工作，连接上来的电脑负责执行：电脑上的
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop 会自动启动守护进程，不需要额外运行命令。
+Multica Desktop 会自动启动守护进程，不需要额外运行命令。 如果本地守护进程在启动完成前退出，桌面端可在确认进程已退出后重试启动。
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ multica daemon start
 | `multica daemon restart` | 重启守护进程并重新检测本机工具 |
 | `multica daemon stop` | 停止守护进程 |
 | `multica daemon start --foreground` | 在当前终端中运行，便于调试 |
+
+守护进程无响应时，`multica daemon stop --force` 会先等待正常退出，超时后再强制终止。在 macOS 和 Linux 上，强制终止后，CLI 会尝试停止该守护进程记录的智能体进程组，无法确认清理结果时会报错。守护进程崩溃后，下次启动时也会先检查残留进程组，再恢复运行。
 
 如需把执行工作目录放到其他磁盘，可用 `multica config set workspaces_root <path>` 为当前 profile 持久化根目录，也可在 `daemon start` 或 `daemon restart` 中传入 `--workspaces-root <path>`。flag 的优先级高于 `MULTICA_WORKSPACES_ROOT`，环境变量又高于 profile 配置。修改根目录不会迁移已有的执行目录。
 
@@ -95,8 +97,15 @@ multica daemon autostart disable
 - 在 Windows 上，守护进程继承登录用户的环境，请将智能体 CLI 所在目录添加到 Windows 用户 `PATH`，以便登录时自动发现。在 macOS 和 Linux 上，登录会话只带上 `enable` 时 shell 里的 `PATH`（Multica 重写登记项时会同步刷新），shell 导出的其他变量（API key、`HTTPS_PROXY` 等）都不会带过去。守护进程配置用 `multica config set` 持久化，其他变量放进用户级环境。
 - Linux 的 systemd 用户单元在登录时启动。要在开机后不登录也启动，按 `enable` 输出的提示运行 `loginctl enable-linger <用户名>`。
 - `multica daemon stop` 只停止当前进程，不删除登记。
+- 在 macOS 上，以及 Linux 使用 systemd 用户单元时，CLI 更新后或守护进程意外退出时，登记项会把守护进程重新拉起。旧版 CLI 登记的 LaunchAgent 要在下次登录后才会这样做。
 - 同一位置已有不是 Multica 创建的文件（例如你自己写的 systemd 单元）时，`enable` 和 `disable` 都会拒绝修改它。
 - Desktop 拉起的守护进程由 Desktop 管理，`daemon start` 不会为它提示或更新登记。
+
+### 重启 CLI 守护进程 [#restarting-cli]
+
+在「运行时」打开自己的机器，选择「重启 CLI」。只有所有者可以重启支持该功能且能唯一定位的在线 CLI 实例。守护进程在停机前检查登录，启动时重读本机配置。共享该进程的工作区都会短暂断线。等待运行结束期间可以取消，排队 30 分钟后请求过期。
+
+旧版、离线或存在多个实例时，请按页面指引在终端操作。如果只在新终端修改了环境变量，请在那里执行 `multica daemon restart`，保留原 `--profile` 和启动参数。重启前后用 `multica daemon status --output json` 确认先前已无活跃任务，随后 PID 已变化且状态为 `running`。若页面未确认重启，请先检查状态再重试。查看当前工作区的注册结果和命令回退提示，再发起一次新运行验证第三方路由。
 
 ### 在运行时页面更新 CLI [#updating-cli]
 
@@ -134,7 +143,7 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套餐的 5 小时会话和每周窗口里已经用了多少、什么时候重置，以及用量是否跑在时间前面。这些数据由 CLI 在执行任务时上报，反映的是这个运行时最近一次运行时的状态。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 
@@ -216,7 +225,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 共享的仓库缓存
 
-守护进程为每个工作区的仓库保留一份裸仓库缓存，位置在工作目录根目录下的 `.repos/<工作区 ID>/`。这台电脑上同一工作区的运行共用这份缓存：每次检出从缓存创建 git worktree，只拉取新提交，不重新克隆。Linux 和 Windows 上的 Codex 运行例外，会从缓存得到一份 `.git` 在工作目录内的独立克隆，因为在 Codex 的 workspace-write 沙箱下，工作目录外的 Git 元数据是只读的。
+守护进程为每个工作区的仓库保留一份裸仓库缓存，位置在工作目录根目录下的 `.repos/<工作区 ID>/`。这台电脑上同一工作区的运行共用这份缓存：每次检出从缓存创建 git worktree，只拉取新提交，不重新克隆。全新检出已缓存在本地的完整提交哈希时会跳过远端 fetch，因此 `origin/*` 可能滞后于远端，比对远端分支前可运行 `git fetch origin`。Linux 和 Windows 上的 Codex 运行例外，会从缓存得到一份 `.git` 在工作目录内的独立克隆，因为在 Codex 的 workspace-write 沙箱下，工作目录外的 Git 元数据是只读的。
 
 新缓存目录名采用仓库名中最多 16 个 ASCII 字符加 12 位哈希，避免长远端地址拉长 Windows 上的 Git 元数据路径。同步或检出时，已有缓存若在清理失效记录后没有已注册的 worktree，且目标目录不存在，就会迁移到短名称，保留全部内容，无需重新克隆。仍有 worktree 注册的缓存保留原路径，确保关联检出继续可用。迁移失败时，守护进程会记录警告并继续使用已有缓存，后续操作可重试迁移。
 
