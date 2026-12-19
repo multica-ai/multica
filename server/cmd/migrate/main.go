@@ -537,6 +537,10 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"897_drop_task_usage_hourly_workspace_agent_time_index": "idx_task_usage_hourly_workspace_agent_time",
+	"898_drop_issue_first_executed_at_index":                "idx_issue_first_executed_at",
+	"899_drop_autopilot_run_status_index":                   "idx_autopilot_run_status",
+	"900_drop_sys_cron_exec_failed_recent_index":            "idx_sys_cron_exec_failed_recent",
 	"870_drop_issue_title_trgm_index":                       "idx_issue_title_trgm",
 	"871_drop_project_title_trgm_index":                     "idx_project_title_trgm",
 	"872_drop_project_description_trgm_index":               "idx_project_description_trgm",
