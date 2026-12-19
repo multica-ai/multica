@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { UpdateIssueRequest } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -10,6 +11,7 @@ import {
   useUpdateIssue,
 } from "@multica/core/issues/mutations";
 import { errorCode } from "@multica/core/api";
+import { issueKeys } from "@multica/core/issues/queries";
 import { useModalStore } from "@multica/core/modals";
 import {
   captureSingleIssueUndoSnapshot,
@@ -48,6 +50,32 @@ export interface IssueSurfaceActionController {
   ) => void;
 }
 
+/**
+ * Resolves once every active table row page that is fetching now has landed a
+ * result or stopped. A realtime echo restarts those fetches, and the fetch it
+ * replaces rejects, so each page is followed until its own data changes.
+ */
+async function tableRefetchLanded(qc: QueryClient, wsId: string) {
+  const fetching = qc.getQueryCache().findAll({
+    queryKey: [...issueKeys.tableAll(wsId), "rows"],
+    type: "active",
+    fetchStatus: "fetching",
+  });
+  await Promise.all(
+    fetching.map(async (query) => {
+      const landed = query.state.dataUpdateCount;
+      while (
+        query.state.fetchStatus === "fetching" &&
+        query.state.dataUpdateCount === landed
+      ) {
+        await query.fetch(undefined, { cancelRefetch: false }).catch(() => {});
+      }
+    }),
+  );
+  // Observers hear about landed rows through this queue; go after them.
+  await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+}
+
 export function useIssueSurfaceActions({
   createDefaults,
 }: {
@@ -57,6 +85,7 @@ export function useIssueSurfaceActions({
   const { t: tIssues } = useT("issues");
   const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
+  const lastMoveRef = useRef(0);
   const updateIssueMutation = useUpdateIssue();
   const batchUpdateMutation = useBatchUpdateIssues();
   const batchDeleteMutation = useBatchDeleteIssues();
@@ -153,6 +182,7 @@ export function useIssueSurfaceActions({
       const undoMessage = tIssues(($) => $.undo.issue_moved);
       const undoLabel = tIssues(($) => $.undo.action);
       const undoFailed = tIssues(($) => $.undo.failed);
+      const move = ++lastMoveRef.current;
 
       void updateIssueMutation
         .mutateAsync(
@@ -161,7 +191,16 @@ export function useIssueSurfaceActions({
             ...optimisticUpdates,
             move_intent: { before_id, after_id },
           },
-          { onSettled },
+          {
+            // A moved card has left its old branch's rows as soon as it is
+            // patched, and enters the new branch's only when that one
+            // refetches. Callers hold their local placement until this fires,
+            // so it waits for those rows. A newer move owns the hold from then.
+            onSettled: async (_issue, err) => {
+              if (!err && qc) await tableRefetchLanded(qc, wsId);
+              if (move === lastMoveRef.current) onSettled?.();
+            },
+          },
         )
         .then(
           () => {
