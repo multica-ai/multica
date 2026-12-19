@@ -350,7 +350,7 @@ export async function prefetchChatSession(
 export function myChatWakeupsOptions(wsId: string) {
   return queryOptions({
     queryKey: chatKeys.myWakeups(wsId),
-    queryFn: () => api.listMyChatWakeups(),
+    queryFn: () => api.listMyChatWakeups({ workspaceId: wsId }),
     enabled: !!wsId,
     staleTime: Infinity,
   });

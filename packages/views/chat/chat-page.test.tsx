@@ -70,10 +70,12 @@ vi.mock("./components/chat-thread-list", () => ({
     activeSessionId,
     onSelectSession,
     onArchive,
+    onBatchArchived,
   }: {
     activeSessionId: string | null;
     onSelectSession: (s: { id: string; agent_id: string }) => void;
     onArchive: (s: { id: string; agent_id: string }) => void;
+    onBatchArchived?: (ids: string[]) => void;
   }) => (
     <div>
       <button
@@ -89,6 +91,12 @@ vi.mock("./components/chat-thread-list", () => ({
         }
       >
         archive-active-thread
+      </button>
+      <button
+        type="button"
+        onClick={() => onBatchArchived?.([activeSessionId ?? "session-1"])}
+      >
+        batch-archive-active-thread
       </button>
     </div>
   ),
@@ -174,6 +182,9 @@ const storeRef = vi.hoisted(() => ({
 }));
 const storeListeners = vi.hoisted(() => new Set<() => void>());
 const availableAgentsRef = vi.hoisted(() => ({ current: [] as Agent[] }));
+const sessionsRef = vi.hoisted(() => ({
+  current: [] as Array<{ id: string; agent_id: string; status: "active" | "archived" }>,
+}));
 const agentsSettledRef = vi.hoisted(() => ({ current: true }));
 const mockStartNewChat = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
@@ -209,7 +220,7 @@ vi.mock("./components/use-chat-controller", async () => {
       agents: availableAgentsRef.current,
       availableAgents: availableAgentsRef.current,
       agentsSettled: agentsSettledRef.current,
-      sessions: [],
+      sessions: sessionsRef.current,
       activeSessionId: useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
@@ -691,5 +702,35 @@ describe("ChatPage archive and session transitions", () => {
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
     expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage bulk archive selection transition", () => {
+  afterEach(() => {
+    sessionsRef.current = [];
+    layout.width = DESKTOP;
+  });
+
+  it("advances desktop selection to the next remaining active session", () => {
+    sessionsRef.current = [
+      { id: "session-1", agent_id: "agent-1", status: "active" },
+      { id: "session-2", agent_id: "agent-1", status: "active" },
+    ];
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "batch-archive-active-thread" }));
+    expect(mockSetActiveSession).toHaveBeenCalledWith("session-2");
+  });
+
+  it("clears desktop selection when no active sessions remain after batch archive", () => {
+    sessionsRef.current = [
+      { id: "session-1", agent_id: "agent-1", status: "active" },
+    ];
+    storeRef.current = { activeSessionId: "session-1" };
+    renderPage("session=session-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "batch-archive-active-thread" }));
+    expect(mockSetActiveSession).toHaveBeenCalledWith(null);
   });
 });

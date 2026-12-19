@@ -231,6 +231,23 @@ export function ChatPage() {
     c.archiveSession(session.id);
   };
 
+  const handleBatchArchived = (archivedIds: string[]) => {
+    if (!c.activeSessionId || !archivedIds.includes(c.activeSessionId)) return;
+    if (isCompact) {
+      setSessionTransition(null);
+      c.setActiveSession(null);
+      setComposingNew(false);
+      return;
+    }
+    const archivedSet = new Set(archivedIds);
+    const nextSession = c.sessions.find(
+      (s) => s.status !== "archived" && !archivedSet.has(s.id),
+    );
+    const nextId = nextSession?.id ?? null;
+    setSessionTransition(nextId ? { sessionId: nextId, direction: "fade" } : null);
+    c.setActiveSession(nextId);
+  };
+
   const startNewChat = (agent: Agent | null) => {
     // A manual ⊕ pick outranks a pending deep link; when called FROM the
     // intent effect the ref is already set to this param, so this is a no-op.
@@ -322,13 +339,17 @@ export function ChatPage() {
   );
 
   const listBody = (
-    <div className="min-h-0 flex-1 px-2 py-1">
+    <div className="flex min-h-0 flex-1 flex-col px-2 py-1">
       <ChatThreadList
         sessions={c.sessions}
+        sessionsLoading={c.sessionsLoading}
+        sessionsError={c.sessionsError}
+        onRetrySessions={() => void c.refetchSessions?.()}
         agents={c.agents}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
+        onBatchArchived={handleBatchArchived}
         onPrefetchSession={prefetchSession}
       />
     </div>
@@ -337,7 +358,8 @@ export function ChatPage() {
   const compactConversation = isCompact && (!!c.activeSessionId || composingNew);
   // Nothing to talk to and nothing to reread: the composer would only be a
   // disabled box, so the page explains the prerequisite instead.
-  const noAgentPage = c.noAgent && c.sessions.length === 0;
+  const noAgentPage =
+    c.noAgent && c.sessions.length === 0 && !c.sessionsError && !c.sessionsLoading;
   const noAgentState = (
     <CollectionPageState
       icon={Bot}

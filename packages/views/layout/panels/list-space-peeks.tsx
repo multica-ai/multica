@@ -22,7 +22,12 @@ export function ChatPeek() {
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const { push } = useNavigation();
-  const { data: sessions = EMPTY_SESSIONS } = useQuery(chatSessionsOptions(wsId));
+  const {
+    data: sessions = EMPTY_SESSIONS,
+    isPending: sessionsLoading,
+    isError: sessionsError,
+    refetch: refetchSessions,
+  } = useQuery(chatSessionsOptions(wsId));
   const { data: agents = EMPTY_AGENTS } = useQuery(agentListOptions(wsId));
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const setArchived = useSetChatSessionArchived();
@@ -30,9 +35,12 @@ export function ChatPeek() {
   return (
     <>
       <PanelHeader title={t(($) => $.page.title)} />
-      <div className="min-h-0 flex-1 overflow-hidden px-2 py-1">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-1">
         <ChatThreadList
           sessions={sessions}
+          sessionsLoading={sessionsLoading}
+          sessionsError={sessionsError}
+          onRetrySessions={() => void refetchSessions()}
           agents={agents}
           activeSessionId={activeSessionId}
           onSelectSession={(session) => push(`${p.chat()}?session=${session.id}`)}
