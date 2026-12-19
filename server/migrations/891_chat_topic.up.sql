@@ -42,4 +42,4 @@ CREATE TABLE IF NOT EXISTS chat_topic (
     CHECK ((status = 'merged') = (merged_into_id IS NOT NULL))
 );
 
--- Indexes are built concurrently in 847 and 848.
+-- Indexes are built concurrently in 892 and 893.
