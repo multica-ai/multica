@@ -32,7 +32,7 @@ const (
 // stored facts (a field value, sub-issue status, a linked pull request's
 // state); it does not interpret business meaning.
 type WakeupCondition struct {
-	// issue_field | children_done | pull_request | other_issue
+	// issue_field | children_done | pull_request | other_issue | run
 	Type string `json:"type"`
 	// issue_field: status | assignee | label | property
 	Field        string          `json:"field,omitempty"`
@@ -49,11 +49,37 @@ type WakeupCondition struct {
 	EachStage bool `json:"each_stage,omitempty"`
 	// pull_request: checks_finished | merged | conflicts
 	Event string `json:"event,omitempty"`
-	// other_issue: the watched issue and done | ended | in_review | blocked. The
+	// other_issue: the watched issue and one of watchedIssueStates. The
 	// identifier is recorded for display; clients never set it.
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// run: one agent run in this workspace reaching a terminal state.
+	TaskID string `json:"task_id,omitempty"`
+}
+
+// watchedIssueStates are the states a condition on another issue can wait
+// for. settled is a handoff: the issue is no longer being worked, because it
+// is in review, blocked, done or cancelled.
+var watchedIssueStates = []string{"done", "ended", "in_review", "blocked", "settled"}
+
+// issueStateMet reports whether an issue with this status key and lifecycle
+// category is in the watched state. Custom statuses inherit only terminal
+// lifecycle, so in_review and blocked match the built-in keys.
+func issueStateMet(state, status, category string) bool {
+	finished := category == issuestatus.CategoryDone
+	ended := finished || category == issuestatus.CategoryClosed
+	switch state {
+	case "done":
+		return finished
+	case "ended":
+		return ended
+	case "in_review", "blocked":
+		return status == state
+	case "settled":
+		return ended || status == issuestatus.InReview || status == issuestatus.Blocked
+	}
+	return false
 }
 
 var errBadCondition = errors.New("invalid condition")
@@ -199,8 +225,8 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 		if id == issue.ID {
 			return nil, nil, badCondition("watch another issue, not this one")
 		}
-		if c.State != "done" && c.State != "ended" && c.State != "in_review" && c.State != "blocked" {
-			return nil, nil, badCondition("state must be done, ended, in_review or blocked")
+		if !slices.Contains(watchedIssueStates, c.State) {
+			return nil, nil, badCondition("state must be done, ended, in_review, blocked or settled")
 		}
 		var identifier string
 		err = tx.QueryRow(ctx, "SELECT ws.issue_prefix||'-'||i.number FROM issue i JOIN workspace ws ON ws.id=i.workspace_id WHERE i.workspace_id=$1 AND i.id=$2", ws, id).Scan(&identifier)
@@ -211,8 +237,21 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case "run":
+		id, err := uuidArg(c.TaskID, "task_id")
+		if err != nil {
+			return nil, nil, err
+		}
+		ok, err := exists("SELECT 1 FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id WHERE t.id=$1 AND a.workspace_id=$2", id, ws)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return nil, nil, badCondition("unknown run")
+		}
+		out = WakeupCondition{Type: c.Type, TaskID: util.UUIDToString(id)}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request or other_issue")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue or run")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -429,18 +468,21 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		if err != nil {
 			return false, "", nil, err
 		}
-		var met bool
-		switch c.State {
-		case "done":
-			met = category == "done"
-		case "ended":
-			met = category == "done" || category == "closed"
-		case "in_review":
-			met = status == "in_review"
-		case "blocked":
-			met = status == "blocked"
+		return issueStateMet(c.State, status, category), "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
+	case "run":
+		// The observation carries only the run's outcome, not the issue it
+		// ran on, which may be one this rule's issue does not show.
+		var status string
+		err := tx.QueryRow(ctx, "SELECT t.status FROM agent_task_queue t JOIN agent a ON a.id=t.agent_id WHERE t.id=$1 AND a.workspace_id=$2", c.TaskID, w.WorkspaceID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// A run that no longer exists will never end; wake the agent
+			// rather than leave it waiting.
+			return true, "run:deleted", map[string]any{"run": c.TaskID, "deleted": true}, nil
 		}
-		return met, "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
+		if err != nil {
+			return false, "", nil, err
+		}
+		return isTerminalTaskStatus(status), "run:" + status, map[string]any{"run": c.TaskID, "status": status}, nil
 	}
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
 }
