@@ -691,3 +691,74 @@ func TestRunDaemonDiskUsageAllProfilesDoesNotDoubleCountNestedRoots(t *testing.T
 		}
 	}
 }
+
+func TestAllProfilesRetainsLegacyParentWithConfiguredChild(t *testing.T) {
+	pinHumanCLIContext(t)
+	home := mkProfiles(t, "team", "team/dev")
+	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
+	if err := os.Remove(filepath.Join(home, ".multica", "profiles", "team", "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeDiskUsageIssueTask(t, filepath.Join(home, "multica_workspaces_team"), "parent-ws", "parent-task", "00000000-0000-4000-8000-000000000001")
+	writeDiskUsageIssueTask(t, filepath.Join(home, "multica_workspaces_team", "dev"), "child-ws", "child-task", "00000000-0000-4000-8000-000000000002")
+	cmd := newDiskUsageTestCmd(t)
+	for flag, value := range map[string]string{"all-profiles": "true", "output": "json"} {
+		if err := cmd.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return runDaemonDiskUsage(cmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report daemon.AggregateDiskUsageReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	var profiles []string
+	for _, root := range report.Roots {
+		profiles = append(profiles, root.Profile)
+	}
+	if report.TotalTaskCount != 2 {
+		t.Fatalf("legacy parent and configured child must both remain counted: got %d runs; roots=%v", report.TotalTaskCount, profiles)
+	}
+}
+
+func TestAllProfilesKeepsConfiguredNameForSharedNamespaceRoot(t *testing.T) {
+	pinHumanCLIContext(t)
+	// "team-other" sorts between the inferred "team" namespace and "team/dev"
+	// ('-' < '/'), so it catches a configured name that takes over the
+	// namespace's earlier slot instead of keeping name order.
+	home := mkProfiles(t, "team/dev", "team-other")
+	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
+	shared := filepath.Join(home, "multica_workspaces_team")
+	for _, dir := range []string{shared, filepath.Join(home, "multica_workspaces_team-other")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{WorkspacesRoot: shared}, "team/dev"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newDiskUsageTestCmd(t)
+	for flag, value := range map[string]string{"all-profiles": "true", "output": "json"} {
+		if err := cmd.Flags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := captureStdout(t, func() error { return runDaemonDiskUsage(cmd, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report daemon.AggregateDiskUsageReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, root := range report.Roots {
+		names = append(names, root.Profile)
+	}
+	if got := strings.Join(names, ","); got != ",team-other,team/dev" {
+		t.Fatalf("want default first, then profiles by name with the shared root under its configured name; got %q", got)
+	}
+}
