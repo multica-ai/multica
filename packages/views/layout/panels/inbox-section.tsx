@@ -318,7 +318,6 @@ export function InboxSection({
         id: item.id,
         issueId: item.issue_id,
         prevStatus,
-        label,
         returnHref: wasOpen ? href : undefined,
       });
       leaveIfOpen(item, {

@@ -501,7 +501,7 @@ describe("PullRequestList auto-complete", () => {
     // Removing the last unmerged PR moved the issue; the toast says so and
     // offers no undo.
     await waitFor(() =>
-      expect(toastMock.success).toHaveBeenCalledWith("Removed #19. Every remaining PR is merged, so the issue moved to Done."),
+      expect(toastMock.success).toHaveBeenCalledWith("Removed #19 · moved to Done"),
     );
   });
 

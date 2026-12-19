@@ -129,7 +129,8 @@
         "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
         "business_app_calls": "멤버당 매월 앱 호출 1,500회",
         "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
-        "business_dashboard": "365일 분석 기록"
+        "business_dashboard": "365일 분석 기록",
+        "business_secret_scanning": "댓글 비밀 정보 스캔"
       }
     },
     "management": {

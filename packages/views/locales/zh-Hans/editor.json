@@ -58,6 +58,14 @@
     "zoom_actual": "实际大小"
   },
   "attachment": {
+    "properties_and_files": "属性与产物",
+    "back_to": "返回{{name}}",
+    "write_reply": "写回复",
+    "hide_reply": "收起输入框",
+    "comment_on": "在 {{name}} 下评论",
+    "message_to": "给 {{name}} 发消息",
+    "back_to_split": "返回分屏",
+    "resize_preview": "调整预览宽度",
     "download_failed": "下载链接获取失败，请稍后重试。",
     "preparing_download": "准备文件中...",
     "download_ready": "{{filename}} 已准备好",

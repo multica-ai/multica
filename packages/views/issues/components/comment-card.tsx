@@ -75,6 +75,23 @@ import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { getSecretScanningExtension } from "../../extensions";
+
+function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
+  const Notice = getSecretScanningExtension()?.CommentNotice;
+  if (!Notice) return null;
+  return (
+    <div className={className}>
+      <Notice issueId={issueId} commentId={commentId} />
+    </div>
+  );
+}
+
+function SecretBadge({ issueId, commentId }: { issueId: string; commentId: string }) {
+  const Badge = getSecretScanningExtension()?.CommentBadge;
+  if (!Badge) return null;
+  return <Badge issueId={issueId} commentId={commentId} />;
+}
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -1050,6 +1067,7 @@ function CommentRow({
           </Tooltip>
         )}
         <PinnedMarker entry={entry} />
+        <SecretBadge issueId={issueId} commentId={entry.id} />
 
         <SteerBadge issueId={issueId} entry={entry} />
         {runHeader}
@@ -1229,6 +1247,7 @@ function CommentRow({
             </div>
           </CollapsibleCommentBody>
           <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <SecretNotice issueId={issueId} commentId={entry.id} className={REPLY_BODY_INSET} />
           <div className={REPLY_BODY_INSET}>
             <SteerReceipts issueId={issueId} entry={entry} />
             {entry.actor_type === "agent" && entry.source_task_id && (
@@ -1775,6 +1794,7 @@ function CommentCardImpl({
                     </Tooltip>
                   )}
                   <PinnedMarker entry={entry} />
+                  <SecretBadge issueId={issueId} commentId={entry.id} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRunHeader(entry.id)}
@@ -1987,6 +2007,7 @@ function CommentCardImpl({
                   </div>
                 </CollapsibleCommentBody>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <SecretNotice issueId={issueId} commentId={entry.id} className={ROOT_BODY_INDENT} />
                 <div className={ROOT_BODY_INDENT}>
                   <SteerReceipts issueId={issueId} entry={entry} />
                   {entry.actor_type === "agent" && entry.source_task_id && (

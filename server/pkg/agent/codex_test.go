@@ -7594,3 +7594,37 @@ func TestCodexSleepExpiryWithoutSleep(t *testing.T) {
 		t.Fatalf("no sleep: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
 	}
 }
+
+func TestCodexUnfinishedBackgroundWork(t *testing.T) {
+	c := &codexClient{}
+	reset := func() { c.attachTurnHooks(codexTurnHooks{}) }
+
+	// Legacy codex/event commands pair begin/end by call_id.
+	c.handleEvent(map[string]any{"type": "exec_command_begin", "call_id": "a"})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("legacy command without exec_command_end must block parking")
+	}
+	c.handleEvent(map[string]any{"type": "exec_command_end", "call_id": "a"})
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("finished legacy command should not block parking")
+	}
+
+	for _, ev := range []string{"collab_agent_spawn_begin", "collab_waiting_end", "sub_agent_activity"} {
+		reset()
+		c.handleEvent(map[string]any{"type": ev})
+		if !c.hasUnfinishedBackgroundWork() {
+			t.Fatalf("legacy %s must block parking", ev)
+		}
+	}
+
+	reset()
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("attachTurnHooks must reset per-turn background work")
+	}
+	c.handleItemNotification("item/completed", map[string]any{"item": map[string]any{
+		"type": "subAgentActivity", "id": "x", "kind": "completed", "agentThreadId": "sub",
+	}})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("a completed subagent turn does not prove its commands exited")
+	}
+}

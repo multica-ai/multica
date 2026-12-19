@@ -1746,7 +1746,7 @@
     "source_auto": "Linked automatically",
     "unlink": "Remove from issue",
     "unlinked": "Removed {{pr}}",
-    "unlinked_moved": "Removed {{pr}}. Every remaining PR is merged, so the issue moved to {{status}}.",
+    "unlinked_moved": "Removed {{pr}} · moved to {{status}}",
     "unlink_failed": "Couldn’t remove the pull request.",
     "undo": "Undo",
     "disable": "Keep status when PRs merge",

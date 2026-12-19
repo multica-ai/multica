@@ -117,6 +117,11 @@ const (
 	// PendingWorkKindGithubStar requests for hardcoded multica-ai/multica
 	// 1-click GitHub star probe/write via the user's local gh CLI.
 	DaemonCapabilityGithubStarV1 = "github-star-v1"
+	// DaemonCapabilityFirstTurnIssueV1 advertises that the daemon renders the
+	// claim's first_turn_issue into the prompt in place of the opening issue
+	// read and comment scan (MUL-11514). The server only reads and renders the
+	// issue for daemons that say so; an older one would drop it unread.
+	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -217,6 +222,7 @@ type WorkspacesChangedPayload struct{}
 // heartbeat, which claims whatever is queued) — so an unknown value from a
 // newer server stays safe on an older daemon.
 const (
+	PendingWorkKindRestart          = "restart"
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
@@ -570,8 +576,9 @@ type ChatSessionUpdatedPayload struct {
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RuntimeID           string `json:"runtime_id"`
-	SupportsBatchImport bool   `json:"supports_batch_import,omitempty"`
+	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeID           string           `json:"runtime_id"`
+	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -590,6 +597,7 @@ type DaemonHeartbeatRequestPayload struct {
 // and re-registers; without it the dead UUID would keep heartbeating until the
 // daemon process restarts.
 type DaemonHeartbeatAckPayload struct {
+	PendingRestart          *PendingRestart                         `json:"pending_restart,omitempty"`
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`
 	ServerCapabilities      []string                                `json:"server_capabilities,omitempty"`
@@ -641,10 +649,11 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	RuntimeIDs           []string `json:"runtime_ids"`
-	Reason               string   `json:"reason,omitempty"`
-	SupportsBatchImport  bool     `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool     `json:"supports_queued_update,omitempty"`
+	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string         `json:"runtime_ids"`
+	Reason               string           `json:"reason,omitempty"`
+	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

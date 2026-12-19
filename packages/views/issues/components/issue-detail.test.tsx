@@ -322,8 +322,11 @@ vi.mock("../../editor", async () => ({
 
 // Mock common components
 vi.mock("../../common/actor-avatar", () => ({
-  ActorAvatar: ({ actorType, actorId }: any) => (
-    <span data-testid="actor-avatar">
+  ActorAvatar: ({ actorType, actorId, profileLink }: any) => (
+    <span
+      data-testid="actor-avatar"
+      data-profile-link={profileLink === undefined ? undefined : String(profileLink)}
+    >
       {actorType}:{actorId}
     </span>
   ),
@@ -1769,7 +1772,7 @@ describe("IssueDetail (shared)", () => {
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
       expect(archive.closest("header")).not.toBeNull();
-      const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
+      const composer = container.querySelector("[data-mc='comment-composer']")?.closest("[data-issue-composer]");
       expect(composer).toHaveClass("mt-4");
       expect(composer).not.toHaveClass("sticky");
       expect(container.querySelector("[data-composer-dock] [data-inbox-bar]")).toBeNull();
@@ -4771,6 +4774,201 @@ describe("IssueDetail (shared)", () => {
       const due = screen.getByText("Jan 1");
       expect(due.closest("span")?.className).not.toContain("text-destructive");
       expect(due.closest("span")?.className).toContain("text-muted-foreground");
+    });
+
+    it("opens run-confirm modal instead of writing directly when assigning an agent on a sub-issue row", async () => {
+      mockApiObj.listAgents.mockResolvedValue([
+        {
+          id: "agent-1",
+          workspace_id: "ws-1",
+          name: "Claude Agent",
+          runtime_mode: "local",
+          runtime_id: "rt-1",
+          owner_id: "user-1",
+          permission_mode: "private",
+          archived_at: null,
+        },
+      ]);
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [
+          subIssue({
+            id: "child-1",
+            number: 11,
+            identifier: "TES-11",
+            title: "Run confirm target",
+            status: "todo",
+          }),
+        ],
+      });
+
+      renderIssueDetail();
+
+      const title = await findInlineChild("Run confirm target");
+      const row = title.closest<HTMLElement>('[class~="group/row"]')!;
+      // Row buttons: [status trigger, assignee trigger]
+      const rowButtons = within(row).getAllByRole("button");
+      fireEvent.click(rowButtons[rowButtons.length - 1]!);
+
+      const agentItem = await waitFor(() => {
+        const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+        if (!popover) throw new Error("assignee popover not open");
+        return within(popover).getByText("Claude Agent");
+      });
+      fireEvent.click(agentItem);
+
+      expect(mockOpenModal).toHaveBeenCalledWith("issue-run-confirm", {
+        issueIds: ["child-1"],
+        mode: "assign",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      });
+      expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+    });
+
+    it("opens run-confirm modal when promoting an agent-owned parked sub-issue out of backlog", async () => {
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [
+          subIssue({
+            id: "child-1",
+            number: 11,
+            identifier: "TES-11",
+            title: "Parked sub-issue",
+            status: "backlog",
+            assignee_type: "agent",
+            assignee_id: "agent-1",
+          }),
+        ],
+      });
+
+      const entries: IssueStatusEntry[] = [
+        {
+          id: "s-backlog",
+          workspace_id: "ws-1",
+          key: "backlog",
+          name: "Backlog",
+          description: "",
+          category: "unstarted",
+          color: "#9ca3af",
+          icon: "circle-dashed",
+          position: 0,
+          is_system: true,
+          archived_at: null,
+          parks_agent: true,
+          created_at: "",
+          updated_at: "",
+        },
+        {
+          id: "s-todo",
+          workspace_id: "ws-1",
+          key: "todo",
+          name: "Todo",
+          description: "",
+          category: "unstarted",
+          color: "#6b7280",
+          icon: "circle",
+          position: 1,
+          is_system: true,
+          archived_at: null,
+          parks_agent: false,
+          created_at: "",
+          updated_at: "",
+        },
+      ];
+      renderIssueDetailWithStatusCatalog(entries);
+
+      const title = await findInlineChild("Parked sub-issue");
+      const row = title.closest<HTMLElement>('[class~="group/row"]')!;
+      const rowButtons = within(row).getAllByRole("button");
+      fireEvent.click(rowButtons[0]!);
+
+      fireEvent.click(await screen.findByText("Todo"));
+
+      expect(mockOpenModal).toHaveBeenCalledWith("issue-run-confirm", {
+        issueIds: ["child-1"],
+        mode: "promote",
+        status: "todo",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      });
+      expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+    });
+
+    it("applies member assignment directly on a sub-issue row without opening run-confirm", async () => {
+      const child = subIssue({
+        id: "child-1",
+        number: 11,
+        identifier: "TES-11",
+        title: "Human sub-issue",
+        status: "todo",
+      });
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      mockApiObj.updateIssue.mockResolvedValue({
+        ...child,
+        assignee_type: "member",
+        assignee_id: "user-1",
+      });
+
+      renderIssueDetail();
+
+      const title = await findInlineChild("Human sub-issue");
+      const row = title.closest<HTMLElement>('[class~="group/row"]')!;
+      const rowButtons = within(row).getAllByRole("button");
+      fireEvent.click(rowButtons[rowButtons.length - 1]!);
+
+      const memberItem = await waitFor(() => {
+        const popover = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+        if (!popover) throw new Error("assignee popover not open");
+        return within(popover).getByText("Test User");
+      });
+      fireEvent.click(memberItem);
+
+      await waitFor(() =>
+        expect(mockApiObj.updateIssue).toHaveBeenCalledWith("child-1", {
+          assignee_type: "member",
+          assignee_id: "user-1",
+        }),
+      );
+      expect(mockOpenModal).not.toHaveBeenCalled();
+    });
+
+    it("renders sub-issue rows read-only for guests without checkbox or inline pickers", async () => {
+      mockApiObj.listMembers.mockResolvedValue([
+        { user_id: "user-1", name: "Test User", email: "test@test.com", role: "guest" },
+      ]);
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [
+          subIssue({
+            id: "child-1",
+            number: 11,
+            identifier: "TES-11",
+            title: "Read-only sub-issue",
+            status: "in_progress",
+            priority: "high",
+            due_date: "2026-06-15",
+            assignee_type: "member",
+            assignee_id: "user-1",
+          }),
+        ],
+      });
+
+      renderIssueDetail();
+
+      const title = await findInlineChild("Read-only sub-issue");
+      const row = title.closest<HTMLElement>('[class~="group/row"]')!;
+
+      // Read-only facts stay visible: identifier, due date, and avatar.
+      expect(within(row).getByText("TES-11")).toBeInTheDocument();
+      expect(within(row).getByText("Jun 15")).toBeInTheDocument();
+      const avatar = within(row).getByTestId("actor-avatar");
+      expect(avatar).toHaveTextContent("member:user-1");
+      expect(avatar).toHaveAttribute("data-profile-link", "false");
+
+      // Guests get no checkboxes or inline picker triggers on sub-issue rows.
+      await waitFor(() => {
+        expect(within(row).queryByRole("checkbox")).toBeNull();
+        expect(within(row).queryAllByRole("button")).toHaveLength(0);
+      });
+      expect(screen.queryByRole("checkbox", { name: "Select all sub-issues" })).toBeNull();
     });
   });
 

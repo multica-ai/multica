@@ -80,7 +80,16 @@ import {
   markForCoalescedRefresh,
   onCoalescedRefreshFocusChange,
 } from "./coalesced-refresh";
-import { onInboxNew, onInboxInvalidate, onInboxIssueStatusChanged, onInboxIssueDeleted, onInboxSummaryInvalidate } from "../inbox/ws-updaters";
+import {
+  inboxEventChangesSnoozed,
+  onInboxNew,
+  onInboxInvalidate,
+  onInboxIssueStatusChanged,
+  onInboxIssueDeleted,
+  onInboxListsInvalidate,
+  onInboxSnoozedInvalidate,
+  onInboxSummaryInvalidate,
+} from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
   notificationPreferenceOptions,
@@ -959,7 +968,9 @@ export function useRealtimeSync(
     const refreshMap: Record<string, () => void> = {
       inbox: () => {
         const wsId = getCurrentWsId();
-        if (wsId) void onInboxInvalidate(qc, wsId);
+        // The snoozed list has its own refresh in onAny, for only the events
+        // that can change it (inboxEventChangesSnoozed).
+        if (wsId) void onInboxListsInvalidate(qc, wsId);
         // inbox:read / inbox:archived / inbox:unarchived / batch events arrive
         // here. They can originate from a workspace other than the active one
         // (personal events fan out to all the user's connections), so always
@@ -1486,6 +1497,15 @@ export function useRealtimeSync(
           const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
           if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
           markForCoalescedRefresh(qc, wsId, filters);
+        }
+      }
+      if (prefix === "inbox") {
+        const wsId = getCurrentWsId();
+        if (wsId && inboxEventChangesSnoozed(qc, wsId, msg.type, msg.payload)) {
+          debouncedRefresh("inbox-snoozed", () => {
+            const currentWsId = getCurrentWsId();
+            if (currentWsId) void onInboxSnoozedInvalidate(qc, currentWsId);
+          });
         }
       }
       const refresh = refreshMap[prefix];

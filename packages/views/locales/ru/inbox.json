@@ -158,13 +158,10 @@
     "archived_many_other": "{{count}} уведомления архивированы",
     "unarchived": "Уведомление восстановлено",
     "deleted": "Уведомление удалено",
-    "unsubscribed_archived": "Вы отписались, уведомление в архиве",
-    "unsubscribed_archived_subtree": "Вы отписались от задачи и её подзадач",
-    "unsubscribed_hint": "Обновления не попадут во входящие. @упоминания по-прежнему придут.",
+    "unsubscribed_archived": "Отписка · уведомление в архиве",
+    "unsubscribed_archived_subtree": "Отписка с подзадачами",
     "undo": "Отменить",
-    "done_archived": "{{label}} отмечена как выполненная и архивирована",
-    "done_archived_undo_hint": "Отмена вернёт статус «{{status}}» и уведомление во входящие",
-    "done_archived_partial_undo_hint": "Отмена вернёт статус {{status}}"
+    "done_archived": "Выполнено и в архиве"
   },
   "kept": {
     "archived": "В архиве",
@@ -203,7 +200,7 @@
     "done_archive_failed": "Не удалось отметить как выполненную",
     "undo_done_archive_failed": "Не удалось отменить",
     "undo_done_conflict": "Задача изменилась в другом месте — загружено актуальное состояние",
-    "done_archived_partial": "{{label}} отмечена выполненной, но архивировать не удалось"
+    "done_archived_partial": "Выполнено, но не архивировано"
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",
@@ -238,12 +235,18 @@
     "change_time": "Изменить время",
     "hours_1": "Через 1 час",
     "hours_3": "Через 3 часа",
-    "today": "Сегодня",
+    "today": "Сегодня утром",
+    "evening": "Сегодня вечером",
     "tomorrow": "Завтра",
     "next_week": "Следующая неделя",
-    "pick_time": "Выбрать дату и время…",
-    "picker_title": "Выбрать дату и время",
-    "picker_back": "Назад",
+    "next_month": "Через месяц",
+    "input_placeholder": "Например, 16:00, 2d, 5w...",
+    "input_invalid": "Укажите время или срок в пределах года.",
+    "pick_time": "Другая дата...",
+    "picker_title": "Отложить уведомление до",
+    "previous_month_button": "Предыдущий месяц",
+    "next_month_button": "Следующий месяц",
+    "apply": "Применить",
     "picker_time": "Время",
     "picker_hour": "Часы",
     "picker_minute": "Минуты",
@@ -297,6 +300,6 @@
     "filtered_remaining_other": "Во входящих осталось ещё {{count}} уведомлений",
     "clear_and_continue": "Сбросить фильтры и продолжить",
     "undo_item": "Отменить {{label}}",
-    "just_done_archived": "{{label}} отмечена как выполненная и архивирована"
+    "just_done_archived": "Выполнено и в архиве: {{label}}"
   }
 }

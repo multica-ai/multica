@@ -58,6 +58,14 @@
     "zoom_actual": "Реальный размер"
   },
   "attachment": {
+    "properties_and_files": "Свойства и результаты",
+    "back_to": "Назад к {{name}}",
+    "write_reply": "Написать ответ",
+    "hide_reply": "Скрыть поле ответа",
+    "comment_on": "Комментарий к {{name}}",
+    "message_to": "Сообщение для {{name}}",
+    "back_to_split": "Вернуться к разделённому виду",
+    "resize_preview": "Изменить ширину предпросмотра",
     "download_failed": "Не удалось получить ссылку для скачивания. Повторите попытку через некоторое время.",
     "preparing_download": "Подготовка файла…",
     "download_ready": "Файл {{filename}} готов",

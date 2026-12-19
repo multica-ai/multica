@@ -132,8 +132,10 @@ function ListRowContent({
   const openModal = useModalStore((s) => s.open);
 
   const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
-      const intent = runConfirmIntent(issue, updates, { entryOf: statusCatalog.entryOf });
+    (updates: Partial<UpdateIssueRequest>, options?: { skipRunConfirm?: boolean }) => {
+      const intent = options?.skipRunConfirm
+        ? null
+        : runConfirmIntent(issue, updates, { entryOf: statusCatalog.entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;

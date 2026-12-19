@@ -153,12 +153,9 @@
     "unarchived": "Notificação restaurada",
     "deleted": "Notificação excluída",
     "unsubscribed_archived": "Inscrição cancelada e arquivada",
-    "unsubscribed_archived_subtree": "Inscrição cancelada nesta tarefa e em suas subtarefas",
-    "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
+    "unsubscribed_archived_subtree": "Inscrição cancelada com subtarefas",
     "undo": "Desfazer",
-    "done_archived": "{{label}} marcado como concluído e arquivado",
-    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada",
-    "done_archived_partial_undo_hint": "Desfazer restaura o status para {{status}}"
+    "done_archived": "Concluído e arquivado"
   },
   "kept": {
     "archived": "Arquivada",
@@ -197,7 +194,7 @@
     "done_archive_failed": "Falha ao marcar como concluído",
     "undo_done_archive_failed": "Falha ao desfazer",
     "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
-    "done_archived_partial": "{{label}} marcado como concluído, mas o arquivamento falhou"
+    "done_archived_partial": "Concluído, falha ao arquivar"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",
@@ -228,12 +225,18 @@
     "change_time": "Alterar horário",
     "hours_1": "Em 1 hora",
     "hours_3": "Em 3 horas",
-    "today": "Hoje",
+    "today": "Hoje de manhã",
+    "evening": "Hoje à noite",
     "tomorrow": "Amanhã",
     "next_week": "Próxima semana",
-    "pick_time": "Escolher data e hora...",
-    "picker_title": "Escolher data e hora",
-    "picker_back": "Voltar",
+    "next_month": "Em um mês",
+    "input_placeholder": "Experimente 16:00, 2d, 5w...",
+    "input_invalid": "Informe um horário ou prazo de até um ano.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Adiar notificação até",
+    "previous_month_button": "Mês anterior",
+    "next_month_button": "Próximo mês",
+    "apply": "Aplicar",
     "picker_time": "Horário",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -279,6 +282,6 @@
     "filtered_remaining_other": "Mais {{count}} notificações na sua caixa de entrada",
     "clear_and_continue": "Limpar filtros e continuar",
     "undo_item": "Desfazer {{label}}",
-    "just_done_archived": "{{label}} marcado como concluído e arquivado"
+    "just_done_archived": "Concluído e arquivado: {{label}}"
   }
 }

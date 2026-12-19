@@ -2287,10 +2287,11 @@ func TestClaimTask_ProjectDescriptionInjected(t *testing.T) {
 	}
 }
 
-// The quick-create path resolves its project from the task context JSONB
-// (not an issue row), so its project_description wiring is a separate branch
-// in the claim handler and needs its own boundary assertion.
-func TestClaimTask_QuickCreateInjectsProjectDescription(t *testing.T) {
+// The quick-create path resolves only project ownership from the task context
+// JSONB (not an issue row): project_id and project_title flow through so the
+// created issue lands in the selected project, while execution-time
+// project_description, project_resources, and repos stay omitted (MUL-11485).
+func TestClaimTask_QuickCreateCarriesOnlyProjectOwnership(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -2298,10 +2299,23 @@ func TestClaimTask_QuickCreateInjectsProjectDescription(t *testing.T) {
 	ctx := context.Background()
 	agentID, runtimeID, daemonID := createRuntimeGuardAgent(t, ctx)
 
+	const projectTitle = "Quick-create project ownership"
 	const projectDescription = "Use the design system tokens; never hardcode colors."
-	projectID := dbfx.Project(t, "Quick-create project description", testutil.Cols{
+	projectID := dbfx.Project(t, projectTitle, testutil.Cols{
 		"description": projectDescription,
 	})
+	dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  `{"daemon_id":"` + daemonID + `","local_path":"/tmp/qc-worktree-repo","execution_mode":"worktree"}`,
+		"position":      0,
+	})
+
+	// Simulate a runtime that supports quick-create (0.4.23) but does NOT
+	// advertise worktree capability: quick-create claim must still succeed
+	// without tripping the worktree gate or cancelling the task.
+	dbfx.Exec(t, `UPDATE agent_runtime SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{cli_version}', '"0.4.23"') WHERE id = $1`, runtimeID)
 
 	quickContext, _ := json.Marshal(map[string]any{
 		"type":         "quick_create",
@@ -2310,17 +2324,147 @@ func TestClaimTask_QuickCreateInjectsProjectDescription(t *testing.T) {
 		"workspace_id": testWorkspaceID,
 		"project_id":   projectID,
 	})
-	dbfx.Exec(t, `
-		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, context)
-		VALUES ($1, $2, 'queued', 2, $3)
-	`, agentID, runtimeID, quickContext)
+	qcTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id":   agentID,
+		"runtime_id": runtimeID,
+		"status":     "queued",
+		"priority":   2,
+		"context":    quickContext,
+	})
 
-	task := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
-	if task.ProjectID != projectID {
-		t.Errorf("quick-create project_id = %q, want %q", task.ProjectID, projectID)
+	req := newDaemonTokenRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil,
+		testWorkspaceID, daemonID)
+	req = withURLParam(req, "runtimeId", runtimeID)
+	w := testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK)
+
+	var claimResp struct {
+		Task *AgentTaskResponse `json:"task"`
 	}
-	if task.ProjectDescription != projectDescription {
-		t.Errorf("quick-create project_description = %q, want %q", task.ProjectDescription, projectDescription)
+	w.JSON(&claimResp)
+	if claimResp.Task == nil {
+		t.Fatal("expected quick-create task in claim response")
+	}
+	if claimResp.Task.ID != qcTaskID {
+		t.Fatalf("claimed task id = %q, want %q", claimResp.Task.ID, qcTaskID)
+	}
+	if claimResp.Task.ProjectID != projectID {
+		t.Errorf("quick-create project_id = %q, want %q", claimResp.Task.ProjectID, projectID)
+	}
+	if claimResp.Task.ProjectTitle != projectTitle {
+		t.Errorf("quick-create project_title = %q, want %q", claimResp.Task.ProjectTitle, projectTitle)
+	}
+	if claimResp.Task.ProjectDescription != "" {
+		t.Errorf("quick-create project_description = %q, want empty", claimResp.Task.ProjectDescription)
+	}
+	if len(claimResp.Task.ProjectResources) != 0 {
+		t.Errorf("quick-create project_resources = %+v, want empty", claimResp.Task.ProjectResources)
+	}
+	if len(claimResp.Task.Repos) != 0 {
+		t.Errorf("quick-create repos = %+v, want empty", claimResp.Task.Repos)
+	}
+
+	// Mark the quick-create task completed so the same runtime can claim a
+	// normal issue execution task in the same worktree-bound project — that
+	// execution claim MUST still be rejected with 422 and cancelled on 0.4.23.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, qcTaskID)
+	issueID := dbfx.Issue(t, "issue in worktree project", testutil.Cols{
+		"project_id": projectID,
+		"priority":   "medium",
+	})
+	execTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+	})
+
+	execReq := newDaemonTokenRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil,
+		testWorkspaceID, daemonID)
+	execReq = withURLParam(execReq, "runtimeId", runtimeID)
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, execReq).Want(http.StatusUnprocessableEntity)
+
+	var execStatus string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, execTaskID).Scan(&execStatus)
+	if execStatus != "cancelled" {
+		t.Errorf("execution task status = %q, want cancelled by worktree capability gate", execStatus)
+	}
+}
+
+// TestClaimTask_QuickCreateStripsExecutionContextAndKeepsSquadOwnership pins
+// MUL-11485 on the server claim boundary: quick-create tasks routed through a
+// squad preserve SquadID/SquadName so `--assignee-picker` still assigns the
+// new issue to the squad, while stripping execution-time instructions (both
+// the agent's own persona and Squad Operating Protocol), skills, connected
+// apps, and MCP config.
+func TestClaimTask_QuickCreateStripsExecutionContextAndKeepsSquadOwnership(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	agentID, runtimeID, daemonID := createRuntimeGuardAgent(t, ctx)
+	dbfx.Exec(t, `
+		UPDATE agent
+		SET instructions = 'Principal engineer execution persona.',
+		    mcp_config = '{"mcpServers":{"gh":{"command":"gh"}}}'::jsonb
+		WHERE id = $1
+	`, agentID)
+	squadID := dbfx.Squad(t, "QuickCreate Neutral Squad", agentID, testutil.Cols{
+		"instructions": "Always run 4-phase workflow and delegate by @mention.",
+	})
+
+	connectedApps := `[{"provider":"multica","server_name":"multica_apps","toolkit_slug":"feishu","toolkit_name":"Feishu"}]`
+	quickContext, _ := json.Marshal(map[string]any{
+		"type":         "quick_create",
+		"prompt":       "check why staging deploy failed",
+		"requester_id": testUserID,
+		"workspace_id": testWorkspaceID,
+		"squad_id":     squadID,
+	})
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, context, runtime_connected_apps)
+		VALUES ($1, $2, 'queued', 2, $3, $4::jsonb)
+	`, agentID, runtimeID, quickContext, connectedApps)
+
+	w := httptest.NewRecorder()
+	req := newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("runtimeId", runtimeID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	testHandler.ClaimTaskByRuntime(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ClaimTaskByRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var claimed struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&claimed); err != nil {
+		t.Fatalf("decode claim response: %v", err)
+	}
+	task := claimed.Task
+	if task == nil {
+		t.Fatal("expected claimed task, got nil")
+	}
+	_ = daemonID
+	if task.SquadID != squadID {
+		t.Fatalf("quick-create squad_id = %q, want %q", task.SquadID, squadID)
+	}
+	if task.SquadName != "QuickCreate Neutral Squad" {
+		t.Fatalf("quick-create squad_name = %q, want %q", task.SquadName, "QuickCreate Neutral Squad")
+	}
+	if task.Agent == nil {
+		t.Fatal("quick-create task.Agent is nil")
+	}
+	if task.Agent.Instructions != "" {
+		t.Errorf("quick-create leaked agent/squad instructions: %q", task.Agent.Instructions)
+	}
+	if len(task.Agent.Skills) != 0 || len(task.Agent.SkillRefs) != 0 {
+		t.Errorf("quick-create leaked skills: skills=%d skill_refs=%d", len(task.Agent.Skills), len(task.Agent.SkillRefs))
+	}
+	if len(task.ConnectedApps) != 0 {
+		t.Errorf("quick-create leaked connected_apps: %+v", task.ConnectedApps)
+	}
+	if len(task.Agent.McpConfig) != 0 {
+		t.Errorf("quick-create leaked mcp_config: %s", string(task.Agent.McpConfig))
 	}
 }
 

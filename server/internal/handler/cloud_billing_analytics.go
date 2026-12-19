@@ -83,6 +83,7 @@ var allowedBillingTriggerSources = map[string]string{
 	"agent_invocation_members": "agent_invocation_members",
 	"runtime_member_sharing":   "runtime_member_sharing",
 	"skill_access_members":     "skill_access_members",
+	"secret_scanning":          "secret_scanning",
 	"team_app_accounts":        "team_app_accounts",
 	"dashboard_history_days":   "dashboard_history_days",
 }

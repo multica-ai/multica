@@ -21,8 +21,9 @@ import (
 
 // HealthResponse is returned by the daemon's local health endpoint.
 type HealthResponse struct {
-	Status string `json:"status"`
-	PID    int    `json:"pid"`
+	CommandFallbacks int    `json:"command_fallbacks,omitempty"`
+	Status           string `json:"status"`
+	PID              int    `json:"pid"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -615,6 +616,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			Agents:                agents,
 			SkippedAgents:         d.skippedAgentsSnapshot(),
 
+			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
