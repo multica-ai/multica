@@ -375,7 +375,7 @@ func TestAntigravityExplicitSkillsExecuteFallback(t *testing.T) {
 			if supported {
 				help = "--disable-slash-commands"
 			}
-			writeTestExecutable(t, path, []byte("#!/bin/sh\nif [ \"$1\" = '--help' ]; then echo '"+help+"'; exit 0; fi\nprintf '%s' \"$2\" > \"$CAPTURE\"\necho Done\n"))
+			writeTestExecutable(t, path, []byte("#!/bin/sh\nif [ \"$1\" = '--help' ]; then echo '"+help+"'; exit 0; fi\ncat > \"$CAPTURE\"\necho Done\n"))
 			backend, err := New("antigravity", Config{ExecutablePath: path, Logger: slog.Default(), Env: map[string]string{"CAPTURE": capture}})
 			if err != nil {
 				t.Fatal(err)
@@ -393,7 +393,11 @@ func TestAntigravityExplicitSkillsExecuteFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(prompt) != s.antigravityPrompt(supported) {
+			var frame struct{ Message struct{ Content string } }
+			if err := json.Unmarshal(prompt, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Message.Content != s.antigravityPrompt(supported) {
 				t.Fatalf("wrong agy input: %s", prompt)
 			}
 		})

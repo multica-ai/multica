@@ -166,6 +166,7 @@ func TestAntigravityExecuteWithoutNegotiationInstallsNothing(t *testing.T) {
 	t.Parallel()
 	cwd := t.TempDir()
 	script := `#!/bin/sh
+cat > /dev/null
 printf '%s\n' "${MULTICA_ANTIGRAVITY_HOOK_URL:-unset}" > hook-env.txt
 ls -a .agents > agents-dir.txt 2>&1 || true
 printf '%s\n' '{"event":"init","conversation_id":"conv-plain","init":{}}'
@@ -210,6 +211,7 @@ func TestAntigravityExecuteWithUnmanagedHooksFailsSupplementsFast(t *testing.T) 
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
+cat > /dev/null
 printf '%s\n' '{"event":"init","conversation_id":"conv-own-hooks","init":{}}'
 while [ ! -f release ]; do sleep 0.02; done
 printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-own-hooks","status":"SUCCESS","response":"done"}}'
