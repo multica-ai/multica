@@ -415,6 +415,8 @@ func runProjectList(cmd *cobra.Command, _ []string) error {
 	}
 
 	projectsRaw, _ := result["projects"].([]any)
+	// Offsets count server rows, including projects filtered out locally.
+	pageSize := len(projectsRaw)
 	if archivedOnly {
 		// Servers without archived=only return active projects too.
 		archived := make([]any, 0, len(projectsRaw))
@@ -426,9 +428,14 @@ func runProjectList(cmd *cobra.Command, _ []string) error {
 		projectsRaw = archived
 	}
 	if hasMore, _ := result["has_more"].(bool); hasMore {
-		total, _ := result["total"].(float64)
-		fmt.Fprintf(os.Stderr, "Showing %d–%d of %d projects; next page: --offset %d\n",
-			offset+1, offset+len(projectsRaw), int(total), offset+len(projectsRaw))
+		nextOffset := offset + pageSize
+		if len(projectsRaw) < pageSize {
+			fmt.Fprintf(os.Stderr, "Archived projects on this page: %d; next page: --offset %d\n", len(projectsRaw), nextOffset)
+		} else {
+			total, _ := result["total"].(float64)
+			fmt.Fprintf(os.Stderr, "Showing %d–%d of %d projects; next page: --offset %d\n",
+				offset+1, nextOffset, int(total), nextOffset)
+		}
 	}
 
 	output, _ := cmd.Flags().GetString("output")
