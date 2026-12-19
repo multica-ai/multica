@@ -687,8 +687,10 @@ func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedI
 const deleteInboxGroup = `-- name: DeleteInboxGroup :one
 WITH target AS (
     DELETE FROM inbox_item selected
-    WHERE selected.id = $1 AND selected.workspace_id = $2
-      AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+    WHERE selected.id = $1
+      AND selected.workspace_id IS NOT DISTINCT FROM $2
+      AND selected.recipient_type IS NOT DISTINCT FROM 'member'
+      AND selected.recipient_id IS NOT DISTINCT FROM $3
     RETURNING selected.issue_id, selected.archived
 ), active_siblings AS (
     DELETE FROM inbox_item sibling
@@ -727,6 +729,12 @@ type DeleteInboxGroupParams struct {
 // issue, can use neither index, and the planner then read every row the
 // recipient has in the view, which for the archive is unbounded. The EXISTS
 // gate skips the other view's statement, and both when the row has no issue.
+//
+// The owner check on the selected row uses IS NOT DISTINCT FROM (the columns
+// are NOT NULL, so it means =) to keep it out of index conditions. The planner
+// estimates a recipient's rows at about one, the same as the primary key, and
+// on that tie it can pick idx_inbox_recipient_archived_created and read the
+// recipient's whole history to find one row.
 func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupParams) (int64, error) {
 	row := q.db.QueryRow(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
 	var deleted int64

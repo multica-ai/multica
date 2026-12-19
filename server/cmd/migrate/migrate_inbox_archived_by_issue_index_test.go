@@ -18,7 +18,7 @@ import (
 // every recipient's rows on the issue; for an archive of many thousands of
 // rows that is a long scan to delete a few.
 // The query now deletes the selected row by primary key and its siblings per
-// view through idx_inbox_active_by_issue and, from migration 870,
+// view through idx_inbox_active_by_issue and, from migration 873,
 // idx_inbox_archived_by_issue. The test checks that it deletes exactly what
 // the old statement deleted, then explains it, with the values bound and as
 // the generic plan a cached prepared statement reuses, for a recipient with a
@@ -30,11 +30,15 @@ func TestInboxArchivedByIssueIndexMigrationAndPlans(t *testing.T) {
 	schema := createScratchSchema(t, ctx, adminPool, "migrate_inbox_archived_by_issue_")
 	pool := openTestPoolWithSearchPath(t, schema)
 
-	// inbox_item with the indexes it has before 870. 300 recipients across 30
-	// workspaces hold 40 rows each, 70% archived and 1 in 10 without an issue.
-	// One recipient has an archive of 12,000 rows. One issue has 10 rows for
-	// every recipient and 220 for the large one. About 27,500 rows in all, so
-	// ANALYZE reads every row and the plans do not depend on its sample.
+	// inbox_item with the indexes it has before 873. 400 recipients across 100
+	// workspaces hold 15 rows each, 70% archived and 1 in 10 without an issue.
+	// One recipient has an archive of 2,500 rows. One issue has 3 rows for
+	// every recipient and 220 for the large one. About 10,000 rows in all, so
+	// ANALYZE reads every row and the plans do not depend on its sample. At
+	// this size the primary key and idx_inbox_recipient_archived_created have
+	// the same height, and with more workspace-recipient pairs than rows the
+	// planner estimates a recipient's rows at one: the tie in which it took the
+	// recipient's index over the primary key to find the selected row.
 	for _, statement := range []string{
 		`CREATE TABLE inbox_item (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -54,19 +58,19 @@ func TestInboxArchivedByIssueIndexMigrationAndPlans(t *testing.T) {
 		`CREATE INDEX idx_inbox_item_issue_id ON inbox_item (issue_id)`,
 		`CREATE INDEX idx_inbox_active_shown ON inbox_item (workspace_id, recipient_type, recipient_id, (GREATEST(created_at, returned_at)) DESC, id DESC) WHERE archived = false`,
 		`INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, issue_id, read, archived, created_at)
-		 SELECT md5('ws-' || r % 30)::uuid, 'member', md5('user-' || r)::uuid,
-		        CASE WHEN n % 20 NOT IN (0, 19) THEN md5('issue-' || (hashint4(r * 100 + n) & 4095))::uuid END,
+		 SELECT md5('ws-' || r % 100)::uuid, 'member', md5('user-' || r)::uuid,
+		        CASE WHEN n % 10 NOT IN (0, 9) THEN md5('issue-' || (hashint4(r * 100 + n) & 4095))::uuid END,
 		        n % 2 = 0, n % 10 < 7, timestamptz '2026-01-01' + (r * 100 + n) * interval '1 minute'
-		 FROM generate_series(1, 300) r, generate_series(1, 40) n`,
+		 FROM generate_series(1, 400) r, generate_series(1, 15) n`,
 		`INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, issue_id, read, archived, created_at)
 		 SELECT md5('ws-0')::uuid, 'member', md5('user-heavy')::uuid,
 		        CASE WHEN n % 20 <> 0 THEN md5('issue-' || (hashint4(n) & 4095))::uuid END,
-		        true, n > 300, timestamptz '2026-01-01' + n * interval '1 minute'
-		 FROM generate_series(1, 12300) n`,
+		        true, n > 100, timestamptz '2026-01-01' + n * interval '1 minute'
+		 FROM generate_series(1, 2600) n`,
 		`INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, issue_id, read, archived, created_at)
-		 SELECT md5('ws-' || r % 30)::uuid, 'member', md5('user-' || r)::uuid, md5('issue-hot')::uuid,
-		        true, n > 2, timestamptz '2026-01-01' + n * interval '1 hour'
-		 FROM generate_series(1, 300) r, generate_series(1, 10) n`,
+		 SELECT md5('ws-' || r % 100)::uuid, 'member', md5('user-' || r)::uuid, md5('issue-hot')::uuid,
+		        true, n > 1, timestamptz '2026-01-01' + n * interval '1 hour'
+		 FROM generate_series(1, 400) r, generate_series(1, 3) n`,
 		`INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, issue_id, read, archived, created_at)
 		 SELECT md5('ws-0')::uuid, 'member', md5('user-heavy')::uuid, md5('issue-hot')::uuid,
 		        true, n > 20, timestamptz '2026-01-01' + n * interval '1 hour'
@@ -76,6 +80,14 @@ func TestInboxArchivedByIssueIndexMigrationAndPlans(t *testing.T) {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("fixture: %v\n%s", err, statement)
 		}
+	}
+
+	// The fixture reproduces the tie: matched with =, the owner check on the
+	// selected row reads the recipient's index instead of the primary key.
+	if plan := explainGeneric(t, ctx, pool, `DELETE FROM inbox_item
+		WHERE id = $1 AND workspace_id = $2 AND recipient_type = 'member' AND recipient_id = $3`,
+	); !strings.Contains(plan, "idx_inbox_recipient_archived_created") {
+		t.Fatalf("fixture no longer reproduces the primary key tie:\n%s", plan)
 	}
 
 	type target struct{ name, id, workspace, recipient string }
@@ -170,7 +182,7 @@ func TestInboxArchivedByIssueIndexMigrationAndPlans(t *testing.T) {
 		t.FailNow()
 	}
 
-	versions := []string{"870_inbox_archived_by_issue_idx"}
+	versions := []string{"873_inbox_archived_by_issue_idx"}
 	const newIndex = "idx_inbox_archived_by_issue"
 	options := runOptions{
 		Direction:             "up",
@@ -187,9 +199,12 @@ func TestInboxArchivedByIssueIndexMigrationAndPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Every read of inbox_item goes through the primary key or a by-issue
-	// index; nothing walks the recipient's rows, an issue's rows for every
-	// recipient, or the table.
+	// The selected row comes through the primary key and archived siblings
+	// through idx_inbox_archived_by_issue; nothing reads the recipient's
+	// archive, every recipient's rows on the issue, or the table. Active
+	// siblings may come through idx_inbox_active_shown, which the planner
+	// prices the same as idx_inbox_active_by_issue: that reads the recipient's
+	// active rows, which inbox.ActiveLimit bounds.
 	indexUse := regexp.MustCompile(`(?:Index Scan using|Index Only Scan using|Bitmap Index Scan on) (\S+)`)
 	banned := []string{"idx_inbox_recipient_archived_created", "idx_inbox_recipient", "idx_inbox_item_issue_id"}
 	assertPlan := func(name, plan string) {
