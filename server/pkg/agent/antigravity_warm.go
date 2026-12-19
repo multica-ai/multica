@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // Antigravity over a warm ACP process (`agy acp` kept alive across turns).
@@ -388,6 +390,7 @@ type antigravityWarmProcess struct {
 	bridgeStopReason    string
 	bridgeSawText       bool
 	bridgeSawTool       bool
+	bridgeToolFinished  bool
 	bridgeSupplements   *antigravitySupplementSession
 	bridgeUserChunkTail string
 	streaming           atomic.Bool
@@ -646,6 +649,9 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 				p.bridgeSawText = true
 			case MessageToolUse:
 				p.bridgeSawTool = true
+			case MessageToolResult:
+				p.bridgeSawTool = true
+				p.bridgeToolFinished = true
 			}
 			if p.bridgeMsgs != nil {
 				trySend(p.bridgeMsgs, msg)
@@ -872,6 +878,7 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 	p.bridgeStopReason = ""
 	p.bridgeSawText = false
 	p.bridgeSawTool = false
+	p.bridgeToolFinished = false
 	p.bridgeSupplements = turnSupplements
 	p.bridgeUserChunkTail = ""
 	p.bridgeMu.Unlock()
@@ -999,8 +1006,13 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 
 		p.bridgeMu.Lock()
 		deliverable := p.bridgeDeliverable
-		sawText, sawTool := p.bridgeSawText, p.bridgeSawTool
+		sawText, sawTool, toolFinished := p.bridgeSawText, p.bridgeSawTool, p.bridgeToolFinished
 		p.bridgeMu.Unlock()
+		if finalStatus == "failed" && promptErr != nil && !resumeRejected && promptCtx.Err() == nil {
+			if detail, ok := antigravityWarmTransientPromptError(promptErr, toolFinished, sawTool, sessionID, opts.ResumeSessionID); ok {
+				finalError = acpTruncateError(taskfailure.AntigravityTransientFailurePrefix + ": " + detail)
+			}
+		}
 		// Output selection mirrors the resident rule: the deliverable is the
 		// text since the latest tool call, falling back to the latest
 		// non-empty block when the turn ends on a tool call. Reading it after
@@ -1015,14 +1027,14 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 		if finalStatus == "completed" {
 			if providerErr := antigravityProviderErrorSince(p.logFile, turnLogOffset); providerErr != "" {
 				finalStatus = "failed"
-				finalError = acpTruncateError("agy provider error: " + providerErr)
+				finalError = antigravityWarmFormatProviderError(providerErr, toolFinished, sawTool, sessionID, opts.ResumeSessionID, resumeRejected)
 			}
 		}
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, p.providerErr)
 		if finalStatus == "completed" {
 			if warning := antigravitySyntheticWarningError(finalOutput); warning != "" {
 				finalStatus = "failed"
-				finalError = acpTruncateError("agy provider error: " + warning)
+				finalError = antigravityWarmFormatProviderError(warning, toolFinished, sawTool, sessionID, opts.ResumeSessionID, resumeRejected)
 			}
 		}
 
@@ -1058,6 +1070,7 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 			p.bridgeStopReason = ""
 			p.bridgeSawText = false
 			p.bridgeSawTool = false
+			p.bridgeToolFinished = false
 			p.bridgeSupplements = nil
 			p.bridgeUserChunkTail = ""
 		}
@@ -1250,4 +1263,114 @@ func antigravitySyntheticWarningError(output string) string {
 	}
 	clean := strings.ToValidUTF8(trimmed, "")
 	return strings.TrimSpace(sanitizeAgentDiagnostic(clean))
+}
+
+const (
+	antigravityWarmTransportNotFoundError = "transport error (NotFound, HTTP 404): Requested entity was not found."
+	antigravityWarmGeneratingPrefix       = "generating and executing: "
+)
+
+func antigravityWarmStripWarningPrefix(s string) string {
+	rest, ok := strings.CutPrefix(s, "⚠")
+	if !ok {
+		return s
+	}
+	rest = strings.TrimPrefix(rest, "\ufe0f")
+	if len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+		return s
+	}
+	return strings.TrimLeft(rest, " \t")
+}
+
+// antigravityWarmTransientCandidate strips ACP log/warning framing from an error
+// string so antigravityTransientMidTurnError applies the exact #12713 contract
+// without unwrapping model 404s, auth/quota/5xx failures, or arbitrary messages.
+func antigravityWarmTransientCandidate(raw string) string {
+	s := antigravityWarmStripWarningPrefix(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, antigravityWarmGeneratingPrefix)
+	if s == antigravityWarmTransportNotFoundError {
+		return antigravityUpstreamNotFoundError
+	}
+	if rest, ok := strings.CutPrefix(s, antigravityWarmTransportNotFoundError+": "); ok {
+		return strings.TrimSpace(rest)
+	}
+	return s
+}
+
+// antigravityWarmTaggedClassifiesAsNetwork reports whether tagging detail with
+// AntigravityTransientFailurePrefix before any display truncation still lands
+// in provider_network rather than a higher-precedence taskfailure rule (content
+// filter, context overflow, missing config, auth, quota, capacity, or 5xx).
+func antigravityWarmTaggedClassifiesAsNetwork(detail string) bool {
+	return taskfailure.Classify(taskfailure.AntigravityTransientFailurePrefix+": "+detail) == taskfailure.ReasonAgentProviderNetwork
+}
+
+// antigravityWarmCanTagTransient mirrors antigravity.go's mid-turn transient
+// retry gate (#12713): once any tool appeared in the turn, require a live
+// session ID so retries resume instead of repeating side effects, never tag a
+// refused resume, and never tag an error that already matches a higher-precedence
+// failure class in full before display truncation.
+func antigravityWarmCanTagTransient(raw string, toolFinished, sawTool bool, sessionID, resumeSessionID string, resumeRejected bool) bool {
+	if resumeRejected {
+		return false
+	}
+	candidate := antigravityWarmTransientCandidate(raw)
+	return antigravityTransientMidTurnError(candidate, toolFinished) &&
+		(sessionID != "" || !sawTool) &&
+		!antigravityConversationMissing(raw, resumeSessionID) &&
+		!antigravityConversationMissing(candidate, resumeSessionID) &&
+		antigravityWarmTaggedClassifiesAsNetwork(raw)
+}
+
+// antigravityWarmFormatProviderError prefixes matched transient mid-turn ACP
+// errors with AntigravityTransientFailurePrefix so taskfailure routes them to
+// provider_network without changing bare 404 classification.
+func antigravityWarmFormatProviderError(raw string, toolFinished, sawTool bool, sessionID, resumeSessionID string, resumeRejected bool) string {
+	if antigravityWarmCanTagTransient(raw, toolFinished, sawTool, sessionID, resumeSessionID, resumeRejected) {
+		return acpTruncateError(taskfailure.AntigravityTransientFailurePrefix + ": " + raw)
+	}
+	full := "agy provider error: " + raw
+	truncated := acpTruncateError(full)
+	if taskfailure.Classify(truncated) != taskfailure.Classify(full) {
+		return full
+	}
+	return truncated
+}
+
+// antigravityWarmTransientPromptError inspects session/prompt failures,
+// unwrapping JSON-RPC -32603 "Internal error" wrappers only when their data
+// carries a transient mid-turn cause while keeping explicit error messages/data
+// visible to higher-precedence taskfailure rules before any truncation.
+func antigravityWarmTransientPromptError(promptErr error, toolFinished, sawTool bool, sessionID, resumeSessionID string) (string, bool) {
+	if promptErr == nil {
+		return "", false
+	}
+	var rpcErr *acpRPCError
+	if errors.As(promptErr, &rpcErr) {
+		msg := strings.TrimSpace(rpcErr.Message)
+		data := strings.TrimSpace(rpcErr.Data)
+		if msg != "" && antigravityWarmCanTagTransient(msg, toolFinished, sawTool, sessionID, resumeSessionID, false) {
+			if data != "" {
+				combined := msg + " (" + data + ")"
+				if antigravityConversationMissing(data, resumeSessionID) ||
+					(!antigravityWarmCanTagTransient(data, toolFinished, sawTool, sessionID, resumeSessionID, false) &&
+						taskfailure.Classify(data) == taskfailure.ReasonAgentModelNotFoundOrUnavailable) ||
+					!antigravityWarmTaggedClassifiesAsNetwork(combined) {
+					return "", false
+				}
+				return combined, true
+			}
+			return msg, true
+		}
+		if (msg == "" || strings.EqualFold(msg, "internal error")) && data != "" &&
+			antigravityWarmCanTagTransient(data, toolFinished, sawTool, sessionID, resumeSessionID, false) {
+			return data, true
+		}
+		return "", false
+	}
+	raw := strings.TrimSpace(promptErr.Error())
+	if raw != "" && antigravityWarmCanTagTransient(raw, toolFinished, sawTool, sessionID, resumeSessionID, false) {
+		return raw, true
+	}
+	return "", false
 }

@@ -1780,12 +1780,15 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
 	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+	const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
 	for _, tc := range []struct {
 		name         string
 		conversation bool
+		opts         ExecOptions
 		err          string
 		steps        []string
 		want         taskfailure.Reason
+		wantRejected bool
 	}{
 		{name: "404 after a tool this turn", conversation: true, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "404 before any tool", conversation: true, err: notFound, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentUnknown},
@@ -1804,17 +1807,24 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "refused resume is never tagged", conversation: true, opts: ExecOptions{ResumeSessionID: cid}, err: fmt.Sprintf(`conversation "%s" not found`, cid), steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown, wantRejected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), ExecOptions{})
+			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), tc.opts)
 			if result.Status != "failed" {
 				t.Fatalf("status = %q, want failed (error %q)", result.Status, result.Error)
 			}
 			if got := taskfailure.Classify(result.Error); got != tc.want {
 				t.Fatalf("Classify(%q) = %q, want %q", result.Error, got, tc.want)
 			}
-			if tc.conversation && (result.SessionID != "87a6d8f2-8523-46fc-8fc9-87e630cbe295" || result.ResumeRejected) {
+			if tc.wantRejected {
+				if !result.ResumeRejected || result.SessionID != "" {
+					t.Fatalf("session = %q resumeRejected = %v, want empty session and ResumeRejected=true", result.SessionID, result.ResumeRejected)
+				}
+				return
+			}
+			if tc.conversation && (result.SessionID != cid || result.ResumeRejected) {
 				t.Fatalf("session = %q resumeRejected = %v, want the conversation kept for the retry", result.SessionID, result.ResumeRejected)
 			}
 		})
