@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 import { createStore } from "zustand/vanilla";
 import { viewStoreSlice, type IssueViewState } from "../issues/stores/view-store";
 
@@ -24,7 +24,7 @@ export function createIssueStatusListStore(key: string) {
     creatorFilters: [], projectFilters: [], includeNoProject: false,
     labelFilters: [], relationFilters: [], dueDateFilters: [], negatedFilters: [],
     propertyFilters: {}, advancedFilter: null, dateFilter: null,
-    agentRunningFilter: false, showSubIssues: true,
+    agentRunningFilter: false, unreadFilter: false, showSubIssues: true,
     hiddenStatuses: [], listCollapsedStatuses: [],
   }));
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	skillpkg "github.com/multica-ai/multica/server/internal/skill"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -19,6 +20,12 @@ type skillCreateInput struct {
 	Content     string
 	Config      any
 	Files       []CreateSkillFileRequest
+	// Access is who may view the new skill; the zero value is the whole
+	// workspace.
+	Access skillAccess
+	// VersionSource labels the skill's first version. Empty means
+	// skillVersionSourceCreate.
+	VersionSource string
 }
 
 // createSkillWithFilesInTx writes a skill plus its supporting files using the
@@ -35,6 +42,11 @@ func createSkillWithFilesInTx(ctx context.Context, qtx *db.Queries, input skillC
 		config = []byte("{}")
 	}
 
+	visibility, visibleTo := skillVisibilityWorkspace, []pgtype.UUID{}
+	if input.Access.restricted() {
+		visibility = skillVisibilityMembers
+		visibleTo = append(visibleTo, input.Access.VisibleTo...)
+	}
 	skill, err := qtx.CreateSkill(ctx, db.CreateSkillParams{
 		WorkspaceID: input.WorkspaceID,
 		Name:        sanitizeNullBytes(input.Name),
@@ -42,6 +54,8 @@ func createSkillWithFilesInTx(ctx context.Context, qtx *db.Queries, input skillC
 		Content:     sanitizeNullBytes(input.Content),
 		Config:      config,
 		CreatedBy:   input.CreatorID,
+		Visibility:  visibility,
+		VisibleTo:   visibleTo,
 	})
 	if err != nil {
 		return SkillWithFilesResponse{}, err
@@ -63,6 +77,17 @@ func createSkillWithFilesInTx(ctx context.Context, qtx *db.Queries, input skillC
 			return SkillWithFilesResponse{}, err
 		}
 		fileResps = append(fileResps, skillFileToResponse(sf))
+	}
+
+	source := input.VersionSource
+	if source == "" {
+		source = skillVersionSourceCreate
+	}
+	if _, err := recordSkillVersion(ctx, qtx, skill.ID, skillVersionRecord{
+		Source:    source,
+		CreatedBy: input.CreatorID,
+	}); err != nil {
+		return SkillWithFilesResponse{}, err
 	}
 
 	return SkillWithFilesResponse{
@@ -124,6 +149,9 @@ type skillOverwriteInput struct {
 	Content        string
 	Config         any
 	Files          []CreateSkillFileRequest
+	// VersionSource labels the version this overwrite records. Empty means
+	// skillVersionSourceImport.
+	VersionSource string
 }
 
 // overwriteSkillWithFiles re-imports a bundle onto an existing skill in a single
@@ -180,6 +208,10 @@ func (h *Handler) overwriteSkillWithFiles(ctx context.Context, input skillOverwr
 		return SkillWithFilesResponse{}, errSkillOverwriteNameMismatch
 	}
 
+	if err := ensureSkillVersionBaseline(ctx, qtx, existing.ID); err != nil {
+		return SkillWithFilesResponse{}, err
+	}
+
 	// Name stays unset by default (COALESCE keeps the existing name): the
 	// import-conflict overwrite targets the same-name skill, so preserving it
 	// avoids any unique-name churn. Refresh-from-source passes NewName to adopt
@@ -224,6 +256,21 @@ func (h *Handler) overwriteSkillWithFiles(ctx context.Context, input skillOverwr
 			return SkillWithFilesResponse{}, err
 		}
 		fileResps = append(fileResps, skillFileToResponse(sf))
+	}
+
+	source := input.VersionSource
+	if source == "" {
+		source = skillVersionSourceImport
+	}
+	var versionAuthor pgtype.UUID
+	if u, err := util.ParseUUID(input.UserID); err == nil {
+		versionAuthor = u
+	}
+	if _, err := recordSkillVersion(ctx, qtx, skill.ID, skillVersionRecord{
+		Source:    source,
+		CreatedBy: versionAuthor,
+	}); err != nil {
+		return SkillWithFilesResponse{}, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

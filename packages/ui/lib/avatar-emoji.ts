@@ -1,11 +1,8 @@
 const AVATAR_EMOJI_PREFIX = "emoji:";
 
 /**
- * Emojis offered as one-click choices by the avatar picker. Deliberately the
- * same set the server hands a brand-new agent at random
- * (`agentEmojiAvatars` in server/internal/handler/agent_avatar.go), so the
- * suggestions read as the product's own family of faces rather than an
- * unrelated second list. Eight per row.
+ * One-click choices in the avatar picker, eight per row. Includes the
+ * original agent defaults so existing emoji can still be selected.
  */
 export const AVATAR_EMOJI_SUGGESTIONS = [
   "🐙", "🦊", "🦉", "🐝", "🐼", "🐸", "🐯", "🦁",

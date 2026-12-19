@@ -11,17 +11,14 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  "aria-label": ariaLabel,
   ...props
 }: SliderPrimitive.Root.Props) {
-  const _values = React.useMemo(
-    () =>
-      Array.isArray(value)
-        ? value
-        : Array.isArray(defaultValue)
-          ? defaultValue
-          : [min, max],
-    [value, defaultValue, min, max]
-  )
+  const _values = React.useMemo(() => {
+    const current = value ?? defaultValue
+    if (Array.isArray(current)) return current
+    return current === undefined ? [min, max] : [current]
+  }, [value, defaultValue, min, max])
 
   return (
     <SliderPrimitive.Root
@@ -48,7 +45,9 @@ function Slider({
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}
-            className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 disabled:pointer-events-none disabled:opacity-50"
+            // The focusable range input lives in the thumb; a label on Root only names the group.
+            aria-label={ariaLabel}
+            className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow,scale] duration-150 ease-ui-out select-none after:absolute after:-inset-2 hover:scale-110 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:scale-115 active:ring-3 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-50"
           />
         ))}
       </SliderPrimitive.Control>

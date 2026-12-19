@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Archive,
+  CheckCircle2,
   CircleDashed,
   FolderInput,
   Link2,
@@ -28,7 +29,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { canAssignAgentToIssue, useCurrentMember } from "@multica/core/permissions";
+import { canAssignAgentToIssue, useCurrentMember, useIsGuest } from "@multica/core/permissions";
 import { pinListOptions, useCreatePin, useDeletePin } from "@multica/core/pins";
 import { getShortcut } from "@multica/core/shortcuts";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -54,29 +55,35 @@ export function useProjectCommandGroup(
   });
   const createPin = useCreatePin();
   const deletePin = useDeletePin();
+  const guest = useIsGuest(wsId);
 
   return useMemo(() => {
     if (!context) return null;
     const { project } = context;
     const pinned = pins.some((pin) => pin.item_type === "project" && pin.item_id === project.id);
     const commands: PaletteCommand[] = [
-      {
-        id: "project-status",
-        label: t(($) => $.project.change_status),
-        icon: CircleDashed,
-        keywords: ["status", "state", "状态"],
-        page: { type: "project-status", project },
-        crumb: project.title,
-        primary: true,
-      },
-      {
-        id: "project-new-issue",
-        label: t(($) => $.project.new_issue),
-        icon: SquarePen,
-        keywords: ["new", "issue", "create", "新建", "任务"],
-        run: () => openCreateIssueWithPreference({ project_id: project.id }),
-        primary: true,
-      },
+      // A guest (MUL-9420) cannot change the project or create issues.
+      ...(guest
+        ? []
+        : [
+            {
+              id: "project-status",
+              label: t(($) => $.project.change_status),
+              icon: CircleDashed,
+              keywords: ["status", "state", "状态"],
+              page: { type: "project-status" as const, project },
+              crumb: project.title,
+              primary: true,
+            },
+            {
+              id: "project-new-issue",
+              label: t(($) => $.project.new_issue),
+              icon: SquarePen,
+              keywords: ["new", "issue", "create", "新建", "任务"],
+              run: () => openCreateIssueWithPreference({ project_id: project.id }),
+              primary: true,
+            },
+          ]),
       {
         id: "project-pin",
         label: pinned ? t(($) => $.project.unpin) : t(($) => $.project.pin),
@@ -105,7 +112,7 @@ export function useProjectCommandGroup(
       heading: <ContextHeading label={t(($) => $.context.current_project)} subject={project.title} />,
       commands,
     };
-  }, [context, createPin, deletePin, getShareableUrl, p, pins, t]);
+  }, [context, createPin, deletePin, getShareableUrl, guest, p, pins, t]);
 }
 
 export function useAgentCommandGroup(context: ContextOf<"agent"> | null): PaletteCommandGroup | null {
@@ -244,23 +251,35 @@ export function useInboxCommandGroup(context: ContextOf<"inbox"> | null): Palett
   return useMemo(() => {
     if (!context?.item) return null;
     const { item } = context;
-    const commands: PaletteCommand[] = [
-      {
-        id: "inbox-archive",
-        label: t(($) => $.inbox.archive),
-        icon: Archive,
-        keywords: ["archive", "done", "归档"],
-        shortcut: getShortcut("archiveInboxItem"),
-        run: () => context.archive(item.id),
+    const commands: PaletteCommand[] = [];
+    if (context.markDone) {
+      const markDone = context.markDone;
+      commands.push({
+        id: "inbox-mark-done",
+        label: t(($) => $.inbox.mark_done_archive),
+        icon: CheckCircle2,
+        keywords: ["done", "complete", "finish", "archive", "完成", "归档"],
+        shortcut: getShortcut("markDoneArchiveInboxItem"),
+        run: () => markDone(item.id),
         primary: true,
-      },
-    ];
+      });
+    }
+    commands.push({
+      id: "inbox-archive",
+      label: t(($) => $.inbox.archive),
+      icon: Archive,
+      keywords: ["archive", "done", "归档"],
+      shortcut: getShortcut("archiveInboxItem"),
+      run: () => context.archive(item.id),
+      primary: true,
+    });
     if (item.read) {
       commands.push({
         id: "inbox-mark-unread",
         label: t(($) => $.inbox.mark_unread),
         icon: MailOpen,
         keywords: ["unread", "未读"],
+        shortcut: getShortcut("markInboxUnread"),
         run: () => context.markUnread(item.id),
         primary: true,
       });

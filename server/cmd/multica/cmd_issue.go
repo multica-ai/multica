@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -30,10 +33,8 @@ import (
 // flag, and a `--<name>-file <path>` flag, mirroring the existing `--content`
 // / `--content-stdin` pattern. It returns the resolved string and an error
 // when more than one source is set, or when stdin/file is requested but
-// produces no body. Inline flag values are passed through
-// util.UnescapeBackslashEscapes so bash-double-quoted `\n` becomes a real
-// newline; stdin and file bodies are returned verbatim so literal backslashes
-// survive intact.
+// produces no body. Inline values are preserved exactly as received from the
+// shell. Stdin and file bodies retain their content except for one trailing LF.
 //
 // The `-file` source exists for Windows agents: piping HEREDOC content to
 // `--<name>-stdin` from Windows PowerShell silently drops non-ASCII bytes
@@ -90,7 +91,7 @@ func resolveTextFlag(cmd *cobra.Command, flagName string) (string, bool, error) 
 	if inline == "" {
 		return "", false, nil
 	}
-	return util.UnescapeBackslashEscapes(inline), true, nil
+	return inline, true, nil
 }
 
 // ensureFileFlagWithinWorkdir fails closed when a --<name>-file path resolves
@@ -229,6 +230,9 @@ var issueListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List issues in the workspace",
 	Long: "List issues in the workspace.\n\n" +
+		"Cancelled issues (and custom statuses in the closed category) are hidden\n" +
+		"unless you pass --include-closed or name them with --status. Done issues\n" +
+		"are listed. To find issues about a topic, use `multica issue search`.\n\n" +
 		"--property filters by a custom property, one member per flag. \"Name=Value\" is\n" +
 		"equality; the value is an option name or id (select, multi_select), true or\n" +
 		"false (checkbox), a member name, email or id (actor types), one list entry\n" +
@@ -259,6 +263,26 @@ var issuePullRequestsCmd = &cobra.Command{
 	RunE:    runIssuePullRequests,
 }
 
+var issuePullRequestsLinkCmd = &cobra.Command{
+	Use:   "link <issue> <pr-url>",
+	Short: "Link a pull request to an issue",
+	Long: `Link a pull request to an issue by its URL, for a PR whose title or branch
+does not mention the issue key. The PR must already be synced from a connected
+repository. Linking also undoes an earlier unlink of the same PR.`,
+	Args: exactArgs(2),
+	RunE: runIssuePullRequestsLink,
+}
+
+var issuePullRequestsUnlinkCmd = &cobra.Command{
+	Use:   "unlink <issue> <pr>",
+	Short: "Unlink a pull request from an issue",
+	Long: `Remove a pull request from an issue. <pr> is the PR's URL, its number (42 or #42),
+or its id from "multica issue pull-requests <issue> --output json". The choice is
+remembered, so later activity on the PR does not link it again; "link" restores it.`,
+	Args: exactArgs(2),
+	RunE: runIssuePullRequestsUnlink,
+}
+
 var issueChildrenCmd = &cobra.Command{
 	Use:     "children <id>",
 	Aliases: []string{"subissues"},
@@ -284,6 +308,21 @@ var issueUpdateCmd = &cobra.Command{
 	Short: "Update an issue",
 	Args:  exactArgs(1),
 	RunE:  runIssueUpdate,
+}
+
+var issueEditDescriptionCmd = &cobra.Command{
+	Use:   "edit-description <id>",
+	Short: "Replace exact text in an issue's description",
+	Long: "Replace text in an issue's description without rewriting the rest of it.\n\n" +
+		"--old (or --old-file) must match the current description exactly once (copy it from `multica issue get`, " +
+		"with enough surrounding text to be unique), or at least once with --replace-all. " +
+		"The edit lands wherever that text is, even while people are editing the description live; " +
+		"it fails, with nothing written, only when the quoted text is gone or, without --replace-all, appears more than once. " +
+		"Prefer this over `issue update --description*` for changing part of a description.",
+	Example: `  multica issue edit-description MUL-123 --old "Status: draft" --new "Status: ready"
+  multica issue edit-description MUL-123 --old-file old.md --new-file new.md`,
+	Args: exactArgs(1),
+	RunE: runIssueEditDescription,
 }
 
 var issueAssignCmd = &cobra.Command{
@@ -344,6 +383,7 @@ var issueCommentAddCmd = &cobra.Command{
 	Use:   "add <issue-id>",
 	Short: "Add a comment to an issue",
 	Long: "Add a comment to an issue.\n\n" +
+		"A comment holds at most 65,536 characters; put longer text, such as a log, in a file and pass it with --attachment.\n\n" +
 		"A plain comment reaches a busy agent only after its current run ends. To add the message to a run " +
 		"that is in progress instead, pass --steer <run-id> (repeatable; from `multica issue runs <issue-id> --active`) " +
 		"or --steer-active for every running agent on the issue you may steer. You may steer an agent's run " +
@@ -353,7 +393,7 @@ var issueCommentAddCmd = &cobra.Command{
 		"`multica issue runs <issue-id> --active --output json`). A run that cannot take the message gets the " +
 		"normal trigger; the command reports per run whether it was steered or queued, coalesced, deferred or " +
 		"blocked. If a steered run ends before reading an agent's message, the message is handled in a follow-up " +
-		"run. Steering cannot carry attachments.",
+		"run.",
 	Args: exactArgs(1),
 	RunE: runIssueCommentAdd,
 }
@@ -362,10 +402,10 @@ var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
 	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
-		"Pass the revision returned by `multica issue comment list <issue-id> --output json`; " +
-		"the update is rejected if another editor changed the comment first. On that rejection, " +
-		"read the latest body and merge your change into it before retrying. Do not just resend " +
-		"with the newer revision: that overwrites the other edit.\n\n" +
+		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
+		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
+		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
+		"change into it before retrying. Do not just resend with the newer revision: that overwrites the other edit.\n\n" +
 		"Changing the content is a new trigger, not a silent fix: the server cancels runs this " +
 		"comment triggered that are still in flight and re-enqueues every agent the new body " +
 		"mentions. Attachments are left as they are.",
@@ -394,6 +434,22 @@ var issueCommentUnresolveCmd = &cobra.Command{
 	Short: "Unresolve a comment thread",
 	Args:  exactArgs(1),
 	RunE:  runIssueCommentUnresolve,
+}
+
+var issueCommentPinCmd = &cobra.Command{
+	Use:   "pin <comment-id>",
+	Short: "Pin a comment to the top of its issue",
+	Long: "Pin a comment so it is listed above the issue's activity and returned as pinned_comments " +
+		"by `issue get`. Use it for comments that hold important conclusions or decisions.",
+	Args: exactArgs(1),
+	RunE: runIssueCommentPin,
+}
+
+var issueCommentUnpinCmd = &cobra.Command{
+	Use:   "unpin <comment-id>",
+	Short: "Unpin a comment",
+	Args:  exactArgs(1),
+	RunE:  runIssueCommentUnpin,
 }
 
 // Subscriber subcommands.
@@ -497,6 +553,9 @@ var issueSearchCmd = &cobra.Command{
 	Long: "Search issues in the current workspace. The query matches issue titles,\n" +
 		"descriptions, and comment bodies, so a conclusion that only lives in a\n" +
 		"comment thread is still findable.\n\n" +
+		"Done and cancelled issues are left out unless you pass --include-closed;\n" +
+		"with it, cancelled issues rank below live ones unless the query is their\n" +
+		"exact title or identifier.\n\n" +
 		"A bare number or an identifier-shaped query (\"412\", \"AGE-412\") matches\n" +
 		"the issue with that number. The prefix is not validated, and number\n" +
 		"matches rank first, so pasting an identifier from another tracker can\n" +
@@ -525,6 +584,11 @@ var validIssuePriorities = []string{
 // handler; the two must move together.
 const issueListMaxPageSize = 100
 
+// issueListDefaultStatusCategories is every lifecycle category except closed:
+// cancelled work is abandoned, so an unfiltered list should not present it
+// next to live and finished work.
+const issueListDefaultStatusCategories = "unstarted,started,done"
+
 // validIssueSortColumns are the sort keys `issue list --sort` accepts. They
 // mirror the server's ListIssues handler. "position" is the default and is
 // always sorted ascending (the board's manual drag order), so --direction is
@@ -544,11 +608,20 @@ var validIssueSortColumns = []string{
 var validIssueFields = []string{
 	"id", "workspace_id", "number", "identifier", "title", "description",
 	"status", "status_category", "status_name", "priority", "assignee_type",
-	"assignee_id", "creator_type", "creator_id", "parent_issue_id",
-	"duplicate_of", "project_id", "position", "stage", "start_date", "due_date", "created_at",
+	"assignee_id", "creator_type", "creator_id", "requester_id", "parent_issue_id",
+	"duplicate_of", "blocked_by", "blocked_count", "project_id", "position", "stage", "start_date", "due_date", "created_at",
 	"updated_at", "revision", "last_activity_at", "metadata", "properties",
 	"labels",
 }
+
+// validIssueDetailFields are the top-level keys `multica issue get --fields`
+// accepts: the issue-list fields plus the detail-only sections GetIssue can
+// populate. `run_outcome` is intentionally absent: only the update response
+// emits it, never GetIssue.
+var validIssueDetailFields = append(append([]string{}, validIssueFields...),
+	"description_revision", "blocking", "reactions", "attachments",
+	"source_context", "autopilot_origin", "pinned_comments",
+)
 
 // directionalIssueSortColumns are the sort keys for which --direction is
 // meaningful: every valid column except "position". Derived from
@@ -608,8 +681,10 @@ func init() {
 	issueCmd.AddCommand(issueChildrenCmd)
 	issueCmd.AddCommand(issueCreateCmd)
 	issueCmd.AddCommand(issueUpdateCmd)
+	issueCmd.AddCommand(issueEditDescriptionCmd)
 	issueCmd.AddCommand(issueAssignCmd)
 	issueCmd.AddCommand(issueStatusCmd)
+	issueCmd.AddCommand(issueDeleteCmd)
 	issueCmd.AddCommand(issueReorderCmd)
 	issueCmd.AddCommand(issueCommentCmd)
 	issueCmd.AddCommand(issueSubscriberCmd)
@@ -627,6 +702,8 @@ func init() {
 	issueCommentCmd.AddCommand(issueCommentDeleteCmd)
 	issueCommentCmd.AddCommand(issueCommentResolveCmd)
 	issueCommentCmd.AddCommand(issueCommentUnresolveCmd)
+	issueCommentCmd.AddCommand(issueCommentPinCmd)
+	issueCommentCmd.AddCommand(issueCommentUnpinCmd)
 
 	issueSubscriberCmd.AddCommand(issueSubscriberListCmd)
 	issueSubscriberCmd.AddCommand(issueSubscriberAddCmd)
@@ -634,78 +711,108 @@ func init() {
 
 	// issue list
 	issueListCmd.Flags().String("output", "table", "Output format: table or json")
+	issueListCmd.Flags().Bool("blocked", false, "Only issues still waiting on unfinished blockers (issues added with --blocked-by, or earlier stages)")
 	issueListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
-	issueListCmd.Flags().String("status", "", "Filter by status")
+	issueListCmd.Flags().String("status", "", "Filter by status (comma-separated keys; overrides the default that hides cancelled issues)")
+	issueListCmd.Flags().Bool("include-closed", false, "Include cancelled issues (and custom closed statuses), which are hidden by default")
 	issueListCmd.Flags().String("priority", "", "Filter by priority")
 	issueListCmd.Flags().String("assignee", "", "Filter by assignee name (member, agent, or squad; fuzzy match)")
 	issueListCmd.Flags().String("assignee-id", "", "Filter by assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueListCmd.Flags().String("project", "", "Filter by project ID")
+	issueListCmd.Flags().String("updated-since", "", "Include issues updated at or after this RFC3339 timestamp; requires --updated-until (keep both bounds fixed across pages)")
+	issueListCmd.Flags().String("updated-until", "", "Include issues updated before this RFC3339 timestamp; requires --updated-since")
 	issueListCmd.Flags().StringSlice("metadata", nil, "Filter by metadata key=value (repeatable; combined with AND). Value is JSON-parsed: 'true'/'false' → bool, numbers → number, otherwise string. Wrap as '\"42\"' to force a string when the value would otherwise sniff as a number.")
 	issueListCmd.Flags().StringArray("property", nil, `Filter by custom property, written as "Name=Value" or as a comparison such as "Score>=3", "Ship Date<2026-01-01" or "Notes~=review" (repeatable, one member per flag; quote it so the shell does not read < and > as redirection). Name is a property name (case-insensitive) or its UUID; a name containing =, <, >, ! or ~ has to be given by UUID. Use __none__ to match issues where the property is unset; it works for every type, so an option or member actually named __none__ has to be given by id. Repeating a property matches ANY of its members; different properties must ALL match. The per-type value forms and comparisons are in the command description above.`)
 	issueListCmd.Flags().Int("limit", 50, fmt.Sprintf("Page size, 1 to %d (the server returns at most %d issues per request; use --offset to page through more)", issueListMaxPageSize, issueListMaxPageSize))
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). Filtering happens client-side after the full response is fetched, so this shrinks CLI output size and agent context cost, not network/server-side cost. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter (and skips reading description when omitted), and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
 	issueGetCmd.Flags().String("output", "json", "Output format: table or json")
 	issueGetCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
+	issueGetCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,description). The server filters the response and skips reads for excluded fields; omit for the full issue object. Valid fields: "+strings.Join(validIssueDetailFields, ", "))
+	issueGetCmd.Flags().Bool("compact", false, "JSON output only: drop null-valued keys and empty arrays/objects from the response to shrink the payload an agent reads.")
 
 	// issue pull-requests
 	issuePullRequestsCmd.Flags().String("output", "table", "Output format: table or json")
+	issuePullRequestsCmd.AddCommand(issuePullRequestsLinkCmd)
+	issuePullRequestsCmd.AddCommand(issuePullRequestsUnlinkCmd)
+	issuePullRequestsLinkCmd.Flags().String("output", "table", "Output format: table or json")
+	issuePullRequestsUnlinkCmd.Flags().String("output", "table", "Output format: table or json")
 
 	issueChildrenCmd.Flags().String("output", "table", "Output format: table or json")
 	issueChildrenCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
 
 	// issue create
 	issueCreateCmd.Flags().String("title", "", "Issue title (required)")
-	issueCreateCmd.Flags().String("description", "", "Issue description (decodes \\n, \\r, \\t, \\\\; pipe via --description-stdin to preserve literal backslashes)")
+	issueCreateCmd.Flags().String("description", "", "Issue description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueCreateCmd.Flags().Bool("description-stdin", false, "Read issue description from stdin (preserves multi-line content verbatim)")
 	issueCreateCmd.Flags().String("description-file", "", "Read issue description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCreateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCreateCmd.Flags().String("status", "", "Issue status")
 	issueCreateCmd.Flags().String("priority", "", "Issue priority")
+	issueCreateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (saved atomically on supported servers)")
 	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match)")
 	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueCreateCmd.Flags().Bool("assignee-picker", false, "Assign to the agent or squad selected in Quick Create (requires quick-create task context; mutually exclusive with --assignee and --assignee-id)")
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
-	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. The parent assignee is woken only when every sub-issue in a stage finishes.")
+	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
+	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
 	issueCreateCmd.Flags().String("project", "", "Project ID")
 	issueCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().Bool("allow-duplicate", false, "Allow creating an issue even when an active duplicate exists")
+	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
-	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page")
+	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page. To place it inline instead, reference the same path in the description (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file")
 	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue (can be specified multiple times)")
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
 	issueUpdateCmd.Flags().String("title", "", "New title")
-	issueUpdateCmd.Flags().String("description", "", "New description (decodes \\n, \\r, \\t, \\\\; pipe via --description-stdin to preserve literal backslashes)")
+	issueUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueUpdateCmd.Flags().Bool("description-stdin", false, "Read new description from stdin (preserves multi-line content verbatim)")
 	issueUpdateCmd.Flags().String("description-file", "", "Read new description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
+	issueUpdateCmd.Flags().Int64("description-base-revision", 0, "The description_revision `N` from multica issue get that your new description was written from. Changes made since then are merged in when live description editing is on and the update changes nothing else (no other field flags or --attachment), and the update is refused only where both changed the same paragraphs; otherwise the update is refused if the description changed at all. Without it the description is replaced as given.")
 	issueUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
-	issueUpdateCmd.Flags().StringArray("attachment", nil, "Local file path to attach (one literal path per flag; repeat --attachment for multiple files); references are appended to the end of the description")
+	issueUpdateCmd.Flags().StringArray("attachment", nil, "Local file path to attach (one literal path per flag; repeat --attachment for multiple files); references are appended to the end of the description, except where the description already links the same path (e.g. ![shot](./a.png)), which is rewritten to the uploaded file in place")
 	issueUpdateCmd.Flags().String("status", "", "New status")
 	issueUpdateCmd.Flags().String("priority", "", "New priority")
+	issueUpdateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (on takes effect at the next PR event)")
 	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	issueUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD)")
 	issueUpdateCmd.Flags().String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
+	issueUpdateCmd.Flags().StringArray("blocked-by", nil, "Add an issue to wait for (repeatable; UUID or identifier)")
+	issueUpdateCmd.Flags().StringArray("remove-blocked-by", nil, "Remove a manual blocker (repeatable; stage waits follow stage/parent)")
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see `issue create --stage`")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer `issue reorder` for relative moves")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
+	// issue edit-description
+	issueEditDescriptionCmd.Flags().String("old", "", "Exact text to replace (this or --old-file is required)")
+	issueEditDescriptionCmd.Flags().String("old-file", "", "Read the text to replace from a UTF-8 file")
+	issueEditDescriptionCmd.Flags().String("new", "", "Replacement text; \"\" deletes it (this or --new-file is required)")
+	issueEditDescriptionCmd.Flags().String("new-file", "", "Read the replacement from a UTF-8 file")
+	issueEditDescriptionCmd.Flags().Bool("replace-all", false, "Replace every occurrence of --old")
+	issueEditDescriptionCmd.Flags().String("output", "json", "Output format: table or json")
+
 	// issue status
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
 	issueStatusCmd.Flags().String("output", "table", "Output format: table or json")
+
+	// issue delete
+	issueDeleteCmd.Flags().BoolP("yes", "y", false, "Skip the confirmation prompt")
+	issueDeleteCmd.Flags().Bool("dry-run", false, "List what would be deleted without deleting")
+	issueDeleteCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// issue reorder
 	registerIssueReorderFlags(issueReorderCmd)
@@ -754,31 +861,35 @@ func init() {
 	issueRunMessagesCmd.Flags().String("issue", "", "Issue ID/key to scope short run ID prefix resolution")
 
 	// issue comment add
-	issueCommentAddCmd.Flags().String("content", "", "Comment content (decodes \\n, \\r, \\t, \\\\; pipe via --content-stdin for multi-line bodies or to preserve literal backslashes)")
+	issueCommentAddCmd.Flags().String("content", "", "Comment content (preserves literal text. Use --content-stdin or --content-file for multi-line input)")
 	issueCommentAddCmd.Flags().Bool("content-stdin", false, "Read comment content from stdin (preserves multi-line content verbatim)")
 	issueCommentAddCmd.Flags().String("content-file", "", "Read comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment; omitting --parent to post a top-level comment is rejected")
-	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
+	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
+	issueCommentAddCmd.Flags().String("idempotency-key", "", "Key that makes resending this comment safe: a retry with the same key returns the comment already posted instead of posting it again. Inside an agent run the CLI derives one from the run, issue, parent, content and attachments")
 	issueCommentAddCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue comment update
-	issueCommentUpdateCmd.Flags().String("content", "", "New comment content (decodes \\n, \\r, \\t, \\\\; pipe via --content-stdin for multi-line bodies or to preserve literal backslashes)")
+	issueCommentUpdateCmd.Flags().String("content", "", "New comment content (preserves literal text. Use --content-stdin or --content-file for multi-line input)")
 	issueCommentUpdateCmd.Flags().Bool("content-stdin", false, "Read new comment content from stdin (preserves multi-line content verbatim)")
 	issueCommentUpdateCmd.Flags().String("content-file", "", "Read new comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --content-file to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
-	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list --output json (required; prevents overwriting a concurrent edit)")
+	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list <issue-id> --thread <comment-id> --full --output json (required; prevents overwriting a concurrent edit)")
 	issueCommentUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue comment resolve/unresolve
 	issueCommentResolveCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCommentUnresolveCmd.Flags().String("output", "json", "Output format: table or json")
+	issueCommentPinCmd.Flags().String("output", "json", "Output format: table or json")
+	issueCommentUnpinCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue search
 	issueSearchCmd.Flags().Int("limit", 20, "Maximum number of results to return")
 	issueSearchCmd.Flags().Bool("include-closed", false, "Include done and cancelled issues")
+	issueSearchCmd.Flags().String("project", "", "Filter by project ID")
 	issueSearchCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// issue subscriber list
@@ -827,8 +938,37 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 
 	params := url.Values{}
 	params.Set("workspace_id", client.WorkspaceID)
+	if blocked, _ := cmd.Flags().GetBool("blocked"); blocked {
+		params.Set("blocked", "true")
+	}
+	since, _ := cmd.Flags().GetString("updated-since")
+	until, _ := cmd.Flags().GetString("updated-until")
+	if cmd.Flags().Changed("updated-since") != cmd.Flags().Changed("updated-until") {
+		return fmt.Errorf("--updated-since and --updated-until must be set together")
+	}
+	if cmd.Flags().Changed("updated-since") {
+		start, err := time.Parse(time.RFC3339Nano, since)
+		if err != nil {
+			return fmt.Errorf("invalid --updated-since; expected an RFC3339 timestamp: %w", err)
+		}
+		end, err := time.Parse(time.RFC3339Nano, until)
+		if err != nil {
+			return fmt.Errorf("invalid --updated-until; expected an RFC3339 timestamp: %w", err)
+		}
+		if !start.Before(end) {
+			return fmt.Errorf("--updated-since must be before --updated-until")
+		}
+		params.Set("date_field", "updated_at")
+		params.Set("date_start", since)
+		params.Set("date_end", until)
+	}
 	if v, _ := cmd.Flags().GetString("status"); v != "" {
 		params.Set("status", v)
+	} else if includeClosed, _ := cmd.Flags().GetBool("include-closed"); !includeClosed {
+		// Categories rather than a status list, so the server also hides custom
+		// closed-category statuses. A server that predates status_category
+		// ignores it and returns every issue, as before.
+		params.Set("status_category", issueListDefaultStatusCategories)
 	}
 	if v, _ := cmd.Flags().GetString("priority"); v != "" {
 		params.Set("priority", v)
@@ -918,21 +1058,16 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(fields) > 0 {
-		keepsProperties := slices.Contains(fields, "properties")
-		// --fields without `properties` deletes the very key
-		// --resolve-properties rewrites, so the pair would either cost two
-		// requests for output nobody sees or leave the flag silently doing
-		// nothing. A passed-but-ignored flag is a footgun in scripts (the
-		// same reason --fields rejects "assignee" instead of dropping it),
-		// so say so instead of picking one of those.
-		//
-		// Only in JSON mode, though: both flags document themselves as having
-		// no effect on --output table, so a table reader who leaves them on
-		// the command line must still get their table.
+		// Ask the server to project the page as well: the client-side filter
+		// below still runs for older servers, but on a current server the
+		// omitted fields are not transferred at all. Only in JSON mode: the
+		// flag documents itself as JSON-only.
+		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+			params.Set("fields", strings.Join(fields, ","))
+		}
 		outputFormat, _ := cmd.Flags().GetString("output")
-		resolve, _ := cmd.Flags().GetBool("resolve-properties")
-		if outputFormat == "json" && resolve && !keepsProperties {
-			return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+		if err := checkResolvePropertiesFields(cmd, fields, outputFormat == "json"); err != nil {
+			return err
 		}
 	}
 
@@ -1075,16 +1210,25 @@ func runIssuePullRequests(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
 
 	var result map[string]any
-	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueRef.ID)+"/pull-requests", &result); err != nil {
+	if err := client.GetJSON(ctx, issuePullRequestsPath(issueRef.ID), &result); err != nil {
 		return fmt.Errorf("list issue pull requests: %w", err)
 	}
+	return printIssuePullRequestsResult(cmd, result)
+}
 
+func issuePullRequestsPath(issueID string) string {
+	return "/api/issues/" + url.PathEscape(issueID) + "/pull-requests"
+}
+
+// printIssuePullRequestsResult prints the issue's pull request list, which is
+// also what link and unlink return, so every subcommand shows the result.
+func printIssuePullRequestsResult(cmd *cobra.Command, result map[string]any) error {
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, result)
@@ -1092,7 +1236,158 @@ func runIssuePullRequests(cmd *cobra.Command, args []string) error {
 
 	prs, _ := result["pull_requests"].([]any)
 	printIssuePullRequestsTable(normalizePullRequestList(prs))
+	if autoComplete, ok := result["auto_complete"].(map[string]any); ok {
+		printIssuePRAutoComplete(autoComplete)
+	}
+	if autoLink, ok := result["auto_link"].(map[string]any); ok {
+		printIssuePRAutoLink(autoLink)
+	}
 	return nil
+}
+
+func runIssuePullRequestsLink(cmd *cobra.Command, args []string) error {
+	ref := strings.TrimSpace(args[1])
+	if ref == "" {
+		return fmt.Errorf("pull request URL is required")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+
+	// The endpoint also accepts the id of a PR this workspace mirrors, which
+	// is how an unlinked PR (still listed by its id) is restored.
+	body := map[string]string{"url": ref}
+	if uuidRegexp.MatchString(ref) {
+		body = map[string]string{"pull_request_id": strings.ToLower(ref)}
+	}
+	var result map[string]any
+	if err := client.PostJSON(ctx, issuePullRequestsPath(issueRef.ID), body, &result); err != nil {
+		if isUnsyncedPullRequestError(err) {
+			// The generic not-found message would send the user hunting for a
+			// wrong ID; the PR is simply not mirrored here yet.
+			return fmt.Errorf("pull request %s is not in this workspace yet: it can be linked once its repository is connected to Multica and the PR has synced", ref)
+		}
+		return fmt.Errorf("link pull request: %w", err)
+	}
+	return printIssuePullRequestsResult(cmd, result)
+}
+
+func runIssuePullRequestsUnlink(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+
+	// The endpoint takes the PR's id; find it among the issue's linked PRs so
+	// a URL or number works too.
+	var listed map[string]any
+	if err := client.GetJSON(ctx, issuePullRequestsPath(issueRef.ID), &listed); err != nil {
+		return fmt.Errorf("list issue pull requests: %w", err)
+	}
+	prs, _ := listed["pull_requests"].([]any)
+	prID, err := matchLinkedPullRequest(normalizePullRequestList(prs), args[1])
+	if err != nil {
+		return fmt.Errorf("%w; see \"multica issue pull-requests %s\"", err, args[0])
+	}
+
+	var result map[string]any
+	if err := client.DeleteJSONResponse(ctx, issuePullRequestsPath(issueRef.ID)+"/"+url.PathEscape(prID), &result); err != nil {
+		return fmt.Errorf("unlink pull request: %w", err)
+	}
+	return printIssuePullRequestsResult(cmd, result)
+}
+
+func isUnsyncedPullRequestError(err error) bool {
+	var httpErr *cli.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound &&
+		strings.Contains(httpErr.Body, "pull request not found")
+}
+
+// matchLinkedPullRequest finds the id of the linked PR that ref names: its id,
+// its URL (any trailing /files, query or fragment ignored), or its number. A
+// number shared by PRs from different repositories is ambiguous.
+func matchLinkedPullRequest(prs []map[string]any, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", fmt.Errorf("pull request is required")
+	}
+	if uuidRegexp.MatchString(ref) {
+		for _, pr := range prs {
+			if strings.EqualFold(strVal(pr, "id"), ref) {
+				return strVal(pr, "id"), nil
+			}
+		}
+		return "", fmt.Errorf("pull request %s is not linked to this issue", ref)
+	}
+	if number := strings.TrimPrefix(ref, "#"); isAllDigits(number) {
+		var matches []map[string]any
+		for _, pr := range prs {
+			if strVal(pr, "number") == number {
+				matches = append(matches, pr)
+			}
+		}
+		switch len(matches) {
+		case 1:
+			return strVal(matches[0], "id"), nil
+		case 0:
+			return "", fmt.Errorf("no linked pull request has number %s", number)
+		default:
+			urls := make([]string, 0, len(matches))
+			for _, pr := range matches {
+				urls = append(urls, pullRequestURL(pr))
+			}
+			return "", fmt.Errorf("pull request number %s matches %d linked PRs (%s); pass its URL instead", number, len(matches), strings.Join(urls, ", "))
+		}
+	}
+	want := canonicalPullRequestURL(ref)
+	for _, pr := range prs {
+		if want != "" && canonicalPullRequestURL(pullRequestURL(pr)) == want {
+			return strVal(pr, "id"), nil
+		}
+	}
+	return "", fmt.Errorf("pull request %s is not linked to this issue", ref)
+}
+
+var pullRequestURLPathPattern = regexp.MustCompile(`^(.+?/(?:pull|pulls|merge_requests)/\d+)(?:[/?#].*)?$`)
+
+// canonicalPullRequestURL reduces a PR URL to host and path up to the PR
+// number, lowercased, so a pasted ".../pull/42/files" matches the stored URL.
+func canonicalPullRequestURL(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	raw = strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
+	if m := pullRequestURLPathPattern.FindStringSubmatch(raw); m != nil {
+		return m[1]
+	}
+	return strings.TrimRight(raw, "/")
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizePullRequestList(raw []any) []map[string]any {
@@ -1137,17 +1432,60 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	// The endpoint takes the key itself, so this is the only issue GET; a key
+	// is not resolved to a UUID first (that fetched the issue twice).
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
 
+	output, _ := cmd.Flags().GetString("output")
+	fields, err := parseIssueDetailFieldsFlag(cmd)
+	if err != nil {
+		return err
+	}
+	compact, _ := cmd.Flags().GetBool("compact")
+	// Checked before any request, the same way `issue list` does: otherwise a
+	// new server would silently drop the resolution with the projection, and
+	// an old one would still pay for (and could fail on) the property catalog.
+	if err := checkResolvePropertiesFields(cmd, fields, output != "table"); err != nil {
+		return err
+	}
+	// Pinned comments ride this response only when the caller wants them: by
+	// default (no --fields) or when --fields names pinned_comments. A narrow
+	// --fields otherwise pays for a section the projection would drop.
+	wantPinned := len(fields) == 0 || slices.Contains(fields, "pinned_comments")
+	path := "/api/issues/" + issueRef.ID
+	if output != "table" {
+		query := url.Values{}
+		if wantPinned {
+			// JSON output carries pinned_comments; take them from this response
+			// instead of a second request (MUL-11318).
+			query.Set("include", "pinned_comments")
+		}
+		if len(fields) > 0 {
+			query.Set("fields", strings.Join(fields, ","))
+		}
+		// Server-side compact drops an empty pinned_comments array, which the
+		// fallback below cannot tell apart from an older server that ignored
+		// include=pinned_comments, so it would refetch the pins. When the pins
+		// are wanted, compact only on the client (below) and keep the key.
+		if compact && !wantPinned {
+			query.Set("compact", "true")
+		}
+		if len(query) > 0 {
+			path += "?" + query.Encode()
+		}
+	}
 	var issue map[string]any
-	if err := client.GetJSON(ctx, "/api/issues/"+issueRef.ID, &issue); err != nil {
+	if err := client.GetJSON(ctx, path, &issue); err != nil {
 		return fmt.Errorf("get issue: %w", err)
 	}
+	issueID := strVal(issue, "id")
+	if issueID == "" {
+		issueID = issueRef.ID
+	}
 
-	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
 		actors := loadActorDisplayLookup(ctx, client)
 		assignee := formatAssignee(issue, actors)
@@ -1179,7 +1517,50 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	if wantPinned {
+		pinned, ok := issue["pinned_comments"].([]any)
+		if !ok {
+			// Servers older than ?include=pinned_comments ignore it, and a newer
+			// one leaves the field out when loading the pins failed.
+			pinned, ok = loadPinnedComments(ctx, client, issueID)
+		}
+		if ok {
+			for _, c := range pinned {
+				if m, isMap := c.(map[string]any); isMap {
+					delete(m, "reactions")
+				}
+			}
+			issue["pinned_comments"] = pinned
+		}
+	}
+	// Client-side fallback for servers that ignore the fields/compact query
+	// parameters: the output still matches the requested projection.
+	if len(fields) > 0 {
+		filterIssueFields([]any{issue}, fields)
+	}
+	if compact {
+		compactIssueJSONMap(issue)
+	}
 	return cli.PrintJSON(os.Stdout, issue)
+}
+
+// loadPinnedComments fetches the issue's pinned comments from their own
+// endpoint, for servers whose issue response does not carry them.
+// A failure leaves the field out rather than failing the read: the issue is
+// what was asked for, and servers older than the endpoint answer 404.
+func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]any, bool) {
+	var pinned []any
+	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", &pinned); err != nil {
+		var httpErr *cli.HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+			fmt.Fprintf(os.Stderr, "warning: could not load pinned comments: %v\n", err)
+		}
+		return nil, false
+	}
+	if pinned == nil {
+		pinned = []any{}
+	}
+	return pinned, true
 }
 
 // childStage extracts the integer stage from a child issue response map.
@@ -1213,7 +1594,7 @@ func runIssueChildren(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -1500,6 +1881,10 @@ func pickIssueCreateAssignee(ctx context.Context, client *cli.APIClient, cmd *co
 }
 
 func runIssueCreate(cmd *cobra.Command, _ []string) error {
+	prAutoCompleteDisabled, err := issuePRAutoCompleteFlag(cmd)
+	if err != nil {
+		return err
+	}
 	title, _ := cmd.Flags().GetString("title")
 	if title == "" {
 		return fmt.Errorf("--title is required")
@@ -1535,17 +1920,26 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	body := map[string]any{"title": title}
+	noStart, _ := cmd.Flags().GetBool("no-start")
+	if noStart {
+		body["suppress_run"] = true
+	}
+	if prAutoCompleteDisabled != nil {
+		body["pr_auto_complete_disabled"] = *prAutoCompleteDisabled
+	}
 	propertyFlags, _ := cmd.Flags().GetStringArray("property")
 	var createProperties map[string]json.RawMessage
 	if len(propertyFlags) > 0 {
 		var config struct {
-			IssueCreatePropertiesSupported bool `json:"issue_create_properties_supported"`
+			IssueCreatePropertiesSupported bool   `json:"issue_create_properties_supported"`
+			ServerVersion                  string `json:"server_version"`
 		}
 		if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 			return fmt.Errorf("check issue-create property support: %w", err)
 		}
 		if !config.IssueCreatePropertiesSupported {
-			return errors.New("this server version does not support atomic custom properties on issue creation; update the server before using --property")
+			return fmt.Errorf("this server version does not support atomic custom properties on issue creation%s; update the server before using --property",
+				cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 		}
 		createProperties, err = buildIssueCreateProperties(ctx, client, propertyFlags)
 		if err != nil {
@@ -1558,8 +1952,8 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if hasDesc {
-		if err := guardLocalPathLinks(desc, "issue description",
-			"Deliver the file itself with `multica issue create --attachment <path>` (repeatable) and drop the link."); err != nil {
+		if err := guardLocalPathLinks(previewAttachmentLinks(desc, attachments), "issue description",
+			"Deliver the file itself with `multica issue create --attachment <path>` (repeatable); a link or image whose target is that same path is rewritten to the uploaded file and renders in place. Otherwise drop the link."); err != nil {
 			return err
 		}
 	}
@@ -1577,11 +1971,19 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		body["parent_issue_id"] = parent.ID
 	}
 	if v, _ := cmd.Flags().GetString("project"); v != "" {
-		project, err := resolveProjectID(ctx, client, v)
+		resolveProject := resolveProjectIDForNewWork
+		if _, ok := body["parent_issue_id"]; ok {
+			// A sub-issue may stay in its parent's archived project; the server checks that.
+			resolveProject = resolveProjectID
+		}
+		project, err := resolveProject(ctx, client, v)
 		if err != nil {
 			return fmt.Errorf("resolve project: %w", err)
 		}
 		body["project_id"] = project.ID
+	}
+	if err := applyIssueBlockerFlags(ctx, client, cmd, body); err != nil {
+		return err
 	}
 	if cmd.Flags().Changed("stage") {
 		stage, _ := cmd.Flags().GetInt("stage")
@@ -1656,6 +2058,7 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		attachmentIDs = appendUniqueStrings(attachmentIDs, result.ID)
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
+	desc = applyAttachmentLinks(os.Stderr, desc, "issue description", pending, uploaded)
 	desc = appendAttachmentReferences(desc, uploaded)
 	if hasDesc || len(uploaded) > 0 {
 		body["description"] = desc
@@ -1671,9 +2074,15 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		}
 		return fmt.Errorf("create issue: %w", err)
 	}
+	if prAutoCompleteDisabled != nil {
+		if err := confirmCreatedIssuePRAutoComplete(ctx, client, result, *prAutoCompleteDisabled); err != nil {
+			return err
+		}
+	}
 	if err := verifyIssueCreateProperties(createProperties, result); err != nil {
 		return fmt.Errorf("issue %s was created, but the server did not confirm its custom properties; review it before retrying: %w", issueDisplayKey(result), err)
 	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -1734,6 +2143,10 @@ func activeDuplicateIssueCreateMessage(err error) (string, bool) {
 }
 
 func runIssueUpdate(cmd *cobra.Command, args []string) error {
+	prAutoCompleteDisabled, err := issuePRAutoCompleteFlag(cmd)
+	if err != nil {
+		return err
+	}
 	attachmentPaths, err := issueAttachmentPaths(cmd)
 	if err != nil {
 		return err
@@ -1765,6 +2178,11 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--duplicate-of cannot be combined with --description, --description-stdin, --description-file or --attachment; mark the duplicate first, then change the description in a separate update")
 	}
 
+	if descStdin, _ := cmd.Flags().GetBool("description-stdin"); cmd.Flags().Changed("description-base-revision") &&
+		!cmd.Flags().Changed("description") && !descStdin && !cmd.Flags().Changed("description-file") {
+		return fmt.Errorf("--description-base-revision needs a new description: pass --description, --description-stdin or --description-file")
+	}
+
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -1787,16 +2205,21 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("title")
 		body["title"] = v
 	}
-	if cmd.Flags().Changed("description") || cmd.Flags().Changed("description-stdin") || cmd.Flags().Changed("description-file") {
+	useDescriptionStdin, _ := cmd.Flags().GetBool("description-stdin")
+	if cmd.Flags().Changed("description") || useDescriptionStdin || cmd.Flags().Changed("description-file") {
 		desc, _, err := resolveTextFlag(cmd, "description")
 		if err != nil {
 			return err
 		}
-		if err := guardLocalPathLinks(desc, "issue description",
-			"Attach the file with `multica issue update <issue-id> --attachment <path>` and drop the local-path link."); err != nil {
+		if err := guardLocalPathLinks(previewAttachmentLinks(desc, attachmentPaths), "issue description",
+			"Attach the file with `multica issue update <issue-id> --attachment <path>`; a link or image whose target is that same path is rewritten to the uploaded file and renders in place. Otherwise drop the local-path link."); err != nil {
 			return err
 		}
 		body["description"] = desc
+		if cmd.Flags().Changed("description-base-revision") {
+			base, _ := cmd.Flags().GetInt64("description-base-revision")
+			body["description_base_revision"] = base
+		}
 	}
 	if statusChanged {
 		body["status"] = statusFlag
@@ -1809,6 +2232,8 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		if v == "" {
 			body["project_id"] = nil
 		} else {
+			// Naming the issue's current archived project is an ordinary edit;
+			// the server refuses only a move into one (409 project_archived).
 			project, err := resolveProjectID(ctx, client, v)
 			if err != nil {
 				return fmt.Errorf("resolve project: %w", err)
@@ -1853,6 +2278,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		}
 		body["duplicate_of_issue_id"] = original.ID
 	}
+	if err := applyIssueBlockerFlags(ctx, client, cmd, body); err != nil {
+		return err
+	}
 	if cmd.Flags().Changed("stage") {
 		stage, _ := cmd.Flags().GetInt("stage")
 		if stage < 1 {
@@ -1865,7 +2293,7 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		body["position"] = v
 	}
 
-	if len(body) == 0 && len(attachmentPaths) == 0 {
+	if len(body) == 0 && len(attachmentPaths) == 0 && prAutoCompleteDisabled == nil {
 		return fmt.Errorf("no fields to update; use flags like --title, --status, --priority, --assignee, etc.")
 	}
 	// Validate every path before any upload so an invalid later path cannot
@@ -1874,19 +2302,14 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(body) == 0 && len(pending) == 0 {
+	if len(body) == 0 && len(pending) == 0 && prAutoCompleteDisabled == nil {
 		return fmt.Errorf("no local attachments to update; --attachment accepts file paths, not URLs")
 	}
 	desc, changed := body["description"].(string)
+	var descRevision *int64
 	if len(pending) > 0 && !changed {
-		var issue struct {
-			Description *string `json:"description"`
-		}
-		if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueRef.ID), &issue); err != nil {
+		if desc, descRevision, err = fetchIssueDescription(ctx, client, issueRef.ID); err != nil {
 			return fmt.Errorf("get issue description before binding attachments: %w", err)
-		}
-		if issue.Description != nil {
-			desc = *issue.Description
 		}
 	}
 	attachmentIDs := make([]string, 0, len(pending))
@@ -1900,26 +2323,63 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		attachmentRefs = append(attachmentRefs, uploaded)
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
+	// setDescription adds the uploaded files to current. A revision makes the
+	// server refuse the write if the description changed after it was read.
+	setDescription := func(current string, revision *int64) {
+		current = applyAttachmentLinks(os.Stderr, current, "issue description", pending, attachmentRefs)
+		body["description"] = appendAttachmentReferences(current, attachmentRefs)
+		if revision != nil {
+			body["description_base_revision"] = *revision
+		}
+	}
 	if len(attachmentRefs) > 0 {
-		body["description"] = appendAttachmentReferences(desc, attachmentRefs)
+		setDescription(desc, descRevision)
 		body["attachment_ids"] = attachmentIDs
 	}
-	if noStart {
+	if noStart && len(body) > 0 {
 		body["suppress_run"] = true
 	}
 
 	var result map[string]any
-	if err := client.PutJSON(ctx, "/api/issues/"+issueRef.ID, body, &result); err != nil {
-		if len(attachmentIDs) > 0 {
-			return fmt.Errorf("update issue (uploaded IDs: %v): %w", attachmentIDs, err)
+	if len(body) > 0 {
+		err := client.PutJSON(ctx, "/api/issues/"+issueRef.ID, body, &result)
+		// Someone edited the description during the upload: add the files to
+		// the new text instead of writing the old text over it.
+		for retry := 0; retry < 3 && descRevision != nil && isIssueDescriptionConflict(err); retry++ {
+			if desc, descRevision, err = fetchIssueDescription(ctx, client, issueRef.ID); err != nil {
+				break
+			}
+			setDescription(desc, descRevision)
+			err = client.PutJSON(ctx, "/api/issues/"+issueRef.ID, body, &result)
 		}
-		return fmt.Errorf("update issue: %w", err)
+		if err != nil {
+			if len(attachmentIDs) > 0 {
+				return fmt.Errorf("update issue (uploaded IDs: %v): %w", attachmentIDs, err)
+			}
+			return issueDescriptionWriteError("update issue", err)
+		}
+	} else {
+		// Keep issue update's response shape without issuing an empty update.
+		result, err = fetchIssue(ctx, client, issueRef.ID)
+		if err != nil {
+			return err
+		}
 	}
 	if duplicateOf != "" {
 		if _, err := recordedDuplicateOf(result, duplicateOf); err != nil {
 			return err
 		}
 	}
+	if prAutoCompleteDisabled != nil {
+		if err := setIssuePRAutoComplete(ctx, client, issueRef.ID, *prAutoCompleteDisabled); err != nil {
+			if len(body) > 0 {
+				return fmt.Errorf("issue %s fields were updated, but PR auto-complete was not confirmed; retry with issue update %s --pr-auto-complete %s: %w", issueRef.ID, issueRef.ID, prAutoCompleteValue(*prAutoCompleteDisabled), err)
+			}
+			return err
+		}
+		result["pr_auto_complete_disabled"] = *prAutoCompleteDisabled
+	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -1934,6 +2394,101 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	return cli.PrintJSON(os.Stdout, result)
+}
+
+// fetchIssueDescription reads an issue's description and its revision. The
+// revision is nil when the server does not report one.
+func fetchIssueDescription(ctx context.Context, client *cli.APIClient, issueID string) (string, *int64, error) {
+	var issue struct {
+		Description *string `json:"description"`
+		Revision    *int64  `json:"description_revision"`
+	}
+	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueID), &issue); err != nil {
+		return "", nil, err
+	}
+	if issue.Description == nil {
+		return "", issue.Revision, nil
+	}
+	return *issue.Description, issue.Revision, nil
+}
+
+// isIssueDescriptionConflict reports whether an update was refused because the
+// description changed after it was read.
+func isIssueDescriptionConflict(err error) bool {
+	var httpErr *cli.HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusConflict && strings.Contains(httpErr.Body, "issue_description")
+}
+
+// issueDescriptionWriteError explains a refused description write and how to
+// redo it; other errors pass through.
+func issueDescriptionWriteError(action string, err error) error {
+	var httpErr *cli.HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusConflict {
+		switch {
+		case strings.Contains(httpErr.Body, "issue_description_merge_conflict"):
+			return fmt.Errorf("%s: someone changed the same paragraphs of the description since your base revision, so nothing was written. "+
+				"The conflicts list both versions; apply your change with `multica issue edit-description`, "+
+				"or run `multica issue get` and retry from the new description_revision (%s)", action, httpErr.Body)
+		case strings.Contains(httpErr.Body, "issue_description_edit_failed"):
+			return fmt.Errorf("%s: nothing was written because --old does not match the description exactly once. "+
+				"Run `multica issue get`, quote the current text (with more context if it repeats), and retry (%s)",
+				action, httpErr.Body)
+		case strings.Contains(httpErr.Body, "issue_description"):
+			return fmt.Errorf("%s: the description changed since --description-base-revision and could not be merged, so nothing was written. "+
+				"Run `multica issue get` for the latest description and description_revision, or change part of it with `multica issue edit-description` (%s)",
+				action, httpErr.Body)
+		}
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func runIssueEditDescription(cmd *cobra.Command, args []string) error {
+	oldText, hasOld, err := readEditText(cmd, "old")
+	if err != nil {
+		return err
+	}
+	if !hasOld || oldText == "" {
+		return fmt.Errorf("--old (or --old-file) is required: the exact text to replace")
+	}
+	newText, hasNew, err := readEditText(cmd, "new")
+	if err != nil {
+		return err
+	}
+	if !hasNew {
+		return fmt.Errorf("--new (or --new-file) is required; pass --new \"\" to delete the text")
+	}
+	if err := guardLocalPathLinks(newText, "issue description",
+		"Attach the file with `multica issue update <issue-id> --attachment <path>` instead."); err != nil {
+		return err
+	}
+	replaceAll, _ := cmd.Flags().GetBool("replace-all")
+
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+	body := map[string]any{
+		"edits": []map[string]any{{"old_text": oldText, "new_text": newText, "replace_all": replaceAll}},
+	}
+	var result map[string]any
+	if err := client.PostJSON(ctx, "/api/issues/"+url.PathEscape(issueRef.ID)+"/description/edits", body, &result); err != nil {
+		return issueDescriptionWriteError("edit issue description", err)
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output == "table" {
+		cli.PrintTable(os.Stdout, []string{"KEY", "TITLE", "DESCRIPTION REVISION"}, [][]string{{
+			issueDisplayKey(result), strVal(result, "title"), strVal(result, "description_revision"),
+		}})
+		return nil
+	}
+	delete(result, "description")
 	return cli.PrintJSON(os.Stdout, result)
 }
 
@@ -1997,6 +2552,7 @@ func runIssueAssign(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "Issue %s assigned to %s.\n", issueDisplayKey(result), displayTarget)
 	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -2056,6 +2612,7 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "Issue %s status changed to %s.\n", issueDisplayKey(result), status)
 	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
@@ -2423,7 +2980,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -2593,10 +3150,19 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	if !hasContent {
 		return fmt.Errorf("--content, --content-stdin, or --content-file is required")
 	}
-	if err := guardLocalPathLinks(content, "comment body",
-		"Deliver the file itself with `multica issue comment add <issue-id> --attachment <path>` (repeatable) and drop the link."); err != nil {
+	var tooLong *fieldlimit.TooLongError
+	if errors.As(fieldlimit.CheckCommentContent(content, ""), &tooLong) {
+		return fmt.Errorf("comment content is %d characters, over the %d-character limit; save the long part to a file and pass it with --attachment <path>", tooLong.Actual, tooLong.Max)
+	}
+	attachments, err := issueAttachmentPaths(cmd)
+	if err != nil {
 		return err
 	}
+	if err := guardLocalPathLinks(previewAttachmentLinks(content, attachments), "comment body",
+		"Deliver the file itself with `multica issue comment add <issue-id> --attachment <path>` (repeatable); a link or image whose target is that same path is rewritten to the uploaded file and renders in place. Otherwise drop the link."); err != nil {
+		return err
+	}
+	warnBareCommentMentions(os.Stderr, content)
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -2605,15 +3171,8 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 
 	// Use a longer timeout when attachments are present (file uploads can be slow).
 	timeout := cli.APITimeout()
-	attachments, err := issueAttachmentPaths(cmd)
-	if err != nil {
-		return err
-	}
 	steerInputs, _ := cmd.Flags().GetStringSlice("steer")
 	steerActive, _ := cmd.Flags().GetBool("steer-active")
-	if (len(steerInputs) > 0 || steerActive) && len(attachments) > 0 {
-		return fmt.Errorf("--steer / --steer-active cannot be combined with --attachment: a running turn takes text only; post the files in a separate comment")
-	}
 	if len(attachments) > 0 {
 		timeout = cli.AtLeastAPITimeout(60 * time.Second)
 	}
@@ -2641,15 +3200,35 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	parentID, _ := cmd.Flags().GetString("parent")
+	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if idempotencyKey == "" && client.TaskID != "" {
+		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending)
+	}
+	if idempotencyKey != "" && len(pending) > 0 {
+		// Ask before uploading: on a rerun whose comment already landed, the
+		// POST would replay and the fresh uploads would be bound to nothing.
+		// Any answer other than a replay (no receipt yet, an older server
+		// without this route, a network error) falls through to the keyed
+		// POST, which is still safe.
+		if saved, ok := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey); ok {
+			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
+		}
+	}
 	var attachmentIDs []string
+	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
 	for _, att := range pending {
-		id, uploadErr := client.UploadFile(ctx, att.data, att.path, issueID)
+		// Comment attachments are linked by the comment request; upload them unbound first.
+		result, uploadErr := client.UploadIssueAttachment(ctx, att.data, att.path, "")
 		if uploadErr != nil {
 			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
 		}
-		attachmentIDs = append(attachmentIDs, id)
+		attachmentIDs = append(attachmentIDs, result.ID)
+		uploaded = append(uploaded, result)
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
+	content = applyAttachmentLinks(os.Stderr, content, "comment body", pending, uploaded)
 
 	body := map[string]any{"content": content}
 	if len(steerTargets) > 0 {
@@ -2665,19 +3244,44 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		// listing above.
 		body["steer"] = true
 	}
-	if parentID, _ := cmd.Flags().GetString("parent"); parentID != "" {
+	if parentID != "" {
 		body["parent_id"] = parentID
 	}
 	if len(attachmentIDs) > 0 {
 		body["attachment_ids"] = attachmentIDs
 	}
+	var headers map[string]string
+	if idempotencyKey != "" {
+		headers = map[string]string{"Idempotency-Key": idempotencyKey}
+	}
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/issues/"+issueID+"/comments", body, &result); err != nil {
+	respHeaders, err := client.PostJSONWithHeaders(ctx, "/api/issues/"+issueID+"/comments", body, headers, &result)
+	if err != nil {
+		if idempotencyKey != "" && commentAddDeliveryUncertain(err) {
+			// Without this line an agent only sees the generic transport
+			// error, checks the thread, and gives up when that check times
+			// out too: the comment is lost although resending was safe
+			// (GH #8221).
+			fmt.Fprintln(os.Stderr, commentAddRerunSafeHint(cmd))
+		}
 		return fmt.Errorf("add comment: %w", err)
 	}
+	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+}
 
-	fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueRef.Display)
-	reportSteerOutcomes(os.Stderr, steerTargets, result)
+func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets []steerTarget, result map[string]any, replayed bool) error {
+	if replayed {
+		// An earlier attempt of this command already posted the comment; the
+		// server returned it without posting again or re-triggering anyone.
+		fmt.Fprintf(os.Stderr, "Comment was already posted to issue %s by an earlier attempt; not posted again.\n", issueDisplay)
+	} else {
+		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
+		reportSteerOutcomes(os.Stderr, steerTargets, result)
+		reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true {
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+		}
+	}
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -2686,10 +3290,84 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	return cli.PrintJSON(os.Stdout, result)
 }
 
+// lookupIdempotentComment reports the comment already saved under key, if the
+// server has one and supports the lookup.
+func lookupIdempotentComment(ctx context.Context, client *cli.APIClient, issueID, parentID, key string) (map[string]any, bool) {
+	path := "/api/issues/" + url.PathEscape(issueID) + "/comments/idempotent"
+	if parentID != "" {
+		path += "?parent_id=" + url.QueryEscape(parentID)
+	}
+	var saved map[string]any
+	headers, err := client.GetJSONWithRequestHeaders(ctx, path, map[string]string{"Idempotency-Key": key}, &saved)
+	if err != nil || headers.Get("Idempotent-Replayed") != "true" {
+		return nil, false
+	}
+	return saved, true
+}
+
+// commentAddDeliveryUncertain reports whether err leaves it unknown whether
+// the server saved the comment: the request may have reached the server and
+// only the response was lost. Failures that happen before the request is sent
+// (DNS, refused connection, TLS) and definite rejections are excluded.
+func commentAddDeliveryUncertain(err error) bool {
+	var networkErr *cli.NetworkError
+	if errors.As(err, &networkErr) {
+		switch networkErr.Kind {
+		case cli.KindNetworkTimeout, cli.KindNetworkStalled, cli.KindNetworkIncompleteResponse, cli.KindNetworkOffline:
+			return true
+		}
+	}
+	var httpErr *cli.HTTPError
+	return errors.As(err, &httpErr) && httpErr.Kind() == cli.KindServerError
+}
+
+func commentAddRerunSafeHint(cmd *cobra.Command) string {
+	rerun := "Rerunning this exact command"
+	if explicit, _ := cmd.Flags().GetString("idempotency-key"); strings.TrimSpace(explicit) != "" {
+		rerun = "Rerunning with the same --idempotency-key"
+	}
+	return "The comment may have been posted. " + rerun + " is safe: the server returns the comment already posted instead of posting it twice (servers that do not support Idempotency-Key ignore it)."
+}
+
+// deriveCommentIdempotencyKey names one logical comment inside one agent run.
+// An agent whose comment add timed out typically reruns the same command; the
+// same run, target and input produce the same key, so the server returns the
+// comment it already saved instead of posting a duplicate (GH #8221).
+//
+// The key is built from the inputs as given, before attachments are uploaded:
+// a rerun uploads the files again and rewrites the body's links to the new
+// uploads, so the request body itself differs between attempts. Attachments
+// count by content, so a rerun with an edited file is a different comment.
+func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment) string {
+	type attachmentInput struct {
+		Path   string `json:"path"`
+		SHA256 string `json:"sha256"`
+	}
+	files := make([]attachmentInput, 0, len(attachments))
+	for _, att := range attachments {
+		sum := sha256.Sum256(att.data)
+		files = append(files, attachmentInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	steerSorted := append([]string(nil), steer...)
+	sort.Strings(steerSorted)
+	// A structured encoding keeps field boundaries unambiguous.
+	payload, _ := json.Marshal(struct {
+		TaskID      string            `json:"task_id"`
+		IssueID     string            `json:"issue_id"`
+		ParentID    string            `json:"parent_id"`
+		Content     string            `json:"content"`
+		Steer       []string          `json:"steer"`
+		SteerActive bool              `json:"steer_active"`
+		Attachments []attachmentInput `json:"attachments"`
+	}{taskID, issueID, parentID, content, steerSorted, steerActive, files})
+	sum := sha256.Sum256(payload)
+	return "cli-task-v1:" + hex.EncodeToString(sum[:])
+}
+
 func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 	expectedRevision, _ := cmd.Flags().GetInt64("expected-revision")
 	if !cmd.Flags().Changed("expected-revision") || expectedRevision < 1 {
-		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --output json`")
+		return fmt.Errorf("--expected-revision is required and must be a positive integer; read the current revision with `multica issue comment list <issue-id> --thread <comment-id> --full --output json`")
 	}
 
 	content, hasContent, err := resolveTextFlag(cmd, "content")
@@ -2793,6 +3471,44 @@ func runIssueCommentResolution(cmd *cobra.Command, commentID string, resolve boo
 	return cli.PrintJSON(os.Stdout, result)
 }
 
+func runIssueCommentPin(cmd *cobra.Command, args []string) error {
+	return runIssueCommentPinning(cmd, args[0], true)
+}
+
+func runIssueCommentUnpin(cmd *cobra.Command, args []string) error {
+	return runIssueCommentPinning(cmd, args[0], false)
+}
+
+func runIssueCommentPinning(cmd *cobra.Command, commentID string, pin bool) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	path := "/api/comments/" + url.PathEscape(commentID) + "/pin"
+	var result map[string]any
+	if pin {
+		if err := client.PostJSON(ctx, path, nil, &result); err != nil {
+			return fmt.Errorf("pin comment: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Comment %s pinned.\n", commentID)
+	} else {
+		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
+			return fmt.Errorf("unpin comment: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Comment %s unpinned.\n", commentID)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output == "table" {
+		return nil
+	}
+	return cli.PrintJSON(os.Stdout, result)
+}
+
 // Execution history commands
 
 func runIssueRuns(cmd *cobra.Command, args []string) error {
@@ -2804,7 +3520,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -2913,7 +3629,7 @@ func runIssueUsage(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -3164,6 +3880,18 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 	if v, _ := cmd.Flags().GetBool("include-closed"); v {
 		params.Set("include_closed", "true")
 	}
+	if projectInput, _ := cmd.Flags().GetString("project"); projectInput != "" {
+		if client.WorkspaceID == "" {
+			if _, err := requireWorkspaceID(cmd); err != nil {
+				return err
+			}
+		}
+		project, err := resolveProjectID(ctx, client, projectInput)
+		if err != nil {
+			return err
+		}
+		params.Set("project_id", project.ID)
+	}
 
 	path := "/api/issues/search?" + params.Encode()
 
@@ -3216,7 +3944,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -3690,6 +4418,95 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 	return fields, nil
 }
 
+// checkResolvePropertiesFields rejects --resolve-properties combined with a
+// --fields list that drops `properties`: --fields deletes the very key
+// --resolve-properties rewrites, so the pair would either cost extra requests
+// for output nobody sees or leave the flag silently doing nothing. A
+// passed-but-ignored flag is a footgun in scripts (the same reason --fields
+// rejects "assignee" instead of dropping it), so say so instead of picking one
+// of those.
+//
+// Only in JSON mode, though: both flags document themselves as having no
+// effect on --output table, so a table reader who leaves them on the command
+// line must still get their table.
+func checkResolvePropertiesFields(cmd *cobra.Command, fields []string, jsonOutput bool) error {
+	if len(fields) == 0 || !jsonOutput || slices.Contains(fields, "properties") {
+		return nil
+	}
+	if resolve, _ := cmd.Flags().GetBool("resolve-properties"); resolve {
+		return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+	}
+	return nil
+}
+
+// parseIssueDetailFieldsFlag validates --fields against validIssueDetailFields
+// for `issue get`; nil means the flag was not given.
+func parseIssueDetailFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	if v == "" {
+		return nil, nil
+	}
+	var fields []string
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if !slices.Contains(validIssueDetailFields, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueDetailFields, ", "))
+		}
+		fields = append(fields, f)
+	}
+	return fields, nil
+}
+
+// compactIssueJSONMap drops null values and empty arrays/objects from an issue
+// payload recursively. It mirrors the server's compact projection and acts as
+// a client-side fallback for servers that ignore the compact query parameter.
+func compactIssueJSONMap(m map[string]any) {
+	for k, v := range m {
+		if v == nil {
+			delete(m, k)
+			continue
+		}
+		if arr, ok := v.([]any); ok && len(arr) == 0 {
+			delete(m, k)
+			continue
+		}
+		cleaned := compactJSONValue(v)
+		if obj, ok := cleaned.(map[string]any); ok && len(obj) == 0 {
+			delete(m, k)
+			continue
+		}
+		m[k] = cleaned
+	}
+}
+
+func compactJSONValue(v any) any {
+	switch vv := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(vv))
+		for k, val := range vv {
+			if val == nil {
+				continue
+			}
+			if arr, ok := val.([]any); ok && len(arr) == 0 {
+				continue
+			}
+			compact := compactJSONValue(val)
+			if obj, ok := compact.(map[string]any); ok && len(obj) == 0 {
+				continue
+			}
+			out[k] = compact
+		}
+		return out
+	case []any:
+		out := make([]any, len(vv))
+		for i := range vv {
+			out[i] = compactJSONValue(vv[i])
+		}
+		return out
+	}
+	return v
+}
+
 // filterIssueFields keeps only the requested top-level keys on each issue,
 // dropping everything else — including description, which makes up most of
 // a typical issue payload. Opt-in via --fields on JSON output only.
@@ -3747,4 +4564,45 @@ func compactComments(comments []map[string]any) {
 			}
 		}
 	}
+}
+
+// applyIssueBlockerFlags resolves each reference before any issue mutation.
+func applyIssueBlockerFlags(ctx context.Context, client *cli.APIClient, cmd *cobra.Command, body map[string]any) error {
+	changed := false
+	for _, flag := range []string{"blocked-by", "remove-blocked-by"} {
+		if cmd.Flags().Lookup(flag) != nil && cmd.Flags().Changed(flag) {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	var capabilities struct {
+		IssueBlockersSupported bool   `json:"issue_blockers_supported"`
+		ServerVersion          string `json:"server_version"`
+	}
+	if err := client.GetJSON(ctx, "/api/config", &capabilities); err != nil {
+		return fmt.Errorf("check blocker support: %w", err)
+	}
+	if !capabilities.IssueBlockersSupported {
+		return fmt.Errorf("this server does not support issue blockers%s; update the server before using --blocked-by or --remove-blocked-by",
+			cli.ServerVersionDetail(capabilities.ServerVersion, cli.ClientVersion))
+	}
+
+	for _, flag := range []string{"blocked-by", "remove-blocked-by"} {
+		if cmd.Flags().Lookup(flag) == nil || !cmd.Flags().Changed(flag) {
+			continue
+		}
+		refs, _ := cmd.Flags().GetStringArray(flag)
+		ids := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			issue, err := resolveIssueRef(ctx, client, ref)
+			if err != nil {
+				return fmt.Errorf("resolve --%s: %w", flag, err)
+			}
+			ids = append(ids, issue.ID)
+		}
+		body[strings.ReplaceAll(flag, "-", "_")] = ids
+	}
+	return nil
 }

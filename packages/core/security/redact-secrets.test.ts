@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import { redactSecrets } from "./redact-secrets";
 
 describe("redactSecrets", () => {
+  const multicaTokenBody = "0123456789abcdef".repeat(2) + "01234567";
+
   it("redacts AWS access key", () => {
     const result = redactSecrets("key: AKIAIOSFODNN7EXAMPLE");
     expect(result).not.toContain("AKIAIOSFODNN7EXAMPLE");
@@ -53,6 +55,29 @@ describe("redactSecrets", () => {
     expect(result).toContain("[REDACTED GITLAB TOKEN]");
   });
 
+  it.each(["mat_", "mul_", "mdt_", "mcn_"])("redacts %s credentials in stored output", (prefix) => {
+    const token = prefix + multicaTokenBody;
+    expect(redactSecrets(`retrying with --token ${token} and moving on`))
+      .toBe("retrying with --token [REDACTED_MULTICA_TOKEN] and moving on");
+  });
+
+  it("redacts Multica credentials after escaped JSON whitespace", () => {
+    const token = "mat_" + multicaTokenBody;
+    expect(redactSecrets(JSON.stringify({ value: `line1\n${token}\t${token}` })))
+      .toBe(JSON.stringify({ value: "line1\n[REDACTED_MULTICA_TOKEN]\t[REDACTED_MULTICA_TOKEN]" }));
+  });
+
+  it("keeps the variable name and marker for Multica environment assignments", () => {
+    const result = redactSecrets("MULTICA_TOKEN=mat_" + multicaTokenBody);
+    expect(result).toBe("MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN]");
+    expect(redactSecrets(result)).toBe(result);
+  });
+
+  it("preserves incomplete Multica credentials and identifiers containing a token prefix", () => {
+    const input = "mat_" + multicaTokenBody.slice(1) + " prefix_mat_" + multicaTokenBody;
+    expect(redactSecrets(input)).toBe(input);
+  });
+
   it("redacts OpenAI/Anthropic API keys", () => {
     const result = redactSecrets("sk-proj-abc123def456ghi789jkl012mno345");
     expect(result).not.toContain("sk-proj");
@@ -62,6 +87,30 @@ describe("redactSecrets", () => {
   it("redacts Slack tokens", () => {
     const result = redactSecrets("xoxb-123456789012-1234567890123-AbCdEfGhIjKl");
     expect(result).not.toContain("xoxb-");
+  });
+
+  it("redacts Slack app-level and config/refresh tokens", () => {
+    const cases = [
+      ["xa", "pp-1-A0000000000-1111111111-abcdefdeadbeefcafe"],
+      ["xo", "xe-1-My0abcdefghijklmnopqrstuvwx"],
+    ];
+    for (const parts of cases) {
+      const token = parts.join("");
+      const result = redactSecrets(`connecting with ${token} now`);
+      expect(result).toBe("connecting with [REDACTED SLACK TOKEN] now");
+    }
+  });
+
+  it("redacts Stripe live secret and restricted keys", () => {
+    const sk = ["sk_", "live_", "51Abcdef0000000000000000"].join("");
+    const rk = ["rk_", "live_", "51Abcdef0000000000000000"].join("");
+    expect(redactSecrets(`restricted ${sk}`)).toBe("restricted [REDACTED STRIPE KEY]");
+    expect(redactSecrets(`restricted ${rk}`)).toBe("restricted [REDACTED STRIPE KEY]");
+  });
+
+  it("leaves Stripe publishable keys unredacted", () => {
+    const pk = ["pk_", "live_", "51Abcdef0000000000000000"].join("");
+    expect(redactSecrets(`publishable ${pk}`)).toBe(`publishable ${pk}`);
   });
 
   it("redacts JWT tokens", () => {
@@ -79,6 +128,47 @@ describe("redactSecrets", () => {
   it("redacts connection strings", () => {
     const result = redactSecrets("postgres://admin:s3cret@db.example.com:5432/mydb");
     expect(result).not.toContain("s3cret");
+  });
+
+  it("keeps a prefixed env var name and redacts only the value", () => {
+    const githubToken = ["ghp_", "a".repeat(36)].join("");
+    const cases: [string, string][] = [
+      ["EXAMPLE_TOKEN=abc123def456", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      [`GITHUB_TOKEN=${githubToken}`, "GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"],
+      [`GITHUB_TOKEN="${githubToken}"`, "GITHUB_TOKEN=[REDACTED CREDENTIAL]"],
+      ["EXAMPLE_TOKEN=[REDACTEDfixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      ["EXAMPLE_TOKEN=[REDACTED CREDENTIAL]fixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      [`GITEA_TOKEN=${["0123456789", "abcdef0123456789abcdef0123456789abcd"].join("")}`, "GITEA_TOKEN=[REDACTED CREDENTIAL]"],
+      [`JELLYFIN_API_KEY=${["a1b2c3d4", "e5f60718293a4b5c6d7e8f90"].join("")}`, "JELLYFIN_API_KEY=[REDACTED CREDENTIAL]"],
+      [`export DB_PASSWORD: ${["hunter2", "-extra"].join("")}`, "export DB_PASSWORD: [REDACTED CREDENTIAL]"],
+      [`gitea_token=${["abc123", "def456"].join("")}`, "gitea_token=[REDACTED CREDENTIAL]"],
+      [`OPENAI_API_KEY="${["sk-", "proj-", "a".repeat(24)].join("")}"`, "OPENAI_API_KEY=[REDACTED CREDENTIAL]"],
+      [`DATABASE_URL="${["postgres://user:", "pass@host/db"].join("")}"`, "DATABASE_URL=[REDACTED CREDENTIAL]"],
+      [`api_key="[REDACTED CREDENTIAL]"`, "api_key=[REDACTED CREDENTIAL]"],
+      // Only the exact markers Multica emits are kept.
+      [`API_KEY=[REDACTED_${["my_real", "_secret_key"].join("")}]`, "API_KEY=[REDACTED CREDENTIAL]"],
+      ["api_key=[redacted]", "api_key=[REDACTED CREDENTIAL]"],
+      [
+        `TOKEN=[REDACTED_${["secret", "_1"].join("")} other_field=hello [tag]suffix`,
+        "TOKEN=[REDACTED CREDENTIAL] other_field=hello [tag]suffix",
+      ],
+    ];
+    for (const [input, want] of cases) {
+      const result = redactSecrets(input);
+      expect(result).toBe(want);
+      expect(redactSecrets(result)).toBe(result);
+    }
+  });
+
+  it("keeps every marker the redactors emit as a whole value", () => {
+    const labels = [
+      "API KEY", "AWS KEY", "AWS SECRET", "BASE64 SECRET", "CONNECTION STRING", "CREDENTIAL", "DEPTH LIMIT",
+      "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
+      "URL CREDENTIALS",
+    ];
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+      expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
+    }
   });
 
   it("redacts generic credential env vars", () => {

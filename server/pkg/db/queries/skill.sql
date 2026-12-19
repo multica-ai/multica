@@ -1,16 +1,12 @@
 -- Skill CRUD
 
--- name: ListSkillsByWorkspace :many
-SELECT * FROM skill
-WHERE workspace_id = $1
-ORDER BY name ASC;
-
 -- name: ListSkillSummariesByWorkspace :many
 -- Same as ListSkillsByWorkspace but omits the SKILL.md `content` column. Used
 -- by list endpoints (CLI table, web list page) where the body is never read;
 -- shipping it everywhere blew up payload size on workspaces with many skills
 -- and caused 15s CLI timeouts from high-latency regions (GH multica-ai/multica#2174).
-SELECT id, workspace_id, name, description, config, created_by, created_at, updated_at
+SELECT id, workspace_id, name, description, config, created_by, created_at, updated_at,
+       visibility, visible_to
 FROM skill
 WHERE workspace_id = $1
 ORDER BY name ASC;
@@ -30,9 +26,32 @@ SELECT * FROM skill
 WHERE workspace_id = $1 AND name = $2;
 
 -- name: CreateSkill :one
-INSERT INTO skill (workspace_id, name, description, content, config, created_by)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO skill (workspace_id, name, description, content, config, created_by, visibility, visible_to)
+VALUES ($1, $2, $3, $4, $5, $6, @visibility, @visible_to::uuid[])
 RETURNING *;
+
+-- name: UpdateSkillAccess :one
+-- Who may view the skill. Kept apart from UpdateSkill so content writes,
+-- imports, refreshes and version restores never touch it.
+UPDATE skill SET
+    visibility = @visibility,
+    visible_to = @visible_to::uuid[],
+    updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- name: RemoveUserFromSkillVisibleTo :exec
+-- A member leaving the workspace (or becoming a guest) loses every skill
+-- grant there, so a later re-invite does not restore it.
+UPDATE skill SET visible_to = array_remove(visible_to, @user_id::uuid)
+WHERE workspace_id = @workspace_id AND @user_id::uuid = ANY(visible_to);
+
+-- name: ListSkillAccessMemberIDs :many
+-- The non-guest members among user_ids; validates a visible_to list.
+SELECT user_id FROM member
+WHERE workspace_id = @workspace_id
+  AND user_id = ANY(@user_ids::uuid[])
+  AND role <> 'guest';
 
 -- name: UpdateSkill :one
 UPDATE skill SET
@@ -40,21 +59,29 @@ UPDATE skill SET
     description = COALESCE(sqlc.narg('description'), description),
     content = COALESCE(sqlc.narg('content'), content),
     config = COALESCE(sqlc.narg('config'), config),
+    revision = revision + 1,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
 
 -- name: TouchSkill :one
 -- Supporting-file writes change the skill as a whole, so they bump the parent's
--- updated_at in the same transaction. Updating the row also takes its lock,
--- which serializes concurrent file writes on one skill with UpdateSkill.
-UPDATE skill SET updated_at = now()
+-- updated_at and revision in the same transaction. Updating the row also takes
+-- its lock, which serializes concurrent file writes on one skill with
+-- UpdateSkill.
+UPDATE skill SET updated_at = now(), revision = revision + 1
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 
 -- name: DeleteSkill :exec
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
-DELETE FROM skill WHERE id = $1 AND workspace_id = $2;
+-- skill_version has no FK, so the skill's history is removed in the same
+-- statement.
+WITH deleted_versions AS (
+    DELETE FROM skill_version
+    WHERE skill_version.skill_id = $1 AND skill_version.workspace_id = $2
+)
+DELETE FROM skill WHERE skill.id = $1 AND skill.workspace_id = $2;
 
 -- Skill File CRUD
 
@@ -139,7 +166,8 @@ ORDER BY s.name ASC;
 -- name: ListAgentSkillSummaries :many
 -- Summary variant for the agent skills list endpoint — omits `content` for
 -- the same reason as ListSkillSummariesByWorkspace.
-SELECT s.id, s.workspace_id, s.name, s.description, s.config, s.created_by, s.created_at, s.updated_at, ask.enabled
+SELECT s.id, s.workspace_id, s.name, s.description, s.config, s.created_by, s.created_at, s.updated_at, ask.enabled,
+       s.visibility, s.visible_to
 FROM skill s
 JOIN agent_skill ask ON ask.skill_id = s.id
 WHERE ask.agent_id = $1
@@ -167,12 +195,60 @@ WHERE agent_id = $1 AND skill_id = $2;
 DELETE FROM agent_skill
 WHERE agent_id = $1 AND skill_id = $2;
 
--- name: RemoveAllAgentSkills :exec
-DELETE FROM agent_skill WHERE agent_id = $1;
+-- name: RemoveAgentSkillsNotIn :exec
+-- Unbinds every skill not in keep_skill_ids. Bindings that stay are left
+-- untouched, so their enabled flag survives a full replace. A NULL list is
+-- treated as empty and removes everything.
+DELETE FROM agent_skill
+WHERE agent_id = @agent_id
+  AND skill_id <> ALL(COALESCE(sqlc.narg('keep_skill_ids')::uuid[], '{}'::uuid[]));
+
+-- name: ListAgentSkillIDs :many
+-- Every skill bound to the agent, enabled or not.
+SELECT skill_id FROM agent_skill WHERE agent_id = $1;
 
 -- name: ListAgentSkillsByWorkspace :many
-SELECT ask.agent_id, s.id, s.name, s.description, ask.enabled
+SELECT ask.agent_id, s.id, s.name, s.description, ask.enabled,
+       s.created_by, s.visibility, s.visible_to
 FROM agent_skill ask
 JOIN skill s ON s.id = ask.skill_id
 WHERE s.workspace_id = $1
 ORDER BY s.name ASC;
+
+-- Skill versions
+
+-- name: LockSkillForVersioning :one
+-- Serializes version-number allocation for one skill. Every content write
+-- takes this row lock inside its transaction before reading the latest
+-- version, so concurrent writers cannot allocate the same number. The same
+-- lock makes the base_revision check and the write that follows atomic.
+SELECT * FROM skill WHERE id = $1 FOR UPDATE;
+
+-- name: GetLatestSkillVersion :one
+SELECT version, content_hash FROM skill_version
+WHERE skill_id = $1
+ORDER BY version DESC
+LIMIT 1;
+
+-- name: CreateSkillVersion :one
+INSERT INTO skill_version (
+    workspace_id, skill_id, version, name, description, content, files,
+    content_hash, source, restored_from_version, created_by, created_at
+)
+VALUES (
+    @workspace_id, @skill_id, @version, @name, @description, @content, @files,
+    @content_hash, @source, sqlc.narg('restored_from_version'), sqlc.narg('created_by'),
+    COALESCE(sqlc.narg('created_at')::timestamptz, now())
+)
+RETURNING id, workspace_id, skill_id, version, name, source, restored_from_version, created_by, created_at;
+
+-- name: ListSkillVersions :many
+-- Metadata only: snapshots can be large, and the list never shows bodies.
+SELECT id, workspace_id, skill_id, version, name, source, restored_from_version, created_by, created_at
+FROM skill_version
+WHERE skill_id = $1 AND workspace_id = $2
+ORDER BY version DESC;
+
+-- name: GetSkillVersion :one
+SELECT * FROM skill_version
+WHERE skill_id = $1 AND workspace_id = $2 AND version = $3;

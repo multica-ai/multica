@@ -17,9 +17,9 @@ import { api, dispatchReasonCode } from "@multica/core/api";
 import {
   isAgentRuntimeBound as hasAgentRuntime,
   useAgentPresenceDetail,
-  useCustomizeConversationStartersHref,
   useWorkspaceAgentAvailability,
 } from "@multica/core/agents";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
   chatSessionsOptions,
   chatMessagesPageOptions,
@@ -27,6 +27,7 @@ import {
   chatKeys,
   isTaskMessageTaskId,
   sortChatSessions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import {
   useCreateChatSession,
@@ -36,6 +37,7 @@ import {
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
+import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
 import {
   enqueuePendingChatTask,
   hideQueuedChatMessages,
@@ -56,37 +58,17 @@ import { useAppForeground } from "../../common/use-app-foreground";
 const uiLogger = createLogger("chat.ui");
 const apiLogger = createLogger("chat.api");
 
-// Derive a concise session title from the first user message: first line,
-// markdown stripped, whitespace collapsed, capped. A deterministic title
-// (no LLM) — the server has no summarization model, so this is the sensible
-// default until a runtime-generated title is wired up.
-const CHAT_TITLE_MAX = 30;
-export function deriveChatTitle(content: string): string {
-  const firstLine = (content.split("\n").find((l) => l.trim()) ?? content).trim();
-  const cleaned = firstLine
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/[#*`>~_]/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // markdown links/images → their text
-    .replace(/\s+/g, " ")
-    .trim();
-  if (cleaned.length <= CHAT_TITLE_MAX) return cleaned;
-  return cleaned.slice(0, CHAT_TITLE_MAX - 1).trimEnd() + "…";
-}
-
 /**
  * After a send resolves: is the user still composing to the target they sent
  * from? Decides whether to scrub the composer and open the sent session, or
  * treat the send as fire-and-forget (the reply surfaces as unread instead).
  *
- * The active session answers this on its own, deliberately. The new-chat
+ * Within one workspace the session alone answers this. The new-chat
  * composer is ONE box per workspace (see DRAFT_NEW_SESSION), so moving the
  * agent picker re-points where the next send goes without moving the view or
  * the draft slot — that is not "navigating away" (MUL-4864). Counting it as
  * such would leave a completed send's text sitting in the composer, primed to
  * be sent a second time to the agent just picked.
- *
- * Shared by both send chains — the chat tab's controller and the floating
- * ChatWindow — so the rule cannot drift between the two surfaces.
  */
 export function isStillOnComposeTarget(
   liveActiveSessionId: string | null,
@@ -111,15 +93,19 @@ export function isStillOnComposeTarget(
  *    different agent, sending the lazily-created session to the wrong agent.
  *  - `setDraftProject`: no open session, so this only adjusts the new-chat
  *    draft's project.
- *
- * Shared by both send chains — the chat tab's controller and the floating
- * ChatWindow — so the stale-agent rule cannot drift between the two surfaces.
  */
 export type ProjectContextChange =
   | { kind: "awaitSession" }
   | { kind: "detachCurrent"; sessionId: string }
   | { kind: "startFreshChat"; agentId: string; projectId: string }
   | { kind: "setDraftProject"; projectId: string | null };
+
+export type ChatArchiveAdvanceDirection = "next" | "prev";
+
+export type ChatArchiveAdvanceResult =
+  | { moved: false }
+  | { moved: true; targetSessionId: string; direction: ChatArchiveAdvanceDirection }
+  | { moved: true; targetSessionId: null; direction: null };
 
 export function planProjectContextChange(input: {
   targetProjectId: string | null;
@@ -232,7 +218,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
     fetchNextPage: fetchOlderMessages,
     hasNextPage: hasOlderMessages,
     isFetchingNextPage: isFetchingOlderMessages,
-  } = useInfiniteQuery(chatMessagesPageOptions(activeSessionId ?? ""));
+  } = useInfiniteQuery({
+    ...chatMessagesPageOptions(activeSessionId ?? ""),
+    // The floating window stays mounted while closed; it must not load a
+    // persisted session's transcript nobody is looking at.
+    enabled: !!activeSessionId && isActive,
+  });
 
   const messagePages = activeSessionId ? rawMessagePages?.pages ?? [] : [];
   const allMessages = [...messagePages].reverse().flatMap((page) => page.messages);
@@ -251,7 +242,11 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
       : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const stopRequestedBeforeTaskRef = useRef(false);
+  usePendingChatTurnPolling(wsId, activeSessionId ?? "", isActive ? pendingTaskId : null);
+  // A Stop pressed while a send still waits for its server task id. The intent
+  // belongs to that one send: it acts on it once accepted, and a send that
+  // fails or is replaced simply drops it, so it can never cancel a later send.
+  const sendAwaitingTaskRef = useRef<{ stopRequested: boolean } | null>(null);
   // Durable deferred-cancellation draft restores (#5219). The whole lifecycle —
   // fetch, offer, skip-and-re-offer, apply, consume, reconcile — lives in this
   // hook, shared with the floating chat window.
@@ -272,8 +267,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleSendQueuedTaskNow,
   } = useChatTaskActions(activeSessionId, enqueueLocalRestore);
   // Nonce handed to ChatInput to pull focus into the compose box when a new
-  // chat starts. Bumped by handleNewChat / handleStartNewChat only, so
-  // selecting an existing chat or a deep link never steals focus.
+  // chat starts (new chat, agent switch, project change, conversation
+  // starter), so selecting an existing chat or a deep link never steals focus.
   const [focusInputRequest, setFocusInputRequest] = useState(0);
   const requestInputFocus = useCallback(
     () => setFocusInputRequest((n) => n + 1),
@@ -298,6 +293,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
     () => setConversationStarterRequest(null),
     [],
   );
+  // A follow-up suggestion the user wants to reword before sending. ChatInput
+  // puts it into the draft and focuses the caret after it.
+  const [draftInsertRequest, setDraftInsertRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const nextDraftInsertRequestIdRef = useRef(0);
+  const insertIntoDraft = useCallback((content: string) => {
+    setDraftInsertRequest({ id: ++nextDraftInsertRequestIdRef.current, content });
+  }, []);
+  const handleDraftInsertApplied = useCallback(() => setDraftInsertRequest(null), []);
 
   const currentSession = activeSessionId
     ? sessions.find((s) => s.id === activeSessionId)
@@ -374,13 +380,19 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const isAgentAccessRevoked =
     !!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole);
 
-  // "Customize" under the starter buttons in the empty state — the only place
-  // that admits those buttons are configuration. Resolved here so the full
-  // page and the floating window cannot disagree about who sees it.
-  const customizeConversationStartersHref = useCustomizeConversationStartersHref(
-    activeAgent,
-    wsId,
-  );
+  // Skills the `/` picker lists. An open chat only offers its own agent's: while
+  // the session row or agent list is still loading, or once that agent is
+  // archived or no longer invocable, the picker stays empty rather than falling
+  // back to the stored preference like `activeAgent` does. A new chat offers
+  // the skills of the agent its first send goes to.
+  const slashSkillAgent = activeSessionId
+    ? sessionAgent &&
+      !sessionAgent.archived_at &&
+      canAssignAgent(sessionAgent, user?.id, memberRole)
+      ? sessionAgent
+      : null
+    : activeAgent;
+  const slashSkills = (slashSkillAgent?.skills ?? []).filter(isSlashPickableSkill);
 
   const agentAvailability = useWorkspaceAgentAvailability();
   const noAgent = agentAvailability === "none";
@@ -425,9 +437,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
   }, [isActive, appForeground, activeSessionId, currentHasUnread]);
 
-  const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
+  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(
-    async (titleSeed: string): Promise<string | null> => {
+    async (): Promise<string | null> => {
       // Trust the current session id only when it's real: present in the
       // loaded list, or a just-created one still awaiting the list refetch
       // (has an optimistic write). A dangling id (deleted / no access) must not
@@ -442,24 +454,25 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return activeSessionId;
       }
       if (!activeAgent) return null;
-      if (sessionPromiseRef.current) return sessionPromiseRef.current;
+      if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
 
-      const promise = (async () => {
-        try {
-          const session = await createSession.mutateAsync({
-            agent_id: activeAgent.id,
-            title: deriveChatTitle(titleSeed),
-            project_id: activeProjectId,
-          });
-          return session.id;
-        } finally {
-          sessionPromiseRef.current = null;
-        }
-      })();
-      sessionPromiseRef.current = promise;
-      return promise;
+      // Untitled on purpose: the server derives the title from the first
+      // message it accepts, the same rule for every client and channel.
+      const promise = createSession.mutateAsync({
+        workspaceId: wsId,
+        agent_id: activeAgent.id,
+        project_id: activeProjectId,
+      }).then((session) => session.id);
+      sessionPromiseRef.current = { wsId, promise };
+      try {
+        return await promise;
+      } finally {
+        // A retained controller may already be creating a different session.
+        if (sessionPromiseRef.current?.promise === promise) sessionPromiseRef.current = null;
+      }
     },
     [
+      wsId,
       activeSessionId,
       activeAgent,
       activeProjectId,
@@ -496,7 +509,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
       attachmentIds?: string[],
       commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
       draftAttachments: Attachment[] = [],
+      options?: { queue?: boolean },
     ): Promise<boolean> => {
+      if (getCurrentWsId() !== wsId) return false;
       if (!activeAgent) {
         apiLogger.warn("sendChatMessage skipped: no active agent");
         return false;
@@ -544,9 +559,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
+      const sendAttempt = { stopRequested: false };
+      sendAwaitingTaskRef.current = sendAttempt;
+
       let sessionId: string | null = null;
       try {
-        sessionId = await ensureSession(finalContent);
+        sessionId = await ensureSession();
       } catch (err) {
         apiLogger.error("sendChatMessage.ensureSession.error", err);
         // A revoked invoke permission blocks session create with a structured
@@ -574,9 +592,16 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // draft is never cleared, before the roundtrip settles — a slow send never
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
+      //
+      // The request is bound to this controller's workspace, like the session
+      // create in ensureSession: switching workspaces mid-send must not
+      // redirect it to the newly active one.
       let result;
       try {
-        result = await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
+          queue: options?.queue,
+          workspace: { workspaceId: wsId },
+        });
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         // Invoke permission can be revoked mid-session; the send is refused with
@@ -613,8 +638,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
         chat_session_id: sessionId,
         role: "user",
         content: finalContent,
-        task_id: result.task_id,
-        created_at: result.created_at,
+        task_id: result.message_task_id ?? result.task_id,
+        created_at: result.message_created_at ?? result.created_at,
         attachments: draftAttachments,
       };
       // Single door into the message caches (MUL-5711): idempotent by id, so
@@ -622,29 +647,39 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // arrival order, and this richer row (it carries the draft attachments)
       // is never downgraded by the echo, which has no attachments field.
       upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
-      seedAcceptedPendingTask(qc, sessionId, {
-        task_id: result.task_id,
-        created_at: result.created_at,
-        message_id: result.message_id,
-        content: finalContent,
-        supports_queue: result.supports_queue,
-        queued: result.queued,
-      });
-      // Cache primed → publish the new active session, but only if the user
-      // hasn't navigated away mid-send. See isStillOnComposeTarget. commitInput
-      // clears the sent draft, and scrubs the shared editor only when the user
-      // is still on the session they sent from.
-      const live = useChatStore.getState();
-      const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
-      if (stillOnSourceSession) {
-        setActiveSession(sessionId);
+      if (result.steered !== true) {
+        seedAcceptedPendingTask(qc, sessionId, {
+          task_id: result.task_id,
+          created_at: result.created_at,
+          message_id: result.message_id,
+          content: finalContent,
+          supports_queue: result.supports_queue,
+          queued: result.queued,
+        });
       }
-      commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      // This send just committed the new session's server-derived title.
+      if (sessionId !== activeSessionId) {
+        void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+      }
+      // Both workspaces can have a null session for a new chat. Only the
+      // source workspace can publish the session or consume its draft.
+      const stillInSourceWorkspace = getCurrentWsId() === wsId;
+      if (stillInSourceWorkspace) {
+        const live = useChatStore.getState();
+        const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+        if (stillOnSourceSession) {
+          setActiveSession(sessionId);
+        }
+        commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      }
 
-      if (stopRequestedBeforeTaskRef.current) {
-        stopRequestedBeforeTaskRef.current = false;
+      // A Stop pressed before the task id existed still applies after a
+      // workspace switch. The source draft was never consumed in that case, so
+      // nothing needs restoring into the composer now showing another
+      // workspace.
+      if (sendAttempt.stopRequested) {
         await cancelChatTask(result.task_id, sessionId, {
-          restoreDraftToInput: true,
+          restoreDraftToInput: stillInSourceWorkspace,
           source: "deferred-send",
         });
         return false;
@@ -666,6 +701,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       return true;
     },
     [
+      wsId,
       activeSessionId,
       activeAgent,
       isAgentArchived,
@@ -687,7 +723,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       return;
     }
     if (!isTaskMessageTaskId(pendingTaskId)) {
-      stopRequestedBeforeTaskRef.current = true;
+      if (sendAwaitingTaskRef.current) sendAwaitingTaskRef.current.stopRequested = true;
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
         sessionId: activeSessionId,
@@ -736,6 +772,40 @@ export function useChatController(opts?: { isActive?: boolean }) {
     },
     [
       activeSessionId,
+      setSelectedAgentId,
+      setSelectedProjectId,
+      setActiveSession,
+      requestInputFocus,
+    ],
+  );
+
+  // Switch the composer to another agent (the floating window's agent picker).
+  const handleSelectAgent = useCallback(
+    (agent: Agent) => {
+      // No-op when clicking the already-active agent — don't clobber the
+      // current session just because the user closed the menu this way.
+      // Compare against activeAgent (what the UI shows), not selectedAgentId
+      // (which may be null / point to an archived agent on first load).
+      if (activeAgent && agent.id === activeAgent.id) return;
+      uiLogger.info("selectAgent", {
+        from: selectedAgentId,
+        to: agent.id,
+        previousSessionId: activeSessionId,
+      });
+      setSelectedAgentId(agent.id);
+      // Preserve an explicitly chosen project while composing an unsent chat,
+      // but never inherit project context from the historical session being
+      // left behind.
+      setSelectedProjectId(currentSession ? null : activeProjectId);
+      setActiveSession(null);
+      requestInputFocus();
+    },
+    [
+      activeAgent,
+      selectedAgentId,
+      activeSessionId,
+      activeProjectId,
+      currentSession,
       setSelectedAgentId,
       setSelectedProjectId,
       setActiveSession,
@@ -810,15 +880,24 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // right agent even when the next chat belongs to a different agent. A no-op
   // when the archived session isn't the open one — that selection stays put.
   const advanceSelectionAfterArchive = useCallback(
-    (session: { id: string; agent_id: string }) => {
-      if (activeSessionId !== session.id) return;
+    (session: { id: string; agent_id: string }): ChatArchiveAdvanceResult => {
+      if (activeSessionId !== session.id) return { moved: false };
       const history = sortChatSessions(
         sessions.filter((s) => s.status !== "archived"),
       );
       const idx = history.findIndex((s) => s.id === session.id);
-      const next = history[idx + 1] ?? history[idx - 1] ?? null;
-      if (next) handleSelectSession(next);
-      else setActiveSession(null);
+      const next = history[idx + 1] ?? null;
+      if (next) {
+        handleSelectSession(next);
+        return { moved: true, targetSessionId: next.id, direction: "next" };
+      }
+      const prev = history[idx - 1] ?? null;
+      if (prev) {
+        handleSelectSession(prev);
+        return { moved: true, targetSessionId: prev.id, direction: "prev" };
+      }
+      setActiveSession(null);
+      return { moved: true, targetSessionId: null, direction: null };
     },
     [activeSessionId, sessions, handleSelectSession, setActiveSession],
   );
@@ -851,12 +930,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isAgentAccessRevoked,
     isAgentRuntimeBound,
     activeAgent,
-    customizeConversationStartersHref,
+    slashSkills,
     noAgent,
     availability,
     // messages
     messages,
     pendingTask,
+    pendingTaskLoading,
     pendingTaskId,
     showSkeleton,
     hasMessages,
@@ -872,6 +952,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,
+    draftInsertRequest,
+    handleDraftInsertApplied,
+    insertIntoDraft,
     // actions
     handleSend,
     handleStop,
@@ -882,6 +965,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     uploadEnabled,
     handleNewChat,
     handleStartNewChat,
+    handleSelectAgent,
     handleSelectSession,
     handleProjectChange,
     advanceSelectionAfterArchive,
@@ -891,5 +975,3 @@ export function useChatController(opts?: { isActive?: boolean }) {
     setSelectedAgentId,
   };
 }
-
-export type ChatController = ReturnType<typeof useChatController>;

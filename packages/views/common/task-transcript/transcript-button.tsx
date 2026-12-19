@@ -15,6 +15,7 @@ import {
   isTaskMessageTaskId,
   taskMessagesOptions,
 } from "@multica/core/chat/queries";
+import { useTaskMessageSubscription } from "@multica/core/realtime";
 import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
@@ -48,6 +49,8 @@ interface TranscriptButtonProps {
    * somewhere else never sees the click that would tell it.
    */
   finalFocus?: boolean;
+  /** Host a terminal transcript outside a row that may be virtualized away. */
+  onOpenTranscript?: (items: TimelineItem[], fromKeyboard: boolean) => void;
   /**
    * Optional content rendered above the transcript event list. Used to
    * surface autopilot webhook payloads inline with the run history.
@@ -80,6 +83,7 @@ export function TranscriptButton({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   finalFocus,
+  onOpenTranscript,
   headerSlot,
 }: TranscriptButtonProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -130,25 +134,30 @@ export function TranscriptButton({
         setOpen(true, keyboard);
         return;
       }
+      const openTerminal = (timeline: TimelineItem[]) => {
+        if (onOpenTranscript) onOpenTranscript(timeline, keyboard);
+        else setOpen(true, keyboard);
+      };
       if (providedItems !== undefined || loadedItems !== null) {
-        setOpen(true, keyboard);
+        openTerminal(providedItems ?? loadedItems ?? []);
         return;
       }
       setLoading(true);
       api
         .listTaskMessages(task.id)
         .then((msgs) => {
-          setLoadedItems(buildTimeline(msgs));
-          setOpen(true, keyboard);
+          const timeline = buildTimeline(msgs);
+          setLoadedItems(timeline);
+          openTerminal(timeline);
         })
         .catch((err) => {
           console.error(err);
           setLoadedItems([]);
-          setOpen(true, keyboard);
+          openTerminal([]);
         })
         .finally(() => setLoading(false));
     },
-    [liveCacheMode, providedItems, loadedItems, setOpen, task.id],
+    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript],
   );
 
   useEffect(() => {
@@ -179,7 +188,7 @@ export function TranscriptButton({
             )}
           >
             {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <ScrollText className="h-3.5 w-3.5" />
             )}
@@ -208,6 +217,7 @@ export function TranscriptButton({
             isLive={isLive}
             finalFocus={returnFocus}
             headerSlot={headerSlot}
+            onTranscriptPurged={() => setLoadedItems([])}
           />
         ))}
     </>
@@ -247,8 +257,18 @@ function LiveTranscriptDialog({
     ...taskMessagesOptions(task.id),
     enabled: false,
   });
+  // The server sends an issue run's frames only to subscribed clients, so a
+  // live issue run is subscribed to while this dialog shows it. Every
+  // confirmed subscription backfills again, since frames written before it
+  // were not sent here.
+  const [subscriptions, setSubscriptions] = useState(0);
+  useTaskMessageSubscription(
+    isLive && task.issue_id ? task.id : null,
+    () => setSubscriptions((n) => n + 1),
+  );
 
-  // Force a backfill on open, and again when the task reaches a terminal state.
+  // Force a backfill on open, again when the task reaches a terminal state, and
+  // on every confirmed subscription.
   // `taskMessagesOptions` is `staleTime: Infinity`, so a plain subscription
   // never refetches — a WS reconnect gap (or the final tail of messages a
   // completed issue task never re-broadcasts) would otherwise leave a hole.
@@ -272,7 +292,7 @@ function LiveTranscriptDialog({
     return () => {
       cancelled = true;
     };
-  }, [task.id, isLive, queryClient]);
+  }, [task.id, isLive, subscriptions, queryClient]);
 
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
 

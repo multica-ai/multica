@@ -1,29 +1,52 @@
 -- name: ListWorkspaces :many
+-- The role narrows what a guest is shown (workspaceResponseFor). A role this
+-- build does not know is no membership (see GetMemberByUserAndWorkspace).
 SELECT w.id, w.name, w.slug, w.description, w.settings,
        w.created_at, w.updated_at, w.context, w.repos,
-       w.issue_prefix, w.issue_counter, w.avatar_url, w.attribution_fail_closed
+       w.issue_prefix, w.issue_counter, w.avatar_url, w.attribution_fail_closed, m.pinned_at,
+       m.role
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
-ORDER BY w.created_at ASC;
+  AND m.role IN ('owner', 'admin', 'member', 'guest')
+ORDER BY m.pinned_at DESC NULLS LAST, w.created_at ASC;
 
 -- name: ListDaemonWorkspaces :many
 -- Daemons only need the membership set and display name to discover which
 -- workspaces should have local runtimes. Keep this projection intentionally
 -- narrow so the periodic consistency check never reads UI-only JSON/text
--- columns such as settings, repos, or context.
-SELECT w.id, w.name
+-- columns such as settings, repos, or context. A role this build does not
+-- know is no membership (see GetMemberByUserAndWorkspace).
+--
+-- updated_at and runtime_profiles_version let a reconnecting daemon skip
+-- re-reading repos/settings and runtime profiles that have not changed
+-- (MUL-11124). Every write to settings or repos bumps updated_at, and every
+-- runtime profile write bumps its own updated_at. An empty profile set still
+-- has a version (the md5 of '').
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
+  AND m.role IN ('owner', 'admin', 'member', 'guest')
 ORDER BY w.id ASC;
 
 -- name: GetDaemonWorkspace :one
 -- Workspace-scoped daemon tokens do not carry a user ID. This narrow lookup
--- lets them use the same endpoint without widening their token scope.
-SELECT id, name
-FROM workspace
-WHERE id = $1;
+-- lets them use the same endpoint without widening their token scope. Returns
+-- the same versions as ListDaemonWorkspaces.
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
+FROM workspace w
+WHERE w.id = $1;
 
 -- name: GetWorkspace :one
 SELECT * FROM workspace
@@ -61,6 +84,32 @@ RETURNING *;
 UPDATE workspace SET issue_counter = issue_counter + 1
 WHERE id = $1
 RETURNING issue_counter;
+
+-- name: HealIssueCounter :one
+-- Operator-shaped repair for a workspace whose issue_counter sits below
+-- MAX(issue.number): something persisted a numbered issue row without this
+-- counter ever being advanced for it. Deliberately a separate statement from
+-- IncrementIssueCounter so a healthy create pays nothing for it, and scoped to
+-- one workspace.
+--
+-- The WHERE guard is what makes a retry meaningful: no row is updated, and sqlc
+-- returns no row, unless the counter really is behind — so a collision caused by
+-- anything else is never retried against the same taken number. It returns the
+-- value it wrote, the value it replaced and the highest number the workspace
+-- holds, so a repair can be logged with its before and after instead of leaving
+-- no trace for whoever debugs the next occurrence.
+WITH target AS (
+    SELECT w.id, w.issue_counter,
+           (SELECT COALESCE(MAX(i.number), 0)::int FROM issue i WHERE i.workspace_id = w.id) AS max_number
+    FROM workspace w
+    WHERE w.id = $1
+)
+UPDATE workspace w SET issue_counter = t.max_number
+FROM target t
+WHERE w.id = t.id AND w.issue_counter < t.max_number
+RETURNING w.issue_counter AS issue_counter,
+          t.issue_counter AS previous_counter,
+          t.max_number AS max_number;
 
 -- name: LockWorkspaceForDelete :one
 -- Taken first by DeleteWorkspace, before it enumerates the workspace's chat
@@ -138,6 +187,12 @@ cleared_outbound_cards AS (
     -- the just-removed chat-session bindings, which still carry the id.
     DELETE FROM channel_outbound_card_message
     WHERE chat_session_id IN (SELECT chat_session_id FROM cleared_chat_sessions)
+),
+cleared_chat_submission_receipts AS (
+    DELETE FROM chat_submission_receipt WHERE chat_submission_receipt.workspace_id = $1
+),
+cleared_comment_idempotency_receipts AS (
+    DELETE FROM comment_idempotency_receipt WHERE comment_idempotency_receipt.workspace_id = $1
 ),
 cleared_draft_restores AS (
     -- chat_draft_restore is keyed by chat_session_id with no FK (MUL-3515) and has
@@ -240,3 +295,9 @@ cleared_client_usage_workspace AS (
     UPDATE client_usage_daily SET workspace_id = NULL WHERE workspace_id = $1
 )
 DELETE FROM workspace WHERE workspace.id = $1;
+
+-- name: SetWorkspacePinned :one
+UPDATE member
+SET pinned_at = CASE WHEN @pinned::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
+WHERE workspace_id = @workspace_id AND user_id = @user_id
+RETURNING pinned_at;

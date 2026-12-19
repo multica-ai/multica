@@ -16,7 +16,6 @@ import {
   Server,
   Settings2,
   Square,
-  Trash2,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,9 +27,13 @@ import {
 } from "@multica/core/agents";
 import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { useFeatureEnabled } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { isArchivableAgent, isMikaAgent } from "@multica/core/onboarding";
 import {
   agentDetailOptions,
   agentListOptions,
@@ -80,15 +83,18 @@ import {
 } from "../../layout/object-page";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
+import { usePaidFeatureErrorMessage } from "../../billing";
 import { availabilityConfig } from "../presence";
 import {
   AgentAdvancedSettings,
   isAdvancedSection,
   type AdvancedSection,
 } from "./agent-advanced-settings";
+import { AgentAppsSection } from "./agent-apps-section";
 import { AgentInstructionsSection } from "./agent-instructions-section";
 import { AgentPropertiesPanel } from "./agent-properties-panel";
 import { describeCancelImpact } from "./agent-row-actions";
+import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
 import { AgentSkillsSection } from "./agent-skills-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
@@ -116,10 +122,13 @@ interface AgentDetailPageProps {
 export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
+  const [scrollParent, setScrollParent] = useState<HTMLDivElement | null>(null);
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const qc = useQueryClient();
+  const paidFeatureError = usePaidFeatureErrorMessage();
   const currentUser = useAuthStore((s) => s.user);
+  const composioAppsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
 
   const {
     data: agents = [],
@@ -172,7 +181,15 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmCancelRuns, setConfirmCancelRuns] = useState(false);
 
-  const urlView = viewFromParams(navigation.searchParams);
+  const requestedView = viewFromParams(navigation.searchParams);
+  const urlView = requestedView === "integrations" ? "channels" : requestedView;
+  useEffect(() => {
+    if (requestedView !== "integrations" || !agent) return;
+    const params = new URLSearchParams(navigation.searchParams);
+    params.delete("tab");
+    params.set("view", "channels");
+    navigation.replace(`${navigation.pathname}?${params}`);
+  }, [requestedView, navigation, agent]);
   const [advancedSection, setAdvancedSection] = useState<AdvancedSection | null>(
     () => (isAdvancedSection(urlView) ? urlView : null),
   );
@@ -279,11 +296,12 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           );
         }
         void qc.invalidateQueries({ queryKey });
-        toast.error(e instanceof Error ? e.message : t(($) => $.detail.update_failed_toast));
+        refreshFeaturesOnLockedError(qc, wsId, e);
+        toast.error(paidFeatureError(e, e instanceof Error ? e.message : t(($) => $.detail.update_failed_toast)));
         throw e;
       }
     },
-    [qc, t, wsId],
+    [paidFeatureError, qc, t, wsId],
   );
 
   const handleArchive = async (id: string) => {
@@ -326,6 +344,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   if (!agent && (agentsLoading || detailQuery.isPending)) {
     return (
       <ObjectPage
+        type="agent"
         layoutId={AGENT_DETAIL_LAYOUT_ID}
         segments={[listSegment]}
         leaf={<Skeleton className="h-4 w-40" />}
@@ -339,6 +358,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   if (!agent && isForbidden) {
     return (
       <ObjectPage
+        type="agent"
         layoutId={AGENT_DETAIL_LAYOUT_ID}
         segments={[listSegment]}
         leaf={
@@ -374,6 +394,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
       : t(($) => $.detail.load_failed_title);
     return (
       <ObjectPage
+        type="agent"
         layoutId={AGENT_DETAIL_LAYOUT_ID}
         segments={[listSegment]}
         leaf={<span className="truncate text-muted-foreground">{title}</span>}
@@ -429,8 +450,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   const runningCount = presence?.runningCount ?? 0;
   const queuedCount = presence?.queuedCount ?? 0;
   const hasActiveWork = runningCount + queuedCount > 0;
-  // Multica's built-in agents cannot be archived — the server refuses it.
-  const canArchive = canEdit.allowed && !isArchived && !agent.system_key;
+  const canManageLifecycle = canEdit.allowed && isArchivableAgent(agent);
+  const canArchive = canManageLifecycle && !isArchived;
 
   // Chat shares the invocation gate with assignment (MUL-3963): starting a
   // chat triggers agent runs. The button stays visible either way — a denied
@@ -564,7 +585,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 variant="destructive"
                 onClick={() => setConfirmArchive(true)}
               >
-                <Trash2 />
+                <Archive />
                 {t(($) => $.detail.more_archive)}
               </DropdownMenuItem>
             </>
@@ -627,6 +648,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   return (
     <>
       <ObjectPage
+        type="agent"
+        scrollRef={setScrollParent}
         layoutId={AGENT_DETAIL_LAYOUT_ID}
         segments={[listSegment]}
         leaf={
@@ -657,7 +680,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="space-y-4">
             <ObjectIdentity
               media={<AgentMark agent={agent} presence={presence} />}
@@ -671,10 +694,18 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 ) : null
               }
             />
+            <AgentChannelLinks agent={agent} />
             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
           </div>
 
-          <AgentWorkSections agent={agent} onViewAll={() => openWork(true)} />
+          <AgentWorkSections
+            key={`${wsId}:${agent.id}`}
+            agent={agent}
+            scrollParent={scrollParent}
+            onViewAll={() => openWork(true)}
+          />
+
+          <AgentChannelsSection agent={agent} />
 
           <AgentInstructionsSection
             agent={agent}
@@ -682,13 +713,22 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             onUpdate={handleUpdate}
           />
 
-          {/* Qoder agents take their skills from Qoder Cloud Agents. */}
+          {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
           {runtime?.provider === "qoder_cloud" ? null : (
-            <AgentSkillsSection
-              agent={agent}
-              canEdit={canEdit.allowed}
-              onManage={() => openAdvanced("skills")}
-            />
+            <>
+              {composioAppsEnabled && (
+                <AgentAppsSection
+                  agent={agent}
+                  canEdit={canEdit.allowed}
+                  onManage={() => openAdvanced("composio_mcp")}
+                />
+              )}
+              <AgentSkillsSection
+                agent={agent}
+                canEdit={canEdit.allowed}
+                onManage={() => openAdvanced("skills")}
+              />
+            </>
           )}
         </div>
       </ObjectPage>
@@ -703,6 +743,14 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
         canEdit={canEdit.allowed}
         section={advancedSection}
         onSectionChange={openAdvanced}
+        lifecycle={
+          canManageLifecycle
+            ? {
+                onArchive: () => setConfirmArchive(true),
+                onRestore: () => void handleRestore(agent.id),
+              }
+            : undefined
+        }
       />
 
       <AgentWorkDialog agent={agent} open={workOpen} onOpenChange={openWork} />
@@ -759,6 +807,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 </DialogTitle>
                 <DialogDescription className="text-caption">
                   {t(($) => $.detail.archive_dialog_description, { name: agent.name })}
+                  {isMikaAgent(agent) && t(($) => $.row_actions.archive_dialog_mika_note)}
                 </DialogDescription>
               </DialogHeader>
             </div>
@@ -851,7 +900,7 @@ function Notice({
 
 function DetailLoadingSkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-full" />
         <div className="flex-1 space-y-2">

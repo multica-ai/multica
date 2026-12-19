@@ -36,8 +36,14 @@ func TestRunConfigSetPersistsSupportedKeysInProfile(t *testing.T) {
 	if err := runConfigSet(cmd, []string{"workspace_id", "ws-123"}); err != nil {
 		t.Fatalf("runConfigSet workspace_id: %v", err)
 	}
+	if err := runConfigSet(cmd, []string{"codex_inherit_user_hooks", "true"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := runConfigSet(cmd, []string{"workspaces_root", workspacesRoot}); err != nil {
 		t.Fatalf("runConfigSet workspaces_root: %v", err)
+	}
+	if err := runConfigSet(cmd, []string{"log_level", "info"}); err != nil {
+		t.Fatalf("runConfigSet log_level: %v", err)
 	}
 	_ = stderr.read()
 
@@ -45,7 +51,7 @@ func TestRunConfigSetPersistsSupportedKeysInProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCLIConfigForProfile: %v", err)
 	}
-	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot {
+	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot || cfg.LogLevel != "info" || !cfg.CodexInheritUserHooks {
 		t.Fatalf("config = %#v, want persisted supported keys", cfg)
 	}
 }
@@ -76,9 +82,11 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"agent_timeout:",
 		"codex_semantic_inactivity_timeout:",
 		"codex_handshake_timeout:",
+		"codex_inherit_user_hooks:",
 		"disable_auto_update:",
 		"auto_update_check_interval:",
 		"disable_auto_reload:",
+		"disable_tls_mlkem:",
 	} {
 		if !strings.Contains(out, key) {
 			t.Fatalf("runConfigShow output missing %q:\n%s", key, out)
@@ -215,6 +223,7 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		{"disable_auto_update", "true"},
 		{"auto_update_check_interval", "12h"},
 		{"disable_auto_reload", "true"},
+		{"disable_tls_mlkem", "true"},
 	}
 	for _, p := range pairs {
 		if err := applyConfigSet(&cfg, p.key, p.val); err != nil {
@@ -232,7 +241,8 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		cfg.CodexHandshakeTimeout != "45s" ||
 		cfg.DisableAutoUpdate != true ||
 		cfg.AutoUpdateCheckInterval != "12h" ||
-		cfg.DisableAutoReload != true {
+		cfg.DisableAutoReload != true ||
+		cfg.DisableTLSMLKEM != true {
 		t.Fatalf("cfg after set = %+v", cfg)
 	}
 }
@@ -288,6 +298,30 @@ func TestApplyConfigSetPositiveDurationRoundTripsToDaemonResolver(t *testing.T) 
 			}
 			if got != 5*time.Second {
 				t.Fatalf("resolved duration = %v, want %v", got, 5*time.Second)
+			}
+		})
+	}
+}
+
+func TestApplyConfigSetWatchdogDurationsAllowZero(t *testing.T) {
+	cases := []string{"agent_idle_watchdog", "agent_tool_watchdog"}
+	for _, key := range cases {
+		t.Run(key, func(t *testing.T) {
+			cfg := cli.CLIConfig{}
+			if err := applyConfigSet(&cfg, key, "15m"); err != nil {
+				t.Fatalf("set positive duration: %v", err)
+			}
+			if err := applyConfigSet(&cfg, key, "0s"); err != nil {
+				t.Fatalf("set zero duration: %v", err)
+			}
+			if err := applyConfigSet(&cfg, key, ""); err != nil {
+				t.Fatalf("clear duration: %v", err)
+			}
+			if got := cfg.AgentIdleWatchdog + cfg.AgentToolWatchdog; got != "" {
+				t.Fatalf("cleared config = %q, want empty", got)
+			}
+			if err := applyConfigSet(&cfg, key, "-1s"); err == nil {
+				t.Fatal("expected negative duration to be rejected")
 			}
 		})
 	}
@@ -353,13 +387,16 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 		{"ws claim poll zero", "ws_claim_poll_interval", "0s", "positive"},
 		{"heartbeat bad duration", "heartbeat_interval", "abc", "duration"},
 		{"heartbeat zero", "heartbeat_interval", "0s", "positive"},
+		{"unknown log level", "log_level", "trace", "debug, info, warn, or error"},
 		{"codex semantic zero", "codex_semantic_inactivity_timeout", "0s", "positive"},
+		{"codex hooks bad", "codex_inherit_user_hooks", "sometimes", "true"},
 		{"codex handshake bad", "codex_handshake_timeout", "10", "duration"},
 		{"agent_timeout bad duration", "agent_timeout", "abc", "duration"},
 		{"agent_timeout negative", "agent_timeout", "-1s", ">= 0"},
 		{"disable_auto_update bad bool", "disable_auto_update", "maybe", "true"},
 		{"auto_update_check_interval zero", "auto_update_check_interval", "0s", "positive"},
 		{"disable_auto_reload bad bool", "disable_auto_reload", "maybe", "true"},
+		{"disable_tls_mlkem bad bool", "disable_tls_mlkem", "maybe", "true"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -374,6 +411,22 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 				t.Fatalf("error = %q; want to contain %q", err.Error(), tc.want)
 			}
 		})
+	}
+}
+
+// TestApplyConfigSetNormalizesLogLevel keeps config set in step with the
+// spellings LOG_LEVEL already accepts.
+func TestApplyConfigSetNormalizesLogLevel(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]string{"INFO": "info", " Debug ": "debug", "warning": "warn", "ERROR": "error", "": ""} {
+		cfg := cli.CLIConfig{LogLevel: "info"}
+		if err := applyConfigSet(&cfg, "log_level", value); err != nil {
+			t.Fatalf("applyConfigSet(log_level, %q): %v", value, err)
+		}
+		if cfg.LogLevel != want {
+			t.Fatalf("applyConfigSet(log_level, %q) stored %q, want %q", value, cfg.LogLevel, want)
+		}
 	}
 }
 
@@ -429,5 +482,77 @@ func TestPollIntervalRoundTripThroughDuration(t *testing.T) {
 	}
 	if want := time.Minute + 30*time.Second; got != want {
 		t.Fatalf("parsed = %v, want %v", got, want)
+	}
+}
+
+func TestConfigSetHelpMatchesDaemonStartFlags(t *testing.T) {
+	configSetHelp := renderHelp(t, configSetCmd)
+	daemonStartHelp := renderHelp(t, daemonStartCmd)
+
+	supportedPrefix := "Supported keys: "
+	supportedStart := strings.Index(configSetHelp, supportedPrefix)
+	if supportedStart < 0 {
+		t.Fatalf("config set --help missing %q:\n%s", supportedPrefix, configSetHelp)
+	}
+	supportedRest := configSetHelp[supportedStart+len(supportedPrefix):]
+	supportedEnd := strings.Index(supportedRest, ".\n")
+	if supportedEnd < 0 {
+		t.Fatalf("config set --help missing end of supported keys list:\n%s", configSetHelp)
+	}
+	supportedKeys := strings.Split(supportedRest[:supportedEnd], ",")
+	foundCodexHooksSupported := false
+	for _, k := range supportedKeys {
+		if strings.TrimSpace(k) == "codex_inherit_user_hooks" {
+			foundCodexHooksSupported = true
+			break
+		}
+	}
+	if !foundCodexHooksSupported {
+		t.Fatalf("codex_inherit_user_hooks missing from Supported keys:\n%s", supportedRest[:supportedEnd])
+	}
+
+	daemonKeysPrefix := "The daemon keys ("
+	daemonKeysStart := strings.Index(configSetHelp, daemonKeysPrefix)
+	if daemonKeysStart < 0 {
+		t.Fatalf("config set --help missing %q:\n%s", daemonKeysPrefix, configSetHelp)
+	}
+	daemonKeysRest := configSetHelp[daemonKeysStart+len(daemonKeysPrefix):]
+	daemonKeysEnd := strings.Index(daemonKeysRest, ")")
+	if daemonKeysEnd < 0 {
+		t.Fatalf("config set --help missing closing paren for daemon keys:\n%s", configSetHelp)
+	}
+
+	flagOverrides := map[string]string{
+		"disable_auto_update":        "no-auto-update",
+		"auto_update_check_interval": "auto-update-interval",
+		"disable_auto_reload":        "no-auto-reload",
+	}
+	for _, rawKey := range strings.Split(daemonKeysRest[:daemonKeysEnd], ",") {
+		key := strings.TrimSpace(rawKey)
+		if key == "codex_inherit_user_hooks" {
+			t.Fatalf("codex_inherit_user_hooks must not be listed under flag-backed daemon keys:\n%s", daemonKeysRest[:daemonKeysEnd])
+		}
+		flagName, ok := flagOverrides[key]
+		if !ok {
+			flagName = strings.ReplaceAll(key, "_", "-")
+		}
+		if daemonStartCmd.Flags().Lookup(flagName) == nil {
+			t.Errorf("daemon key %q listed in config set --help has no --%s flag on daemon start", key, flagName)
+		}
+		if !strings.Contains(daemonStartHelp, "--"+flagName) {
+			t.Errorf("daemon start --help missing --%s for daemon key %q", flagName, key)
+		}
+		if daemonRestartCmd.Flags().Lookup(flagName) == nil {
+			t.Errorf("daemon key %q listed in config set --help has no --%s flag on daemon restart", key, flagName)
+		}
+	}
+
+	if daemonStartCmd.Flags().Lookup("codex-inherit-user-hooks") != nil || strings.Contains(daemonStartHelp, "--codex-inherit-user-hooks") {
+		t.Fatalf("daemon start unexpectedly defines --codex-inherit-user-hooks:\n%s", daemonStartHelp)
+	}
+
+	wantHooksHelp := "codex_inherit_user_hooks accepts true or false (default false). MULTICA_CODEX_INHERIT_USER_HOOKS overrides the profile. There is no startup flag. Restart the daemon to apply changes."
+	if !strings.Contains(configSetHelp, wantHooksHelp) {
+		t.Fatalf("config set --help missing expected codex_inherit_user_hooks guidance %q:\n%s", wantHooksHelp, configSetHelp)
 	}
 }

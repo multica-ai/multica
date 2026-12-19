@@ -13,6 +13,7 @@ const skillRef = vi.hoisted(() => ({ current: null as unknown }));
 const agentsRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 const membersRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 const canEditRef = vi.hoisted(() => ({ current: true }));
+const versionsRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 const copyTextMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -28,6 +29,15 @@ vi.mock("@multica/core/workspace/queries", () => ({
   memberListOptions: (wsId: string) => ({
     queryKey: ["members", wsId],
     queryFn: () => Promise.resolve(membersRef.current),
+  }),
+  skillVersionsOptions: (wsId: string, id: string) => ({
+    queryKey: ["skill-versions", wsId, id],
+    queryFn: () => Promise.resolve(versionsRef.current),
+  }),
+  skillVersionDetailOptions: (wsId: string, id: string, version: number | null) => ({
+    queryKey: ["skill-version", wsId, id, version],
+    queryFn: () => Promise.resolve(null),
+    enabled: false,
   }),
   selectSkillAssignments: () => new Map(),
   workspaceKeys: {
@@ -67,7 +77,8 @@ vi.mock("@multica/core/permissions", () => ({
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (v: string | null) => v,
 }));
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("@multica/core/api")>()).ApiError,
   api: { updateSkill: vi.fn(), deleteSkill: vi.fn() },
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
@@ -96,8 +107,8 @@ vi.mock("../../rich-content", () => ({
     <div data-testid="preview">{content}</div>
   ),
 }));
-vi.mock("../../labels/resource-label-picker", () => ({
-  ResourceLabelPicker: () => <div data-testid="labels" />,
+vi.mock("../../issues/components/pickers/label-picker", () => ({
+  LabelPicker: () => <div data-testid="labels" />,
 }));
 vi.mock("./skill-list-actions", () => ({
   AddToAgentDialog: ({ open }: { open: boolean }) =>
@@ -111,6 +122,7 @@ vi.mock("@multica/ui/components/common/actor-avatar", () => ({
 }));
 
 import { SkillDetailPage } from "./skill-detail-page";
+import { api, ApiError } from "@multica/core/api";
 
 const LONG_DESCRIPTION =
   "Animation for product interfaces — when to animate and when not to. " +
@@ -191,6 +203,7 @@ beforeEach(() => {
     { user_id: "user-1", role: "member", name: "Ada Lovelace", avatar_url: null },
   ];
   canEditRef.current = true;
+  versionsRef.current = [];
 });
 
 describe("SkillDetailPage header", () => {
@@ -208,7 +221,7 @@ describe("SkillDetailPage header", () => {
     expect(screen.getByTestId("add-to-agent-dialog")).toBeInTheDocument();
   });
 
-  it("keeps copy link, update from source and delete in the ⋯ menu", async () => {
+  it("keeps copy link, version history, update from source and delete in the ⋯ menu", async () => {
     skillRef.current = {
       ...baseSkill,
       config: { origin: { type: "github", source_url: SOURCE_URL } },
@@ -217,7 +230,7 @@ describe("SkillDetailPage header", () => {
     const menu = await openMoreActions();
     expect(
       within(menu).getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy link", "Update from source", "Delete skill"]);
+    ).toEqual(["Copy link", "Version history", "Update from source", "Delete skill"]);
   });
 
   it("copies the skill's shareable link", async () => {
@@ -241,7 +254,7 @@ describe("SkillDetailPage header", () => {
     const menu = await openMoreActions();
     expect(
       within(menu).getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Copy link"]);
+    ).toEqual(["Copy link", "Version history"]);
   });
 });
 
@@ -340,6 +353,134 @@ describe("SkillDetailPage files view", () => {
     expect(
       await screen.findByRole("heading", { name: "Content", level: 2 }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SkillDetailPage versions view", () => {
+  it("opens version history from the ⋯ menu", async () => {
+    const { push } = renderPage();
+    const menu = await openMoreActions();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Version history" }));
+
+    expect(push).toHaveBeenCalledWith("/acme/skills/skill-1?view=versions");
+    expect(
+      await screen.findByText(/next change to this skill/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Content", level: 2 })).toBeNull();
+  });
+
+  it("restores the versions view from ?view=versions, with the skill as a breadcrumb link", async () => {
+    renderPage(new URLSearchParams("view=versions"));
+    expect(await screen.findByText(/next change to this skill/)).toBeInTheDocument();
+    const header = screen.getByRole("banner");
+    expect(
+      within(header).getByRole("link", { name: "aiforui-animations" }),
+    ).toHaveAttribute("href", "/acme/skills/skill-1");
+    expect(within(header).getByText("Version history")).toBeInTheDocument();
+  });
+});
+
+function versionSummary(version: number, source = "update") {
+  return {
+    id: `version-${version}`,
+    skill_id: "skill-1",
+    version,
+    name: "aiforui-animations",
+    source,
+    restored_from_version: null,
+    created_by: "user-1",
+    created_at: "2026-07-28T18:14:40Z",
+  };
+}
+
+describe("SkillDetailPage version entry points", () => {
+  it("shows the current version in the panel and beside SKILL.md", async () => {
+    versionsRef.current = [versionSummary(3), versionSummary(2), versionSummary(1, "create")];
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: "Version history: v3" }),
+    ).toBeInTheDocument();
+    expect(within(section("Content")).getByTestId("skill-version-chip")).toHaveTextContent("v3");
+  });
+
+  it("says a skill without history has no versions yet, and shows no chip", async () => {
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: "Version history: No versions yet" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("skill-version-chip")).toBeNull();
+  });
+
+  it("opens the history from the panel's Version and Updated rows", async () => {
+    versionsRef.current = [versionSummary(1, "create")];
+    const { push } = renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Version history: v1" }));
+    expect(push).toHaveBeenLastCalledWith("/acme/skills/skill-1?view=versions");
+    expect(await screen.findByText("Version history", { selector: "span" })).toBeInTheDocument();
+
+    push.mockClear();
+    const rows = screen.getAllByRole("button", { name: /^Version history: / });
+    expect(rows).toHaveLength(2);
+    await userEvent.click(rows[1]!);
+    expect(push).toHaveBeenLastCalledWith("/acme/skills/skill-1?view=versions");
+  });
+
+  it("offers Content › History to read-only viewers too", async () => {
+    canEditRef.current = false;
+    const { push } = renderPage();
+    await screen.findByRole("heading", { name: "Content", level: 2 });
+    await userEvent.click(within(section("Content")).getByRole("button", { name: "History" }));
+    expect(push).toHaveBeenCalledWith("/acme/skills/skill-1?view=versions");
+  });
+
+  it("names the version a save became, with a link to the history", async () => {
+    versionsRef.current = [versionSummary(1, "create")];
+    vi.mocked(api.updateSkill).mockImplementationOnce(async () => {
+      versionsRef.current = [versionSummary(2), versionSummary(1, "create")];
+      return { ...baseSkill, name: "renamed-skill", updated_at: "2026-07-29T10:00:00Z" };
+    });
+    const { push } = renderPage();
+    await screen.findByRole("button", { name: "Version history: v1" });
+    fireEvent.change(await screen.findByLabelText("Name"), {
+      target: { value: "renamed-skill" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    await vi.waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Saved as v2",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "View history" }),
+        }),
+      ),
+    );
+    const options = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as {
+      action: { onClick: () => void };
+    };
+    options.action.onClick();
+    expect(push).toHaveBeenLastCalledWith("/acme/skills/skill-1?view=versions");
+  });
+
+  it("does not claim a new version when the save recorded none", async () => {
+    versionsRef.current = [versionSummary(2), versionSummary(1, "create")];
+    vi.mocked(api.updateSkill).mockImplementationOnce(async () => ({
+      ...baseSkill,
+      updated_at: "2026-07-29T10:00:00Z",
+    }));
+    renderPage();
+    await screen.findByRole("button", { name: "Version history: v2" });
+    fireEvent.change(await openDescription(), { target: { value: "changed" } });
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    await vi.waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Skill saved",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "View history" }),
+        }),
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalledWith(expect.stringMatching(/^Saved as/), expect.anything());
   });
 });
 
@@ -555,7 +696,7 @@ describe("SkillDetailPage draft baseline (MUL-5645)", () => {
     renderPage();
     fireEvent.change(await openDescription(), { target: { value: "edited" } });
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
-    expect(screen.queryByText(/^Changed:/)).toBeNull();
+    await vi.waitFor(() => expect(screen.queryByText(/^Changed:/)).toBeNull());
   });
 
   it("pulls a remote edit in silently while the draft is untouched", async () => {
@@ -613,5 +754,116 @@ describe("SkillDetailPage draft baseline (MUL-5645)", () => {
 
     expect(await screen.findByText(CONFLICT_BANNER)).toBeTruthy();
     expect(field.value).toBe("my unsaved edit");
+  });
+
+  it("keeps the draft without a conflict when only who can view the skill changed", async () => {
+    const { queryClient } = renderPage();
+    const field = await openDescription();
+    fireEvent.change(field, { target: { value: "my unsaved edit" } });
+
+    await remoteUpdate(queryClient, { visibility: "members", visible_to: ["user-2"] });
+
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(field.value).toBe("my unsaved edit");
+    expect(screen.getByText(/^Changed:/)).toBeTruthy();
+  });
+});
+
+describe("SkillDetailPage no access", () => {
+  it("shows the no-access state instead of not-found when the skill is limited to other members", async () => {
+    skillRef.current = {
+      then: (_resolve: unknown, reject: (reason: unknown) => void) =>
+        reject(
+          new ApiError("you do not have access to this skill", 403, "Forbidden", {
+            code: "skill_access_denied",
+          }),
+        ),
+    };
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "You don't have access to this skill" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Skill not found")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to Skills" })).toHaveAttribute(
+      "href",
+      "/acme/skills",
+    );
+  });
+});
+
+describe("SkillDetailPage edits made while a save is in flight", () => {
+  /** Starts a save whose response the test releases by hand. */
+  async function startSave() {
+    let release!: (saved: Partial<Skill>) => void;
+    vi.mocked(api.updateSkill).mockImplementationOnce(
+      (_id, payload) =>
+        new Promise((resolve) => {
+          release = (saved) => {
+            const next = {
+              ...baseSkill,
+              ...payload,
+              // The server recreates every file row on save, so ids change.
+              files: (payload.files ?? []).map((f, i) => ({ ...f, id: `saved-${i}` })),
+              updated_at: "2026-07-29T10:00:00Z",
+              ...saved,
+            } as Skill;
+            skillRef.current = next;
+            resolve(next);
+          };
+        }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    return async (saved: Partial<Skill> = {}) => {
+      release(saved);
+      await vi.waitFor(() => expect(toast.success).toHaveBeenCalled());
+    };
+  }
+
+  it("keeps text typed into SKILL.md and leaves it unsaved", async () => {
+    renderPage(new URLSearchParams("view=files"));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: /SKILL\.md/ });
+    fireEvent.change(editor, { target: { value: "first" } });
+    const finish = await startSave();
+    fireEvent.change(editor, { target: { value: "first and second" } });
+    await finish();
+
+    expect(screen.getByRole("textbox", { name: /SKILL\.md/ })).toHaveValue("first and second");
+    expect(screen.getByText("Changed: 1 file")).toBeTruthy();
+    expect(screen.queryByText("Someone else updated this skill")).toBeNull();
+  });
+
+  it("keeps text typed into a supporting file without marking the others changed", async () => {
+    skillRef.current = {
+      ...baseSkill,
+      files: [
+        ...baseSkill.files,
+        { id: "f-2", path: "other.md", content: "# Other\n" } as Skill["files"][number],
+      ],
+    };
+    renderPage(new URLSearchParams("view=files"));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("tab", { name: "patterns.md" }));
+    const editor = screen.getByRole("textbox", { name: /patterns\.md/ });
+    fireEvent.change(editor, { target: { value: "first" } });
+    const finish = await startSave();
+    fireEvent.change(editor, { target: { value: "first and second" } });
+    await finish();
+
+    expect(screen.getByRole("textbox", { name: /patterns\.md/ })).toHaveValue("first and second");
+    expect(screen.getByText("Changed: 1 file")).toBeTruthy();
+  });
+
+  it("takes the saved version of the fields nobody touched meanwhile", async () => {
+    renderPage();
+    const name = await screen.findByLabelText("Name");
+    fireEvent.change(name, { target: { value: "renamed" } });
+    const finish = await startSave();
+    fireEvent.change(await openDescription(), { target: { value: "typed later" } });
+    await finish({ name: "renamed-by-server" });
+
+    expect(screen.getByLabelText("Name")).toHaveValue("renamed-by-server");
+    expect(screen.getByLabelText("Description")).toHaveValue("typed later");
+    expect(screen.getByText(/^Changed:/).textContent).toBe("Changed: Description");
   });
 });

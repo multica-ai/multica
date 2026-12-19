@@ -12,9 +12,9 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
 
-/** Retry only makes sense for terminal-but-not-success runs. */
+/** Retry only makes sense for terminal-but-not-success runs that weren't switched away. */
 export function canRetryRun(task: AgentTask): boolean {
-  return task.status === "failed" || task.status === "cancelled";
+  return (task.status === "failed" || task.status === "cancelled") && !task.reassigned_to_task_id;
 }
 
 const iconButtonClass =
@@ -83,7 +83,7 @@ export function RetryRunButton({ task, issueId }: { task: AgentTask; issueId: st
           className={iconButtonClass}
         >
           {retrying ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <RotateCcw className="h-3.5 w-3.5" />
           )}
@@ -103,7 +103,7 @@ export function RetryRunButton({ task, issueId }: { task: AgentTask; issueId: st
           className={iconButtonClass}
         >
           {retrying ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <RefreshCw className="h-3.5 w-3.5" />
           )}
