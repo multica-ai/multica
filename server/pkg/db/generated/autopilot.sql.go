@@ -273,7 +273,7 @@ type CreateAutopilotRunParams struct {
 // autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 // request reuse its run.
 //
-// trigger_id has no foreign key (migration 873), so a run that names a trigger
+// trigger_id has no foreign key (migration 906), so a run that names a trigger
 // takes the FOR KEY SHARE lock on the trigger row that the key used to take.
 // DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
 // that took the lock first is committed before that cleanup reads, and one
@@ -628,7 +628,7 @@ const deleteAutopilotTrigger = `-- name: DeleteAutopilotTrigger :exec
 DELETE FROM autopilot_trigger WHERE id = $1
 `
 
-// No foreign key points at autopilot_trigger any more (migration 873): run
+// No foreign key points at autopilot_trigger any more (migration 906): run
 // DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
 // this, in the same transaction. Deleting the trigger first is what makes that
 // cleanup complete; see CreateAutopilotRun.

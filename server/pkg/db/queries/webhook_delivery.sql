@@ -9,7 +9,7 @@
 --
 -- Takes the workspace write fence (see LockWorkspaceForDelete), then the
 -- same FOR KEY SHARE lock on the trigger row: trigger_id has no foreign key
--- (migration 873). The workspace comes first because teardown locks the
+-- (migration 906). The workspace comes first because teardown locks the
 -- workspace and then deletes its triggers; the other order could deadlock.
 -- DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
 -- that took the lock first is committed before that cleanup reads, and one
