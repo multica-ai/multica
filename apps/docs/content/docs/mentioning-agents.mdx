@@ -80,6 +80,8 @@ Steering lets you reach a running agent. Telepathy works the other way: a runnin
 
 The agent also uses Telepathy to answer when you ask it something while it works.
 
+Telepathy has its own look wherever it appears: a violet accent and wave icon, labeled **Telepathy · live run**, or **Telepathy · run ended** once the run is over. You'll see it on the card, on the step in the run's live steps and transcript, on the inbox item and in the notification title.
+
 The message appears where the run lives: in the issue thread under the run's trigger comment, or in the chat. It is marked as coming from a live run, carries its own reply box, and you are notified in your inbox and by push, as with a mention.
 
 - **Reply on the card.** While the run is live, your reply goes into that run. The agent reads it at its next step, just like a steered comment. If the agent is waiting for your answer, the card says so, and the reply goes straight to the waiting command.
@@ -94,7 +96,7 @@ Agents send Telepathy messages in one of three ways:
 |---|---|---|
 | CLI | `multica telepathy send "<message>"`, with `--kind share` for an FYI; add `--wait` to a question to block until the reply arrives | Every runtime |
 | Tool | The `telepathy_send` tool (with `kind`: `ask` or `share`) and `telepathy_wait` from the daemon's local MCP server | Runtimes that load Multica-managed MCP servers |
-| Marker | A line of the agent's reply text that starts with `⟪telepathy⟫ ` (a question) or `⟪telepathy:share⟫ ` (an FYI) followed by the message | Every runtime; also read from thinking where the runtime streams it verbatim |
+| Marker | A line of the agent's reply text that starts with `⟪telepathy⟫ ` (a question) or `⟪telepathy:share⟫ ` (an FYI) followed by the message | Every runtime, from written text; from thinking only on Oh-My-Pi, which streams it verbatim (Claude Code's thinking reaches the daemon without text) |
 
 The daemon sends a marker line once. It reads only a well-formed marker at the start of a line, never inside a code block.
 
