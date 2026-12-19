@@ -37,6 +37,7 @@ import { captureEvent } from "@multica/core/analytics";
 import { AppearanceSync } from "@multica/views/common/appearance-sync";
 import { MotionProvider } from "@multica/views/common/motion-provider";
 import { RESOURCES } from "@multica/views/locales";
+import { DownloadCompletionToast } from "./components/download-completion-toast";
 import { DesktopClientUsageReporter } from "./platform/client-usage-reporter";
 import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
@@ -634,6 +635,7 @@ export default function App() {
             resources={resources}
             localeAdapter={localeAdapter}
           >
+            <DownloadCompletionToast />
             <DesktopAuthSessionBridge />
             <AppConnectDeepLinkBridge />
             <NativeContextMenu />
