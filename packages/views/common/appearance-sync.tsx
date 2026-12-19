@@ -171,6 +171,7 @@ function useBackdrop() {
 
 function clearThemeAttributes(root: HTMLElement) {
   root.removeAttribute(APPEARANCE_THEME_ATTR);
+  root.removeAttribute("data-stable-status-colors");
   for (const name of root.getAttributeNames()) {
     if (name.startsWith(THEME_OPTION_ATTR_PREFIX)) root.removeAttribute(name);
   }

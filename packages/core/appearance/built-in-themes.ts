@@ -59,6 +59,7 @@ const POP_FRAME_IS = (frame: string) => `:root.theme-light[data-theme-option-fra
 const POP_DARK_FRAME = ':is(.theme-dark, [data-theme-option-frame="ink"])';
 const POP_BUTTON = '[data-slot="button"][data-variant="default"]:not(:disabled):hover';
 const POP_GROUP = '[data-mc="issue-group-header"]';
+const POP_BLOCKS_ENABLED = ":root[data-theme-option-status-blocks]:not([data-stable-status-colors])";
 const POP_BLOCKED_STATUSES = POP_STATUS_BLOCKS.map(([status]) => status).join(", ");
 
 /** Pop's signal colour, whichever one is picked. */
@@ -144,11 +145,11 @@ const POP_CSS = [
   "",
   "/* Issue group headers become solid blocks per status; custom statuses stay neutral. */",
   `:root[data-theme-option-status-blocks] ${POP_GROUP} { box-shadow: inset 0 0 0 1px var(--surface-border); }`,
-  `:root[data-theme-option-status-blocks] ${POP_GROUP}:is(${POP_BLOCKED_STATUSES}) { --foreground: ${INK}; --muted-foreground: oklch(0.3 0 0); color: var(--foreground); }`,
-  `:root[data-theme-option-status-blocks] ${POP_GROUP}:is(${POP_BLOCKED_STATUSES}) svg { color: var(--foreground); }`,
+  `${POP_BLOCKS_ENABLED} ${POP_GROUP}:is(${POP_BLOCKED_STATUSES}) { --foreground: ${INK}; --muted-foreground: oklch(0.3 0 0); color: var(--foreground); }`,
+  `${POP_BLOCKS_ENABLED} ${POP_GROUP}:is(${POP_BLOCKED_STATUSES}) svg { color: var(--foreground); }`,
   ...POP_STATUS_BLOCKS.map(
     ([status, color]) =>
-      `:root[data-theme-option-status-blocks] ${POP_GROUP}:is(${status}) { background-color: ${color}; }`,
+      `${POP_BLOCKS_ENABLED} ${POP_GROUP}:is(${status}) { background-color: ${color}; }`,
   ),
   "",
   "/* Label chips get an ink outline. */",

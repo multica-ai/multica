@@ -376,3 +376,23 @@
     --find-match-active: oklch(0.76 0.18 60);
     --find-match-foreground: oklch(0.18 0.02 92);
 }
+
+:root.theme-light[data-stable-status-colors] {
+    --status-backlog: oklch(0.505 0.016 285.938);
+    --status-todo: oklch(0.505 0.016 285.938);
+    --status-in-progress: oklch(0.75 0.16 85);
+    --status-in-review: oklch(0.55 0.16 145);
+    --status-done: oklch(0.55 0.18 250);
+    --status-blocked: oklch(0.577 0.245 27.325);
+    --status-cancelled: oklch(0.505 0.016 285.938);
+}
+
+:root.theme-dark[data-stable-status-colors] {
+    --status-backlog: oklch(0.705 0.015 286.067);
+    --status-todo: oklch(0.705 0.015 286.067);
+    --status-in-progress: oklch(0.70 0.16 85);
+    --status-in-review: oklch(0.65 0.15 145);
+    --status-done: oklch(0.65 0.18 250);
+    --status-blocked: oklch(0.704 0.191 22.216);
+    --status-cancelled: oklch(0.705 0.015 286.067);
+}
