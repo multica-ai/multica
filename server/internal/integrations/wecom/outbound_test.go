@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -669,6 +670,96 @@ func TestTryDeliverInbox_MemberAuthoredNotificationKeepsTheRecipientWideAnswer(t
 	}
 	if len(q.agentBindingAsked) != 0 {
 		t.Errorf("agent-pinned lookup issued for a member-authored notification: %v", q.agentBindingAsked)
+	}
+}
+
+func TestTryDeliverInbox_UsesWorkspaceDefaultBotForMemberNotifications(t *testing.T) {
+	t.Parallel()
+	workspaceID := mustUUID("44444444-4444-4444-4444-444444444444")
+	q := &fakeOutboundQueries{workspace: db.Workspace{
+		ID:   workspaceID,
+		Slug: "acme",
+	}}
+	o, instID, conn := newOutboundWithConn(t, q)
+	q.workspace.Settings = []byte(fmt.Sprintf(`{"default_channel_installation_ids":{"wecom":"%s"}}`, instID.String()))
+	q.installation = db.ChannelInstallation{
+		ID:          instID,
+		WorkspaceID: workspaceID,
+		AgentID:     mustUUID("bbbbbbbb-2222-2222-2222-222222222222"),
+		Status:      string(InstallationActive),
+	}
+	q.agentMemberBinding = db.ChannelUserBinding{ChannelUserID: "T_DEFAULT_BOT", InstallationID: q.installation.ID}
+	q.memberBinding = db.ChannelUserBinding{ChannelUserID: "T_LATEST_BOT", InstallationID: instID}
+
+	if !o.tryDeliverInbox(context.Background(), map[string]any{
+		"recipient_type": "member",
+		"recipient_id":   "33333333-3333-3333-3333-333333333333",
+		"workspace_id":   workspaceID.String(),
+		"type":           "issue_assigned",
+		"title":          "New issue",
+	}, "33333333-3333-3333-3333-333333333333", workspaceID.String()) {
+		t.Fatal("tryDeliverInbox returned false; the default bot is linked")
+	}
+	if body := conn.sendBody(t, 0); body["chatid"] != "T_DEFAULT_BOT" {
+		t.Errorf("inbox push chatid = %v, want the workspace default bot", body["chatid"])
+	}
+}
+
+func TestMemberBindingFor_DefaultBotFallsBackWhenInstallationIsUnavailable(t *testing.T) {
+	t.Parallel()
+	workspaceID := mustUUID("44444444-4444-4444-4444-444444444444")
+	cases := []struct {
+		name       string
+		status     string
+		installWS  pgtype.UUID
+		defaultRow bool
+	}{
+		{name: "revoked", status: "revoked", installWS: workspaceID, defaultRow: true},
+		{name: "other workspace", status: string(InstallationActive), installWS: mustUUID("55555555-5555-5555-5555-555555555555"), defaultRow: true},
+		{name: "member is not bound", status: string(InstallationActive), installWS: workspaceID, defaultRow: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			q := &fakeOutboundQueries{
+				workspace:     db.Workspace{ID: workspaceID},
+				memberBinding: db.ChannelUserBinding{ChannelUserID: "T_FALLBACK"},
+			}
+			o, instID, _ := newOutboundWithConn(t, q)
+			q.workspace.Settings = []byte(fmt.Sprintf(`{"default_channel_installation_ids":{"wecom":"%s"}}`, instID.String()))
+			q.installation = db.ChannelInstallation{ID: instID, WorkspaceID: tc.installWS, Status: tc.status}
+			if tc.defaultRow {
+				q.agentMemberBinding = db.ChannelUserBinding{ChannelUserID: "T_DEFAULT", InstallationID: instID}
+			}
+			binding, actingAgent, err := o.memberBindingFor(context.Background(), map[string]any{}, workspaceID, mustUUID("33333333-3333-3333-3333-333333333333"))
+			if err != nil {
+				t.Fatalf("memberBindingFor returned error: %v", err)
+			}
+			if actingAgent {
+				t.Fatal("member notification was marked as agent-attributed")
+			}
+			if binding.ChannelUserID != "T_FALLBACK" {
+				t.Fatalf("binding chat id = %q, want fallback", binding.ChannelUserID)
+			}
+		})
+	}
+}
+
+func TestMemberBindingFor_AgentNotificationIgnoresWorkspaceDefault(t *testing.T) {
+	t.Parallel()
+	workspaceID := mustUUID("44444444-4444-4444-4444-444444444444")
+	q := &fakeOutboundQueries{workspace: db.Workspace{ID: workspaceID}}
+	o, instID, _ := newOutboundWithConn(t, q)
+	q.workspace.Settings = []byte(fmt.Sprintf(`{"default_channel_installation_ids":{"wecom":"%s"}}`, instID.String()))
+	q.installation = db.ChannelInstallation{ID: instID, WorkspaceID: workspaceID, Status: string(InstallationActive)}
+	q.agentMemberBinding = db.ChannelUserBinding{ChannelUserID: "T_AGENT", InstallationID: instID}
+
+	binding, actingAgent, err := o.memberBindingFor(context.Background(), agentInboxItem("new_comment", "55555555-5555-5555-5555-555555555555"), workspaceID, mustUUID("33333333-3333-3333-3333-333333333333"))
+	if err != nil {
+		t.Fatalf("memberBindingFor returned error: %v", err)
+	}
+	if !actingAgent || binding.ChannelUserID != "T_AGENT" {
+		t.Fatalf("binding = %#v, actingAgent = %v, want agent binding", binding, actingAgent)
 	}
 }
 
