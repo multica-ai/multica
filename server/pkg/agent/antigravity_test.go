@@ -1780,6 +1780,8 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
 	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+	const attemptlessEOF = `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+	const apiErrEOF = `API error: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
 	const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
 	for _, tc := range []struct {
 		name         string
@@ -1803,8 +1805,16 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 		{name: "upstream request EOF after a tool", conversation: true, err: eof, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "upstream request EOF before any tool", conversation: true, err: eof, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "upstream request EOF before any tool or conversation", conversation: false, err: eof, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "attemptless upstream request unexpected EOF after a tool", conversation: true, err: attemptlessEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "attemptless upstream request unexpected EOF before any tool", conversation: true, err: attemptlessEOF, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "api error without attempt request unexpected EOF after a tool", conversation: true, err: apiErrEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "network issue sentence", conversation: true, err: antigravityNetworkIssueError, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "local tool prefix wrapping upstream request failed", conversation: true, err: "MCP tool failed: " + attemptlessEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "non-googleapis request unexpected EOF", conversation: true, err: `request failed: Post "https://mcp.example.com/rpc": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "host boundary spoofing googleapis", conversation: true, err: `request failed: Post "https://evil-googleapis.com/v1": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "suffix spoofing googleapis", conversation: true, err: `request failed: Post "https://googleapis.com.evil.com/v1": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "attemptless upstream request with non-transport cause", conversation: true, err: `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "refused resume is never tagged", conversation: true, opts: ExecOptions{ResumeSessionID: cid}, err: fmt.Sprintf(`conversation "%s" not found`, cid), steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown, wantRejected: true},
