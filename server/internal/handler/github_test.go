@@ -1459,8 +1459,27 @@ func TestWebhook_ReopenedIssueStaysOpenUntilNewPRMerges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	// A later event on the already-merged PR (label, edit, redelivery).
+
+	// A pre-merge edit with the same updated_at arrives late without the issue reference.
+	firePRWebhook(t, secret, installationID, 1, "Stale edit", "", "fix/one", "edited")
+	linkedPR := func() db.ListPullRequestsByIssueRow {
+		t.Helper()
+		rows, err := testHandler.Queries.ListPullRequestsByIssue(ctx, parseUUID(created.ID))
+		if err != nil || len(rows) != 1 || rows[0].LinkedByType != "system" {
+			t.Fatalf("want one automatically linked PR, got %+v, err=%v", rows, err)
+		}
+		return rows[0]
+	}
+	pr := linkedPR()
+	mergedAt := time.Date(2026, 4, 29, 0, 0, 0, 0, time.UTC)
+	if pr.State != "merged" || pr.Title != "First fix" || !pr.MergedAt.Time.Equal(mergedAt) || !pr.ClosedAt.Time.Equal(mergedAt) {
+		t.Fatalf("merged PR changed after stale edit: %+v", pr)
+	}
+
 	firePRWebhook(t, secret, installationID, 1, "First fix (edited)", "Closes "+created.Identifier, "fix/one", "edited_merged")
+	if got := linkedPR().Title; got != "First fix (edited)" {
+		t.Fatalf("title after post-merge edit = %q, want First fix (edited)", got)
+	}
 	if got := issueStatusForTest(t, created.ID); got != "in_progress" {
 		t.Fatalf("reopened issue bounced back to %q on an event of a merged PR", got)
 	}
