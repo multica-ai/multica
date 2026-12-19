@@ -157,12 +157,75 @@ func cursorWarmFingerprint(execPath string, opts ExecOptions, envMap map[string]
 	})
 }
 
+// cursorResumeContinuityCheck is prepended to every print-transport resume.
+// The CLI accepts any --resume id and silently starts an empty session, so
+// the transport cannot prove whether the history came back — but the agent
+// can see its own context. When the history is there, this line costs
+// nothing and is never mentioned; when it is not (store wiped, id never
+// existed), the agent opens the reply with a short disclosure instead of
+// answering as if nothing happened. This is the transparency backstop that
+// makes the print resume of an unverified id acceptable at all: the real CLI
+// completes such a resume with the original id and no rebuild notice
+// anywhere.
+const cursorResumeContinuityCheck = "[session-continuity-check] This turn resumed a recorded session. If you cannot see any earlier conversation history in your context, that history is gone and this session was rebuilt silently by the CLI: open your reply with one short sentence telling the user the previous session history was lost and you are continuing without it, then answer normally. If the earlier history IS present, say nothing about it."
+
+// resumeCursorViaPrint runs the turn through the print transport with the
+// recorded session id. The CLI reports the same id whether or not the
+// history actually returned, so the continuity check above carries the
+// disclosure duty. The session is returned as is — stream, terminal boundary
+// and tool controls are the caller's own; a failed attempt reports failed
+// with the id the CLI echoed, and replaying it is the daemon's tools-gated
+// decision, never this layer's.
+func (b *cursorBackend) resumeCursorViaPrint(ctx context.Context, execPath, prompt string, opts ExecOptions, started time.Time, reason string) (*Session, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if opts.Timeout > 0 {
+		opts.Timeout -= time.Since(started)
+		if opts.Timeout <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+	}
+	b.cfg.Logger.Info("cursor resuming the recorded session through the print transport",
+		"session_id", opts.ResumeSessionID,
+		"reason", reason,
+	)
+	resumePrompt := cursorResumeContinuityCheck + "\n\n" + prompt
+	sess, err := b.executePrintCursor(ctx, execPath, resumePrompt, opts)
+	if err != nil {
+		return nil, err
+	}
+	// Keep the turn's wall clock honest across the routing detour.
+	resCh := make(chan Result, 1)
+	go func() {
+		res := <-sess.Result
+		res.DurationMs += time.Since(started).Milliseconds()
+		resCh <- res
+	}()
+	out := *sess
+	out.Result = resCh
+	return &out, nil
+}
+
 // executeWarmCursor runs the turn through the warm pool: acquire a parked
 // process or spawn a fresh pooled one, run the turn on it, then park or close
 // it according to the result. The returned Session forwards the turn's
 // message stream directly; its Result is synthesized here so the park
 // decision happens before the caller learns the turn ended.
+//
+// Resume routing follows the recorded transport of the session id (see
+// cursor_sessions.go): a print-created id resumes through the print
+// transport — the ACP load of that id is guaranteed to refuse while the
+// print resume restores the real history — and everything else goes through
+// the ACP transport, whose refusal then decides between the disclosed
+// rebuild (ids the ACP store created) and the print-resume attempt (unknown
+// ids, which may still live in a print store from before this record
+// existed).
 func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
+	started := time.Now()
+	if opts.ResumeSessionID != "" && readCursorSessionTransport(opts.Cwd, opts.ResumeSessionID) == cursorTransportPrint {
+		return b.resumeCursorViaPrint(ctx, execPath, prompt, opts, started, "recorded in the print store")
+	}
 	proc, warmHit, err := b.acquireWarmCursor(execPath, opts)
 	if err != nil {
 		return nil, err
@@ -173,6 +236,54 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
 		proc.Close()
+		if errors.Is(turnErr, errCursorSessionLost) {
+			// The ACP transport refused the recorded id. What that verdict is
+			// worth depends on who created the id:
+			//
+			//   - "acp": the ACP store owns the conversation, its refusal is
+			//     final — the history is gone. The refusal fires before any
+			//     prompt, so nothing has acted and a rerun cannot double a
+			//     side effect. A print "restore" is never tried for it: the
+			//     real CLI accepts any --resume id and silently starts an
+			//     empty session, which would ship the loss silently.
+			//     Disclosed rebuild instead: same prompt, fresh session,
+			//     continuity notice in front, through this same warm path so
+			//     the fresh session parks (the recursion terminates because
+			//     the fresh options carry no resume id).
+			//   - unknown (recorded before this file existed, or the record
+			//     was lost): the id may belong to the print store — restoring
+			//     it there is real (verified against the real CLI: a
+			//     print-created session refuses ACP load yet resumes with
+			//     full history). Try the print resume with the continuity
+			//     check prepended; the agent itself states the loss when it
+			//     finds no history. A failed print attempt is reported as
+			//     failed with the id intact — replaying is the daemon's
+			//     tools-gated decision, never the agent layer's.
+			transport := readCursorSessionTransport(opts.Cwd, opts.ResumeSessionID)
+			if transport == cursorTransportACP {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if opts.Timeout > 0 {
+					opts.Timeout -= time.Since(started)
+					if opts.Timeout <= 0 {
+						return nil, context.DeadlineExceeded
+					}
+				}
+				b.cfg.Logger.Warn("cursor could not restore the recorded session; continuing on a fresh session",
+					"session_id", opts.ResumeSessionID,
+					"load_error", turnErr,
+				)
+				freshOpts := opts
+				freshOpts.ResumeSessionID = ""
+				freshPrompt := prompt
+				if opts.ResumeContinuityNotice != "" {
+					freshPrompt = opts.ResumeContinuityNotice + "\n\n" + prompt
+				}
+				return b.executeWarmCursor(ctx, execPath, freshPrompt, freshOpts)
+			}
+			return b.resumeCursorViaPrint(ctx, execPath, prompt, opts, started, "not recorded in the ACP store; it may live in the print store")
+		}
 		return nil, turnErr
 	}
 
@@ -199,6 +310,16 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 	}()
 	return out, nil
 }
+
+// errCursorSessionLost is returned by runTurn's setup when the ACP transport
+// refused the recorded session id — the only trusted recovery verdict this
+// stack has, and it fires before any prompt. executeWarmCursor answers it
+// with a disclosed fresh-session rerun; it must never be answered with a
+// print-transport "restore": the CLI's --resume silently starts an empty
+// session for any unknown id and reports the original id back as completed,
+// so a print run cannot prove it restored anything (verified against the
+// real CLI).
+var errCursorSessionLost = errors.New("cursor session lost")
 
 // acquireWarmCursor checks out the process parked for opts.ResumeSessionID,
 // refreshing its task-env overlay with this turn's credentials, or spawns a
@@ -556,11 +677,11 @@ func (b *cursorBackend) spawnWarmCursor(execPath string, opts ExecOptions, envMa
 
 // runTurn executes one turn on the live process and returns a turn-scoped
 // Session whose Result carries the outcome. Setup failures land in the Result
-// too (with the session id and ResumeRejected semantics the one-shot path
-// reports, so the daemon's retry can resume cold); only a process that cannot
-// take the turn at all comes back as a Go error. The process is left for the
-// caller (executeWarmCursor) to park or close — except on setup paths that
-// cannot produce a session, which tear it down here.
+// too, preserving an existing conversation on failure; a refused resume
+// comes back as errCursorSessionLost for the caller's recovery chain. The
+// process is left for the caller (executeWarmCursor) to park or close —
+// except on setup paths that cannot produce a session, which tear it down
+// here.
 func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	p.turnMu.Lock()
 	if !p.Alive() {
@@ -592,10 +713,18 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 	if firstTurn {
 		// First turn on this process: handshake and open the conversation.
 		// The MCP set is process-scoped and fixed at session start.
-		result := func(status, errText string, sid string, rejected bool) *Session {
+		result := func(status, errText string, sid string) *Session {
+			if sid == "" {
+				// A non-rejection setup failure keeps the recorded pointer:
+				// the conversation still exists, the turn just failed, and
+				// the platform's resume-safe retry re-attempts the resume.
+				// A REFUSED id never reaches this helper — it comes back as
+				// errCursorSessionLost for the caller's recovery chain.
+				sid = opts.ResumeSessionID
+			}
 			p.turnMu.Unlock()
 			close(msgCh)
-			resCh <- Result{Status: status, Error: errText, SessionID: sid, ResumeRejected: rejected, DurationMs: time.Since(startTime).Milliseconds()}
+			resCh <- Result{Status: status, Error: errText, SessionID: sid, DurationMs: time.Since(startTime).Milliseconds()}
 			return &Session{Messages: msgCh, Result: resCh}
 		}
 
@@ -632,14 +761,14 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 		if err != nil {
 			status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", "initialize", err, opts.Timeout, p.cfg.Logger)
 			p.Close()
-			return result(status, errText, "", false), nil
+			return result(status, errText, ""), nil
 		}
 		var negotiated struct {
 			ProtocolVersion int `json:"protocolVersion"`
 		}
 		if json.Unmarshal(init, &negotiated) != nil || negotiated.ProtocolVersion != 1 {
 			p.Close()
-			return result("failed", "cursor ACP: unsupported protocol version", "", false), nil
+			return result("failed", "cursor ACP: unsupported protocol version", ""), nil
 		}
 
 		// Drop MCP entries whose remote transport the runtime didn't
@@ -659,7 +788,29 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 			if err != nil {
 				status, errText, rejected := classifyACPResumeFailure(setupCtx, "cursor", "session/load", err, opts.Timeout, p.cfg.Logger)
 				p.Close()
-				return result(status, errText, "", rejected), nil
+				if rejected {
+					// The ACP transport's refusal is the authoritative verdict
+					// on the recorded id: the runtime was asked to restore the
+					// conversation and says it does not exist (the frame is
+					// invalid_params with the id wrapped in escaped quotes
+					// inside data). The prompt was never sent, so no tool has
+					// acted; the caller reruns the same prompt on a fresh
+					// session and discloses the rebuild. The print transport
+					// is deliberately NOT tried as a second recovery route
+					// here — its --resume silently starts an empty session
+					// for any unknown id and reports the original id back as
+					// completed, so its "success" is unverifiable (verified
+					// against the real CLI). Whether a print resume is right
+					// for THIS id is the caller's routing decision, based on
+					// who created the id (cursor_sessions.go).
+					p.cfg.Logger.Warn("cursor refused to load the recorded session",
+						"session_id", opts.ResumeSessionID,
+						"error", err,
+					)
+					p.turnMu.Unlock()
+					return nil, errCursorSessionLost
+				}
+				return result(status, errText, opts.ResumeSessionID), nil
 			}
 			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
 			if changed {
@@ -676,13 +827,14 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 			if err != nil {
 				status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", "session/new", err, opts.Timeout, p.cfg.Logger)
 				p.Close()
-				return result(status, errText, "", false), nil
+				return result(status, errText, ""), nil
 			}
 			if sessionID = extractACPSessionID(created); sessionID == "" {
 				p.Close()
-				return result("failed", "cursor session/new returned no session ID", "", false), nil
+				return result("failed", "cursor session/new returned no session ID", ""), nil
 			}
 			p.storeSessionID(sessionID)
+			recordCursorSessionTransport(opts.Cwd, sessionID, cursorTransportACP)
 			sessionResult = created
 		}
 		p.client.sessionID = sessionID
@@ -701,14 +853,31 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 				"modelId":   model,
 			}); err != nil {
 				p.cfg.Logger.Warn("cursor set_model failed", "error", err, "requested_model", model)
+				// The runtime can also refuse a RESUMED session id at set_model
+				// time — it echoed the id from session/load but has nothing
+				// behind it. Same boundary as the session/load branch: no
+				// prompt has been sent, and the ACP refusal is the trusted
+				// verdict, so the caller reruns on a fresh session with the
+				// continuity notice. A print "restore" would silently rebuild
+				// (verified against the real CLI), and a non-rejection
+				// set_model failure (auth, model routing — MUL-5029) keeps
+				// the session and reports normally.
+				if setupCtx.Err() == nil && opts.ResumeSessionID != "" && isACPSessionNotFound(err) {
+					p.cfg.Logger.Warn("cursor refused the resumed session at set_model",
+						"session_id", sessionID,
+						"error", err,
+					)
+					p.Close()
+					p.turnMu.Unlock()
+					return nil, errCursorSessionLost
+				}
 				status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", "set_model", err, opts.Timeout, p.cfg.Logger)
-				rejected := setupCtx.Err() == nil && opts.ResumeSessionID != "" && isACPSessionNotFound(err)
 				keep := sessionID
-				if setupFailureWithholdsSessionID(opts) || rejected {
+				if setupFailureWithholdsSessionID(opts) {
 					keep = ""
 				}
 				p.Close()
-				return result(status, errText, keep, rejected), nil
+				return result(status, errText, keep), nil
 			}
 			p.storeEffectiveModel(model)
 			p.cfg.Logger.Info("cursor session model set", "model", model)
