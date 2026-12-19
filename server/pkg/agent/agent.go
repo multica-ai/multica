@@ -136,6 +136,9 @@ type ExecOptions struct {
 	// the field rather than fail (so MUL-2339 can grow runtime support
 	// incrementally without breaking unrelated agents).
 	ThinkingLevel string
+	// OpenCodeMode selects an advertised OpenCode ACP mode for this turn.
+	// Empty keeps the session's mode; other providers ignore this field.
+	OpenCodeMode string
 	// ServiceTier is a runtime-native Codex execution tier (for example
 	// "priority", displayed as Fast). "default" explicitly selects standard
 	// routing; empty means inherit local Codex config.
