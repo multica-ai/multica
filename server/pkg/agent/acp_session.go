@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,6 +57,19 @@ func isACPResumeRejected(err error) bool {
 	// RPC can produce and quietly turn the predicate into the exclusion rule
 	// the doc above rejects.
 	text := strings.ToLower(rpcErr.Message + " " + rpcErr.Data)
+	// A `data` that arrived as a JSON object is in the match text only in its
+	// encoded form, and the encoding is exactly what hides Cursor's rejection:
+	// {"message":"Session \"<id>\" not found"} carries the id
+	// inside escaped quotes, so the literal phrases break mid-sentence and the
+	// adjacency window cannot step over a backslash. Append the decoded values
+	// of the object's string fields — the sentence the runtime actually
+	// wrote — and let the same wording checks decide on them. The raw text
+	// stays first: shapes the extractor does not understand (nested objects,
+	// non-string fields) keep their current behaviour, and this widens only
+	// the reading of what arrived, never the burden of proof.
+	if spoken := acpRPCDataObjectStrings(rpcErr.Data); spoken != "" {
+		text += " " + strings.ToLower(spoken)
+	}
 	// Delete request-shaped complaints before matching rather than returning
 	// false on sight of one. A message can carry both — "invalid session
 	// request: session not found" — and vetoing the whole string would throw
@@ -112,6 +126,34 @@ var acpSessionUnusableRe = regexp.MustCompile(
 // which is why it is a stop-list rather than a redesign.
 var acpSessionRequestComplaintRe = regexp.MustCompile(
 	`(no such|unknown|invalid|expired|unrecogni[sz]ed|nonexistent|missing)\s+(session|conversation|thread)\s+(params?|parameters?|request|requests|config|configuration|option|options|capability|capabilities|mode|setup)`)
+
+// acpRPCDataObjectStrings renders a JSON-RPC error `data` that arrived as a
+// JSON object as the values of its top-level string fields, joined with
+// spaces. Runtimes shape that object differently — Cursor wraps the provider
+// message in {"message": ...}, kimi-cli in {"session_id": ...} — and the JSON
+// encoding of an embedded id breaks the wording match on the raw form:
+// `Session \"<id>\" not found` puts a backslash where every literal and the
+// adjacency window expect a quote or whitespace. Extracting the values hands
+// the matcher the sentence the runtime actually wrote, decoded. Anything that
+// is not a flat JSON object — a plain string (already verbatim in the match
+// text), a nested structure, a non-object JSON value — returns "", and the
+// caller keeps matching on the raw text alone.
+func acpRPCDataObjectStrings(data string) string {
+	if !strings.HasPrefix(data, "{") {
+		return ""
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(data), &obj) != nil {
+		return ""
+	}
+	values := make([]string, 0, len(obj))
+	for _, v := range obj {
+		if s, ok := v.(string); ok && s != "" {
+			values = append(values, s)
+		}
+	}
+	return strings.Join(values, " ")
+}
 
 // setupFailureWithholdsSessionID reports whether a run that failed during setup
 // — after session/new, before session/prompt — must report an empty SessionID
