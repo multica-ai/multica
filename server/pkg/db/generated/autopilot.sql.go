@@ -230,10 +230,15 @@ SELECT
     $8, $9,
     $10, $11,
     COALESCE($12::uuid, gen_random_uuid())
-WHERE $4::uuid IS NULL OR EXISTS (
-    SELECT 1 FROM autopilot_trigger
-    WHERE autopilot_trigger.id = $4
-      AND autopilot_trigger.autopilot_id = $1
+WHERE EXISTS (
+    SELECT 1 FROM autopilot
+    WHERE autopilot.id = $1
+      AND ($4::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM autopilot_trigger
+          WHERE autopilot_trigger.id = $4
+            AND autopilot_trigger.autopilot_id = $1
+          FOR KEY SHARE
+      ))
     FOR KEY SHARE
 )
 RETURNING id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key
@@ -280,6 +285,12 @@ type CreateAutopilotRunParams struct {
 // that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
 // key's 23503 used to refuse it. The trigger must also belong to the run's
 // autopilot, which that cleanup's autopilot_id filter relies on.
+//
+// The run also takes FOR KEY SHARE on the autopilot, the lock the autopilot_id
+// foreign key takes, so the write stays fenced against workspace teardown once
+// that key is gone (see LockWorkspaceAutopilotsForDelete). The trigger check
+// sits inside the autopilot's so the trigger is locked first: teardown deletes
+// the triggers before it locks the autopilots.
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
 	row := q.db.QueryRow(ctx, createAutopilotRun,
 		arg.AutopilotID,
@@ -483,14 +494,16 @@ INSERT INTO autopilot_trigger (
     next_run_at, webhook_token, label, provider, event_filters,
     published_by_type, published_by_id,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8,
     COALESCE($9::text, 'generic'),
     $10,
     $11, $12,
     $13, $14
-) RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
+WHERE EXISTS (SELECT 1 FROM autopilot WHERE autopilot.id = $1 FOR KEY SHARE)
+RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
 `
 
 type CreateAutopilotTriggerParams struct {
@@ -510,6 +523,10 @@ type CreateAutopilotTriggerParams struct {
 	CreatedByID     pgtype.UUID        `json:"created_by_id"`
 }
 
+// Takes FOR KEY SHARE on the autopilot, the lock the autopilot_id foreign key
+// takes, so the write stays fenced against workspace teardown once that key is
+// gone (see LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+// writes no row (pgx.ErrNoRows).
 func (q *Queries) CreateAutopilotTrigger(ctx context.Context, arg CreateAutopilotTriggerParams) (AutopilotTrigger, error) {
 	row := q.db.QueryRow(ctx, createAutopilotTrigger,
 		arg.AutopilotID,

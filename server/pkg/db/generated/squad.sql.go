@@ -13,7 +13,8 @@ import (
 
 const addSquadMember = `-- name: AddSquadMember :one
 INSERT INTO squad_member (squad_id, member_type, member_id, role)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM squad WHERE squad.id = $1 FOR KEY SHARE)
 RETURNING id, squad_id, member_type, member_id, role, created_at
 `
 
@@ -24,6 +25,10 @@ type AddSquadMemberParams struct {
 	Role       string      `json:"role"`
 }
 
+// Takes FOR KEY SHARE on the squad, the lock the squad_id foreign key takes, so
+// the write stays fenced against workspace teardown once that key is gone (see
+// LockWorkspaceSquadsForDelete). A squad deleted meanwhile writes no row
+// (pgx.ErrNoRows).
 func (q *Queries) AddSquadMember(ctx context.Context, arg AddSquadMemberParams) (SquadMember, error) {
 	row := q.db.QueryRow(ctx, addSquadMember,
 		arg.SquadID,

@@ -1947,7 +1947,12 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete autopilots",
-			run:  func() error { return qtx.DeleteWorkspaceAutopilots(ctx, wsID) },
+			run: func() error {
+				if err := qtx.LockWorkspaceAutopilotsForDelete(ctx, wsID); err != nil {
+					return err
+				}
+				return qtx.DeleteWorkspaceAutopilots(ctx, wsID)
+			},
 		},
 		{
 			name: "delete pull requests",
@@ -1959,7 +1964,12 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete squads and skills",
-			run:  func() error { return qtx.DeleteWorkspaceSquadsAndSkills(ctx, wsID) },
+			run: func() error {
+				if err := qtx.LockWorkspaceSquadsForDelete(ctx, wsID); err != nil {
+					return err
+				}
+				return qtx.DeleteWorkspaceSquadsAndSkills(ctx, wsID)
+			},
 		},
 		{
 			name: "delete plugin data",
