@@ -87,25 +87,57 @@ func hostAllowed(host string, policies []string) bool {
 	return false
 }
 
+// nonPublicEndpointPrefixes lists IANA special-purpose and IPv6 transition
+// ranges that netip classifies as global unicast but must never be dialed as a
+// public remote MCP or plugin hook endpoint.
+var nonPublicEndpointPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	// IPv6 transition mechanisms can encapsulate a non-public IPv4 destination
+	// in an address that netip treats as global unicast. Fail closed on these
+	// ranges instead of letting loopback, RFC1918, or metadata slip through.
+	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64 (RFC 8215)
+	netip.MustParsePrefix("100::/64"),       // discard-only (RFC 6666)
+	netip.MustParsePrefix("2001::/32"),      // Teredo (RFC 4380)
+	netip.MustParsePrefix("2001:2::/48"),    // benchmarking (RFC 5180)
+	netip.MustParsePrefix("2001:db8::/32"),  // documentation (RFC 3849)
+	netip.MustParsePrefix("2001:10::/28"),   // deprecated ORCHID
+	netip.MustParsePrefix("2001:20::/28"),   // ORCHIDv2 (RFC 7343)
+	netip.MustParsePrefix("2002::/16"),      // 6to4 (RFC 3056)
+	netip.MustParsePrefix("3fff::/20"),      // documentation (RFC 9637)
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+}
+
+// wellKnownNAT64Prefix (RFC 6052) carries an IPv4 address in its low 32 bits.
+// IPv6-only clusters reach public IPv4 endpoints through it, so unwrap the
+// embedded IPv4 address and apply the full IPv4 policy rather than blocking the
+// whole prefix.
+var wellKnownNAT64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
 func isPublicAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	// netip.Prefix.Contains never matches a zoned address, and a public
+	// endpoint never carries an IPv6 zone identifier.
+	if address.Zone() != "" {
+		return false
+	}
 	if !address.IsValid() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() {
 		return false
 	}
-	// IANA special-purpose and metadata ranges not covered by netip's helpers.
-	blocked := []netip.Prefix{
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("198.51.100.0/24"),
-		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("224.0.0.0/4"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("2001:db8::/32"),
-		netip.MustParsePrefix("fc00::/7"),
-		netip.MustParsePrefix("fe80::/10"),
+	if wellKnownNAT64Prefix.Contains(address) {
+		raw := address.As16()
+		return isPublicAddress(netip.AddrFrom4([4]byte(raw[12:16])))
 	}
-	for _, prefix := range blocked {
+	for _, prefix := range nonPublicEndpointPrefixes {
 		if prefix.Contains(address) {
 			return false
 		}

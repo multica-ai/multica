@@ -47,6 +47,67 @@ func TestValidatePublicHTTPSEndpoint(t *testing.T) {
 	}
 }
 
+func TestIsPublicAddressSpecialAndTransitionRanges(t *testing.T) {
+	rejected := []struct {
+		name string
+		addr string
+	}{
+		{"ipv4_this_network", "0.0.0.1"},
+		{"ipv4_mapped_loopback", "::ffff:127.0.0.1"},
+		{"ipv4_mapped_metadata", "::ffff:169.254.169.254"},
+		{"ipv4_compatible_loopback", "::127.0.0.1"},
+		{"ipv4_compatible_metadata", "::169.254.169.254"},
+		{"nat64_metadata", "64:ff9b::169.254.169.254"},
+		{"nat64_loopback", "64:ff9b::127.0.0.1"},
+		{"nat64_rfc1918", "64:ff9b::10.0.0.1"},
+		{"nat64_this_network", "64:ff9b::0.0.0.1"},
+		{"nat64_local_use", "64:ff9b:1::a9fe:a9fe"},
+		{"discard_only", "100::1"},
+		{"teredo", "2001:0::1"},
+		{"benchmarking_v6", "2001:2::1"},
+		{"orchid_deprecated", "2001:10::1"},
+		{"orchid_v2", "2001:20::1"},
+		{"6to4_metadata", "2002:a9fe:a9fe::1"},
+		{"6to4_loopback", "2002:7f00:0001::1"},
+		{"documentation_3fff", "3fff::1"},
+		{"zoned_documentation", "2001:db8::1%eth0"},
+		{"zoned_public", "2606:4700:4700::1111%eth0"},
+	}
+	for _, tc := range rejected {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			addr := netip.MustParseAddr(tc.addr)
+			if isPublicAddress(addr) {
+				t.Errorf("isPublicAddress(%s) = true, want false", tc.addr)
+			}
+			resolver := staticResolver{"mcp.example.com": {addr}}
+			if _, err := ValidatePublicHTTPSEndpoint(context.Background(), "https://mcp.example.com/mcp", []string{"mcp.example.com"}, resolver); err == nil {
+				t.Errorf("ValidatePublicHTTPSEndpoint accepted %s", tc.addr)
+			}
+		})
+	}
+
+	accepted := []struct {
+		name string
+		addr string
+	}{
+		{"public_v4", "8.8.8.8"},
+		{"public_v6", "2606:4700:4700::1111"},
+		{"nat64_public_v4", "64:ff9b::8.8.8.8"},
+	}
+	for _, tc := range accepted {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			addr := netip.MustParseAddr(tc.addr)
+			if !isPublicAddress(addr) {
+				t.Errorf("isPublicAddress(%s) = false, want true", tc.addr)
+			}
+			resolver := staticResolver{"mcp.example.com": {addr}}
+			if _, err := ValidatePublicHTTPSEndpoint(context.Background(), "https://mcp.example.com/mcp", []string{"mcp.example.com"}, resolver); err != nil {
+				t.Errorf("ValidatePublicHTTPSEndpoint rejected %s: %v", tc.addr, err)
+			}
+		})
+	}
+}
+
 func TestHostAllowedWildcardDoesNotMatchApex(t *testing.T) {
 	if !hostAllowed("tools.example.com", []string{"*.example.com"}) {
 		t.Fatal("wildcard did not match subdomain")
