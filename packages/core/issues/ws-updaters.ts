@@ -542,6 +542,7 @@ export function onIssueCreated(
   // issues in a row refetched each of them once per issue.
   markForCoalescedRefresh(qc, wsId, marks);
   refreshSidebarIssueQueries(qc, wsId);
+  qc.invalidateQueries({ queryKey: issueKeys.treeAll(wsId), refetchType: "none" });
 }
 
 export function onIssueUpdated(
@@ -670,6 +671,7 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   }
   reconcileIssueFullSnapshotRevision(qc, wsId, issue.id, issue.revision);
+  qc.invalidateQueries({ queryKey: issueKeys.treeAll(wsId), refetchType: "none" });
 }
 
 /**
@@ -1033,4 +1035,5 @@ export function onIssueDeleted(
   // Deleting an original clears its duplicates' marks server-side.
   qc.invalidateQueries({ queryKey: issueKeys.duplicatesAll(wsId) });
   refreshProjectIssueProjections(qc, wsId);
+  qc.invalidateQueries({ queryKey: issueKeys.treeAll(wsId), refetchType: "none" });
 }

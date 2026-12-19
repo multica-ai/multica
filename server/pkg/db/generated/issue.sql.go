@@ -1389,6 +1389,97 @@ func (q *Queries) ListChildrenByParents(ctx context.Context, arg ListChildrenByP
 	return items, nil
 }
 
+const listIssueAncestors = `-- name: ListIssueAncestors :many
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = $1::uuid
+      AND i.workspace_id = $2::uuid
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = $2::uuid
+      AND a.depth < $3::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND ($4::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC
+`
+
+type ListIssueAncestorsParams struct {
+	IssueID          pgtype.UUID   `json:"issue_id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	MaxDepth         int32         `json:"max_depth"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListIssueAncestorsRow struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	Number        int32       `json:"number"`
+	Title         string      `json:"title"`
+	Status        string      `json:"status"`
+	Priority      string      `json:"priority"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Stage         pgtype.Int4 `json:"stage"`
+	Depth         int32       `json:"depth"`
+}
+
+// Walks upward from an issue along parent_issue_id to find the highest visible
+// ancestor within the same workspace. Stops at hidden private projects,
+// cycles, or max_depth so callers can detect upward depth truncation.
+func (q *Queries) ListIssueAncestors(ctx context.Context, arg ListIssueAncestorsParams) ([]ListIssueAncestorsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueAncestors,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.MaxDepth,
+		arg.HiddenProjectIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueAncestorsRow{}
+	for rows.Next() {
+		var i ListIssueAncestorsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.ParentIssueID,
+			&i.ProjectID,
+			&i.Stage,
+			&i.Depth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueDuplicates = `-- name: ListIssueDuplicates :many
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE workspace_id = $1
@@ -1529,6 +1620,101 @@ func (q *Queries) ListIssueRefsInWorkspace(ctx context.Context, arg ListIssueRef
 			&i.Title,
 			&i.Status,
 			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueSubtree = `-- name: ListIssueSubtree :many
+WITH RECURSIVE subtree AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = $2::uuid
+      AND i.workspace_id = $3::uuid
+
+    UNION ALL
+
+    SELECT c.id, c.workspace_id, c.number, c.title, c.status, c.priority,
+           c.assignee_type, c.assignee_id, c.parent_issue_id, c.project_id,
+           c.stage, s.depth + 1, s.visited_ids || c.id
+    FROM issue c
+    JOIN subtree s ON c.parent_issue_id = s.id
+    WHERE c.workspace_id = $3::uuid
+      AND s.depth < $4::int
+      AND NOT (c.id = ANY(s.visited_ids))
+      AND ($5::uuid[] IS NULL
+           OR NOT (COALESCE(c.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($5::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM subtree
+ORDER BY depth ASC, number ASC
+LIMIT $1::int
+`
+
+type ListIssueSubtreeParams struct {
+	RowLimit         int32         `json:"row_limit"`
+	RootID           pgtype.UUID   `json:"root_id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	MaxDepth         int32         `json:"max_depth"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListIssueSubtreeRow struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	Number        int32       `json:"number"`
+	Title         string      `json:"title"`
+	Status        string      `json:"status"`
+	Priority      string      `json:"priority"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Stage         pgtype.Int4 `json:"stage"`
+	Depth         int32       `json:"depth"`
+}
+
+// BFS-ordered downward traversal from a visible root issue within the same
+// workspace, excluding issues in hidden projects and guarding against cycles.
+// Ordering by (depth ASC, number ASC) matches ListChildIssues sibling order
+// and guarantees parents precede children when capped by row_limit.
+func (q *Queries) ListIssueSubtree(ctx context.Context, arg ListIssueSubtreeParams) ([]ListIssueSubtreeRow, error) {
+	rows, err := q.db.Query(ctx, listIssueSubtree,
+		arg.RowLimit,
+		arg.RootID,
+		arg.WorkspaceID,
+		arg.MaxDepth,
+		arg.HiddenProjectIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueSubtreeRow{}
+	for rows.Next() {
+		var i ListIssueSubtreeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.ParentIssueID,
+			&i.ProjectID,
+			&i.Stage,
+			&i.Depth,
 		); err != nil {
 			return nil, err
 		}
