@@ -363,6 +363,14 @@ export interface ChatState {
   quickChatAgentId: string | null;
   /** Bumped by `startNewChat`; the window focuses its composer on each bump. */
   newChatRequest: number;
+  /**
+   * One-shot: put the cursor in the compose box once `sessionId` is the open
+   * chat on `surface`. Set by in-app picks that switch chats from outside the
+   * surface's own list (command palette, the sidebar's Chat peek, a bottom-bar
+   * chip). Never persisted, so a page load, a reload, Back/Forward or a link
+   * from outside the app carries none. See `takeComposerFocusIntent`.
+   */
+  composerFocusIntent: ComposerFocusIntent | null;
   /** Chats kept as chips in the bottom bar, newest first. */
   chatBarKept: string[];
   /** Chips closed from the bar: sessionId → the chat's activity at that moment. */
@@ -389,6 +397,23 @@ export interface ChatState {
   setQuickChatAgentId: (id: string | null) => void;
   /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
   startNewChat: () => void;
+  /** Ask `surface` to focus its compose box when `sessionId` opens there. */
+  requestComposerFocus: (
+    sessionId: string,
+    surface: ComposerFocusSurface,
+    options?: { fromKeyboard?: boolean },
+  ) => void;
+  /**
+   * Called by `surface` with the chat it shows. Returns the intent, and clears
+   * it, when it is for this surface and this chat; null otherwise. An intent
+   * for this surface that is older than `COMPOSER_FOCUS_INTENT_TTL_MS` is
+   * cleared without a match, so a pick whose navigation never landed cannot
+   * fire later.
+   */
+  takeComposerFocusIntent: (
+    sessionId: string | null,
+    surface: ComposerFocusSurface,
+  ) => ComposerFocusIntent | null;
   /** Give a chat a chip in the bottom bar. No-op when it already has one. */
   keepChatInBar: (sessionId: string) => void;
   /** Close a chat's chip until the chat moves past `activity`. */
@@ -421,6 +446,24 @@ export interface ChatState {
   setChatSize: (width: number, height: number) => void;
   setExpanded: (expanded: boolean) => void;
 }
+
+/** Which chat surface should take a composer focus intent. */
+export type ComposerFocusSurface = "page" | "window";
+
+export interface ComposerFocusIntent {
+  sessionId: string;
+  surface: ComposerFocusSurface;
+  /** `Date.now()` when the pick happened. */
+  at: number;
+  /**
+   * The pick was a keyboard shortcut. Someone typing on a keyboard gets the
+   * cursor even on a touch screen: a hardware keyboard raises no on-screen one.
+   */
+  fromKeyboard?: boolean;
+}
+
+/** How long a pick may take to land on its chat before its focus intent lapses. */
+export const COMPOSER_FOCUS_INTENT_TTL_MS = 30_000;
 
 export interface ChatStoreOptions {
   storage: StorageAdapter;
@@ -463,6 +506,7 @@ export function createChatStore(options: ChatStoreOptions) {
     selectedProjectId: storage.getItem(wsKey(PROJECT_STORAGE_KEY)),
     quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
     newChatRequest: 0,
+    composerFocusIntent: null,
     chatBarKept: initialChatBar.kept,
     chatBarDismissed: initialChatBar.dismissed,
     inputDrafts: initialDraftSlots.inputDrafts,
@@ -525,6 +569,24 @@ export function createChatStore(options: ChatStoreOptions) {
       setActiveSession(null);
       setOpen(true);
       set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
+    },
+    requestComposerFocus: (sessionId, surface, options) => {
+      set({
+        composerFocusIntent: {
+          sessionId,
+          surface,
+          at: Date.now(),
+          ...(options?.fromKeyboard ? { fromKeyboard: true } : {}),
+        },
+      });
+    },
+    takeComposerFocusIntent: (sessionId, surface) => {
+      const intent = get().composerFocusIntent;
+      if (!intent || intent.surface !== surface) return null;
+      const fresh = Date.now() - intent.at <= COMPOSER_FOCUS_INTENT_TTL_MS;
+      if (fresh && intent.sessionId !== sessionId) return null;
+      set({ composerFocusIntent: null });
+      return fresh ? intent : null;
     },
     keepChatInBar: (sessionId) => {
       const { chatBarKept, chatBarDismissed } = get();

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { createChatStore, DRAFT_NEW_SESSION } from "./store";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPOSER_FOCUS_INTENT_TTL_MS, createChatStore, DRAFT_NEW_SESSION } from "./store";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types";
 
@@ -360,6 +360,70 @@ describe("chat store — Ask Multica agent", () => {
 // the row then comes back on the next fetch. Without a record that survives the
 // reload, the prompt would be restored into the composer a second time, after
 // the user has already sent it.
+describe("chat store — composer focus intent", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is taken once, by the surface it names, when that chat is open there", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    expect(s().composerFocusIntent).toBeNull();
+
+    s().requestComposerFocus("session-1", "page");
+
+    expect(s().takeComposerFocusIntent("session-1", "window")).toBeNull();
+    expect(s().composerFocusIntent).not.toBeNull();
+    expect(s().takeComposerFocusIntent("session-1", "page")).not.toBeNull();
+    expect(s().composerFocusIntent).toBeNull();
+    expect(s().takeComposerFocusIntent("session-1", "page")).toBeNull();
+  });
+
+  it("waits while the surface still shows another chat", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().requestComposerFocus("session-2", "page");
+
+    expect(s().takeComposerFocusIntent("session-1", "page")).toBeNull();
+    expect(s().takeComposerFocusIntent(null, "page")).toBeNull();
+    expect(s().takeComposerFocusIntent("session-2", "page")).not.toBeNull();
+  });
+
+  it("lapses when its chat never opened in time", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().requestComposerFocus("session-2", "page");
+
+    vi.setSystemTime(Date.now() + COMPOSER_FOCUS_INTENT_TTL_MS + 1);
+
+    expect(s().takeComposerFocusIntent("session-2", "page")).toBeNull();
+    expect(s().composerFocusIntent).toBeNull();
+  });
+
+  it("says when a keyboard shortcut made the pick", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().requestComposerFocus("session-1", "window", { fromKeyboard: true });
+    expect(s().takeComposerFocusIntent("session-1", "window")).toMatchObject({
+      sessionId: "session-1",
+      surface: "window",
+      fromKeyboard: true,
+    });
+
+    s().requestComposerFocus("session-1", "window");
+    expect(s().takeComposerFocusIntent("session-1", "window")?.fromKeyboard).toBeUndefined();
+  });
+
+  it("is not persisted, so a reload starts without one", () => {
+    const storage = memStorage();
+    createChatStore({ storage }).getState().requestComposerFocus("session-1", "page");
+
+    expect(createChatStore({ storage }).getState().composerFocusIntent).toBeNull();
+  });
+});
+
 describe("chat store — applied draft-restore ledger", () => {
   it("survives a reload so a lost consume cannot re-offer the restore", () => {
     const storage = memStorage();

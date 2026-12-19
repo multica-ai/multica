@@ -456,6 +456,14 @@
         "label": "Perguntar ao Multica",
         "description": "Iniciar um novo chat na janela de chat flutuante."
       },
+      "previousChat": {
+        "label": "Chat anterior",
+        "description": "Abrir o chat acima do aberto na lista, na página Chat, na janela de chat e na lista de Chat da barra lateral."
+      },
+      "nextChat": {
+        "label": "Próximo chat",
+        "description": "Abrir o chat abaixo do aberto na lista, na página Chat, na janela de chat e na lista de Chat da barra lateral."
+      },
       "findInIssue": {
         "label": "Localizar na tarefa",
         "description": "Buscar nos detalhes da tarefa aberta."
@@ -624,6 +632,7 @@
         "issue": "Tarefa",
         "navigation": "Navegação",
         "general": "Geral",
+        "chat": "Chat",
         "list": "Listas e quadros",
         "editor": "Editor"
       },

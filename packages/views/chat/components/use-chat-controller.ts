@@ -43,6 +43,7 @@ import {
   hideQueuedChatMessages,
 } from "@multica/core/chat/pending";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
+import { prefersTouchInput } from "./use-chat-input-focus";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import { createLogger } from "@multica/core/logger";
@@ -266,13 +267,24 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleClearQueuedTasks,
     handleSendQueuedTaskNow,
   } = useChatTaskActions(activeSessionId, enqueueLocalRestore);
-  // Nonce handed to ChatInput to pull focus into the compose box when a new
-  // chat starts (new chat, agent switch, project change, conversation
-  // starter), so selecting an existing chat or a deep link never steals focus.
+  // Nonce handed to ChatInput to pull focus into the compose box when the user
+  // is about to type: a new chat starts (new chat, agent switch, project
+  // change, conversation starter) or they switch to a chat (the history, or an
+  // in-app pick that leaves a composer focus intent). A deep link, Back/Forward
+  // or the archive auto-advance never steals focus.
   const [focusInputRequest, setFocusInputRequest] = useState(0);
   const requestInputFocus = useCallback(
     () => setFocusInputRequest((n) => n + 1),
     [],
+  );
+  // Switching to an existing chat focuses only where it won't raise an
+  // on-screen keyboard over the conversation (see prefersTouchInput). A switch
+  // made from the keyboard always focuses: a hardware keyboard raises none.
+  const focusComposerAfterSwitch = useCallback(
+    (options?: { fromKeyboard?: boolean }) => {
+      if (options?.fromKeyboard || !prefersTouchInput()) requestInputFocus();
+    },
+    [requestInputFocus],
   );
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
@@ -813,7 +825,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     ],
   );
 
-  const handleSelectSession = useCallback(
+  // Moves the selection without touching focus; the archive auto-advance uses
+  // it directly so archiving from the history list leaves focus in the list.
+  const selectSession = useCallback(
     (session: { id: string; agent_id: string; project_id?: string | null }) => {
       // Sessions are bound 1:1 to an agent — picking a session from a
       // different agent implicitly switches the agent too.
@@ -828,6 +842,26 @@ export function useChatController(opts?: { isActive?: boolean }) {
       setActiveSession(session.id);
     },
     [activeAgent, setSelectedAgentId, setActiveSession],
+  );
+
+  // The user picked a chat from the history: they came to continue it, so put
+  // the cursor in the compose box.
+  const handleSelectSession = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      selectSession(session);
+      focusComposerAfterSwitch();
+    },
+    [selectSession, focusComposerAfterSwitch],
+  );
+
+  // Previous / Next chat from the keyboard: the same switch, and the cursor
+  // goes to the compose box so typing carries on in the chat that opened.
+  const handleSelectSessionFromKeyboard = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      selectSession(session);
+      focusComposerAfterSwitch({ fromKeyboard: true });
+    },
+    [selectSession, focusComposerAfterSwitch],
   );
 
   const handleProjectChange = useCallback(
@@ -875,7 +909,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
   // conversation pane on a now read-only, "dangling" session. Mirror the Inbox
   // list: advance selection to the next chat in the (sorted, non-archived)
   // history, fall back to the previous one, and clear only when nothing is
-  // left. Routing the non-null advance through handleSelectSession keeps
+  // left. Routing the non-null advance through selectSession keeps
   // selectedAgentId in sync, so a follow-up "new chat" still defaults to the
   // right agent even when the next chat belongs to a different agent. A no-op
   // when the archived session isn't the open one — that selection stays put.
@@ -888,18 +922,18 @@ export function useChatController(opts?: { isActive?: boolean }) {
       const idx = history.findIndex((s) => s.id === session.id);
       const next = history[idx + 1] ?? null;
       if (next) {
-        handleSelectSession(next);
+        selectSession(next);
         return { moved: true, targetSessionId: next.id, direction: "next" };
       }
       const prev = history[idx - 1] ?? null;
       if (prev) {
-        handleSelectSession(prev);
+        selectSession(prev);
         return { moved: true, targetSessionId: prev.id, direction: "prev" };
       }
       setActiveSession(null);
       return { moved: true, targetSessionId: null, direction: null };
     },
-    [activeSessionId, sessions, handleSelectSession, setActiveSession],
+    [activeSessionId, sessions, selectSession, setActiveSession],
   );
 
   const archiveSession = useCallback(
@@ -947,8 +981,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // draft restore
     restoreDraftRequest,
     handleRestoreDraftApplied,
-    // compose-box focus nonce (bumped on new chat)
+    // compose-box focus nonce (bumped on new chat and chat switches)
     focusInputRequest,
+    focusComposerAfterSwitch,
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,
@@ -967,6 +1002,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleStartNewChat,
     handleSelectAgent,
     handleSelectSession,
+    handleSelectSessionFromKeyboard,
     handleProjectChange,
     advanceSelectionAfterArchive,
     archiveSession,

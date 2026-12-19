@@ -2,9 +2,10 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import type { ChatSession } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -61,9 +62,11 @@ vi.mock("./use-chat-resize", () => ({
 vi.mock("./use-chat-context-items", () => ({ useChatContextItems: () => [] }));
 vi.mock("./chat-window-messages", () => ({ ChatWindowMessages: () => null }));
 vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null }));
-const chatInputProps = vi.hoisted(() => ({ last: null as { hidden?: boolean } | null }));
+const chatInputProps = vi.hoisted(() => ({
+  last: null as { hidden?: boolean; focusRequest?: number } | null,
+}));
 vi.mock("./chat-input", () => ({
-  ChatInput: (props: { hidden?: boolean }) => {
+  ChatInput: (props: { hidden?: boolean; focusRequest?: number }) => {
     chatInputProps.last = props;
     return null;
   },
@@ -94,9 +97,9 @@ const session: ChatSession = {
   updated_at: "2026-11-01T00:00:00Z",
 };
 
-function renderWindow() {
+function renderWindow(sessions: ChatSession[] = [session]) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [session]);
+  qc.setQueryData(chatSessionsOptions("ws-1").queryKey, sessions);
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -180,5 +183,153 @@ describe("ChatWindow minimize and close", () => {
     fireEvent.click(screen.getByRole("button", { name: enChat.window.minimize_tooltip }));
 
     expect(chatInputProps.last?.hidden).toBe(true);
+  });
+});
+
+describe("ChatWindow composer focus on a chip switch", () => {
+  const other: ChatSession = { ...session, id: "session-2", title: "Billing" };
+
+  it("focuses the compose box once a chip switches the open window to its chat", () => {
+    renderWindow();
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+
+    act(() => {
+      useChatStore.getState().requestComposerFocus(other.id, "window");
+    });
+    // Still on the old chat: the intent waits for its own chat.
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+
+    act(() => {
+      useChatStore.getState().setActiveSession(other.id);
+    });
+
+    expect(chatInputProps.last?.focusRequest).toBeGreaterThan(0);
+    expect(useChatStore.getState().composerFocusIntent).toBeNull();
+  });
+
+  it("leaves an intent for the Chat page to the page", () => {
+    renderWindow();
+
+    act(() => {
+      useChatStore.getState().requestComposerFocus(session.id, "page");
+    });
+
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+    expect(useChatStore.getState().composerFocusIntent).not.toBeNull();
+    act(() => {
+      useChatStore.setState({ composerFocusIntent: null });
+    });
+  });
+
+  it("leaves focus alone when the open chat changes without a pick", () => {
+    renderWindow();
+
+    act(() => {
+      useChatStore.getState().setActiveSession(other.id);
+    });
+
+    expect(chatInputProps.last?.focusRequest ?? 0).toBe(0);
+  });
+});
+
+describe("ChatWindow Previous / Next chat keys", () => {
+  // Chips are ordered newest first: Today, Yesterday, Last week. "No chip" was
+  // never opened in the window and has nothing running or unread.
+  const chat = (id: string, title: string, created: string): ChatSession => ({
+    ...session,
+    id,
+    title,
+    created_at: created,
+    updated_at: created,
+  });
+  const today = chat("today", "Today", "2026-12-18T09:00:00Z");
+  const noChip = chat("no-chip", "No chip", "2026-12-18T08:00:00Z");
+  const yesterday = chat("yesterday", "Yesterday", "2026-12-17T09:00:00Z");
+  const lastWeek = chat("last-week", "Last week", "2026-12-11T09:00:00Z");
+  const all = [lastWeek, noChip, today, yesterday];
+
+  const press = (key: "[" | "]", target: EventTarget) => {
+    const event = new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  const inWindow = () => document.querySelector('[data-chat-switch-scope="window"]')!;
+  const focusRequest = () => chatInputProps.last?.focusRequest ?? 0;
+
+  beforeEach(() => {
+    configureShortcutPlatform("macos");
+    act(() => {
+      useChatStore.setState({
+        activeSessionId: yesterday.id,
+        chatBarKept: [today.id, yesterday.id, lastWeek.id],
+        chatBarDismissed: {},
+      });
+    });
+  });
+
+  afterEach(() => {
+    configureShortcutPlatform(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("steps through the bottom bar's chips in their order and focuses the compose box", () => {
+    renderWindow(all);
+    const before = focusRequest();
+
+    const next = press("]", inWindow());
+    expect(next.defaultPrevented).toBe(true);
+    expect(useChatStore.getState().activeSessionId).toBe(lastWeek.id);
+    expect(focusRequest()).toBeGreaterThan(before);
+
+    press("[", inWindow());
+    press("[", inWindow());
+    // A chat without a chip is skipped.
+    expect(useChatStore.getState().activeSessionId).toBe(today.id);
+  });
+
+  it("stops at either end", () => {
+    renderWindow(all);
+    press("]", inWindow());
+    press("]", inWindow());
+    expect(useChatStore.getState().activeSessionId).toBe(lastWeek.id);
+
+    act(() => {
+      useChatStore.getState().setActiveSession(today.id);
+    });
+    press("[", inWindow());
+    expect(useChatStore.getState().activeSessionId).toBe(today.id);
+  });
+
+  it("does nothing while the window is closed or the focus is outside it", () => {
+    renderWindow(all);
+    const outside = press("]", document.body);
+    expect(outside.defaultPrevented).toBe(false);
+    expect(useChatStore.getState().activeSessionId).toBe(yesterday.id);
+
+    act(() => {
+      useChatStore.setState({ isOpen: false });
+    });
+    press("]", inWindow());
+    expect(useChatStore.getState().activeSessionId).toBe(yesterday.id);
+  });
+
+  it("focuses the compose box on a touch screen too, since a keyboard made the switch", () => {
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: query.includes("coarse"),
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    renderWindow(all);
+    const before = focusRequest();
+    press("[", inWindow());
+    expect(useChatStore.getState().activeSessionId).toBe(today.id);
+    expect(focusRequest()).toBeGreaterThan(before);
   });
 });

@@ -450,6 +450,14 @@
         "label": "問 Multica",
         "description": "在懸浮聊天窗裡開始新對話。"
       },
+      "previousChat": {
+        "label": "上一個聊天",
+        "description": "在聊天頁、聊天窗和側欄的聊天清單中，開啟清單裡目前聊天上方的聊天。"
+      },
+      "nextChat": {
+        "label": "下一個聊天",
+        "description": "在聊天頁、聊天窗和側欄的聊天清單中，開啟清單裡目前聊天下方的聊天。"
+      },
       "findInIssue": {
         "label": "在任務中查詢",
         "description": "搜尋當前開啟的任務詳情。"
@@ -618,6 +626,7 @@
         "issue": "任務",
         "navigation": "導航",
         "general": "常規",
+        "chat": "聊天",
         "list": "列表與看板",
         "editor": "編輯器"
       },

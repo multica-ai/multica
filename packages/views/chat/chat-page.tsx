@@ -11,7 +11,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
-import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
+import { chatQuickActionsPendingOptions, sortChatSessions } from "@multica/core/chat/queries";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./components/use-quick-actions-failure-toast";
@@ -37,8 +37,10 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useFocusRequestAck } from "./components/use-chat-input-focus";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
+import { stepChat, useChatSwitchShortcuts } from "./components/use-chat-switch-shortcuts";
 import { OfflineBanner } from "./components/offline-banner";
 import { NoAgentBanner } from "./components/no-agent-banner";
 import { ArchivedAgentBanner } from "./components/archived-agent-banner";
@@ -87,6 +89,9 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isSurfaceActive,
   });
+  // The composer remounts under this page (narrow list ↔ conversation, the
+  // breakpoint); remember which focus request it already handled.
+  const inputFocus = useFocusRequestAck(c.focusInputRequest);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -157,6 +162,19 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
 
+  // An in-app pick that brought the person here (the command palette, the
+  // sidebar's Chat peek) left a composer focus intent. It is taken once the URL shows that chat, so the
+  // composer focuses for those picks but not for a page load, a reload,
+  // Back/Forward or a link from outside the app. Watching the intent too
+  // covers a pick of the chat that is already open.
+  const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    const intent = useChatStore.getState().takeComposerFocusIntent(urlSession, "page");
+    if (intent) c.focusComposerAfterSwitch({ fromKeyboard: intent.fromKeyboard });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the URL or the intent changes
+  }, [isCurrentChatRoute, workspaceSlug, urlSession, composerFocusIntent]);
+
   const listCollapsed = useListColumnCollapsed();
 
   // `?agent=` intent bookkeeping. The ref holds the param value already
@@ -205,6 +223,24 @@ export function ChatPage() {
     c.handleSelectSession(session);
     setComposingNew(false);
   };
+
+  // Previous / Next chat: the chat above or below the open one in the list,
+  // archived chats left out as the list leaves them out. The pane glides the
+  // way the list moved, as it does when archiving advances.
+  useChatSwitchShortcuts({
+    scope: "page",
+    enabled: isSurfaceActive,
+    onStep: (step) => {
+      const ordered = sortChatSessions(c.sessions.filter((s) => s.status !== "archived"));
+      const targetId = stepChat(ordered.map((s) => s.id), c.activeSessionId, step);
+      const target = ordered.find((s) => s.id === targetId);
+      if (!target) return;
+      supersedeAgentIntent();
+      setSessionTransition({ sessionId: target.id, direction: step === "next" ? "next" : "prev" });
+      c.handleSelectSessionFromKeyboard(target);
+      setComposingNew(false);
+    },
+  });
 
   // Single archive path for both entry points (thread-list row + conversation
   // header). When the archived chat is the one in view, move the pane off it:
@@ -524,7 +560,8 @@ export function ChatPage() {
           projectContextUnsupported={c.projectContextUnsupported}
           onProjectChange={changeProjectContext}
           isProjectUpdating={c.isProjectUpdating}
-          focusRequest={c.focusInputRequest}
+          focusRequest={inputFocus.focusRequest}
+          onFocusRequestApplied={inputFocus.onFocusRequestApplied}
           annotations={annotations}
         />
       </ReplyComposer>
