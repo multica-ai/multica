@@ -482,7 +482,11 @@ func TestFetchPRSnapshotRESTActionsPermissionDuringTokenRenewal(t *testing.T) {
 			if mints.Add(1) == 1 {
 				close(minting)
 			}
-			<-release
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"token": "new", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
@@ -505,11 +509,21 @@ func TestFetchPRSnapshotRESTActionsPermissionDuringTokenRenewal(t *testing.T) {
 		case r.URL.Path == "/repos/o/r/commits/sha1/status":
 			// The old token was accepted for this request; before its response
 			// arrives, the other PR's 401 evicts the token and starts a renewal.
+			otherDone := make(chan struct{})
 			go func() {
 				_, err := c.restGet(context.Background(), 1, "/repos/o/r/pulls/6")
 				other <- err
+				close(otherDone)
 			}()
-			<-minting
+			select {
+			case <-minting:
+			case <-otherDone:
+				t.Error("other PR finished without renewing the token")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			case <-r.Context().Done():
+				return
+			}
 			// Hold the renewal until this snapshot has had time to check the
 			// Actions permission against the emptied cache.
 			time.AfterFunc(100*time.Millisecond, func() { close(release) })
