@@ -1209,6 +1209,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		overrides.AutoUpdateCheckInterval = autoUpdateOverride
 	}
 
+	// Capture launch exports before LoadConfig adds profile values. The successor
+	// re-reads its profile and TLS preference rather than inheriting stale values.
+	handoffEnv := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 	cfg, err := daemon.LoadConfig(overrides)
 	if err != nil {
 		return err
@@ -1314,9 +1317,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 
 		args := buildDaemonStartArgs(cmd)
 		child := exec.Command(restartBin, args...)
-		// The successor re-reads disable_tls_mlkem, so a change made while
-		// this daemon ran takes effect across the update.
-		child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+		child.Env = handoffEnv
 
 		// The successor is a fresh foreground daemon that will open daemon.log
 		// through its own rotating writer; hand it the raw-stderr sink so its
@@ -1342,7 +1343,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			// duplicate cleanup here.
 			if isAccessDeniedSpawnErr(err) {
 				child = exec.Command(restartBin, args...)
-				child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+				child.Env = handoffEnv
 				child.Stdout = logFile
 				child.Stderr = logFile
 				child.SysProcAttr = daemonSysProcAttr(false)
