@@ -317,3 +317,57 @@ func TestAttachLabelToIssue_WaitsOnIssueBeforeLockingLabel(t *testing.T) {
 		t.Fatalf("%d assignments name the deleted label", n)
 	}
 }
+
+// TestCreateAutopilotRun_WaitsOnTriggerBeforeLockingAutopilot pins the run's
+// lock order against workspace teardown, which deletes the triggers
+// (DeleteWorkspaceAutopilotChildren) before it locks the autopilots. A run that
+// names a trigger must park on the trigger without holding its autopilot, or
+// teardown's autopilot lock would deadlock with it.
+func TestCreateAutopilotRun_WaitsOnTriggerBeforeLockingAutopilot(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	f := newWorkspaceDeletePathFixture(t, "runorder")
+	autopilot := insertFenceAutopilot(t, f)
+	trigger := setupRow(t, `INSERT INTO autopilot_trigger (autopilot_id, kind) VALUES ($1, 'api') RETURNING id`, autopilot)
+
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin teardown: %v", err)
+	}
+	defer holder.Rollback(ctx)
+	hq := db.New(holder)
+	if err := hq.DeleteWorkspaceAutopilotChildren(ctx, parseUUID(f.victimID)); err != nil {
+		t.Fatalf("delete triggers: %v", err)
+	}
+
+	pid, done := startFencedWriter(t, ctx, func(q *db.Queries) error {
+		_, err := q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
+			AutopilotID: parseUUID(autopilot), TriggerID: parseUUID(trigger), Source: "api", Status: "running",
+		})
+		return err
+	})
+	waitForBlockedWriter(t, ctx, pid)
+
+	// A writer holding the autopilot would make this wait; fail fast instead
+	// of leaning on the deadlock detector.
+	if _, err := holder.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+		t.Fatalf("set lock timeout: %v", err)
+	}
+	if err := hq.LockWorkspaceAutopilotsForDelete(ctx, parseUUID(f.victimID)); err != nil {
+		t.Fatalf("lock the autopilots while the run waits on its trigger: %v", err)
+	}
+	if err := hq.DeleteWorkspaceAutopilots(ctx, parseUUID(f.victimID)); err != nil {
+		t.Fatalf("delete autopilots: %v", err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatalf("commit teardown: %v", err)
+	}
+	if err := <-done; !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("run after its trigger was deleted = %v, want pgx.ErrNoRows from the fence", err)
+	}
+	if n := countRows(t, `SELECT count(*) FROM autopilot_run WHERE autopilot_id = $1`, autopilot); n != 0 {
+		t.Fatalf("%d runs name the deleted autopilot", n)
+	}
+}
