@@ -185,6 +185,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
+| `MULTICA_BACKEND_REPLICAS` | `1` | 이 배포에서 실행되는 백엔드 프로세스 수. `1`보다 크면 유효한 `REDIS_URL` 없이 백엔드가 시작을 거부합니다. 그렇지 않으면 각 프로세스가 실시간 이벤트를 자신에게 연결된 클라이언트에만 전달하기 때문입니다. Helm chart는 `backend.replicas`로 자동 설정하며, 다른 방식으로 여러 백엔드를 실행할 때는 직접 설정하세요 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 아무도 열어 두지 않은 실행의 라이브 transcript를 daemon이 보고하는 간격. 누군가 열어 둔 실행과 chat 답변은 `150ms`를 유지합니다. `REDIS_URL`이 필요하며, `150ms`로 설정하면 모든 실행이 라이브로 유지됩니다 |
 | `RATE_LIMIT_AUTH` | `5` | IP당 1분에 인증 코드 전송 또는 Google 로그인 시작 허용 횟수 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | IP당 1분에 인증 코드 검증 허용 횟수 |

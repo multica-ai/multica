@@ -185,6 +185,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 設為 `true` 後強制使用 Redis Cluster 客戶端，單配置地址也適用；叢集模式只能使用資料庫 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 託管 Redis 禁止 `CLIENT SETNAME` 時設為 `true` |
+| `MULTICA_BACKEND_REPLICAS` | `1` | 本部署執行的後端程序數。大於 `1` 時，沒有有效的 `REDIS_URL` 後端會拒絕啟動，否則每個程序只會把即時事件發給連到自己的客戶端。Helm chart 會依 `backend.replicas` 自動設定；用其他方式執行多個後端時請自行設定 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 沒人開啟的執行，daemon 回報即時 transcript 的間隔；有人開啟的執行和 chat 回覆維持 `150ms`。需要 `REDIS_URL`；設為 `150ms` 則所有執行都維持即時 |
 | `RATE_LIMIT_AUTH` | `5` | 單 IP 每分鐘傳送驗證碼或發起 Google 登入的次數 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 單 IP 每分鐘驗證驗證碼的次數 |
