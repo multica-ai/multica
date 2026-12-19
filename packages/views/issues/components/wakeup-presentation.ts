@@ -254,6 +254,8 @@ export function useWakeupText(workspaceId?: string) {
           key: c.state === "ended" ? ("other_ended" as const) : c.state === "in_review" ? ("other_in_review" as const) : c.state === "blocked" ? ("other_blocked" as const) : ("other_done" as const),
           values: { issue: c.identifier || t(($) => $.wakeups.cond.another_issue) },
         };
+      case "callback":
+        return { key: "callback" as const, values: { what: c.label || t(($) => $.wakeups.cond.callback_default) } };
     }
     return { key: "children_all" as const, values: {} };
   };

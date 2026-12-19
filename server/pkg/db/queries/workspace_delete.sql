@@ -394,6 +394,11 @@ deleted_draft_restores AS (
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
+-- Callback credentials of the workspace's issue and chat wakeups; no FK, so
+-- matched on workspace_id like the wakeups themselves.
+deleted_wakeup_callbacks AS (
+    DELETE FROM wakeup_callback WHERE workspace_id = $1
+),
 -- Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 -- than the session set because that column exists precisely so this statement
 -- does not have to join through chat_session, which it deletes in this same CTE.

@@ -84,7 +84,13 @@ type ChatWakeupInput struct {
 	IntervalSeconds  int64           `json:"interval_seconds,omitempty"`
 	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
 	ExpiresInSeconds int64           `json:"expires_in_seconds,omitempty"`
+	// callbackHash is the SHA-256 of a callback condition's token, minted
+	// and returned once by the handler.
+	callbackHash []byte
 }
+
+// SetCallbackHash gives a new callback wakeup the hash of its token.
+func (in *ChatWakeupInput) SetCallbackHash(hash []byte) { in.callbackHash = hash }
 
 type chatWakeupPlan struct {
 	kind      string
@@ -322,6 +328,16 @@ func (s *ChatWakeupService) Create(ctx context.Context, task db.AgentTaskQueue, 
 		if err != nil {
 			return err
 		}
+		if isCallbackCondition(created.Condition) {
+			condition, err := insertWakeupCallback(ctx, tx, created.WorkspaceID, "chat", created.ID, in.callbackHash, created.Condition)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, "UPDATE chat_wakeup SET condition=$2 WHERE id=$1", created.ID, condition); err != nil {
+				return err
+			}
+			created.Condition = condition
+		}
 		created, err = s.baseline(ctx, tx, qtx, created)
 		return err
 	})
@@ -383,6 +399,9 @@ func (s *ChatWakeupService) Update(ctx context.Context, task db.AgentTaskQueue, 
 		}
 		if plan.kind != current.Kind {
 			return chatWakeupInputError("a wakeup cannot change between condition, time and check; cancel it and create a new one")
+		}
+		if isCallbackCondition(current.Condition) || isCallbackCondition(plan.condition) {
+			return chatWakeupInputError("a callback wakeup cannot be edited or created by an update; its token is single-use, so cancel it and create a new one")
 		}
 		if plan.kind == "condition" {
 			agent, err := qtx.GetAgent(ctx, current.AgentID)
@@ -717,6 +736,10 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		return nil, err
 	}
 	next := now.Add(chatWakeupPollInterval)
+	if isCallbackCondition(w.Condition) {
+		// Delivery moves the wakeup up; there is nothing to look up in between.
+		next = now.Add(callbackSafetyPoll)
+	}
 	if next.After(w.ExpiresAt.Time) {
 		next = w.ExpiresAt.Time
 	}
