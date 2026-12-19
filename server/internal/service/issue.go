@@ -510,10 +510,13 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_properties_size_limit" {
 			return IssueCreateResult{}, ErrIssuePropertiesTooLarge
 		}
-		// The insert writes nothing when the parent checked above was deleted
-		// in the meantime (CreateIssue's FOR KEY SHARE on it, MUL-11573).
-		if errors.Is(err, pgx.ErrNoRows) {
-			return IssueCreateResult{}, ErrParentIssueNotFound
+		// The insert writes nothing when its workspace or the parent checked
+		// above was deleted in the meantime (CreateIssue's FOR KEY SHARE on
+		// both). Only a parent that is gone is reported as one.
+		if errors.Is(err, pgx.ErrNoRows) && p.ParentIssueID.Valid {
+			if _, parentErr := qtx.GetIssue(ctx, p.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+				return IssueCreateResult{}, ErrParentIssueNotFound
+			}
 		}
 		// Typed before it is returned so both halves can act on it: Create decides
 		// whether to heal and retry, and the transport reports a board-integrity
