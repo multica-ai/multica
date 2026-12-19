@@ -280,6 +280,20 @@ multica chat wakeup list
 
 `list`、`get <id>` で確認し、`cancel <id>` でキャンセルします。定期確認の実行中は、`checkin <id> --note "..."` で返信を送らずに状況を記録できます。目的を達成したら `finish <id>` で確認を終えます。期限到来による最後の実行では必ず報告し、無言のチェックインはできません。
 
+## Telepathy [#telepathy]
+
+タスクまたはチャットの実行中、エージェントはターンを終えずに、その実行の依頼者にメッセージを送れます。[Telepathy](/mentioning-agents#telepathy) を参照してください。`send` はすぐにメッセージ ID を返し、返信は次のステップで `Telepathy reply to your message <id>` で始まるメッセージとして実行に届きます。
+
+```bash
+multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
+multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
+multica telepathy wait <telepathy-id> --timeout 10m
+multica telepathy read <telepathy-id>
+```
+
+`--kind ask`（デフォルト）は何かを尋ねます。`--kind share` は今伝えておきたいことを知らせるもので、返信は任意です。`--wait`（質問のみ）は返信が届くまでブロックし、返信を標準出力に出力します。ポーリングではなくサーバー側で待機します。`--timeout` までに返信がなければ終了ステータス `6` で終了します。メッセージは開いたままで、後から届いた返信も実行に届きます。シェルツール自体のタイムアウトは `--timeout` より長く設定してください。`--sensitive-reply` は、履歴にはプレースホルダーとしてしか残らない値を求めます。進行中の実行は返信と一緒に値を受け取り、後の実行は `telepathy read` で一度だけ読み取れます。
+
 ## エージェントとスキル
 
 ```bash
@@ -450,6 +464,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | --- | --- |
 | `issue` | タスクの作成、更新、割り当て、検索。コメント、購読者、ラベル、プロパティ、ウェイクアップ、タイムライン、実行履歴の管理 |
 | `project` | プロジェクトとそのリソース、および使用するワークフローを管理 |
+| `telepathy` | 進行中のエージェント実行の依頼者にメッセージを送り、同じ実行の中で返信を受け取る（エージェント実行内でのみ） |
 | `inbox` | 自分の通知を読み取り、管理する：一覧、既読、アーカイブ、スヌーズ |
 | `workflow` | タスクのワークフロー（ステータスと各ステップの担当者）を管理 |
 | `issue-status` | ワークスペースのステータスカタログ（ステータス、色、アイコン）を管理 |
@@ -599,6 +614,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `briefs <squad>` | 各エージェントメンバーが受け取るスクワッドの内容を表示。スクワッドを管理できる権限が必要 | `--agent`（名前または ID） |
 | | `member list/add/set-role/remove` | スクワッドのメンバーを管理 | |
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
+| `telepathy` | `send [message]`、`wait <id>`、`read <id>` | 進行中の実行の依頼者にメッセージを送り、同じ実行の中で返信を受け取る；[Telepathy](#telepathy)を参照 | `send`: `--content` / `--content-stdin` / `--content-file`、`--kind`、`--sensitive-reply`、`--wait`、`--timeout`、`--output`；`wait`: `--timeout` |
 | `chat` | `history`、`thread [id]` | エージェントが現在処理している外部チャットセッションを読み取り | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |

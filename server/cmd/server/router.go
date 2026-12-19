@@ -625,6 +625,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
 	}
 	if rdb != nil {
+		// A held Telepathy wait and the reply that ends it rarely land on the
+		// same replica; one subscription per process relays the signal.
+		h.TelepathySignals = handler.NewRedisTelepathySignals(context.Background(), rdb)
 		h.Restarts = handler.NewRestartStore(rdb)
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
@@ -1877,6 +1880,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// this when an agent picks one of its tools; the server makes the
 		// signed request so the daemon never holds the signing secret.
 		r.Post("/tasks/{id}/plugin-hooks", h.InvokeAgentPluginHook)
+		// Telepathy marker form: the daemon read a marker line in the run's own
+		// output and sends the message on the run's behalf.
+		r.Post("/tasks/{taskId}/telepathy", h.DaemonSendTelepathy)
+		r.Get("/tasks/{taskId}/telepathy/{id}/reply", h.DaemonWaitTelepathyReply)
 		// The broker asks for an mcp hook's credential at connection time, so
 		// a secret never sits in a task record.
 		r.Get("/tasks/{id}/plugin-mcp/{contributionId}/credential", h.ResolvePluginMCPCredential)
@@ -2592,6 +2599,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Task messages (user-facing, not daemon auth)
+			// Telepathy: a live run messages its person and gets the reply
+			// back in the same run. Agent task tokens only; the person replies
+			// through the ordinary comment and chat message endpoints.
+			r.Post("/api/telepathy", h.SendTelepathy)
+			r.Get("/api/telepathy/{id}/reply", h.WaitTelepathyReply)
+			r.Post("/api/telepathy/{id}/read", h.ReadTelepathyReply)
 			r.Get("/api/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
 			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/messages", h.PurgeTaskTranscript)
 			r.Get("/api/tasks/{taskId}/context-receipt", h.GetTaskContextReceipt)

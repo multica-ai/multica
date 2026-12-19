@@ -96,6 +96,7 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
+import { telepathyNotificationTitle } from "../telepathy/steps";
 import { memberLimitKeys } from "../billing/member-limit";
 import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
@@ -691,15 +692,63 @@ export async function handleInboxNew(
     slug: slug ?? "",
     itemId: item.id,
     issueKey: item.issue_id ?? item.id,
-    title: item.title,
+    title: item.type === "telepathy" ? telepathyInboxNotificationTitle(qc, item) : item.title,
     body: item.body ?? "",
   };
   showSystemNotification(payload);
 }
 
+/** An agent's name from the workspace's cached agent list, when it is loaded. */
+function cachedAgentName(qc: QueryClient, wsId: string, agentId: string | null | undefined): string | null {
+  if (!wsId || !agentId) return null;
+  const agents = qc.getQueryData<{ id: string; name: string }[]>(workspaceKeys.agents(wsId));
+  return agents?.find((agent) => agent.id === agentId)?.name ?? null;
+}
+
+/**
+ * "Telepathy · {agent}" for a Telepathy inbox item, so the banner says at once
+ * that a live run is messaging the person. Falls back to the item's title
+ * (the issue) when the agent list is not cached.
+ */
+export function telepathyInboxNotificationTitle(qc: QueryClient, item: InboxItem): string {
+  const agentName = item.actor_type === "agent" ? cachedAgentName(qc, item.workspace_id, item.actor_id) : null;
+  return telepathyNotificationTitle(agentName ?? item.title);
+}
+
+/**
+ * "Telepathy · {agent}" for a Telepathy chat message's alert. The agent is the
+ * session's, from the cached session list; the session title stands in when
+ * either list is not cached.
+ */
+function telepathyChatNotificationTitle(qc: QueryClient, payload: ChatReplyNotificationPayload): string {
+  const sessions = qc.getQueryData<{ id: string; agent_id: string }[]>(chatKeys.sessions(payload.workspace_id));
+  const agentId = sessions?.find((session) => session.id === payload.chat_session_id)?.agent_id;
+  return telepathyNotificationTitle(cachedAgentName(qc, payload.workspace_id, agentId) ?? payload.title);
+}
+
+/**
+ * Telepathy chat messages seen on `chat:message`, by message id, so the
+ * owner's alert for one can be titled as Telepathy. The alert itself does not
+ * say which kind of message it is on servers that predate `message_kind`.
+ */
+export function createTelepathyChatMessageTracker(limit = 500) {
+  const ids = new Set<string>();
+  return {
+    note(payload: Pick<ChatMessageEventPayload, "message_id" | "message_kind">) {
+      if (payload.message_kind !== "telepathy" || !payload.message_id) return;
+      ids.add(payload.message_id);
+      if (ids.size > limit) ids.delete(ids.values().next().value!);
+    },
+    has(messageId: string) {
+      return ids.has(messageId);
+    },
+  };
+}
+
 export function createChatReplyNotifier(
   qc: QueryClient,
   getUserId: () => string | undefined,
+  isTelepathyMessage: (messageId: string) => boolean = () => false,
 ): (payload: ChatReplyNotificationPayload) => Promise<void> {
   const seen = new Set<string>();
   return async (payload) => {
@@ -719,11 +768,12 @@ export function createChatReplyNotifier(
       // Match the existing default-on system-notification behavior.
     }
     if (getUserId() !== userId || systemNotificationSuppressedByFocus()) return;
+    const telepathy = payload.message_kind === "telepathy" || isTelepathyMessage(messageId);
     showSystemNotification({
       slug,
       itemId: `chat:${messageId}`,
       chatSessionId: payload.chat_session_id,
-      title: payload.title,
+      title: telepathy ? telepathyChatNotificationTitle(qc, payload) : payload.title,
       body: payload.body,
     });
   };
@@ -2226,8 +2276,10 @@ export function useRealtimeSync(
       if (id) qc.invalidateQueries({ queryKey: chatKeys.sessions(id) });
     };
 
+    const telepathyChatMessages = createTelepathyChatMessageTracker();
     const unsubChatMessage = ws.on("chat:message", (p) => {
       const payload = p as ChatMessageEventPayload;
+      telepathyChatMessages.note(payload);
       chatWsLogger.info("chat:message (global)", {
         chat_session_id: payload.chat_session_id,
         role: payload.role,
@@ -2240,7 +2292,11 @@ export function useRealtimeSync(
       // by the task lifecycle handlers below (MUL-4159).
     });
 
-    const notifyChatReply = createChatReplyNotifier(qc, () => authStore.getState().user?.id);
+    const notifyChatReply = createChatReplyNotifier(
+      qc,
+      () => authStore.getState().user?.id,
+      (messageId) => telepathyChatMessages.has(messageId),
+    );
     const unsubChatReplyNotification = ws.on("chat:reply_notification", (p) => {
       void notifyChatReply(p as ChatReplyNotificationPayload);
     });

@@ -121,6 +121,7 @@
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",
+    "telepathy": "Message d'une exécution en cours",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
@@ -143,7 +144,10 @@
     "created_with_agent": "Créé avec un agent : {{identifier}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
-    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"
+    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées",
+    "telepathy_ask": "Telepathy · Question",
+    "telepathy_share": "Telepathy · Pour info",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Nouvelle tentative démarrée avec le contexte d'origine",

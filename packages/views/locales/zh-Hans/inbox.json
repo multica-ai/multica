@@ -119,6 +119,7 @@
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
     "app_action_requested": "等待你确认",
     "agent_question": "等你回答",
+    "telepathy": "来自运行中的消息",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
     "app_action_result": "应用操作结果",
@@ -141,7 +142,10 @@
     "created_with_agent": "通过智能体创建：{{identifier}}",
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
     "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
-    "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束"
+    "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
+    "telepathy_ask": "Telepathy · 提问",
+    "telepathy_share": "Telepathy · 供参考",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "已使用原始上下文开始重试",

@@ -9092,6 +9092,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("refusing to spawn agent: task has no workspace_id (task_id=%s)", task.ID)
 	}
 
+	// Telepathy markers in the run's output are read by every execution of
+	// this task, so a retry never sends the same message twice. Sends still
+	// in flight when the run ends get a short grace before the task settles.
+	if telepathyMarkers := newTaskTelepathyMarkers(task, provider, d.client, taskLog); telepathyMarkers != nil {
+		ctx = withTelepathyMarkers(ctx, telepathyMarkers)
+		defer telepathyMarkers.Wait(10 * time.Second)
+	}
+
 	prepareTimeout := d.effectiveTaskPrepareTimeout()
 	prepareCtx, cancelPrepare := context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
 	prepareComplete := false
@@ -9234,6 +9242,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ChatChannelDeliversFiles:      task.ChatChannelDeliversFiles,
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
+		TelepathyEnabled:              task.TelepathyEnabled,
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotTitle:                task.AutopilotTitle,
@@ -9444,6 +9453,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskLog.Warn("could not merge plugin hook MCP config", "error", mergeErr)
 			} else {
 				remoteMCPConfig = merged
+			}
+		}
+		// Telepathy tools: a run that loads Multica-managed MCP can message the
+		// person it works for and keep going. Every runtime can still use the
+		// CLI and the output marker, so a failure here only drops the tool.
+		if telepathyAvailable(task) && loadsManagedMcp {
+			telepathyConfig, telepathyServer, telepathyErr := startTaskTelepathyMCP(ctx, task.ID, d.client, taskLog)
+			if telepathyErr != nil {
+				taskLog.Warn("telepathy tool unavailable", "error", telepathyErr)
+			}
+			if telepathyServer != nil {
+				defer telepathyServer.Close()
+			}
+			if len(telepathyConfig) > 0 {
+				merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, telepathyConfig)
+				if mergeErr != nil {
+					taskLog.Warn("could not merge telepathy MCP config", "error", mergeErr)
+				} else {
+					remoteMCPConfig = merged
+				}
 			}
 		}
 		if task.Agent != nil {
@@ -11426,6 +11455,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
+	telepathyMarkers := telepathyMarkersFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
 	// drain loop with a single cancel. Without this layer the backend would
@@ -11782,6 +11812,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					telepathyMarkers.Seal()
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
@@ -11847,6 +11878,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageThinking:
+					telepathyMarkers.Feed("thinking", msg.Content)
 					appendPending("thinking", msg.Content, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
@@ -11855,6 +11887,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					if msg.Content != "" {
 						taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
 					}
+					telepathyMarkers.Feed("text", msg.Content)
 					appendPending("text", msg.Content, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
@@ -11878,6 +11911,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 		}
 	drainDone:
+		telepathyMarkers.Seal()
 		close(done)
 		// Let any tick-driven flush finish before the final one: a flush still
 		// in flight would otherwise keep posting batches after this goroutine

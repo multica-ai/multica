@@ -61,6 +61,8 @@ import { useT } from "@/lib/i18n";
 import { ReactionBar } from "./reaction-bar";
 import { useCommentLongPress } from "./comment-context-menu";
 import { useCommentSelectStore } from "@/data/comment-select-store";
+import { IssueTelepathyBody } from "@/components/telepathy/issue-telepathy";
+import { TelepathySensitiveReply } from "@/components/telepathy/telepathy-card";
 
 interface Props {
   entry: TimelineEntry;
@@ -531,34 +533,67 @@ function CommentBody({
     );
   }
 
+  const authorRow = (
+    <View className="flex-row items-center gap-2">
+      <ActorAvatar
+        type={entry.actor_type as "member" | "agent"}
+        id={entry.actor_id}
+        name={entry.actor_name}
+        avatarUrl={entry.actor_avatar_url}
+        size={24}
+        showPresence
+      />
+      <Text className="text-sm font-medium text-foreground">{name}</Text>
+      <Text className="text-xs text-muted-foreground">
+        · {timeAgo(entry.created_at)}
+        {edited ? " · (edited)" : ""}
+      </Text>
+    </View>
+  );
+
+  // A live run's Telepathy message renders as its card with a reply box. The
+  // box must sit outside the long-press wrapper (a press in the input must
+  // not open the action sheet), so the author row and the card's message
+  // area carry the long-press instead of the whole body. A sensitive reply's
+  // stored text is a placeholder, so it renders as a lock line.
+  const telepathy = entry.telepathy ?? null;
+  const longPressHandler = isSelecting ? undefined : longPress.onLongPress;
+
   const body = (
     <View className="gap-2">
-      <View className="flex-row items-center gap-2">
-        <ActorAvatar
-          type={entry.actor_type as "member" | "agent"}
-          id={entry.actor_id}
-          name={entry.actor_name}
-          avatarUrl={entry.actor_avatar_url}
-          size={24}
-          showPresence
-        />
-        <Text className="text-sm font-medium text-foreground">{name}</Text>
-        <Text className="text-xs text-muted-foreground">
-          · {timeAgo(entry.created_at)}
-          {edited ? " · (edited)" : ""}
-        </Text>
-      </View>
-      {entry.content ? (
-        <Markdown
-          content={entry.content}
+      {telepathy && longPressHandler ? (
+        <Pressable onLongPress={longPressHandler} delayLongPress={500}>
+          {authorRow}
+        </Pressable>
+      ) : (
+        authorRow
+      )}
+      {telepathy ? (
+        <IssueTelepathyBody
+          issueId={issueId}
+          entry={entry}
+          telepathy={telepathy}
           attachments={attachments}
           selectable={isSelecting}
+          onMessageLongPress={longPressHandler}
         />
-      ) : null}
-      <CommentAttachmentList
-        attachments={entry.attachments}
-        content={entry.content}
-      />
+      ) : entry.telepathy_reply?.sensitive ? (
+        <TelepathySensitiveReply />
+      ) : (
+        <>
+          {entry.content ? (
+            <Markdown
+              content={entry.content}
+              attachments={attachments}
+              selectable={isSelecting}
+            />
+          ) : null}
+          <CommentAttachmentList
+            attachments={entry.attachments}
+            content={entry.content}
+          />
+        </>
+      )}
       {failed ? (
         <FailedActions
           error={failed.error}
@@ -575,7 +610,7 @@ function CommentBody({
     </View>
   );
 
-  if (isSelecting) return body;
+  if (isSelecting || telepathy) return body;
 
   return (
     <Pressable onLongPress={longPress.onLongPress} delayLongPress={500}>

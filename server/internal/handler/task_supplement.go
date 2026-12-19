@@ -670,7 +670,7 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 			writeError(w, http.StatusInternalServerError, "failed to claim chat guidance")
 		} else {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
-			content := row.Content
+			content := h.telepathyClaimContent(r.Context(), wsUUID, row.MessageID, row.Content)
 			atts, attsOK := loadChatSupplementAttachments(r.Context(), h.Queries, row.MessageID, wsUUID)
 			if attsOK {
 				content = supplementContentWithAttachments(content, atts)
@@ -697,7 +697,7 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
-	content := row.Content
+	content := h.telepathyClaimContent(r.Context(), wsUUID, row.CommentID, row.Content)
 	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
 	if attsOK {
 		content = supplementContentWithAttachments(content, atts)
@@ -752,6 +752,9 @@ func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to acknowledge additional message")
 		return
 	}
+	if req.Delivered {
+		h.forgetDeliveredTelepathyValue(r.Context(), row.WorkspaceID, commentID)
+	}
 	h.publishTaskSupplementUpdate(r, row)
 	writeJSON(w, http.StatusOK, supplementReceipt(row))
 }
@@ -793,6 +796,11 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 	for _, next := range queued {
 		h.TaskService.BroadcastTaskQueued(r.Context(), next)
 		h.TaskService.NotifyTaskEnqueued(r.Context(), next)
+	}
+	if delivered {
+		if session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID); err == nil {
+			h.forgetDeliveredTelepathyValue(r.Context(), session.WorkspaceID, messageID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
 }

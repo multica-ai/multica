@@ -246,7 +246,9 @@
       "searching_code": "Ищет по коду",
       "making_edits": "Вносит правки",
       "searching_web": "Ищет в интернете",
-      "fallback": "Работает"
+      "fallback": "Работает",
+      "telepathy_send": "Отправляет сообщение Telepathy",
+      "telepathy_wait": "Ждёт вашего ответа"
     }
   },
   "list": {

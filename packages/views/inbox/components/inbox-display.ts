@@ -27,6 +27,20 @@ export function stripQuickCreatePrefix(title: string, identifier?: string): stri
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+/**
+ * The kind of a Telepathy inbox item: the `kind` detail when the server sent
+ * one, else read from the severity the server gives each kind (an ask needs
+ * the person, a share only informs them). Null when neither says.
+ */
+export function telepathyInboxKind(item: Pick<InboxItem, "type" | "details" | "severity">): "ask" | "share" | null {
+  if (item.type !== "telepathy") return null;
+  const kind = item.details?.kind;
+  if (kind === "ask" || kind === "share") return kind;
+  if (item.severity === "action_required") return "ask";
+  if (item.severity === "info") return "share";
+  return null;
+}
+
 // The issue's current title when the server sent one, else the snapshot the
 // notification was written with. Issue-backed notification titles are that
 // issue's title, so a rename must not wait for the next notification.

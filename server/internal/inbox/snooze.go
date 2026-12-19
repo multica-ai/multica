@@ -30,6 +30,7 @@ var wakingTypes = map[string]bool{
 	"task_failed":          true,
 	"app_action_requested": true,
 	"agent_question":       true,
+	"telepathy":            true,
 	"app_action_reminder":  true,
 	"children_done":        true,
 	"blockers_done":        true,

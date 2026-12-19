@@ -280,6 +280,20 @@ As condições suportam `--until-issue` com `--state` ou `--status`, `--until-ch
 
 Use `list`, `get <id>` ou `cancel <id>` para inspecionar ou cancelar um despertar. Durante uma verificação periódica, `checkin <id> --note "..."` registra uma atualização silenciosa sem enviar resposta; `finish <id>` encerra a verificação quando o objetivo é atingido. O turno final do prazo precisa responder de volta e não pode fazer check-in silencioso.
 
+## Telepathy [#telepathy]
+
+Dentro de uma execução de tarefa ou de chat, um agente pode enviar uma mensagem à pessoa para quem a execução trabalha sem encerrar o turno; veja [Telepathy](/mentioning-agents#telepathy). `send` retorna o ID da mensagem na hora, e a resposta chega à execução na próxima etapa como uma mensagem que começa com `Telepathy reply to your message <id>`.
+
+```bash
+multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
+multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
+multica telepathy wait <telepathy-id> --timeout 10m
+multica telepathy read <telepathy-id>
+```
+
+`--kind ask` (o padrão) pede algo; `--kind share` informa algo à pessoa agora, e responder é opcional. `--wait` (somente perguntas) bloqueia até a resposta chegar e a imprime no stdout. Ele aguarda no servidor em vez de fazer polling. Se `--timeout` passar sem resposta, o comando sai com status `6`; a mensagem continua aberta, e uma resposta posterior ainda chega à execução. Configure o timeout da própria ferramenta de shell acima de `--timeout`. `--sensitive-reply` pede um valor que o histórico guarda apenas como espaço reservado: uma execução em andamento recebe o valor junto com a resposta, e uma execução posterior o lê uma única vez com `telepathy read`.
+
 ## Agentes e skills
 
 ```bash
@@ -450,6 +464,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | --- | --- |
 | `issue` | Criar, atualizar, atribuir e buscar tarefas; gerenciar comentários, inscritos, etiquetas, propriedades, despertares, linha do tempo e execuções |
 | `project` | Gerenciar projetos, seus recursos e o fluxo de trabalho que usam |
+| `telepathy` | Enviar mensagem à pessoa para quem uma execução de agente em andamento trabalha e receber a resposta na mesma execução (somente dentro de execuções de agente) |
 | `inbox` | Ler e gerenciar suas notificações: listar, marcar como lida, arquivar, adiar |
 | `workflow` | Gerenciar fluxos de trabalho de tarefas: status e quem cuida de cada etapa |
 | `issue-status` | Gerenciar o catálogo de status do espaço de trabalho: status, cor e ícone |
@@ -607,6 +622,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `briefs <squad>` | Mostrar o contexto do squad recebido por cada agente membro; exige permissão para gerenciar o squad | `--agent` (nome ou ID) |
 | | `member list/add/set-role/remove` | Gerenciar membros do squad | |
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
+| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | Enviar mensagem à pessoa para quem uma execução em andamento trabalha e receber a resposta na mesma execução; veja [Telepathy](#telepathy) | `send`: `--content` / `--content-stdin` / `--content-file`, `--kind`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
 | `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |

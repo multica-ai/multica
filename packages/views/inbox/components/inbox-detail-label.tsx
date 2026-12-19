@@ -6,7 +6,9 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import type { InboxItem, InboxItemType, IssueStatus, IssuePriority } from "@multica/core/types";
-import { getQuickCreateOutcomeDetail } from "./inbox-display";
+import { cn } from "@multica/ui/lib/utils";
+import { getQuickCreateOutcomeDetail, telepathyInboxKind } from "./inbox-display";
+import { TelepathyIcon, telepathyTone } from "../../common/telepathy-tone";
 import { useLocale, useT } from "../../i18n";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { priorityLabel } from "../../issues/utils/priority-label";
@@ -48,6 +50,7 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     project_owner_joined: t(($) => $.types.project_owner_joined),
     app_action_requested: t(($) => $.types.app_action_requested),
     agent_question: t(($) => $.types.agent_question),
+    telepathy: t(($) => $.types.telepathy),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
     app_action_result: t(($) => $.types.app_action_result),
@@ -163,6 +166,26 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       const stage = details.stage != null ? String(details.stage) : "";
       if (stage) return <span>{t(($) => $.labels.children_done_stage, { stage })}</span>;
       return <span>{typeLabels[item.type]}</span>;
+    }
+    // A live run's message: Telepathy's icon and accent, its kind when the
+    // item carries one, then the message itself.
+    case "telepathy": {
+      const kind = telepathyInboxKind(item);
+      const label =
+        kind === "ask"
+          ? t(($) => $.labels.telepathy_ask)
+          : kind === "share"
+            ? t(($) => $.labels.telepathy_share)
+            : t(($) => $.labels.telepathy);
+      return (
+        <span data-testid="telepathy-inbox-label" data-telepathy-kind={kind ?? undefined}>
+          <span className={cn("font-medium", telepathyTone.text)}>
+            <TelepathyIcon aria-hidden className={cn(INLINE_ICON_CLASS, "mr-1", telepathyTone.icon)} />
+            {label}
+          </span>
+          {item.body ? <> · {item.body}</> : null}
+        </span>
+      );
     }
     default:
       return <span>{typeLabels[item.type] ?? item.type}</span>;

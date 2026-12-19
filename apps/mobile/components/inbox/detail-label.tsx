@@ -10,6 +10,7 @@
  * Copy is i18n-driven and mirrors the web namespace structure.
  */
 import { View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import type {
   InboxItem,
   InboxItemType,
@@ -23,6 +24,8 @@ import { useActorLookup } from "@/data/use-actor-name";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import { i18n, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { THEME } from "@/lib/theme";
+import { useColorScheme } from "@/lib/use-color-scheme";
 
 // Mirrors PRIORITY_CONFIG.label in packages/core/issues/config/priority.ts
 const PRIORITY_LABEL: Record<IssuePriority, string> = {
@@ -66,6 +69,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   project_owner_joined: "type.project_owner_joined",
   app_action_requested: "type.app_action_requested",
   agent_question: "type.agent_question",
+  telepathy: "type.telepathy",
   app_action_reminder: "type.app_action_reminder",
   app_connect_requested: "type.app_connect_requested",
   app_action_result: "type.app_action_result",
@@ -97,6 +101,7 @@ export function InboxDetailLabel({
   // and glyph all resolve through the workspace catalog. (MUL-6243)
   const { categoryOf, colorOf, labelOf, iconOf } = useIssueStatuses();
   const details = item.details ?? {};
+  const { colorScheme } = useColorScheme();
 
   // Cases with inline icons → Row layout.
   if (item.type === "status_changed" && details.to) {
@@ -129,6 +134,19 @@ export function InboxDetailLabel({
         <PriorityIcon priority={priority} size={12} />
         <Text className="text-xs text-muted-foreground" numberOfLines={1}>
           {t(PRIORITY_LABEL[priority])}
+        </Text>
+      </View>
+    );
+  }
+
+  // A live run's message to the person: the Telepathy icon and accent, so it
+  // stands apart from ordinary comment notifications.
+  if (item.type === "telepathy") {
+    return (
+      <View className={cn("flex-row items-center gap-1", className)}>
+        <Ionicons name="radio-outline" size={12} color={THEME[colorScheme].brand} />
+        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+          {t(TYPE_KEY[item.type])}
         </Text>
       </View>
     );
