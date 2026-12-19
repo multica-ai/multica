@@ -380,7 +380,7 @@ docker compose -f docker-compose.selfhost.yml exec -T postgres \
   pg_dump -U multica multica > multica-backup.sql && gzip multica-backup.sql
 ```
 
-Use seus próprios valores de `POSTGRES_USER` / `POSTGRES_DB` do `.env` se você tiver alterado os padrões `multica`. Os dados ficam no volume nomeado `multica_pgdata`, que sobrevive a `docker compose down` — mas não a `down -v`.
+Use seus próprios valores de `POSTGRES_USER` / `POSTGRES_DB` do `.env` se você tiver alterado os padrões `multica`. Os dados ficam no volume nomeado `multica_pgdata` (`<name>_pgdata` se o `.env` definir `COMPOSE_PROJECT_NAME=<name>`, o que o `make selfhost` faz quando outra cópia do repositório na máquina já usa `multica`), que sobrevive a `docker compose down` — mas não a `down -v`.
 
 <Callout type="warning">
 **Não redirecione `pg_dump` diretamente para `gzip` com pipe.** Um shell reporta o código de saída do *último* comando de um pipeline, então `pg_dump … | gzip > backup.sql.gz` retorna `0` mesmo quando o dump falhou — deixando um arquivo compactado válido de 20 bytes sem nada dentro. Redirecionar para um arquivo primeiro faz com que o código de saída do próprio `pg_dump` seja o que conta, e o `&&` só compacta um dump que realmente deu certo.

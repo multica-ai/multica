@@ -147,7 +147,9 @@ $runnerScript = Join-Path ([System.IO.Path]::GetTempPath()) "multica-install-ps1
 param(
     [string]$InstallerPath,
     [string]$WorkDir,
-    [string]$ProbeLog
+    [string]$ProbeLog,
+    [string]$ComposeLog,
+    [string]$Mode = "with-server"
 )
 
 Set-StrictMode -Version Latest
@@ -194,16 +196,61 @@ function Get-StubFrontendPort {
     return "3000"
 }
 
+# Containers of other Compose projects. MULTICA_TEST_OWNERS holds
+# "project=working_dir" entries separated by ";".
+function Get-StubContainers {
+    $list = @()
+    if ($env:MULTICA_TEST_OWNERS) {
+        $i = 0
+        foreach ($entry in ($env:MULTICA_TEST_OWNERS -split ';')) {
+            $i++
+            $project, $dir = $entry -split '=', 2
+            $list += [pscustomobject]@{ Id = "c$i"; Project = $project; Dir = $dir }
+        }
+    }
+    return $list
+}
+
+# The project Compose resolves: environment, then .env, then `name: multica`.
+function Get-StubProjectName {
+    if ($env:COMPOSE_PROJECT_NAME) { return $env:COMPOSE_PROJECT_NAME }
+    $line = Get-Content (Join-Path $WorkDir ".env") | Where-Object { $_ -match "^COMPOSE_PROJECT_NAME=" } | Select-Object -Last 1
+    if ($line) { return $line.Substring("COMPOSE_PROJECT_NAME=".Length) }
+    return "multica"
+}
+
 # Stand in for the external commands the installer shells out to.
 $script:StubStackUp = $false
 function docker {
     $global:LASTEXITCODE = 0
     $args_ = @($args)
     if ($args_.Count -ge 1 -and $args_[0] -eq "info") { return }
+    if ($args_.Count -ge 1 -and $args_[0] -eq "ps") {
+        $filter = @($args_ | Where-Object { "$_" -like "label=com.docker.compose.project=*" }) | Select-Object -First 1
+        $project = "$filter" -replace '^label=com\.docker\.compose\.project=', ''
+        return @(Get-StubContainers | Where-Object { $_.Project -eq $project } | ForEach-Object { $_.Id })
+    }
+    if ($args_.Count -ge 1 -and $args_[0] -eq "inspect") {
+        $ids = @($args_ | Select-Object -Skip 1)
+        $items = @(Get-StubContainers | Where-Object { $ids -contains $_.Id } | ForEach-Object {
+                @{ Config = @{ Labels = @{ "com.docker.compose.project" = $_.Project; "com.docker.compose.project.working_dir" = $_.Dir } } }
+            })
+        return (ConvertTo-Json -InputObject $items -Depth 6)
+    }
+    if ($args_.Count -ge 1 -and $args_[0] -eq "volume") {
+        if ($env:MULTICA_TEST_VOLUMES) { return @($env:MULTICA_TEST_VOLUMES -split ';') }
+        return
+    }
     if ($args_.Count -ge 1 -and $args_[0] -eq "compose") {
         if ($env:MULTICA_TEST_NO_COMPOSE) {
             $global:LASTEXITCODE = 1
             return
+        }
+        # Commands that act on a project are logged with the project resolved.
+        foreach ($sub in @("pull", "up", "down")) {
+            if ($ComposeLog -and $args_ -contains $sub) {
+                Add-Content -Path $ComposeLog -Value "$sub project=$(Get-StubProjectName)"
+            }
         }
         if ($args_ -contains "up") {
             $script:StubStackUp = $true
@@ -274,8 +321,10 @@ function Start-Sleep { }
 # The CLI install itself is out of scope for the port contract.
 function Install-Cli { }
 function Test-Docker { }
+# Stop mode calls `multica daemon stop`; never reach a real CLI or daemon.
+function multica { }
 
-Start-LocalInstall
+if ($Mode -eq "stop") { Start-Stop } else { Start-LocalInstall }
 '@ | Set-Content -Path $runnerScript -Encoding UTF8
 
 # Runs install.ps1 for one case in a child process and returns its exit code,
@@ -303,29 +352,36 @@ function Invoke-InstallerCase {
             }
         }
     }
+    if ($Case.ContainsKey("Append")) { $envLines += $Case.Append }
     $envLines | Set-Content -Path (Join-Path $workDir ".env") -Encoding UTF8
     Copy-Item (Join-Path $workDir ".env") (Join-Path $workDir ".env.example")
+    # A first install: only .env.example exists, so the installer writes .env.
+    if ($Case.ContainsKey("Fresh")) { Remove-Item (Join-Path $workDir ".env") -Force }
     New-Item -ItemType File -Path (Join-Path $workDir "docker-compose.selfhost.yml") -Force | Out-Null
 
     $probeLog = Join-Path $workDir "probes.log"
     New-Item -ItemType File -Path $probeLog -Force | Out-Null
+    $composeLog = Join-Path $workDir "compose.log"
+    New-Item -ItemType File -Path $composeLog -Force | Out-Null
+    $mode = if ($Case.ContainsKey("Mode")) { $Case.Mode } else { "with-server" }
 
     # Control the ambient environment explicitly so a CI runner's own PORT
     # cannot leak into the matrix. Absent must mean absent: an empty string is a
     # different input, and the chain treats it as "set but no value".
-    $caseVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT", "MULTICA_TEST_COMPOSE_CONFIG", "MULTICA_TEST_STACK_RUNNING", "MULTICA_TEST_COMPOSE_REJECTS_NAME", "MULTICA_TEST_NO_COMPOSE", "MULTICA_TEST_HEALTH_UNAVAILABLE")
+    $caseVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT", "MULTICA_TEST_COMPOSE_CONFIG", "MULTICA_TEST_STACK_RUNNING", "MULTICA_TEST_COMPOSE_REJECTS_NAME", "MULTICA_TEST_NO_COMPOSE", "MULTICA_TEST_HEALTH_UNAVAILABLE", "MULTICA_TEST_OWNERS", "MULTICA_TEST_VOLUMES", "COMPOSE_PROJECT_NAME")
     $previous = @{}
     foreach ($key in $caseVars) {
         $previous[$key] = [System.Environment]::GetEnvironmentVariable($key)
         if ($Case.Env.ContainsKey($key)) {
-            Set-Item -Path "Env:$key" -Value $Case.Env[$key]
+            # "{workdir}" stands for this case's installation directory.
+            Set-Item -Path "Env:$key" -Value ("$($Case.Env[$key])".Replace("{workdir}", $workDir))
         } else {
             Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
         }
     }
 
     try {
-        $output = & $PowerShellPath -NoProfile -File $runnerScript -InstallerPath $InstallerPath -WorkDir $workDir -ProbeLog $probeLog 2>&1
+        $output = & $PowerShellPath -NoProfile -File $runnerScript -InstallerPath $InstallerPath -WorkDir $workDir -ProbeLog $probeLog -ComposeLog $composeLog -Mode $mode 2>&1
         $exitCode = $LASTEXITCODE
     } finally {
         foreach ($key in $caseVars) {
@@ -338,8 +394,10 @@ function Invoke-InstallerCase {
     }
 
     $probes = @(Get-Content $probeLog)
+    $compose = @(Get-Content $composeLog)
+    $envFile = @(Get-Content (Join-Path $workDir ".env") -ErrorAction SilentlyContinue)
     Remove-Item $workDir -Recurse -Force -ErrorAction SilentlyContinue
-    return @{ ExitCode = $exitCode; Output = ($output | Out-String); Probes = $probes }
+    return @{ ExitCode = $exitCode; Output = ($output | Out-String); Probes = $probes; Compose = $compose; EnvFile = $envFile }
 }
 
 function Assert-PublishedPorts {
@@ -483,6 +541,90 @@ foreach ($text in @(
 }
 if ($unreadyResult.Probes.Count -ne 45) {
     Fail-Test "[$($unreadyCase.Label)] expected 45 health probes, got $($unreadyResult.Probes.Count)"
+}
+
+# ---------------------------------------------------------------------------
+# 7. One Compose project per installation (#7967). A first install gets its own
+#    COMPOSE_PROJECT_NAME when "multica" already has another directory's
+#    containers or leftover volumes, and start / stop refuse, before anything
+#    is pulled, started or removed, a project another directory created.
+# ---------------------------------------------------------------------------
+$otherCheckout = "/elsewhere/checkout-a"
+
+function Assert-OutputContains {
+    param([hashtable]$Case, [hashtable]$Result, [string[]]$Texts)
+    foreach ($text in $Texts) {
+        if ($Result.Output -notmatch [regex]::Escape($text)) {
+            Write-Host $Result.Output
+            Fail-Test "[$($Case.Label)] expected the output to contain: $text"
+        }
+    }
+}
+
+$takenCases = @(
+    @{ Label = "first install next to another checkout"; Env = @{ MULTICA_TEST_OWNERS = "multica=$otherCheckout" }; Mutation = $null; Fresh = $true; Mention = $otherCheckout }
+    @{ Label = "first install over leftover volumes"; Env = @{ MULTICA_TEST_VOLUMES = "multica_pgdata;multica_backend_uploads" }; Mutation = $null; Fresh = $true; Mention = "multica_pgdata" }
+)
+foreach ($case in $takenCases) {
+    $result = Invoke-InstallerCase -Case $case
+    if ($result.ExitCode -ne 0) {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] install.ps1 exited $($result.ExitCode)"
+    }
+    $line = @($result.EnvFile | Where-Object { $_ -match '^COMPOSE_PROJECT_NAME=' }) | Select-Object -Last 1
+    $name = if ($line) { $line.Substring("COMPOSE_PROJECT_NAME=".Length) } else { "" }
+    if ($name -notmatch '^multica-multica-ps1-[0-9a-f]+-[0-9a-f]{8}$') {
+        Fail-Test "[$($case.Label)] expected a per-installation COMPOSE_PROJECT_NAME in .env, got '$name'"
+    }
+    if (($result.Compose -join "`n") -ne "pull project=$name`nup project=$name") {
+        Fail-Test "[$($case.Label)] expected Compose to pull and start '$name', got: $($result.Compose -join '; ')"
+    }
+    Assert-OutputContains -Case $case -Result $result -Texts @($case.Mention, "empty database")
+    if ($case.Mention -eq "multica_pgdata" -and $result.Output -match "Another checkout") {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] leftover volumes alone must not be reported as another checkout"
+    }
+}
+
+# Nothing else uses "multica": a first install keeps it and leaves .env alone.
+$aloneCase = @{ Label = "first install alone"; Env = @{}; Mutation = $null; Fresh = $true }
+$aloneResult = Invoke-InstallerCase -Case $aloneCase
+if ($aloneResult.ExitCode -ne 0 -or ($aloneResult.EnvFile -match '^COMPOSE_PROJECT_NAME=') -or ($aloneResult.Compose -notcontains "up project=multica")) {
+    Write-Host $aloneResult.Output
+    Fail-Test "[$($aloneCase.Label)] must keep the multica project without writing COMPOSE_PROJECT_NAME"
+}
+
+$refusedCases = @(
+    @{ Label = "start a project owned elsewhere"; Env = @{ MULTICA_TEST_OWNERS = "multica=$otherCheckout" }; Mutation = $null; Expect = "Refusing to start" }
+    @{ Label = "stop a project owned elsewhere"; Mode = "stop"; Env = @{ MULTICA_TEST_OWNERS = "multica=$otherCheckout" }; Mutation = $null; Expect = "Refusing to stop" }
+)
+foreach ($case in $refusedCases) {
+    $result = Invoke-InstallerCase -Case $case
+    if ($result.ExitCode -eq 0) {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] installer must refuse a project another directory created"
+    }
+    if ($result.Compose.Count -gt 0) {
+        Fail-Test "[$($case.Label)] Compose ran despite the refusal: $($result.Compose -join '; ')"
+    }
+    Assert-OutputContains -Case $case -Result $result -Texts @(
+        $case.Expect,
+        "$otherCheckout (no longer exists)",
+        "docker compose -p multica -f docker-compose.selfhost.yml down",
+        "COMPOSE_PROJECT_NAME=multica-",
+        "empty database")
+}
+
+$ownStopCases = @(
+    @{ Label = "stop own multica project"; Mode = "stop"; Env = @{ MULTICA_TEST_OWNERS = "multica={workdir}" }; Mutation = $null; Expect = "down project=multica" }
+    @{ Label = "stop own per-installation project"; Mode = "stop"; Env = @{ MULTICA_TEST_OWNERS = "multica=$otherCheckout" }; Mutation = $null; Append = @("COMPOSE_PROJECT_NAME=multica-mine"); Expect = "down project=multica-mine" }
+)
+foreach ($case in $ownStopCases) {
+    $result = Invoke-InstallerCase -Case $case
+    if ($result.ExitCode -ne 0 -or ($result.Compose -join "`n") -ne $case.Expect) {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] expected '$($case.Expect)', got exit $($result.ExitCode) and: $($result.Compose -join '; ')"
+    }
 }
 
 Remove-Item $runnerScript -Force -ErrorAction SilentlyContinue

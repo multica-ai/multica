@@ -505,11 +505,21 @@ setup_server() {
       sed -i -E "s#^(DATABASE_URL=postgres://[^:]+:)[^@]*(@.*)#\1$pgpass\2#" .env
     fi
     ok "Generated .env with random JWT_SECRET and POSTGRES_PASSWORD"
+    # Another checkout on this machine may already run the default "multica"
+    # Compose project; sharing it would recreate that stack's postgres (#7967).
+    if [ -f scripts/selfhost-project.sh ]; then
+      bash scripts/selfhost-project.sh assign installer
+    fi
   else
     ok "Using existing .env"
   fi
 
   check_compose_supports_selfhost
+  # Before the port preflight, which would take another directory's running
+  # stack for this one, and before pulling images for a start that is refused.
+  if [ -f scripts/selfhost-project.sh ] && ! bash scripts/selfhost-project.sh check; then
+    fail "Refusing to start: the Compose project above was created from another directory."
+  fi
   check_selfhost_ports
 
   # Start Docker Compose
@@ -630,6 +640,9 @@ run_stop() {
   if [ -d "$INSTALL_DIR" ]; then
     cd "$INSTALL_DIR"
     if [ -f docker-compose.selfhost.yml ]; then
+      if [ -f scripts/selfhost-project.sh ] && ! bash scripts/selfhost-project.sh check; then
+        fail "Refusing to stop: the Compose project above was created from another directory."
+      fi
       docker compose -f docker-compose.selfhost.yml down
       ok "Docker services stopped"
     else

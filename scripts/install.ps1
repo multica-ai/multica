@@ -209,6 +209,137 @@ function Assert-ComposeSupportsSelfHost {
     }
 }
 
+# ---------------------------------------------------------------------------
+# One Compose project per installation (#7967); the PowerShell counterpart of
+# scripts/selfhost-project.sh. docker-compose.selfhost.yml defaults to the
+# "multica" project and COMPOSE_PROJECT_NAME (environment, then .env) outranks
+# it, so two installations used to share one postgres container and volume.
+# Ownership comes from the working_dir label Compose puts on every container.
+# All of these must be called from the installation directory.
+# ---------------------------------------------------------------------------
+$DefaultComposeProject = "multica"
+
+function Get-SelfHostProjectName {
+    if ($env:COMPOSE_PROJECT_NAME) {
+        return $env:COMPOSE_PROJECT_NAME
+    }
+    if (Test-Path ".env") {
+        $line = Get-Content ".env" | Where-Object { $_ -match '^\s*COMPOSE_PROJECT_NAME\s*=' } | Select-Object -Last 1
+        if ($line) {
+            # Like Compose: drop an inline " # comment", blanks and quotes.
+            $value = (($line -replace '^\s*COMPOSE_PROJECT_NAME\s*=\s*', '') -replace '\s+#.*$', '').Trim().Trim('"', "'")
+            if ($value) {
+                return $value
+            }
+        }
+    }
+    return $DefaultComposeProject
+}
+
+function ConvertTo-ComparablePath {
+    param([string]$Path)
+    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+# Directories whose containers belong to Compose project $Project. Labels are
+# read from `docker inspect` JSON: a --format template needs embedded quotes,
+# which Windows PowerShell 5.1 does not pass through to native commands.
+function Get-ComposeProjectOwners {
+    param([string]$Project)
+
+    $ErrorActionPreference = "Continue"
+    try {
+        $ids = @(docker ps -a -q --filter "label=com.docker.compose.project=$Project" 2>$null | Where-Object { $_ })
+        if ($ids.Count -eq 0) {
+            return @()
+        }
+        $containers = (docker inspect @ids 2>$null) -join "`n" | ConvertFrom-Json
+    } catch {
+        return @()
+    }
+    return @($containers | ForEach-Object { $_.Config.Labels.'com.docker.compose.project.working_dir' } |
+        Where-Object { $_ } | Sort-Object -Unique)
+}
+
+function Get-ForeignComposeOwner {
+    param([string]$Project)
+    $here = ConvertTo-ComparablePath (Get-Location).ProviderPath
+    foreach ($dir in Get-ComposeProjectOwners -Project $Project) {
+        # -ne is case-insensitive, like Windows paths.
+        if ((ConvertTo-ComparablePath $dir) -ne $here) {
+            return $dir
+        }
+    }
+    return $null
+}
+
+function Get-DerivedComposeProjectName {
+    $here = ConvertTo-ComparablePath (Get-Location).ProviderPath
+    $slug = ((Split-Path $here -Leaf).ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
+    if ($slug.Length -gt 30) {
+        $slug = $slug.Substring(0, 30)
+    }
+    if (-not $slug) {
+        $slug = "checkout"
+    }
+    $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($here.ToLowerInvariant()))
+    $sum = -join ($hash[0..3] | ForEach-Object { "{0:x2}" -f $_ })
+    return "$DefaultComposeProject-$slug-$sum"
+}
+
+# Run right after writing a brand new .env. Keeps "multica" when nothing else
+# uses it; otherwise saves a per-installation name in .env and says why.
+function Set-SelfHostProjectForNewEnv {
+    if ($env:COMPOSE_PROJECT_NAME) {
+        return
+    }
+    $ErrorActionPreference = "Continue"
+    $owner = Get-ForeignComposeOwner -Project $DefaultComposeProject
+    $volumes = @()
+    try {
+        $volumes = @(docker volume ls -q --filter "label=com.docker.compose.project=$DefaultComposeProject" 2>$null | Where-Object { $_ })
+    } catch {}
+    if (-not $owner -and $volumes.Count -eq 0) {
+        return
+    }
+
+    $name = Get-DerivedComposeProjectName
+    Add-Content -Path ".env" -Value @("", '# Set by the installer: the "multica" Compose project was already in use.', "COMPOSE_PROJECT_NAME=$name")
+
+    if ($owner) {
+        Write-Info "Another checkout's self-host stack already uses the 'multica' Compose project:"
+        Write-Host "      $owner"
+    } else {
+        Write-Info "Docker already has volumes from an earlier 'multica' Compose stack:"
+        Write-Host "      $($volumes -join ' ')"
+        Write-Host "    They may hold data from an install whose .env is gone, and are left untouched."
+        Write-Host "    To use that data instead, stop this stack, put back the .env that created"
+        Write-Host "    those volumes, and start again."
+    }
+    Write-Host "    This installation gets its own project, '$name' (saved in .env),"
+    Write-Host "    which starts with an empty database and uploads volume."
+}
+
+# Refuse to start or stop a project whose containers were created from another
+# directory: Compose would recreate or remove that stack's containers.
+function Assert-SelfHostProjectOwned {
+    param([Parameter(Mandatory = $true)][string]$Action)
+
+    $project = Get-SelfHostProjectName
+    $owner = Get-ForeignComposeOwner -Project $project
+    if (-not $owner) {
+        return
+    }
+    $gone = if (Test-Path $owner) { "" } else { " (no longer exists)" }
+    Write-Fail ("Refusing to $($Action): Docker Compose project '$project' belongs to the self-host stack created from:`n  $owner$gone`n`n" +
+        "If this installation was moved from there, take the stack over; its database and uploads stay in place:`n" +
+        "  cd $InstallDir; docker compose -p $project -f docker-compose.selfhost.yml down`n" +
+        "That removes the old containers but keeps the volumes. Then run the installer again.`n`n" +
+        "Otherwise manage that stack from its own directory, or give this installation its own project by adding this line to $InstallDir\.env:`n" +
+        "  COMPOSE_PROJECT_NAME=$(Get-DerivedComposeProjectName)`n" +
+        "A new project starts with an empty database and uploads volume. While the other stack runs, also set free PORT and FRONTEND_PORT values in .env.")
+}
+
 function Get-LatestVersion {
     try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/multica-ai/multica/releases/latest" -ErrorAction Stop
@@ -560,11 +691,15 @@ function Install-Server {
         $content = $content -replace '^(DATABASE_URL=postgres://[^:]+:)[^@]*(@.*)', "`${1}$pgpass`${2}"
         $content | Set-Content ".env"
         Write-Ok "Generated .env with random JWT_SECRET and POSTGRES_PASSWORD"
+        Set-SelfHostProjectForNewEnv
     } else {
         Write-Ok "Using existing .env"
     }
 
     Assert-ComposeSupportsSelfHost
+    # Before the port preflight, which would take another directory's running
+    # stack for this one, and before pulling images for a start that is refused.
+    Assert-SelfHostProjectOwned -Action "start"
     Assert-SelfHostPortsAvailable
 
     Write-Info "Pulling official Multica images..."
@@ -683,6 +818,7 @@ function Start-Stop {
     if (Test-Path $InstallDir) {
         Push-Location $InstallDir
         if (Test-Path "docker-compose.selfhost.yml") {
+            Assert-SelfHostProjectOwned -Action "stop"
             docker compose -f docker-compose.selfhost.yml down
             Write-Ok "Docker services stopped"
         } else {

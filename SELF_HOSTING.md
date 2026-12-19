@@ -535,6 +535,12 @@ If the selected GHCR tag has not been published yet, fall back to `make selfhost
 >
 > The command connects as `POSTGRES_USER` from `.env`. If you changed that value after the first start, put the original user name back first: PostgreSQL keeps the role it was initialized with. Do not run `docker compose down -v` to fix this: it deletes the database volume.
 
+> **Running the self-host stack from more than one checkout?** Each checkout needs its own Docker Compose project, or the second one recreates the first one's postgres container with a different password. `make selfhost`, `make selfhost-build`, and the installer write a per-checkout `COMPOSE_PROJECT_NAME` into a new `.env` when the default `multica` project already has containers from another directory or leftover volumes, and they refuse to start or stop a project whose containers belong to another directory. An existing `.env` without `COMPOSE_PROJECT_NAME` keeps `multica` and its volumes.
+>
+> - A new project starts with an empty database and uploads volume. Data in the old `multica_*` volumes stays where it is; to use it, put back the `.env` that created it.
+> - Both stacks publish `PORT` (default `8080`) and `FRONTEND_PORT` (default `3000`). To run them at the same time, set free values for both in the second checkout's `.env`. `make selfhost` stops before starting anything when the `multica` stack is running.
+> - Moved or renamed a checkout and now get refused? Its containers still carry the old path. Run `docker compose -p multica -f docker-compose.selfhost.yml down` from the new location (this removes the containers and keeps the volumes), then start again.
+
 ---
 
 ## Manual Docker Compose Setup

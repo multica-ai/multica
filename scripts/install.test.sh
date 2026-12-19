@@ -318,6 +318,17 @@ _published_frontend_port() {
 
 case "${1:-}" in
   info) exit 0 ;;
+  ps)
+    # scripts/selfhost-project.sh asks which directories own a Compose
+    # project. MULTICA_TEST_OWNERS holds "project=working_dir".
+    project=""
+    for arg in "$@"; do
+      case "$arg" in label=com.docker.compose.project=*) project="${arg#label=com.docker.compose.project=}" ;; esac
+    done
+    printf '%s\n' "${MULTICA_TEST_OWNERS:-}" | sed -n "s#^${project}=##p"
+    exit 0
+    ;;
+  volume) exit 0 ;;
   compose)
     shift
     if [ -n "${MULTICA_TEST_NO_COMPOSE:-}" ]; then
@@ -330,8 +341,19 @@ case "${1:-}" in
         pull | up | port | config | version | ps | logs | down) subcommand="$arg"; break ;;
       esac
     done
+    # Commands that act on a Compose project are logged with the project they
+    # resolved, so tests can see what ran, and under which name.
     case "$subcommand" in
-      up) : >.stub-stack-up ;;
+      pull | up | down)
+        if [ -n "${MULTICA_TEST_COMPOSE_LOG:-}" ]; then
+          printf '%s project=%s\n' "$subcommand" "$(_resolve COMPOSE_PROJECT_NAME || echo multica)" >>"$MULTICA_TEST_COMPOSE_LOG"
+        fi
+        ;;
+    esac
+    case "$subcommand" in
+      up)
+        : >.stub-stack-up
+        ;;
       config)
         # `config --quiet` is the installer's validation step. An old Compose
         # rejects the file's top-level `name:` here (#1401).
@@ -472,6 +494,20 @@ _run_with_server() {
     cat "$tmp/install.err" >&2 || true
     return 1
   fi
+}
+
+# Runs `install.sh --stop` with the sandbox stubs; returns its exit status.
+_run_stop() {
+  local tmp="$1"
+  shift
+
+  env -i \
+    PATH="$tmp/stub-bin:/usr/bin:/bin" \
+    HOME="$tmp" \
+    MULTICA_INSTALL_DIR="$tmp/server" \
+    "$@" \
+    bash "$ROOT_DIR/scripts/install.sh" --stop \
+    >"$tmp/install.out" 2>"$tmp/install.err"
 }
 
 # Asserts the probed port and the printed ports all match the stub's answer.
@@ -888,6 +924,96 @@ test_with_server_stops_without_compose_v2() {
   _require_compose_preflight_failure "$tmp" "no compose v2" "Docker Compose v2 is required" || return 1
 }
 
+# Regression for #7967: the installer must not share the default "multica"
+# Compose project with another checkout's stack.
+test_with_server_keeps_compose_projects_apart() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_server_sandbox "$tmp"
+  mkdir -p "$tmp/server/scripts"
+  cp "$ROOT_DIR/scripts/selfhost-project.sh" "$tmp/server/scripts/"
+
+  # Fresh install while another checkout runs "multica": pick our own name.
+  _run_with_server "$tmp" MULTICA_TEST_OWNERS="multica=/elsewhere/checkout-a" \
+    MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log" || return 1
+  local written
+  written="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$tmp/server/.env")"
+  case "$written" in
+    multica-server-*) ;;
+    *)
+      echo "fresh install next to another checkout must write its own COMPOSE_PROJECT_NAME, got '${written:-<none>}'" >&2
+      return 1
+      ;;
+  esac
+  if ! grep -qx "up project=$written" "$tmp/compose.log"; then
+    echo "installer must start its own project $written" >&2
+    cat "$tmp/compose.log" >&2
+    return 1
+  fi
+  if ! grep -Fq "/elsewhere/checkout-a" "$tmp/install.out" || ! grep -Fq "empty database" "$tmp/install.out"; then
+    echo "installer must name the other checkout and say its own project starts empty" >&2
+    cat "$tmp/install.out" >&2
+    return 1
+  fi
+
+  # Existing .env on the default project, but another checkout owns it: refuse
+  # before anything is pulled or started.
+  cp "$tmp/server/.env.example" "$tmp/server/.env"
+  : >"$tmp/compose.log"
+  if _run_with_server "$tmp" MULTICA_TEST_OWNERS="multica=/elsewhere/checkout-a" \
+    MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log" 2>/dev/null; then
+    echo "installer must refuse a Compose project owned by another checkout" >&2
+    return 1
+  fi
+  if [ -s "$tmp/compose.log" ] || ! grep -Fq "/elsewhere/checkout-a" "$tmp/install.err" ||
+    ! grep -Fq "docker compose -p multica -f docker-compose.selfhost.yml down" "$tmp/install.err"; then
+    echo "installer must stop before pulling, name the owning checkout, and offer the takeover" >&2
+    cat "$tmp/compose.log" "$tmp/install.err" >&2
+    return 1
+  fi
+
+  # --stop follows the same rule: never another directory's stack...
+  : >"$tmp/compose.log"
+  if _run_stop "$tmp" MULTICA_TEST_OWNERS="multica=/elsewhere/checkout-a" \
+    MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log"; then
+    echo "--stop must refuse a Compose project owned by another checkout" >&2
+    return 1
+  fi
+  if [ -s "$tmp/compose.log" ] || ! grep -Fq "/elsewhere/checkout-a" "$tmp/install.err"; then
+    echo "--stop must not run Compose and must name the owning checkout" >&2
+    cat "$tmp/compose.log" "$tmp/install.err" >&2
+    return 1
+  fi
+  # ...but this installation's own stack, under the default name or its own.
+  : >"$tmp/compose.log"
+  _run_stop "$tmp" MULTICA_TEST_OWNERS="multica=$tmp/server" MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log" || return 1
+  if ! grep -qx "down project=multica" "$tmp/compose.log"; then
+    echo "--stop must stop this installation's own multica project" >&2
+    cat "$tmp/compose.log" "$tmp/install.err" >&2
+    return 1
+  fi
+  printf 'COMPOSE_PROJECT_NAME=%s\n' "$written" >>"$tmp/server/.env"
+  : >"$tmp/compose.log"
+  _run_stop "$tmp" MULTICA_TEST_OWNERS="multica=/elsewhere/checkout-a" MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log" || return 1
+  if ! grep -qx "down project=$written" "$tmp/compose.log"; then
+    echo "--stop must stop this installation's own project $written next to another checkout's stack" >&2
+    cat "$tmp/compose.log" "$tmp/install.err" >&2
+    return 1
+  fi
+  cp "$tmp/server/.env.example" "$tmp/server/.env"
+
+  # The same .env, with nothing else running, keeps "multica" as before.
+  : >"$tmp/compose.log"
+  _run_with_server "$tmp" MULTICA_TEST_COMPOSE_LOG="$tmp/compose.log" || return 1
+  if ! grep -qx "up project=multica" "$tmp/compose.log"; then
+    echo "an existing install must keep the multica project" >&2
+    cat "$tmp/compose.log" >&2
+    return 1
+  fi
+}
+
 test_brew_install_failure_falls_back_to_release_binary
 test_brew_tap_failure_falls_back_to_release_binary
 test_remote_ssh_install_prints_token_login_hint
@@ -902,4 +1028,5 @@ test_with_server_stops_on_compose_too_old_for_name
 test_with_server_stops_without_compose_v2
 test_with_server_fails_when_checkout_does_not_land
 test_cli_lookup_failure_does_not_claim_up_to_date
+test_with_server_keeps_compose_projects_apart
 echo "install.sh tests passed"
