@@ -16,6 +16,14 @@ import (
 	"time"
 )
 
+// The fixtures assert what a complete scan finds, never how long it takes.
+// Under -race or a loaded machine a scan of the large fixtures can outrun the
+// production budget and come back partial, so the tests lift it.
+func TestMain(m *testing.M) {
+	scanTimeout = 10 * time.Minute
+	os.Exit(m.Run())
+}
+
 func runGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -232,7 +240,7 @@ func TestCollectorBudgetsRedactionAndIgnoredSecrets(t *testing.T) {
 	dirRoot := t.TempDir()
 	put(t, dirRoot, "a.txt", "enough\n")
 	put(t, dirRoot, "b.txt", "enough too\n")
-	small := NewWithLimits(dirRoot, Limits{10, MaxSideBytes, 8, time.Second})
+	small := NewWithLimits(dirRoot, Limits{10, MaxSideBytes, 8, scanTimeout})
 	small.Start(context.Background())
 	put(t, dirRoot, "a.txt", "changed\n")
 	budget := small.Finish(context.Background())
@@ -296,7 +304,7 @@ func TestCollectorModeChangeSymlinkAndFileLimit(t *testing.T) {
 	if !foundLink {
 		t.Fatalf("symlink row lost or misclassified: %+v", out.Files)
 	}
-	capped := NewWithLimits(root, Limits{1, MaxSideBytes, MaxBodyBytes, time.Second})
+	capped := NewWithLimits(root, Limits{1, MaxSideBytes, MaxBodyBytes, scanTimeout})
 	capped.Start(context.Background())
 	if out := capped.Finish(context.Background()); out.TotalsComplete || out.Status == "ready" {
 		t.Fatal("file cap silently ignored")
@@ -574,7 +582,7 @@ func TestCollectorFileBudgetIsPerRoot(t *testing.T) {
 	seedRepo(t, b, 2) // 6 tracked files; 4 + 6 > the shared old cap of 6
 	put(t, root, "AGENTS.md", "workdir\n")
 
-	c := NewWithLimits(root, Limits{6, MaxSideBytes, MaxBodyBytes, time.Second})
+	c := NewWithLimits(root, Limits{6, MaxSideBytes, MaxBodyBytes, scanTimeout})
 	c.Start(context.Background())
 	put(t, b, "delete.txt", "edited early\n") // inside the old cut
 	put(t, b, "f001.txt", "edited late\n")    // beyond the old cut
@@ -613,7 +621,7 @@ func TestCollectorFileLimitAttribution(t *testing.T) {
 	seedRepo(t, filepath.Join(root, "small"), 0) // 4 tracked files
 	put(t, root, "AGENTS.md", "workdir\n")
 
-	c := NewWithLimits(root, Limits{6, MaxSideBytes, MaxBodyBytes, time.Second})
+	c := NewWithLimits(root, Limits{6, MaxSideBytes, MaxBodyBytes, scanTimeout})
 	c.Start(context.Background())
 	out := c.Finish(context.Background())
 
@@ -636,7 +644,7 @@ func TestCollectorDirectoryRootFileLimitLabel(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		put(t, root, fmt.Sprintf("f%d.txt", i), "x\n")
 	}
-	c := NewWithLimits(root, Limits{3, MaxSideBytes, MaxBodyBytes, time.Second})
+	c := NewWithLimits(root, Limits{3, MaxSideBytes, MaxBodyBytes, scanTimeout})
 	c.Start(context.Background())
 	out := c.Finish(context.Background())
 	if len(out.Roots) != 1 || out.Roots[0].Kind != "directory" {
@@ -716,7 +724,7 @@ func TestCollectorFileLineStatsPartialBody(t *testing.T) {
 	put(t, root, "big.txt", strings.Repeat("line\n", 40))
 	commit(t, root)
 
-	c := NewWithLimits(root, Limits{MaxFiles, 64, MaxBodyBytes, time.Second})
+	c := NewWithLimits(root, Limits{MaxFiles, 64, MaxBodyBytes, scanTimeout})
 	c.Start(context.Background())
 	os.Remove(filepath.Join(root, "same.txt"))            // −1
 	put(t, root, "small.txt", "a\nB\nc\n")                // +1 −1
