@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -334,5 +335,72 @@ func TestArchivedProjectStillCountsAsWorkflowUser(t *testing.T) {
 	}
 	if got := projectIDs(); len(got) != 1 || got[0] != projectID {
 		t.Fatalf("after archive: project_ids = %v, want the archived project still listed", got)
+	}
+}
+
+// Hold the project update open after the archive sweep would have found no
+// active autopilots. A plain SELECT can still see the old, live project.
+func TestAutopilotSaveWaitsForProjectArchive(t *testing.T) {
+	requireDB(t)
+	ctx := t.Context()
+	runtimeID := createCascadeFixtureRuntime(t, ctx, "archive race runtime")
+	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "archive race agent")
+	for _, action := range []string{"resume", "retarget", "create"} {
+		t.Run(action, func(t *testing.T) {
+			project := createProjectPermissionTestProject(t, "archive race "+action)
+			var apID string
+			body := map[string]any{"project_id": project.ID}
+			if action == "create" {
+				body["title"] = "Archive race"
+				body["assignee_id"] = agentID
+				body["execution_mode"] = "create_issue"
+			} else if action == "resume" {
+				apID = createWebhookTestAutopilot(t, agentID, "paused", "create_issue")
+				dbfx.Exec(t, "UPDATE autopilot SET project_id=$1 WHERE id=$2", project.ID, apID)
+				body = map[string]any{"status": "active"}
+			} else {
+				apID = createWebhookTestAutopilot(t, agentID, "active", "create_issue")
+			}
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err = tx.Exec(ctx, "UPDATE project SET archived_at=now() WHERE id=$1", project.ID); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if action == "create" {
+					testHandler.CreateAutopilot(w, newRequest("POST", "/api/autopilots?workspace_id="+testWorkspaceID, body))
+				} else {
+					req := newRequest("PATCH", "/api/autopilots/"+apID+"?workspace_id="+testWorkspaceID, body)
+					testHandler.UpdateAutopilot(w, withURLParam(req, "id", apID))
+				}
+			}()
+			// No wall-clock deadline: a stalled runner must not fail a correct
+			// lock order. go test -timeout bounds a save that never blocks.
+			for !waitForWaiterBlockedBy(t, int(tx.Conn().PgConn().PID()), 50*time.Millisecond) {
+				select {
+				case <-done:
+					t.Fatalf("save finished before archive commit: HTTP %d", w.Code)
+				default:
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if w.Code != http.StatusConflict || decodeErrorCode(t, w) != projectArchivedCode {
+				t.Fatalf("save returned %d %s", w.Code, w.Body.String())
+			}
+			var count int
+			dbfx.QueryRow(t, "SELECT count(*) FROM autopilot WHERE project_id=$1 AND status='active'", project.ID).Scan(&count)
+			if count != 0 {
+				t.Fatalf("archived project has %d active autopilots", count)
+			}
+		})
 	}
 }

@@ -170,6 +170,13 @@ func writeContextFilesTracked(workDir, provider string, ctx TaskContextForEnv, m
 		return nil, err
 	}
 
+	// Quick-create runs only file an issue; skip materializing agent skills
+	// and project resource sidecars on disk so native provider skill discovery
+	// cannot auto-load execution skills during issue creation (MUL-11485).
+	if classifyTask(ctx) == kindQuickCreate {
+		return nil, nil
+	}
+
 	preparedSkillNames := resolveSkillSlugs(ctx.AgentSkills)
 	if len(ctx.AgentSkills) > 0 {
 		// Hermes materializes skills into its per-task HERMES_HOME/skills during

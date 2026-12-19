@@ -29,6 +29,7 @@ import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
 import { useTabSelectionShortcut } from "./hooks/use-tab-selection-shortcut";
+import { useWindowControlsRootMarker } from "./hooks/use-window-chrome";
 import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
@@ -548,6 +549,9 @@ export default function App() {
   // Fixed browser-style tab selection is also owned by main so it remains
   // available while focus sits inside editors, inputs, menus, or dialogs.
   useTabSelectionShortcut();
+  // Full-window overlays portal to <body>; they clear the Windows caption
+  // buttons through an inset published on <html>.
+  useWindowControlsRootMarker();
 
   // Flush a freeze/crash breadcrumb the main process parked from a previous
   // session. A true hang or process death can't report itself when it happens

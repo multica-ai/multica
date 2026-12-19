@@ -14,7 +14,7 @@ import {
   type InboxUnsubscribeScope,
 } from "@multica/core/inbox/mutations";
 import { useT } from "../../i18n";
-import { toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
 
 /**
  * Whether a list row offers "unsubscribe & archive": it is about an issue
@@ -71,15 +71,14 @@ export function useUnsubscribeArchive() {
     store.clearLastCleared(wsId, issueId);
   };
   const { mutate } = useUnsubscribeArchiveInbox({
-    onSuccess: ({ id, issueId, scope }) => {
-      const description = t(($) => $.toasts.unsubscribed_hint);
+    onSuccess: ({ id, issueId, scope, undoTurn }) => {
       if (scope === "subtree") {
-        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree), { description });
+        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree));
         return;
       }
       toastInboxUndo(t(($) => $.toasts.unsubscribed_archived), {
-        description,
         label: t(($) => $.toasts.undo),
+        turn: undoTurn ?? beginInboxUndoAction(),
         undo: () => {
           returnRow(issueId);
           undoUnsubscribeArchiveInbox(qc, wsId, { id, issueId }).catch(
@@ -94,8 +93,10 @@ export function useUnsubscribeArchive() {
     },
   });
   return useCallback(
-    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") =>
-      mutate({ ...target, scope }),
+    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") => {
+      const undoTurn = beginInboxUndoAction();
+      mutate({ ...target, scope, undoTurn });
+    },
     [mutate],
   );
 }

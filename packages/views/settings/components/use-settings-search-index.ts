@@ -140,6 +140,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: t(($) => $.appearance.density.title),
         description: t(($) => $.appearance.density.description),
@@ -172,6 +178,12 @@ export function useSettingsSearchIndex(
         anchor: "comment-images",
         title: t(($) => $.preferences.comment_images.title),
         description: t(($) => $.preferences.comment_images.hint),
+      },
+      {
+        tab: "preferences",
+        anchor: "auto-fold-agent-handoffs",
+        title: t(($) => $.preferences.auto_fold_agent_handoffs.title),
+        description: t(($) => $.preferences.auto_fold_agent_handoffs.hint),
       },
       {
         tab: "preferences",

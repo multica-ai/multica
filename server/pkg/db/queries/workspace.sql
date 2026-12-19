@@ -126,6 +126,20 @@ RETURNING w.issue_counter AS issue_counter,
 -- relationships into the application layer, MUL-3515). Lock order is
 -- workspace -> chat_session -> agent_task_queue; the finalizer never touches
 -- workspace, so this cannot deadlock against it.
+--
+-- The same lock is the workspace write fence for every table whose rows carry
+-- a workspace_id the legacy foreign keys used to check (MUL-11574). Each
+-- statement that inserts into one of them takes FOR KEY SHARE on the workspace
+-- row itself:
+--
+--     INSERT INTO t (...) SELECT ...
+--     WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+--
+-- so a write racing a teardown either commits first and is deleted by it, or
+-- waits and then writes nothing (pgx.ErrNoRows for a :one query). That is the
+-- lock the foreign key took implicitly, so it costs nothing the key did not,
+-- and it lives in the writing statement, so it holds once the key is dropped.
+-- TestWorkspaceScopedInsertsTakeTheWorkspaceFence keeps every insert on it.
 SELECT id FROM workspace WHERE id = $1 FOR UPDATE;
 
 -- name: LockWorkspaceForChatSessionCreate :one

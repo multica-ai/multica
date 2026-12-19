@@ -84,13 +84,20 @@ export function resolveWindowBackgroundColor(
   return WINDOW_BACKGROUND_COLORS[kind][isDark ? "dark" : "light"];
 }
 
+/**
+ * `immersive` is set while the renderer shows a full-window overlay (see
+ * `window:setImmersive`). Those overlays are always dark, so the caption
+ * glyphs switch to the dark-theme color whatever the app theme is.
+ */
 export function resolveWindowsTitleBarOverlay(
   kind: WindowKind,
   isDark: boolean,
+  { immersive = false }: { immersive?: boolean } = {},
 ): { color: string; symbolColor: string; height: number } {
   return {
     color: "#00000000",
-    symbolColor: WINDOW_OVERLAY_SYMBOL_COLORS[isDark ? "dark" : "light"],
+    symbolColor:
+      WINDOW_OVERLAY_SYMBOL_COLORS[isDark || immersive ? "dark" : "light"],
     height: WINDOW_TITLE_BAR_HEIGHTS[kind],
   };
 }

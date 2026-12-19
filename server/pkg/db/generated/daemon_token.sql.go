@@ -13,7 +13,8 @@ import (
 
 const createDaemonToken = `-- name: CreateDaemonToken :one
 INSERT INTO daemon_token (token_hash, workspace_id, daemon_id, expires_at, owner_id)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
 RETURNING id, token_hash, workspace_id, daemon_id, expires_at, created_at, owner_id
 `
 
@@ -27,6 +28,8 @@ type CreateDaemonTokenParams struct {
 
 // owner_id binds the token to the runtime owner it was issued for (MUL-8154);
 // NULL only for Qoder-managed tokens.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateDaemonToken(ctx context.Context, arg CreateDaemonTokenParams) (DaemonToken, error) {
 	row := q.db.QueryRow(ctx, createDaemonToken,
 		arg.TokenHash,

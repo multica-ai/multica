@@ -200,6 +200,36 @@ WHERE indexrelid IN (
 );
 ```
 
+## Title search trigram fallback retirement
+
+Migrations 870–872 drop `idx_issue_title_trgm`, `idx_project_title_trgm`, and
+`idx_project_description_trgm`. Each is a pg_trgm copy of a pg_bigm index on
+the same expression (`idx_issue_title_bigm`, `idx_project_title_bigm`,
+`idx_project_description_bigm`), and title and description search only use
+`LOWER(...) LIKE`, which either index serves. The runner drops a fallback only
+when its bigram twin is a live, ready, valid GIN index with the exact shape;
+pg_bigm-less databases record the migrations with their SQL skipped and keep
+the fallbacks.
+
+After the drop, search terms of three or more characters are served by the
+bigram index instead of the trigram one. Results are the same, but bigrams are
+less selective than trigrams, so those searches read more index postings and
+can be slower. Terms of one or two characters already used the bigram index.
+
+`idx_issue_title_trgm` is large on big databases. To keep the drop out of
+backend startup, check for long-running transactions and run it outside a
+transaction before deploying:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS idx_issue_title_trgm;
+```
+
+Migration 870 then becomes a no-op. The down migrations rebuild the fallbacks
+with `CREATE INDEX CONCURRENTLY` everywhere and retry safely after an
+interrupted build. If a database later loses its bigram index (for example,
+pg_bigm is removed), these migrations do not recreate the fallback. Rebuild it
+by hand from the down migration's statement.
+
 ## Build the issue properties bigram index after installing pg_bigm
 
 Migration 446 builds `idx_issue_properties_bigm`, the index behind the prefilter

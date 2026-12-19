@@ -34,7 +34,12 @@ vi.mock("../../navigation", () => ({
   AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a>,
 }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
-  useIssueStatuses: () => ({ categoryOf: () => "unstarted", colorOf: () => null, iconOf: () => null }),
+  useIssueStatuses: () => ({
+    categoryOf: () => "unstarted",
+    colorOf: () => null,
+    iconOf: () => null,
+    isParked: (status: string) => status === "backlog",
+  }),
 }));
 const directory = vi.hoisted(() => ({
   agents: [

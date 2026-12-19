@@ -275,6 +275,15 @@ inspect its output and read back the exact comment before retrying. A partial
 upload can still post the comment with the successful attachments. Reuse those
 URLs and attach only missing files in a new comment on the same evidence issue.
 
+### Changing Workflow Actions
+
+`.github/workflows/actions.lock` records the commit each action used by the
+workflows resolves to. After adding, removing or bumping a `uses:` line, run
+`gh actions-lock` at the repository root and commit the updated lockfile with
+the change. It is a GitHub CLI extension: install it once with
+`gh extension install github/gh-actions-lock`, see GitHub's guide to
+[locking workflow dependencies](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies).
+
 ## Development Model
 
 Local development uses one shared PostgreSQL container and one database per checkout.

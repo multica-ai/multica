@@ -72,18 +72,31 @@ func withIssueNotifyLock(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 // and primary-key index scans, so forcing it lets each pooled connection plan
 // the prepared statement once and reuse that plan. SET LOCAL ends with the
 // transaction and does not leak to other queries on the connection.
+//
+// A cached plan lasts only until a table it reads is analyzed or vacuumed, so
+// IssueHasActiveWork leaves out the frequently vacuumed agent_runtime and
+// returns the runtimes whose status still decides the answer; a cheap
+// primary-key lookup checks them (MUL-11289). REPEATABLE READ gives both
+// statements one snapshot, so the answer matches a single combined query.
 func issueHasActiveWork(ctx context.Context, starter dbreader.TxStarter, params db.IssueHasActiveWorkParams) (bool, error) {
 	tx, err := starter.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
 		return false, err
 	}
-	active, err := db.New(tx).IssueHasActiveWork(ctx, params)
+	q := db.New(tx)
+	work, err := q.IssueHasActiveWork(ctx, params)
 	if err != nil {
 		return false, err
+	}
+	active := work.DefinitelyActive
+	if !active && len(work.PendingRuntimeIds) > 0 {
+		if active, err = q.AnyAgentRuntimeOnline(ctx, work.PendingRuntimeIds); err != nil {
+			return false, err
+		}
 	}
 	return active, tx.Commit(ctx)
 }

@@ -252,6 +252,25 @@ func TestClaim_DocsEnabled(t *testing.T) {
 	}
 }
 
+// TestClaim_AgentQuestionsEnabled pins agent_questions_enabled on the claim:
+// installed daemons teach `multica issue question ask` only when the server
+// says so, and the server no longer gates it, even where a deployment still
+// sets FF_AGENT_QUESTIONS=off.
+func TestClaim_AgentQuestionsEnabled(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, "agent_questions", false)
+	ctx := context.Background()
+	fx := newSquadBriefingClaimFixture(t, ctx, "Agent questions enabled")
+	enqueueClaimTask(t, ctx, fx, false /*isLeader*/, true /*withSquadID*/)
+
+	_, _, _, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
+	if !strings.Contains(raw, `"agent_questions_enabled":true`) {
+		t.Fatalf("agent_questions_enabled missing from claim: %s", raw)
+	}
+}
+
 // TestClaim_LeaderTaskWithDanglingSquadID_NoBriefing is the load-bearing
 // contract for dropping the FK on agent_task_queue.squad_id (migration 127):
 // when a squad is hard-deleted AFTER a leader task was enqueued, the task row

@@ -98,6 +98,23 @@ describe("useCreateAgentForm skill reconciliation", () => {
     expect(api.suggestAgentAvatar).toHaveBeenCalledTimes(1);
   });
 
+  it("drops a pending builder edit when the user restores the saved text", () => {
+    const stored = toStoredAgentDraft({
+      ...EMPTY_AGENT_DRAFT, runtimeId: "rt", instructions: "Approved",
+    }, null);
+    const { result, unmount } = renderHook(() => {
+      const form = useCreateAgentForm({ runtimeSeed: { ready: true, runtimeId: "rt" } });
+      useBuilderDraftSync({
+        ...form, stored, storedSettled: true, runtimeId: "rt", sessionId: "session-1",
+      });
+      return form;
+    }, { wrapper: Wrapper });
+    act(() => result.current.setDraft((d) => ({ ...d, instructions: "Discarded" })));
+    act(() => result.current.setDraft((d) => ({ ...d, instructions: "Approved" })));
+    unmount();
+    expect(api.saveAgentBuilderDraft).not.toHaveBeenCalled();
+  });
+
   it("restores the original robot when clearing an override in a resumed AI draft", () => {
     const defaultAvatarUrl = "/api/agent-avatars/v1/31.png";
     const stored = toStoredAgentDraft({

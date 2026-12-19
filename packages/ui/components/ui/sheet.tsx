@@ -66,6 +66,7 @@ function SheetContent({
           className
         )}
         {...props}
+        data-modal-surface=""
       >
         {children}
         {showCloseButton && (

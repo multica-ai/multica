@@ -60,12 +60,13 @@ type dbPrivateProjectAudience struct {
 
 	mu         sync.Mutex
 	workspaces map[string]workspaceAudience
-	tasks      map[taskAudienceKey]taskProjects
+	// tasks maps a run (id: task id) to its projects.
+	tasks map[projectCacheKey]taskProjects
 }
 
-type taskAudienceKey struct {
+type projectCacheKey struct {
 	workspaceID string
-	taskID      string
+	id          string
 }
 
 type taskProjects struct {
@@ -87,7 +88,7 @@ const (
 
 func newPrivateProjectAudience(q audienceQuerier) *dbPrivateProjectAudience {
 	return &dbPrivateProjectAudience{q: q, ttl: audienceTTL, now: time.Now,
-		workspaces: map[string]workspaceAudience{}, tasks: map[taskAudienceKey]taskProjects{}}
+		workspaces: map[string]workspaceAudience{}, tasks: map[projectCacheKey]taskProjects{}}
 }
 
 // audienceInvalidatingEvents change who may see a private project.
@@ -226,6 +227,13 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 		return []string{util.UUIDToString(projectID)}, nil
 	}
 	if refs.issueID != "" {
+		// A transcript batch states the project its own request read, so its
+		// messages cost no read here. Otherwise read the issue: never answer
+		// from a cache, because a move into a private project made on another
+		// replica does not invalidate this one's (MUL-11337).
+		if e.IssueProjectKnown {
+			return []string{e.IssueProjectID}, nil
+		}
 		return lookup(refs.issueID, a.q.GetIssueProjectID)
 	}
 	if refs.commentID != "" {
@@ -254,34 +262,45 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 	return nil, nil
 }
 
-// Cache only project references; membership is always taken from workspace().
-// The short TTL also bounds staleness on replicas that did not handle a move.
 func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.Event) ([]string, error) {
-	key := taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID}
+	return a.cachedProjects(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID}, func(ctx context.Context) ([]string, error) {
+		taskUUID, err := util.ParseUUID(e.TaskID)
+		if err != nil {
+			return nil, nil
+		}
+		task, err := a.q.GetAgentTask(ctx, taskUUID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		projects, err := projectaccess.TaskProjects(ctx, a.q, task)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(projects))
+		for _, id := range projects {
+			ids = append(ids, util.UUIDToString(id))
+		}
+		return ids, nil
+	})
+}
+
+// cachedProjects answers key's projects from cache, loading and storing them
+// on a miss. Cache only project references; membership is always taken from
+// workspace(). The short TTL also bounds staleness on replicas that did not
+// handle a move. A failed load is not cached.
+func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, key projectCacheKey, load func(context.Context) ([]string, error)) ([]string, error) {
 	a.mu.Lock()
 	cached, ok := a.tasks[key]
 	a.mu.Unlock()
 	if ok && a.now().Sub(cached.loadedAt) < a.ttl {
 		return cached.projectIDs, nil
 	}
-	taskUUID, err := util.ParseUUID(e.TaskID)
-	if err != nil {
-		return nil, nil
-	}
-	task, err := a.q.GetAgentTask(ctx, taskUUID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+	ids, err := load(ctx)
 	if err != nil {
 		return nil, err
-	}
-	projects, err := projectaccess.TaskProjects(ctx, a.q, task)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(projects))
-	for _, id := range projects {
-		ids = append(ids, util.UUIDToString(id))
 	}
 	a.mu.Lock()
 	// Bound memory even when completed runs never emit another event here.
@@ -307,7 +326,7 @@ func (a *dbPrivateProjectAudience) invalidateTaskProjects(e events.Event) {
 	switch e.Type {
 	case protocol.EventTaskQueued, protocol.EventTaskCompleted, protocol.EventTaskFailed, protocol.EventTaskCancelled:
 		a.mu.Lock()
-		delete(a.tasks, taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID})
+		delete(a.tasks, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID})
 		a.mu.Unlock()
 	}
 }

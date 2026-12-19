@@ -9,7 +9,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
 import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
-import { useWSEvent } from "@multica/core/realtime";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -70,10 +69,6 @@ export function ChooseRuntimePage({
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: qoderConnection } = useQuery(qoderOptions(wsId));
   const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
-
-  useWSEvent("daemon:register", () => {
-    void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-  });
 
   const groups = useMemo(() => {
     const machines = buildRuntimeMachines(runtimes, {
