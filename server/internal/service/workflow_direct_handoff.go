@@ -66,7 +66,7 @@ func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue
 		params.FireAt = lockedAt
 		params.WorkflowStep = step
 		params.WorkflowHandoffRevision = revision
-		task, err = q.CreateAgentTask(ctx, params)
+		task, err = createIssueAgentTask(ctx, q, issue, params)
 		if err != nil {
 			return err
 		}

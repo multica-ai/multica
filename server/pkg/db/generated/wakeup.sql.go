@@ -385,10 +385,10 @@ func (q *Queries) CreateIssueWakeup(ctx context.Context, arg CreateIssueWakeupPa
 
 const createWakeupTask = `-- name: CreateWakeupTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $25::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $26::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $25::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $26::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -399,20 +399,21 @@ INSERT INTO agent_task_queue (
     workflow_step, id
 )
 SELECT
-    $1, enqueue_agent.runtime_id, $2, 'queued', $3, $4,
-    COALESCE($5::uuid[], '{}'),
-    $6,
-    COALESCE($7::boolean, FALSE),
+    $1, enqueue_agent.runtime_id, $2,
+    CASE WHEN $3::jsonb IS NULL THEN 'queued' ELSE 'deferred' END,
+    $4, $5,
+    COALESCE($6::uuid[], '{}'),
+    $7,
     COALESCE($8::boolean, FALSE),
-    $9,
+    COALESCE($9::boolean, FALSE),
     $10,
     $11,
+    $12,
     CASE
-        WHEN COALESCE($12::text, '') <> ''
-        THEN jsonb_build_object('head_sha', $12::text)
+        WHEN COALESCE($13::text, '') <> ''
+        THEN jsonb_build_object('head_sha', $13::text)
         ELSE '{}'::jsonb
-    END || $13::jsonb,
-    $14,
+    END || $14::jsonb || COALESCE($3::jsonb, '{}'::jsonb),
     $15,
     $16,
     $17,
@@ -422,15 +423,16 @@ SELECT
     $21,
     $22,
     $23,
+    $24,
     -- The workflow step this run works on (MUL-7420). A wakeup continues the
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
     -- would be. A wakeup a member registered starts from the issue's status.
     COALESCE(
-        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2),
+        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $20 AND s.issue_id = $2),
         (SELECT i.status FROM issue i WHERE i.id = $2)
     ),
-    COALESCE($24::uuid, gen_random_uuid())
+    COALESCE($25::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -438,6 +440,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 type CreateWakeupTaskParams struct {
 	AgentID              pgtype.UUID   `json:"agent_id"`
 	IssueID              pgtype.UUID   `json:"issue_id"`
+	FamilyWait           []byte        `json:"family_wait"`
 	Priority             int32         `json:"priority"`
 	TriggerCommentID     pgtype.UUID   `json:"trigger_comment_id"`
 	CoalescedCommentIds  []pgtype.UUID `json:"coalesced_comment_ids"`
@@ -485,6 +488,7 @@ func (q *Queries) CreateWakeupTask(ctx context.Context, arg CreateWakeupTaskPara
 	row := q.db.QueryRow(ctx, createWakeupTask,
 		arg.AgentID,
 		arg.IssueID,
+		arg.FamilyWait,
 		arg.Priority,
 		arg.TriggerCommentID,
 		arg.CoalescedCommentIds,

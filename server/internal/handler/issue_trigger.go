@@ -138,7 +138,13 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 			slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
 	case willRun:
-		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
+		ctx := r.Context()
+		if actorType == "agent" && trigger.Source == service.RunSourceStatus && trigger.AssigneeType == "squad" && issue.Stage.Valid {
+			if taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID")); err == nil {
+				ctx = service.WithStagePromoter(ctx, taskID)
+			}
+		}
+		status, reason = h.dispatchIssueRun(ctx, issue, trigger, actorType, actorID, handoffNote)
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 				slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
@@ -215,20 +221,28 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
+		var task db.AgentTaskQueue
 		var err error
 		if trigger.WorkflowHandoff {
-			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			task, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
 		} else {
-			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			task, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
 		}
 		if err == nil {
-			return DispatchQueued, ReasonQueued
+			return issueTaskOutcome(task)
 		}
 		return issueEnqueueFailure(issue, issue.AssigneeID, err)
 	case "squad":
 		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, trigger.WorkflowHandoff)
 	}
 	return DispatchBlocked, ReasonTargetUnavailable
+}
+
+func issueTaskOutcome(task db.AgentTaskQueue) (DispatchStatus, DispatchReasonCode) {
+	if task.Status == "deferred" && !task.FireAt.Valid {
+		return DispatchDeferred, ReasonDeferred
+	}
+	return DispatchQueued, ReasonQueued
 }
 
 // issueEnqueueFailure types an enqueue error on the issue write path. A

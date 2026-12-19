@@ -52,6 +52,8 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// SignalTaskSupplement invalidates the daemon's idle poll after a family steer commits.
+	SignalTaskSupplement func(ctx context.Context, runtimeID, taskID pgtype.UUID)
 	// TerminalWakeup pushes daemon:task_terminal to the daemon holding a task
 	// once the server moves it to a terminal state. Nil skips the hint; the
 	// daemon's status poll remains the correctness path.
@@ -1555,7 +1557,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			"agent_id", util.UUIDToString(issue.AssigneeID),
 		)
 		s.RecordHumanDelegation(ctx, attr)
-		s.publishDeferredWorkflowHandoff(ctx, task)
+		s.publishDeferredWorkflowHandoff(ctx, issue, task)
 		return task, nil
 	}
 	var task db.AgentTaskQueue
@@ -1563,7 +1565,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
 			createParams.HeadSha = head
 			var writeErr error
-			if task, writeErr = q.CreateAgentTask(ctx, createParams); writeErr != nil {
+			if task, writeErr = createIssueAgentTask(ctx, q, issue, createParams); writeErr != nil {
 				return writeErr
 			}
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
@@ -1598,7 +1600,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 					FireAt:               fireAt,
 				})
 			}
-			return q.CreateAgentTask(ctx, createParams)
+			return createIssueAgentTask(ctx, q, issue, createParams)
 		})
 	}
 	if err != nil {
@@ -1632,8 +1634,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	// queued broadcast afterwards risks the dispatch event reaching clients
 	// before the queued one (rare but unsafe-by-construction). Publishing
 	// in the desired observe-order makes correctness independent of timing.
-	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-	s.NotifyTaskEnqueued(ctx, task)
+	s.publishIssueTask(ctx, issue, task)
 	return task, nil
 }
 
@@ -1775,7 +1776,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
 			params.HeadSha = head
 			var writeErr error
-			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
+			if task, writeErr = createIssueAgentTask(ctx, q, issue, params); writeErr != nil {
 				return writeErr
 			}
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
@@ -1784,7 +1785,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
-			return q.CreateAgentTask(ctx, params)
+			return createIssueAgentTask(ctx, q, issue, params)
 		})
 	}
 	if err != nil {
@@ -1804,19 +1805,23 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
 	if workflowHandoff {
-		s.publishDeferredWorkflowHandoff(ctx, task)
+		s.publishDeferredWorkflowHandoff(ctx, issue, task)
 		return task, nil
 	}
 	// See EnqueueTaskForIssue for ordering rationale.
-	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-	s.NotifyTaskEnqueued(ctx, task)
+	s.publishIssueTask(ctx, issue, task)
 	return task, nil
 }
 
 // publishDeferredWorkflowHandoff announces a workflow handoff's durable
 // waiting task before promotion can publish it as queued or a daemon can claim
 // it. Promotion leaves it waiting while the assignment slot is occupied.
-func (s *TaskService) publishDeferredWorkflowHandoff(ctx context.Context, task db.AgentTaskQueue) {
+func (s *TaskService) publishDeferredWorkflowHandoff(ctx context.Context, issue db.Issue, task db.AgentTaskQueue) {
+	if !task.FireAt.Valid {
+		// A family wait is released by its blocker, not the timer.
+		s.publishIssueTask(ctx, issue, task)
+		return
+	}
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.notifyTaskAvailable(task)
 	if err := s.PromoteDueDeferredTasksForRuntime(ctx, task.RuntimeID); err != nil {
@@ -4733,6 +4738,9 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	// promoted task would sit unclaimed until the empty key's TTL. Also emits
 	// the deferred→queued UI event and the enqueue analytics sample.
 	s.cancelSupersededDeferredRetries(ctx, uniqueIDs)
+	if err := s.promoteFamilyTasks(ctx, uniqueIDs); err != nil {
+		return nil, nil, err
+	}
 	promoted, err := s.Queries.PromoteDueDeferredTasksForRuntimes(ctx, uniqueIDs)
 	if isDuplicatePendingTaskErr(err) {
 		// Same tolerance as the single-runtime path, and it matters more here:
@@ -5035,6 +5043,9 @@ func (s *TaskService) cancelSupersededDeferredRetries(ctx context.Context, runti
 
 func (s *TaskService) PromoteDueDeferredTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
 	s.cancelSupersededDeferredRetries(ctx, []pgtype.UUID{runtimeID})
+	if err := s.promoteFamilyTasks(ctx, []pgtype.UUID{runtimeID}); err != nil {
+		return err
+	}
 	tasks, err := s.Queries.PromoteDueDeferredTasksForRuntime(ctx, runtimeID)
 	if isDuplicatePendingTaskErr(err) {
 		// The NOT EXISTS fence inside the query cannot see an enqueue that has

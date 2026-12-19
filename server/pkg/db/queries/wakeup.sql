@@ -195,7 +195,9 @@ INSERT INTO agent_task_queue (
     workflow_step, id
 )
 SELECT
-    sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id), 'queued', sqlc.arg(priority), sqlc.narg(trigger_comment_id),
+    sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id),
+    CASE WHEN sqlc.narg(family_wait)::jsonb IS NULL THEN 'queued' ELSE 'deferred' END,
+    sqlc.arg(priority), sqlc.narg(trigger_comment_id),
     COALESCE(sqlc.narg(coalesced_comment_ids)::uuid[], '{}'),
     sqlc.narg(trigger_summary),
     COALESCE(sqlc.narg('force_fresh_session')::boolean, FALSE),
@@ -207,7 +209,7 @@ SELECT
         WHEN COALESCE(sqlc.narg('head_sha')::text, '') <> ''
         THEN jsonb_build_object('head_sha', sqlc.narg('head_sha')::text)
         ELSE '{}'::jsonb
-    END || @wakeup_context::jsonb,
+    END || @wakeup_context::jsonb || COALESCE(sqlc.narg(family_wait)::jsonb, '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(runtime_mcp_overlay),

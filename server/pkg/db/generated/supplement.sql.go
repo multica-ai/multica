@@ -587,7 +587,13 @@ SELECT atq.status,
                  AND ($1::bool OR NOT EXISTS (
                      SELECT 1 FROM comment ac WHERE ac.id = s.comment_id AND ac.author_type = 'agent'
                  ))
-           )
+           ) OR ($1::bool AND EXISTS (
+               SELECT 1 FROM agent_task_queue f
+               WHERE f.runtime_id = atq.runtime_id AND f.agent_id = atq.agent_id
+                 AND f.status = 'deferred' AND f.fire_at IS NULL
+                 AND f.context->>'family_wait_for' = atq.id::text
+                 AND f.context->>'family_steer' = 'pending'
+           ))
        END)::bool AS has_claimable
 FROM agent_task_queue atq
 LEFT JOIN issue i ON i.id = atq.issue_id

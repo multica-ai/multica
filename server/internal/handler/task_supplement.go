@@ -687,6 +687,18 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 	row, err := h.Queries.ClaimNextTaskSupplement(r.Context(), db.ClaimNextTaskSupplementParams{
 		TaskID: taskID, IncludeAgentAuthored: rendersAuthorType,
 	})
+	receiptID := row.CommentID
+	if errors.Is(err, pgx.ErrNoRows) && rendersAuthorType {
+		// Family inputs can be wakeups or assignments with no comment. As
+		// with chat, the daemon echoes an opaque delivery id on acknowledgement.
+		var steer db.ClaimFamilySteerRow
+		steer, err = h.TaskService.ClaimFamilySteer(r.Context(), taskID)
+		if err == nil {
+			receiptID = steer.ID
+			row.CommentID, row.AuthorType, row.AuthorName = steer.CommentID, steer.AuthorType, steer.AuthorName
+			row.Content = service.FamilySteerContent(steer)
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 		writeJSON(w, http.StatusOK, map[string]any{})
@@ -698,12 +710,16 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 	}
 	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
 	content := row.Content
-	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
+	var atts []db.Attachment
+	var attsOK bool
+	if row.CommentID.Valid {
+		atts, attsOK = h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
+	}
 	if attsOK {
 		content = supplementContentWithAttachments(content, atts)
 	}
 	body := map[string]any{
-		"comment_id": uuidToString(row.CommentID), "author_type": row.AuthorType, "author_name": row.AuthorName,
+		"comment_id": uuidToString(receiptID), "author_type": row.AuthorType, "author_name": row.AuthorName,
 		"content": content,
 	}
 	if attsOK && len(atts) > 0 {
@@ -743,6 +759,13 @@ func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
 			TaskID: parseUUID(taskID), CommentID: commentID,
 			FailureReason: pgtype.Text{String: reason, Valid: true},
 		})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = h.TaskService.AckFamilySteer(r.Context(), task, commentID, req.Delivered)
+		if err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"delivered": req.Delivered})
+			return
+		}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusConflict, "additional message is no longer deliverable")
