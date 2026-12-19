@@ -784,3 +784,68 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestClassifyClaudeLoginExpiryIsAuth covers GH #12753: Claude Code's terminal
+// sign-in expiry carries "limit" ("time limit") and "token" ("setup-token"),
+// which rule 1 read as a context overflow. It is an auth failure. Genuine
+// overflows and quota rejections keep their labels.
+func TestClassifyClaudeLoginExpiryIsAuth(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	cases := []struct {
+		name string
+		in   string
+		want Reason
+	}{
+		{"claude login expiry", expiry, ReasonAgentProviderAuthOrAccess},
+		{"claude login expiry wrapped by the daemon", "claude exited with error: exit status 1: " + expiry, ReasonAgentProviderAuthOrAccess},
+		// Mixed stderr: expiry sentence plus an explicit context_length_exceeded
+		// witness. Auth wins in both orders — the login must be renewed before
+		// anything else can succeed, and rule order above rule 1 is intentional.
+		{"expiry before context_length_exceeded", expiry + "\ncontext_length_exceeded", ReasonAgentProviderAuthOrAccess},
+		{"context_length_exceeded before expiry", "API Error: context_length_exceeded\n" + expiry, ReasonAgentProviderAuthOrAccess},
+		{"genuine prompt overflow", "prompt is too long: 210000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"genuine token limit", "Hit the token limit for this conversation", ReasonAgentContextOverflow},
+		// Not this bug: on main this 403 quota text is still context_overflow
+		// (#12737, fixed separately). It must not become an auth failure here.
+		{"403 quota rejection is not pulled into auth", "Failed to authenticate. API Error: 403 acmetokenproxy: Access forbidden: api key quota exceeded, daily_limit_amount=0 , monthly_limit_amount=1000 (HTTP 403)", ReasonAgentContextOverflow},
+		{"subscription session limit stays quota", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"time limit without renewal wording", "the session time limit was reached", ReasonAgentUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(tc.in); got != tc.want {
+				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry covers an older daemon
+// that reports the sign-in expiry as context_overflow.
+func TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), expiry); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(context_overflow, login expiry) = %q, want %q", got, ReasonAgentProviderAuthOrAccess)
+	}
+	// Older daemons may report context_overflow while stderr also carries the
+	// expiry sentence and an explicit overflow code. Auth still wins.
+	mixed := expiry + "\n{\"error\":{\"code\":\"context_length_exceeded\"}}"
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), mixed); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(context_overflow, mixed expiry+overflow) = %q, want %q", got, ReasonAgentProviderAuthOrAccess)
+	}
+	mixedRev := "{\"error\":{\"code\":\"context_length_exceeded\"}}\n" + expiry
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), mixedRev); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(context_overflow, mixed overflow+expiry) = %q, want %q", got, ReasonAgentProviderAuthOrAccess)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 210000 tokens > 200000 maximum"); got != ReasonAgentContextOverflow {
+		t.Errorf("genuine overflow relabelled to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderNetwork), expiry); got != ReasonAgentProviderNetwork {
+		t.Errorf("unrelated reported reason changed to %q", got)
+	}
+}
