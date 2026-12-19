@@ -1236,11 +1236,16 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	// chat/channel reply narrows.
 	var output codexOutputSelection
 	var semanticObserved atomic.Bool
+	var routingWorkObserved atomic.Bool
 	turnNotificationGate := &codexTurnNotificationGate{}
 	firstItemWait := &codexFirstItemWaitObservation{}
 	turnDone := make(chan bool, 1) // true = aborted
 
 	observeMessage := func(msg Message) {
+		switch msg.Type {
+		case MessageText, MessageToolUse, MessageToolResult:
+			routingWorkObserved.Store(true)
+		}
 		logCodexAgentMessage(b.cfg.Logger, msg)
 		activity := describeCodexSemanticActivity(msg)
 		if activity == "status:running" {
@@ -1284,6 +1289,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			trySend(msgCh, msg)
 		},
 		onToolActivity: func(callID string, started bool) {
+			routingWorkObserved.Store(true)
 			outputMu.Lock()
 			output.observeToolActivity(callID, started)
 			outputMu.Unlock()
@@ -1774,6 +1780,16 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		if timeoutDiagnostic.Kind != codexTimeoutNone {
 			timeoutDiagnostic.CodexVersion = detectCodexVersionForDiagnostics(context.Background(), b.cfg.commandAt(execPath), proc.cmd.Env, b.cfg.Logger)
 			finalError = buildCodexTimeoutDiagnosticError(timeoutDiagnostic, stderrTail)
+		}
+		// Only this attempt's adapter can prove that a routing failure is safe
+		// to retry. Keep legacy error text and attempts that already did work
+		// out of automatic recovery; an uncertain cleanup stays a plain failure.
+		if finalStatus == "failed" && finalError == "workspace routing discovery timed out" && !routingWorkObserved.Load() {
+			if cleanupConfirmed && codexInitializeRetrySupported() {
+				finalStatus = "timeout"
+			} else {
+				finalError += "; retry suppressed: process cleanup/reap not confirmed"
+			}
 		}
 
 		// A first turn that produced no semantic progress because Codex could
