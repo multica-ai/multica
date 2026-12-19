@@ -226,6 +226,18 @@ func (old *actionsSuite) recoveredBy(latest *actionsSuite) bool {
 	return true
 }
 
+func (old *actionsSuite) coveredBy(latest *actionsSuite) bool {
+	if old.running || old.ambiguous || len(old.failed) != 0 {
+		return false
+	}
+	for name := range old.jobs {
+		if _, ok := latest.jobs[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // fetchSupersededSuites handles separate suites that survive filter=latest
 // after another run on the same head. Only Actions can confirm the workflow
 // and event. Without Actions read permission keep all checks.
@@ -288,8 +300,10 @@ func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64,
 		}
 	}
 	superseded := make(map[int64]struct{})
+	recovered := make(map[trigger]*actionsSuite)
 	for _, wr := range workflowRuns {
-		latest := newest[trigger{wr.WorkflowID, wr.Event}]
+		key := trigger{wr.WorkflowID, wr.Event}
+		latest := newest[key]
 		old, replacement := shown[wr.CheckSuiteID], shown[latest.CheckSuiteID]
 		if latest.ID == wr.ID || old == nil || replacement == nil {
 			continue
@@ -306,10 +320,23 @@ func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64,
 				!old.recoveredBy(replacement) {
 				continue
 			}
+			recovered[key] = replacement
 		default:
 			continue
 		}
 		superseded[wr.CheckSuiteID] = struct{}{}
+	}
+	// Earlier successful suites can also contribute duplicate passing rows
+	// (including skipped jobs). Only prune them after confirmed recovery.
+	for _, wr := range workflowRuns {
+		latest := recovered[trigger{wr.WorkflowID, wr.Event}]
+		old := shown[wr.CheckSuiteID]
+		if latest == nil || old == nil || old == latest {
+			continue
+		}
+		if strings.EqualFold(wr.Status, "completed") && strings.EqualFold(wr.Conclusion, "success") && old.coveredBy(latest) {
+			superseded[wr.CheckSuiteID] = struct{}{}
+		}
 	}
 	return superseded, nil
 }

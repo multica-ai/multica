@@ -269,6 +269,9 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 	old := workflowRun(100, ci, "pull_request", 10, "completed", "failure")
 	green := workflowRun(200, ci, "pull_request", 20, "completed", "success")
 	recovered := []map[string]any{green, old}
+	threeRuns := []map[string]any{
+		workflowRun(50, ci, "pull_request", 5, "completed", "success"), green, old,
+	}
 	cases := []struct {
 		name         string
 		runs         []map[string]any
@@ -357,6 +360,22 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 				done(4, 20, "docs", "skipped"), otherApp(done(5, 30, "external", "success"))},
 			workflowRuns: recovered, withStatus: true,
 			want: "SUCCESS", wantNames: []string{"test", "docs", "external", "deploy"}, wantFetch: true,
+		},
+		{
+			name: "skipped then failed then successful counts once",
+			runs: []map[string]any{
+				done(1, 5, "size", "skipped"), done(2, 10, "size", "failure"), done(3, 20, "size", "success"),
+			},
+			workflowRuns: threeRuns,
+			want:         "SUCCESS", wantNames: []string{"size"}, wantFetch: true,
+		},
+		{
+			name: "recovery keeps a partially covered successful suite",
+			runs: []map[string]any{
+				done(3, 5, "test", "skipped"), done(4, 5, "lint", "success"), failed, passed,
+			},
+			workflowRuns: threeRuns,
+			want:         "SUCCESS", wantNames: []string{"test", "lint", "test"}, wantFetch: true,
 		},
 		{
 			name: "failed matrix run with a cancelled sibling",
