@@ -178,22 +178,32 @@ export function UpdatesSettingsTab() {
             </>
           }
         >
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCheck}
-            disabled={state.status === "checking" || state.status === "available"}
-            aria-busy={state.status === "checking"}
-          >
-            {state.status === "checking" ? (
-              <>
-                <Loader2 className="size-3.5 animate-spin" />
-                {t(($) => $.desktop.updates.checking)}
-              </>
-            ) : (
-              state.status === "error" ? t(($) => $.desktop.updates.retry) : t(($) => $.desktop.updates.check_now)
-            )}
-          </Button>
+          {state.status === "downloaded" ? (
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => void window.updater.installUpdate()}
+            >
+              {t(($) => $.desktop.updates.banner_restart)}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCheck}
+              disabled={state.status === "checking" || state.status === "available"}
+              aria-busy={state.status === "checking"}
+            >
+              {state.status === "checking" ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+                  {t(($) => $.desktop.updates.checking)}
+                </>
+              ) : (
+                state.status === "error" ? t(($) => $.desktop.updates.retry) : t(($) => $.desktop.updates.check_now)
+              )}
+            </Button>
+          )}
         </SettingsRow>
       </SettingsCard>
     </SettingsTab>

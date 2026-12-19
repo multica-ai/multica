@@ -42,6 +42,7 @@
     "new_autopilot": "New autopilot",
     "chat_with_agent": "Chat with an agent",
     "change_theme": "Change theme...",
+    "cycle_page_width": "Cycle page width",
     "send_feedback": "Send feedback",
     "copy_issue_link": "Copy issue link",
     "copy_identifier": "Copy identifier ({{identifier}})",
@@ -92,7 +93,8 @@
     "archive": "Archive",
     "mark_unread": "Mark as unread",
     "mark_all_read": "Mark all inbox items as read",
-    "archive_all_read": "Archive all read inbox items"
+    "archive_all_read": "Archive all read inbox items",
+    "mark_done_archive": "Mark as done & archive"
   },
   "chat": {
     "link_project": "Link to project...",
@@ -151,7 +153,10 @@
     "agent": "Agent",
     "autopilot": "Autopilot",
     "squad": "Squad",
-    "member": "Member"
+    "member": "Member",
+    "doc": "Doc",
+    "chat": "Chat",
+    "view": "View"
   },
   "footer": {
     "navigate": "Navigate",

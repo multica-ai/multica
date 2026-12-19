@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight } from "@multica/ui/icons";
+import { ChevronRight } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -26,6 +26,7 @@ import { dingtalkKeys } from "@multica/core/dingtalk";
 import { api } from "@multica/core/api";
 import type { DingTalkGroup, DingTalkGroupBot } from "@multica/core/types";
 import { useT, useTimeAgo } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 
 export function getDingTalkBotIdentity(
   groups: DingTalkGroup[],
@@ -266,14 +267,16 @@ export function DingTalkBotGroups({
             onClick={() => setInactiveExpanded((value) => !value)}
             aria-expanded={inactiveExpanded}
           >
-            {inactiveExpanded ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
+            <ChevronRight
+              className={cn(
+                "h-3.5 w-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                inactiveExpanded && "rotate-90",
+              )}
+              aria-hidden="true"
+            />
             {t(($) => $.dingtalk.groups_inactive, { count: inactiveCount })}
           </button>
-          {inactiveExpanded && (
+          <PanelDisclosure open={inactiveExpanded}>
             <div className="pt-1">
               {inactiveQuery.isLoading ? (
                 <p className="py-2 text-caption text-muted-foreground">
@@ -306,7 +309,7 @@ export function DingTalkBotGroups({
                 </>
               )}
             </div>
-          )}
+          </PanelDisclosure>
         </div>
       )}
       <AlertDialog

@@ -17,15 +17,18 @@ WHERE issue_id = $1
   AND action = 'squad_handoff'
   AND details->>'kind' = 'member'
   AND created_at > $2
+  AND details->>'comment_id' IS DISTINCT FROM $3::text
 `
 
 type CountSquadMemberHandoffsSinceParams struct {
-	IssueID pgtype.UUID        `json:"issue_id"`
-	Since   pgtype.Timestamptz `json:"since"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ExcludeCommentID pgtype.Text        `json:"exclude_comment_id"`
 }
 
+// exclude_comment_id leaves out a replayed comment's own records.
 func (q *Queries) CountSquadMemberHandoffsSince(ctx context.Context, arg CountSquadMemberHandoffsSinceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since)
+	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since, arg.ExcludeCommentID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -34,7 +37,9 @@ func (q *Queries) CountSquadMemberHandoffsSince(ctx context.Context, arg CountSq
 const createActivity = `-- name: CreateActivity :one
 INSERT INTO activity_log (
     workspace_id, issue_id, actor_type, actor_id, action, details, id
-) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid()))
+)
+SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at
 `
 
@@ -48,6 +53,7 @@ type CreateActivityParams struct {
 	ID          pgtype.UUID `json:"id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) (ActivityLog, error) {
 	row := q.db.QueryRow(ctx, createActivity,
 		arg.WorkspaceID,
@@ -58,27 +64,6 @@ func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) 
 		arg.Details,
 		arg.ID,
 	)
-	var i ActivityLog
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.ActorType,
-		&i.ActorID,
-		&i.Action,
-		&i.Details,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const getActivity = `-- name: GetActivity :one
-SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
-WHERE id = $1
-`
-
-func (q *Queries) GetActivity(ctx context.Context, id pgtype.UUID) (ActivityLog, error) {
-	row := q.db.QueryRow(ctx, getActivity, id)
 	var i ActivityLog
 	err := row.Scan(
 		&i.ID,
@@ -144,6 +129,7 @@ const listActivitiesForIssue = `-- name: ListActivitiesForIssue :many
 SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM (
     SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
     WHERE issue_id = $1
+      AND action NOT IN ('task_completed', 'task_failed')
     ORDER BY created_at DESC, id DESC
     LIMIT $2
 ) AS recent
@@ -170,6 +156,9 @@ type ListActivitiesForIssueParams struct {
 // indication anything was missing. Activity is machine-paced (description
 // autosave, every agent run, status/assignee changes), so this was reachable in
 // normal use, not only on pathological issues (MUL-5492).
+// Legacy task_completed / task_failed rows are excluded at read time so
+// historical rows no longer consume the 2000-row cap or render redundant
+// empty-detail lines alongside first-class run blocks (MUL-11181).
 func (q *Queries) ListActivitiesForIssue(ctx context.Context, arg ListActivitiesForIssueParams) ([]ActivityLog, error) {
 	rows, err := q.db.Query(ctx, listActivitiesForIssue, arg.IssueID, arg.Limit)
 	if err != nil {

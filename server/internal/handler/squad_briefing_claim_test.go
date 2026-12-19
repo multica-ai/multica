@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -235,24 +234,40 @@ func TestClaim_NonLeaderTask_NoBriefing(t *testing.T) {
 	}
 }
 
-// TestClaim_DocsEnabledFollowsFlag pins docs_enabled on the claim: the daemon
-// writes `multica doc` into the agent brief only when the server says so.
-func TestClaim_DocsEnabledFollowsFlag(t *testing.T) {
+// TestClaim_DocsEnabled pins docs_enabled on the claim: installed daemons
+// write `multica doc` into the agent brief only when the server says so, so
+// it stays on even where a deployment still sets FF_DOCS_V1=false.
+func TestClaim_DocsEnabled(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
-	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("docs_v1=%v", enabled), func(t *testing.T) {
-			withFeatureFlag(t, testHandler, featureflags.DocsV1, enabled)
-			ctx := context.Background()
-			fx := newSquadBriefingClaimFixture(t, ctx, fmt.Sprintf("Docs flag %v", enabled))
-			enqueueClaimTask(t, ctx, fx, false /*isLeader*/, true /*withSquadID*/)
+	withFeatureFlag(t, testHandler, "docs_v1", false)
+	ctx := context.Background()
+	fx := newSquadBriefingClaimFixture(t, ctx, "Docs enabled")
+	enqueueClaimTask(t, ctx, fx, false /*isLeader*/, true /*withSquadID*/)
 
-			_, _, _, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
-			if got := strings.Contains(raw, `"docs_enabled":true`); got != enabled {
-				t.Fatalf("docs_enabled in claim = %v, want %v: %s", got, enabled, raw)
-			}
-		})
+	_, _, _, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
+	if !strings.Contains(raw, `"docs_enabled":true`) {
+		t.Fatalf("docs_enabled missing from claim: %s", raw)
+	}
+}
+
+// TestClaim_AgentQuestionsEnabled pins agent_questions_enabled on the claim:
+// installed daemons teach `multica issue question ask` only when the server
+// says so, and the server no longer gates it, even where a deployment still
+// sets FF_AGENT_QUESTIONS=off.
+func TestClaim_AgentQuestionsEnabled(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, "agent_questions", false)
+	ctx := context.Background()
+	fx := newSquadBriefingClaimFixture(t, ctx, "Agent questions enabled")
+	enqueueClaimTask(t, ctx, fx, false /*isLeader*/, true /*withSquadID*/)
+
+	_, _, _, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
+	if !strings.Contains(raw, `"agent_questions_enabled":true`) {
+		t.Fatalf("agent_questions_enabled missing from claim: %s", raw)
 	}
 }
 

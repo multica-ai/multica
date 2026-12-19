@@ -5,7 +5,6 @@ import { api } from "../api";
 export const composioKeys = {
   all: ["composio"] as const,
   toolkits: () => [...composioKeys.all, "toolkits"] as const,
-  connections: () => [...composioKeys.all, "connections"] as const,
 };
 
 /** The project's connectable Composio toolkits (those with an enabled auth
@@ -16,11 +15,4 @@ export const composioToolkitsOptions = () =>
     queryKey: composioKeys.toolkits(),
     queryFn: () => api.listComposioToolkits(),
     staleTime: 5 * 60 * 1000,
-  });
-
-/** The current user's active Composio connections. */
-export const composioConnectionsOptions = () =>
-  queryOptions({
-    queryKey: composioKeys.connections(),
-    queryFn: () => api.listComposioConnections(),
   });

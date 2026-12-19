@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -157,6 +158,19 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The explicit session is already visible in the creator's chat list, but
+	// only the creating client refetches that list itself. Tell the creator's
+	// other tabs and devices so they refresh it now instead of waiting for a
+	// later chat:done (#12305). Same event the channel /new path publishes.
+	resolvedSessionID := uuidToString(session.ID)
+	h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionCreatedPayload{
+		WorkspaceID:   workspaceID,
+		ChatSessionID: resolvedSessionID,
+		AgentID:       uuidToString(session.AgentID),
+		CreatorID:     uuidToString(session.CreatorID),
+		Title:         session.Title,
+	})
+
 	writeJSON(w, http.StatusCreated, chatSessionToResponse(session))
 }
 
@@ -193,10 +207,18 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	// common response slice via small per-branch loops.
 	var resp []ChatSessionResponse
 	if status == "all" {
-		rows, err := h.Queries.ListAllChatSessionsByCreator(r.Context(), db.ListAllChatSessionsByCreatorParams{
-			WorkspaceID: parseUUID(workspaceID),
-			CreatorID:   parseUUID(userID),
-		})
+		// The full list (active and archived) is what clients load and refetch
+		// after every chat event, so it reads the replica when one is
+		// configured; the access checks above still read primary. A refetch
+		// that reaches the replica before it replays the write that prompted
+		// it shows the previous list or unread count until the next chat event.
+		rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessChatSessionList, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.ListAllChatSessionsByCreatorRow, error) {
+				return q.ListAllChatSessionsByCreator(ctx, db.ListAllChatSessionsByCreatorParams{
+					WorkspaceID: parseUUID(workspaceID),
+					CreatorID:   parseUUID(userID),
+				})
+			})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list chat sessions")
 			return
@@ -722,9 +744,9 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 
 // DeleteChatSession hard-deletes a chat session owned by the caller. The
 // row lock + cancel + delete run inside a single tx so a concurrent
-// SendChatMessage cannot enqueue a task that would later be orphaned by
-// the FK ON DELETE SET NULL on agent_task_queue.chat_session_id. Cancel
-// failure aborts the delete; events fire only after commit.
+// SendChatMessage cannot enqueue a task that outlives the session as a run
+// with nowhere to deliver. Cancel failure aborts the delete; events and the
+// removal of the session's stored files follow the commit.
 func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -744,109 +766,23 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
-	// FOR UPDATE on the chat_session row blocks any concurrent INSERT into
-	// agent_task_queue that references it (the FK validation needs a
-	// KEY SHARE lock). After we commit the delete, the blocked INSERT
-	// fails its FK check, so it can't land an orphaned task.
-	if _, err := qtx.LockChatSessionForDelete(r.Context(), session.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Already gone — treat as idempotent success.
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to lock chat session")
+	deleted, err := deleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, errChatSessionGone) {
+		// Already gone — treat as idempotent success.
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-
-	// Claim, clear, prioritize, and direct send all lock the agent before task
-	// rows. Keep delete on the same agent -> task suffix after its session lock,
-	// otherwise a builder-agent delete can deadlock with a concurrent claim.
-	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+	var stepErr chatDeleteStepError
+	if errors.As(err, &stepErr) {
+		writeError(w, http.StatusInternalServerError, stepErr.msg)
 		return
 	}
-
-	if err := qtx.DeleteChatTaskSupplementsBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat supplements")
-		return
-	}
-	if err := qtx.DeleteChatSupplementCapabilitiesBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat supplement capabilities")
-		return
-	}
-	cancelled, err := qtx.CancelAgentTasksByChatSession(r.Context(), session.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to cancel chat session tasks")
-		return
-	}
-	if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
-		return
-	}
-
-	reactionTargets, err := service.CaptureChannelReactionTargets(r.Context(), qtx, cancelled)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to capture channel reaction targets")
-		return
-	}
-
-	// channel_chat_session_binding used to carry a chat_session FK with
-	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
-	// prune the binding here in the same tx that deletes its chat_session.
-	if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session binding")
-		return
-	}
-	// channel_outbound_card_message is also keyed by chat_session_id with no FK
-	// and no reaper, so prune it in the same tx or a deleted chat session leaves
-	// permanent orphan card rows (#4810 follow-up).
-	if err := qtx.DeleteChannelOutboundCardMessagesBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session outbound cards")
-		return
-	}
-	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
-	// pending restores are pruned here rather than by a DB cascade (#5219). The
-	// LockChatSessionForDelete above doubles as the deleter half of the
-	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
-	// chat_session lock before inserting a restore, so it cannot slip one past
-	// this sweep (see LockChatSessionForTask in chat.sql).
-	if err := qtx.DeleteChatSubmissionReceiptsBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat submission receipts")
-		return
-	}
-	if err := qtx.DeleteChatDraftRestoresBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session draft restores")
-		return
-	}
-	if err := qtx.DeleteChatWakeupsBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session wakeups")
-		return
-	}
-
-	// Same no-FK chore, for the agent configuration a builder conversation was
-	// editing. A no-op for ordinary chats, which never have one.
-	if err := qtx.DeleteAgentBuilderDraft(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete agent builder draft")
-		return
-	}
-
-	if err := qtx.DeleteChatSession(r.Context(), db.DeleteChatSessionParams{
-		ID:          session.ID,
-		WorkspaceID: session.WorkspaceID,
-	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete chat session")
 		return
 	}
-	if err := qtx.DeleteAgentLabelAssignmentsByAgent(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to remove chat session agent label assignments")
-		return
-	}
-	if err := qtx.DeleteSystemAgentByID(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clean up chat session agent")
-		return
-	}
+	cancelled, reactionTargets := deleted.Cancelled, deleted.ReactionTargets
 
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("commit chat session delete failed", "session_id", sessionID, "error", err)
@@ -861,6 +797,10 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	// cancelled and returned before the delete, so they still carry its id, but
 	// the row they would be resolved through is gone by now.
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelled(r.Context(), deleted.CancelledAppRequests...)
+	}
+	h.deleteS3Objects(r.Context(), deleted.AttachmentURLs)
 
 	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
@@ -868,6 +808,176 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// errChatSessionGone reports that the session was already deleted.
+var errChatSessionGone = errors.New("chat session already deleted")
+
+// chatDeleteStepError names the step of deleteChatSessionRows that failed,
+// as the message DeleteChatSession answers with.
+type chatDeleteStepError struct {
+	msg string
+	err error
+}
+
+func (e chatDeleteStepError) Error() string { return e.msg + ": " + e.err.Error() }
+func (e chatDeleteStepError) Unwrap() error { return e.err }
+
+// chatSessionDeletion is what deleteChatSessionRows cancelled and removed, for
+// the broadcasts and stored-object cleanup that follow the commit.
+type chatSessionDeletion struct {
+	Cancelled            []db.AgentTaskQueue
+	ReactionTargets      map[string]*events.ChannelReactionTarget
+	CancelledAppRequests []db.AppActionRequest
+	// AttachmentURLs are the storage URLs of the session's deleted files.
+	AttachmentURLs []string
+}
+
+// deleteChatSessionRows deletes a chat session and everything keyed by it in
+// the caller's transaction. It is shared by DeleteChatSession and account
+// deletion (MUL-10578), which removes the departed account's own chats.
+func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.ChatSession) (chatSessionDeletion, error) {
+	var out chatSessionDeletion
+	// FOR UPDATE on the chat_session row blocks every concurrent write that
+	// names the session: each takes FOR KEY SHARE on it (see
+	// LockChatSessionForDelete). After we commit the delete, a blocked write
+	// finds the session gone and writes nothing, so it can't land an orphan.
+	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, errChatSessionGone
+		}
+		return out, chatDeleteStepError{"failed to lock chat session", err}
+	}
+
+	// Claim, clear, prioritize, and direct send all lock the agent before task
+	// rows. Keep delete on the same agent -> task suffix after its session lock,
+	// otherwise a builder-agent delete can deadlock with a concurrent claim.
+	if _, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to lock chat agent", err}
+	}
+
+	if err := qtx.DeleteChatTaskSupplementsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat supplements", err}
+	}
+	if err := qtx.DeleteChatSupplementCapabilitiesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat supplement capabilities", err}
+	}
+	cancelled, err := qtx.CancelAgentTasksByChatSession(ctx, session.ID)
+	out.Cancelled = cancelled
+	if err != nil {
+		return out, chatDeleteStepError{"failed to cancel chat session tasks", err}
+	}
+	if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+		return out, chatDeleteStepError{"failed to settle terminal task state", err}
+	}
+
+	out.ReactionTargets, err = service.CaptureChannelReactionTargets(ctx, qtx, cancelled)
+	if err != nil {
+		return out, chatDeleteStepError{"failed to capture channel reaction targets", err}
+	}
+
+	// The session's runs outlive it with chat_session_id cleared, and that
+	// column is what keeps a private chat's result and error out of everyone
+	// else's task lists. Clear their content and logs while it still links;
+	// the logs in a second statement, after the run rows are locked.
+	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: session.ID,
+		PurgedBy:      session.CreatorID,
+	})
+	if err != nil {
+		return out, chatDeleteStepError{"failed to clear chat run content", err}
+	}
+	if len(purgedRuns) > 0 {
+		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
+			return out, chatDeleteStepError{"failed to clear chat run content", err}
+		}
+	}
+
+	// channel_chat_session_binding used to carry a chat_session FK with
+	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
+	// prune the binding here in the same tx that deletes its chat_session.
+	if err := qtx.DeleteChannelChatSessionBindingBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session binding", err}
+	}
+	// channel_outbound_card_message is also keyed by chat_session_id with no FK
+	// and no reaper, so prune it in the same tx or a deleted chat session leaves
+	// permanent orphan card rows (#4810 follow-up).
+	if err := qtx.DeleteChannelOutboundCardMessagesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session outbound cards", err}
+	}
+	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
+	// pending restores are pruned here rather than by a DB cascade (#5219). The
+	// LockChatSessionForDelete above doubles as the deleter half of the
+	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
+	// chat_session lock before inserting a restore, so it cannot slip one past
+	// this sweep (see LockChatSessionForTask in chat.sql).
+	if err := qtx.DeleteChatSubmissionReceiptsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat submission receipts", err}
+	}
+	if err := qtx.DeleteChatDraftRestoresBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session draft restores", err}
+	}
+	if err := qtx.DeleteChatWakeupsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session wakeups", err}
+	}
+
+	// Same no-FK chore, for the agent configuration a builder conversation was
+	// editing. A no-op for ordinary chats, which never have one.
+	if err := qtx.DeleteAgentBuilderDraft(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete agent builder draft", err}
+	}
+	// An app request outlives the run that made it, but not its chat:
+	// approving it later would run the call for a conversation that is gone.
+	cancelledAppRequests, err := qtx.CancelPendingAppActionRequestsForChatSession(ctx, db.CancelPendingAppActionRequestsForChatSessionParams{
+		WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
+	})
+	if err != nil {
+		return out, chatDeleteStepError{"failed to cancel chat session app requests", err}
+	}
+	out.CancelledAppRequests = cancelledAppRequests
+
+	// No foreign key cleans up after the session (MUL-11572). Lock the
+	// messages, delete the files, then the messages: the lock waits for a
+	// writer binding a file to a message, and while the keys remain, deleting
+	// the messages first would cascade their files away before the URLs are
+	// read.
+	messageIDs, err := qtx.LockChatMessagesBySession(ctx, session.ID)
+	if err != nil {
+		return out, chatDeleteStepError{"failed to lock chat messages", err}
+	}
+	out.AttachmentURLs, err = qtx.DeleteChatSessionAttachments(ctx, db.DeleteChatSessionAttachmentsParams{
+		ChatSessionID:  session.ID,
+		ChatMessageIds: messageIDs,
+	})
+	if err != nil {
+		return out, chatDeleteStepError{"failed to delete chat attachments", err}
+	}
+	if err := qtx.DeleteChatMessagesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat messages", err}
+	}
+	if err := qtx.DetachTasksFromChatSession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to detach chat session tasks", err}
+	}
+	if err := qtx.DeleteLegacyLarkChatSessionRows(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session binding", err}
+	}
+
+	if err := qtx.DeleteChatSession(ctx, db.DeleteChatSessionParams{
+		ID:          session.ID,
+		WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session", err}
+	}
+	// Only a builder session's own carrier agent goes with the session; a
+	// shared agent keeps its labels.
+	if err := qtx.DeleteBuilderAgentLabelAssignments(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to remove chat session agent label assignments", err}
+	}
+	if err := qtx.DeleteSystemAgentByID(ctx, session.AgentID); err != nil {
+		return out, chatDeleteStepError{"failed to clean up chat session agent", err}
+	}
+
+	return out, nil
 }
 
 // Chat Messages
@@ -1060,7 +1170,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	msg := sent.Message
 	task := sent.Task
 	if sent.Steered {
-		h.notifyTaskSupplementAvailable(task)
+		h.notifyTaskSupplementAvailable(r.Context(), task)
 	}
 	currentTitle := session.Title
 	if sent.InitialTitle != "" {
@@ -1886,10 +1996,12 @@ func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID); err != nil {
+	deletedURLs, err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear queued tasks")
 		return
 	}
+	h.deleteS3Objects(r.Context(), deletedURLs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1988,6 +2100,23 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		// A run on a private doc belongs solely to its owner (or the task's
+		// originator if the doc was deleted): other members must not cancel it.
+		if task.DocID.Valid {
+			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{
+				ID:          task.DocID,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil {
+				if !isNotFound(err) || !task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID {
+					writeError(w, http.StatusNotFound, "task not found")
+					return
+				}
+			} else if doc.Visibility == docVisibilityPrivate && (!doc.OwnerID.Valid || uuidToString(doc.OwnerID) != userID) {
+				writeError(w, http.StatusNotFound, "task not found")
+				return
+			}
+		}
 		// A run on a private project is listed as restricted to members
 		// outside the project (MUL-8472); its id alone must not let them
 		// stop it.
@@ -2028,11 +2157,19 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if cancelled.Task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(cancelled.Task.ID),
+			"agent_id": uuidToString(cancelled.Task.AgentID),
+		})
+	}
+
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
+		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)
 		attachments := make([]AttachmentResponse, 0, len(cancelled.CancelledChatMessage.Attachments))
 		attachmentMode := attachmentURLModeFromRequest(r)
 		for _, a := range cancelled.CancelledChatMessage.Attachments {

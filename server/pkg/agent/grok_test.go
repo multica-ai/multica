@@ -463,10 +463,10 @@ func TestGrokPromptStopReasons(t *testing.T) {
 		wantError  string
 	}{
 		{"end_turn", "completed", ""},
-		{"max_tokens", "failed", "grok reached its maximum generated tokens (max_tokens)"},
-		{"max_turn_requests", "failed", "grok reached its maximum turn requests (max_turn_requests)"},
+		{"max_tokens", "failed", "grok stopped: the model hit its output length limit"},
+		{"max_turn_requests", "failed", "grok stopped: the turn reached its maximum number of model requests"},
 		{"cancelled", "aborted", "grok cancelled the prompt"},
-		{"refusal", "completed", ""},
+		{"refusal", "failed", "grok stopped: the provider refused the request"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			t.Parallel()
@@ -497,8 +497,9 @@ func TestGrokPromptStopReasons(t *testing.T) {
 			if result.Status != tc.wantStatus || result.Error != tc.wantError {
 				t.Errorf("status=%q error=%q, want status=%q error=%q", result.Status, result.Error, tc.wantStatus, tc.wantError)
 			}
-			if tc.reason == "max_tokens" || tc.reason == "max_turn_requests" {
-				// A turn budget is not evidence of a broken or oversized history.
+			if tc.wantStatus == "failed" {
+				// A turn budget or a refusal is not evidence of a broken or
+				// oversized history.
 				if reason := taskfailure.Classify(result.Error); reason != taskfailure.ReasonAgentUnknown {
 					t.Errorf("failure reason=%q, want generic agent failure", reason)
 				}

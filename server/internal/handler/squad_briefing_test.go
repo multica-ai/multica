@@ -172,6 +172,12 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 			// one comment, not two — the fallback must not collide with the
 			// one-comment-per-turn rule
 			"never post a second comment",
+			// GH #12221: an empty final reply fails the turn on some
+			// runtimes (Qoder: "Empty assistant completion"), and the failure
+			// re-wakes the leader. The server already drops the final text
+			// once no_action is recorded, so silence is about comments only.
+			"Silent does not mean an empty final reply",
+			"the server never posts that line",
 		} {
 			if !strings.Contains(compact, want) {
 				t.Errorf("ownsParentStatus=%v: protocol missing %q\n--- protocol ---\n%s", ownsParentStatus, want, protocol)
@@ -368,9 +374,8 @@ func TestBuildSquadLeaderBriefing_MentionsRoundTrip(t *testing.T) {
 // returns the agent block of the response. Fails the test on non-200.
 func claimAndDecodeAgent(t *testing.T, runtimeID string) *TaskAgentData {
 	t.Helper()
-	// The shared TestMain runtime heartbeats only at suite start, and claims
-	// skip runtimes unseen for RuntimeClaimFreshnessSeconds (150s). This file
-	// runs late enough to cross that on a slow -race runner, so refresh first.
+	// Claims require an online runtime, and other tests may leave the shared
+	// TestMain runtime offline, so make sure it is online first.
 	if _, err := testPool.Exec(context.Background(),
 		`UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, runtimeID,
 	); err != nil {

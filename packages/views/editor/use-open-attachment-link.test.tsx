@@ -122,6 +122,27 @@ describe("useOpenAttachmentLink", () => {
     expect(getAttachmentForDownload).not.toHaveBeenCalled();
   });
 
+  it("offers a resolved link to the dock without adding it to the page's sequence", async () => {
+    const fresh = record({ filename: "summary.md", content_type: "text/markdown" });
+    getAttachmentForDownload.mockResolvedValue(fresh);
+    openAt.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const { result } = renderHook(() => useOpenAttachmentLink());
+    await act(async () => { result.current.open(cdnLink); });
+    expect(openAt).toHaveBeenLastCalledWith(ID, { stayOnError: true, linkedAttachment: fresh });
+    expect(tryOpen).not.toHaveBeenCalled();
+  });
+
+  it("ignores a pending link when leaving the conversation", async () => {
+    getAttachmentForDownload.mockResolvedValue(record());
+    const { result, unmount } = renderHook(() => useOpenAttachmentLink());
+    await act(async () => {
+      result.current.open(cdnLink);
+      unmount();
+    });
+    expect(openAt).toHaveBeenCalledTimes(1);
+    expect(tryOpen).not.toHaveBeenCalled();
+  });
+
   it("opens a file outside the surface in the standalone viewer with fresh metadata", async () => {
     const fresh = record({ download_url: `${cdnLink}?Signature=fresh` });
     getAttachmentForDownload.mockResolvedValue(fresh);

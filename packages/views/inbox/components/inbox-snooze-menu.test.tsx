@@ -1,13 +1,17 @@
 import { useState } from "react";
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useModalStore } from "@multica/core/modals";
+import { ModalRegistry } from "../../modals/registry";
 import { renderWithI18n } from "../../test/i18n";
 import { InboxSnoozeMenu } from "./inbox-snooze-menu";
+
+vi.mock("../../modals/limit-recovery-dialog", () => ({ LimitRecoveryDialog: () => null }));
 
 const onSnooze = vi.fn();
 
 async function findDay(date: Date): Promise<HTMLElement> {
-  await screen.findByText("Pick a date and time");
+  await screen.findByRole("dialog");
   // The calendar loads lazily, which can take a while on a busy test run.
   return vi.waitUntil(
     () => document.querySelector<HTMLElement>(`button[data-day="${date.toLocaleDateString()}"]`),
@@ -22,6 +26,7 @@ function Harness({ initialOpen = true }: { initialOpen?: boolean }) {
       <button type="button" onClick={() => setOpen(true)}>
         Open from outside
       </button>
+      <ModalRegistry />
       <InboxSnoozeMenu
         open={open}
         onOpenChange={setOpen}
@@ -40,68 +45,110 @@ describe("InboxSnoozeMenu", () => {
     vi.setSystemTime(new Date(2026, 10, 16, 14, 20));
     onSnooze.mockReset();
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    useModalStore.getState().close();
+    vi.useRealTimers();
+  });
 
-  it("offers five durations, each with the time it ends", async () => {
+  it("shows the local date and time for every available shortcut", async () => {
     renderWithI18n(<Harness />);
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "1 hour3:20 PM",
-      "3 hours5:20 PM",
-      "1 daytomorrow 2:20 PM",
-      "3 daysThu 2:20 PM",
-      "1 weekNov 23, 2:20 PM",
-      "Pick a date and time...",
+      "An hour from nowMon, Nov 16, 3:20 PM",
+      "In 3 hoursMon, Nov 16, 5:20 PM",
+      "This eveningMon, Nov 16, 6:00 PM",
+      "TomorrowTue, Nov 17, 9:00 AM",
+      "Next weekMon, Nov 23, 9:00 AM",
+      "A month from nowWed, Dec 16, 9:00 AM",
+      "Custom...",
     ]);
+    fireEvent.click(items[2]!);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 18));
   });
 
-  it("snoozes until a day and time picked in place of the list", async () => {
+  it("previews typed times and commits the displayed instant once with Enter", async () => {
     renderWithI18n(<Harness />);
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Pick a date and time/ }));
+    const input = await screen.findByPlaceholderText("Try 4 pm, 2 days, in 5 weeks...");
+    fireEvent.change(input, { target: { value: "4 pm" } });
+    expect(screen.getByText("Snooze until Mon, Nov 16, 4:00 PM")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(onSnooze).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 16));
+    await vi.waitUntil(() => !screen.queryByRole("menu"));
+  });
 
-    expect(await screen.findByText("Pick a date and time")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Snooze until tomorrow 9:00 AM" })).toBeEnabled();
+  it("offers one action when the preview and a shortcut coincide", async () => {
+    renderWithI18n(<Harness />);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "1h" } });
+    expect(screen.getAllByText(/Mon, Nov 16, 3:20 PM/)).toHaveLength(1);
+    fireEvent.click(screen.getByText("Snooze until Mon, Nov 16, 3:20 PM"));
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 15, 20));
+  });
 
-    fireEvent.click(await findDay(new Date(2026, 10, 20)));
+  it("does not submit an invalid duration and accepts a corrected one by click", async () => {
+    renderWithI18n(<Harness />, { locale: "zh-Hans" });
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "60 周后" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "2 天后" } });
+    fireEvent.click(screen.getByRole("menuitem", { name: /延后到.*14:20/ }));
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 18, 14, 20));
+  });
+
+  it("picks a day across the year boundary and changes the time before applying", async () => {
+    vi.setSystemTime(new Date(2026, 11, 19, 0, 41));
+    renderWithI18n(<Harness />);
+    expect(await screen.findByText("In the morning")).toBeInTheDocument();
+    expect(screen.getByText("Tomorrow")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Custom..."));
+    expect(await screen.findByRole("dialog", { name: "Snooze notification until" })).toBeInTheDocument();
+    expect(await findDay(new Date(2026, 11, 20))).toHaveAttribute("data-selected-single", "true");
+    expect(await findDay(new Date(2026, 11, 18))).toBeDisabled();
+    expect(screen.getAllByRole("grid")).toHaveLength(2);
+    expect(screen.getByText("December 2026")).toBeInTheDocument();
+    expect(screen.getByText("January 2027")).toBeInTheDocument();
+    fireEvent.click(await findDay(new Date(2027, 0, 2)));
     const hour = screen.getByRole("textbox", { name: "Hour" });
     fireEvent.keyDown(hour, { key: "1" });
     fireEvent.keyDown(hour, { key: "5" });
-    fireEvent.click(screen.getByRole("button", { name: "Snooze until Fri 3:00 PM" }));
-
-    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 20, 15, 0));
-    expect(screen.queryByText("Pick a date and time")).toBeNull();
+    expect(onSnooze).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2027, 0, 2, 15));
+    await vi.waitUntil(() => !screen.queryByRole("dialog"));
   });
 
-  it("refuses a time that has already passed", async () => {
+  it("blocks a past time and cancels without writing", async () => {
     renderWithI18n(<Harness />);
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Pick a date and time/ }));
+    fireEvent.click(await screen.findByText("Custom..."));
     fireEvent.click(await findDay(new Date(2026, 10, 16)));
-
-    expect(screen.getByRole("button", { name: "Pick a time in the future, within a year." })).toBeDisabled();
-  });
-
-  it("goes back to the durations", async () => {
-    renderWithI18n(<Harness />);
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Pick a date and time/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Pick a time in the future, within a year.");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitUntil(() => !screen.queryByRole("dialog"));
+    expect(onSnooze).not.toHaveBeenCalled();
   });
 
   it("reads the clock when the parent opens it, as H and the hover card do", async () => {
     renderWithI18n(<Harness initialOpen={false} />);
     vi.setSystemTime(new Date(2026, 10, 16, 16, 20));
     fireEvent.click(screen.getByText("Open from outside"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 17, 20));
   });
 
-  it("opens on the durations again after closing from the picker", async () => {
+  it("discards the draft on Escape and reopens with a clean input", async () => {
     renderWithI18n(<Harness />);
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Pick a date and time/ }));
-    await screen.findByText("Pick a date and time");
-    fireEvent.keyDown(screen.getByRole("button", { name: "Back" }), { key: "Escape" });
-    await vi.waitUntil(() => !screen.queryByText("Pick a date and time"));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "2d" } });
+    fireEvent.click(screen.getByText("Custom..."));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Cancel" }), { key: "Escape" });
+    await vi.waitUntil(() => !screen.queryByRole("dialog"));
     fireEvent.click(screen.getByText("Open from outside"));
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox")).toHaveValue("");
+    expect(onSnooze).not.toHaveBeenCalled();
   });
 });

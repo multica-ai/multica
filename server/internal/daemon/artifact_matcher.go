@@ -56,10 +56,18 @@ func (m artifactMatcher) matchDirectory(absRoot, path string, entry os.DirEntry)
 	if label, ok := m.exactPaths[rel]; ok {
 		return label, true
 	}
-	if basenameMatch {
+	// Basename artifact patterns (node_modules, target, .cache, etc.) apply
+	// only beneath workdir/. Daemon-owned sibling subtrees such as output/,
+	// logs/, codex-home/, and hermes-home/ are cleaned exclusively through
+	// exact managed subpaths so deliverables and runtime state are never hit.
+	if basenameMatch && isBelowWorkdir(rel) {
 		return entry.Name(), true
 	}
 	return "", false
+}
+
+func isBelowWorkdir(rel string) bool {
+	return strings.HasPrefix(rel, "workdir"+string(filepath.Separator))
 }
 
 func (m artifactMatcher) managedSubpaths() []string {

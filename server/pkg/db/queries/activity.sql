@@ -14,22 +14,25 @@
 -- indication anything was missing. Activity is machine-paced (description
 -- autosave, every agent run, status/assignee changes), so this was reachable in
 -- normal use, not only on pathological issues (MUL-5492).
+-- Legacy task_completed / task_failed rows are excluded at read time so
+-- historical rows no longer consume the 2000-row cap or render redundant
+-- empty-detail lines alongside first-class run blocks (MUL-11181).
 SELECT * FROM (
     SELECT * FROM activity_log
     WHERE issue_id = $1
+      AND action NOT IN ('task_completed', 'task_failed')
     ORDER BY created_at DESC, id DESC
     LIMIT $2
 ) AS recent
 ORDER BY created_at ASC, id ASC;
 
--- name: GetActivity :one
-SELECT * FROM activity_log
-WHERE id = $1;
-
 -- name: CreateActivity :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO activity_log (
     workspace_id, issue_id, actor_type, actor_id, action, details, id
-) VALUES ($1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()))
+)
+SELECT $1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: HasSquadLeaderNoActionEvaluationForTask :one
@@ -62,8 +65,10 @@ ORDER BY created_at DESC, id DESC
 LIMIT @row_limit;
 
 -- name: CountSquadMemberHandoffsSince :one
+-- exclude_comment_id leaves out a replayed comment's own records.
 SELECT count(*) FROM activity_log
 WHERE issue_id = @issue_id
   AND action = 'squad_handoff'
   AND details->>'kind' = 'member'
-  AND created_at > @since;
+  AND created_at > @since
+  AND details->>'comment_id' IS DISTINCT FROM sqlc.narg(exclude_comment_id)::text;

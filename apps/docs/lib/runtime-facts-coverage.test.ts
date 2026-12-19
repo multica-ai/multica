@@ -24,7 +24,7 @@ const sources = {
   steering: "server/pkg/agent/version.go",
 } as const;
 
-const readmes = ["README.md", "README.zh.md", "README.ja.md"] as const;
+const readmes = ["README.md", "README.zh.md", "README.ja.md", "README.pt-BR.md"] as const;
 
 type CountMention = { file: string; pattern: RegExp; min: number };
 
@@ -35,6 +35,7 @@ const providersCountPatterns: Record<Lang, RegExp> = {
   ko: /(\d+)(?:가지|개) AI 코딩 도구/g,
   ja: /(\d+) 種類の AI コーディングツール/g,
   fr: /(\d+) outils de codage IA/g,
+  "pt-BR": /(\d+) ferramentas de código com IA/g,
 };
 
 // A count that links to the providers page: "[31 AI coding tools](/providers)".
@@ -52,6 +53,9 @@ const countMentions: CountMention[] = [
   { file: "README.md", pattern: /authenticated — (\d+) of them/g, min: 1 },
   { file: "README.zh.md", pattern: /一共支持 (\d+) 种/g, min: 1 },
   { file: "README.ja.md", pattern: /(\d+) 種類に対応/g, min: 1 },
+  { file: "README.pt-BR.md", pattern: /## CLIs de agentes suportadas \((\d+)\)/g, min: 1 },
+  { file: "README.pt-BR.md", pattern: /#clis-de-agentes-suportadas-(\d+)\)/g, min: 1 },
+  { file: "README.pt-BR.md", pattern: /autenticadas — (\d+) delas/g, min: 1 },
   ...i18n.languages.map((lang) => ({
     file: providersFile(lang),
     pattern: providersCountPatterns[lang],

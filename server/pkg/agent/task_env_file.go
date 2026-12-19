@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TaskEnvFileEnv points a daemon-managed `multica` CLI invocation at a private
@@ -57,6 +59,10 @@ func IsTaskEnvVolatileKey(key string) bool {
 	return ok
 }
 
+// taskEnvFilePayload is also parsed by the shell credential helper that
+// repocache writes for Managed Bot checkouts: it matches "active":true and
+// "MULTICA_TOKEN":"..." in this compact json.Marshal output. Keep the field
+// names and encoding stable, or update that helper and its test together.
 type taskEnvFilePayload struct {
 	Active bool              `json:"active"`
 	Env    map[string]string `json:"env,omitempty"`
@@ -185,4 +191,28 @@ func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDi
 		}
 	}
 	return out
+}
+
+// prepareWarmSessionDir creates a pooled session's private directory: a tmp
+// subdirectory that outlives the first task's per-task temp dir and the task
+// env overlay file. It returns the env the pooled child must start with. The
+// directory is created under util.CanonicalTempDir so the child's TMPDIR uses
+// the same long-name spelling as the daemon's per-task TMPDIR on Windows
+// (#12853).
+func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, taskEnvFile string, childEnv map[string]string, err error) {
+	sessionDir, err = os.MkdirTemp(util.CanonicalTempDir(), "multica-"+provider+"-warm-*")
+	if err != nil {
+		return "", "", nil, fmt.Errorf("create warm %s session dir: %w", provider, err)
+	}
+	sessionTempDir := filepath.Join(sessionDir, "tmp")
+	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("create warm %s temp dir: %w", provider, err)
+	}
+	taskEnvFile = filepath.Join(sessionDir, "task-env.json")
+	if err := WriteTaskEnvFile(taskEnvFile, env); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("write warm %s task env overlay: %w", provider, err)
+	}
+	return sessionDir, taskEnvFile, PreparePooledChildEnv(env, taskEnvFile, sessionTempDir), nil
 }

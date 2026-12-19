@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtimes",
-    "connect_remote": "Añadir una máquina",
     "scope_mine": "Míos",
     "scope_all": "Todos",
     "live": "En vivo",
-    "live_tooltip": "Actualizaciones en tiempo real: detección de desconexión de hasta 75s",
     "filter_all": "Todos",
-    "filter_all_description": "Todos los runtimes de esta vista",
     "empty": {
       "title": "Todavía no hay runtimes",
       "hint": "La app de escritorio detecta este ordenador automáticamente. Conecta aquí otras máquinas."
@@ -15,9 +12,7 @@
     "no_matches": {
       "title": "Sin resultados",
       "with_query": "Ningún runtime coincide con \"{{query}}\"{{filterSuffix}}.",
-      "with_query_filter_suffix": " en este filtro",
-      "no_query": "Ningún runtime coincide con este filtro.",
-      "try_widening": " Prueba a ampliar el alcance o a limpiar los filtros."
+      "with_query_filter_suffix": " en este filtro"
     },
     "bootstrapping": {
       "title": "Iniciando runtime local…",
@@ -32,8 +27,7 @@
       "other_machine": "Otra máquina o servidor",
       "other_machine_hint": "Ejecuta dos comandos en esa máquina",
       "cloud_services": "Servicios en la nube",
-      "qoder_manage_hint": "Conectado · gestionar la conexión",
-      "cloud_runtime_hint": "Aprovisiona un nodo en la nube alojado por Multica"
+      "qoder_manage_hint": "Conectado · gestionar la conexión"
     },
     "columns": {
       "name": "Nombre",
@@ -60,6 +54,7 @@
       "view_commands": "Ver comandos",
       "owner_you": "Tú",
       "connect": "Conectar",
+      "runtime_settings": "Ajustes del runtime",
       "not_connected": "Sin conectar",
       "provided_by": "Por {{vendor}}",
       "no_matches": "Ninguna máquina ni servicio en la nube coincide"
@@ -78,6 +73,47 @@
     "dialog_title": "¿Dónde debe ejecutarse Mika?",
     "cancel": "Cancelar"
   },
+  "restart": {
+    "action": "Reiniciar CLI…",
+    "terminal": "Reiniciar en la terminal…",
+    "confirm": "Reiniciar",
+    "idle": "Reiniciar al terminar",
+    "title": "¿Reiniciar el daemon de la CLI?",
+    "impact": "{{name}} volverá a cargar el perfil {{profile}} (PID {{pid}}). Todos los espacios de trabajo que usen este proceso se desconectarán brevemente.",
+    "busy": "El reinicio esperará a que terminen las ejecuciones en curso ({{total}}). Puedes cancelar mientras esperas.",
+    "env": "Si cambiaste variables de entorno en otra terminal, reinicia desde allí.",
+    "commands": "Ver comandos",
+    "cancel": "Cancelar reinicio",
+    "wait": "Esperando a que terminen las ejecuciones ({{total}}).",
+    "checking": "El daemon está comprobando si se puede reiniciar…",
+    "reconnecting": "Esperando la conexión del nuevo proceso…",
+    "done": "Conexión restablecida. Se han registrado {{total}} entornos de ejecución en este espacio de trabajo.",
+    "partial": "Conexión restablecida. Revisa algunos entornos de ejecución.",
+    "preflight": "No se pudo verificar la sesión o la conexión. El proceso original sigue activo.",
+    "unavailable": "Reinicio no disponible. Comprueba si hay actualizaciones en curso y revisa los registros del daemon.",
+    "conflict": "El proceso o la acción pendiente ha cambiado. Comprueba el estado antes de volver a intentarlo.",
+    "unknown": "Reinicio sin confirmar. Comprueba el estado antes de volver a intentarlo.",
+    "check": "Comprobar estado",
+    "cancelled": "Reinicio cancelado.",
+    "expired": "La solicitud de reinicio ha caducado.",
+    "multiple": "Se han detectado varios procesos. Comprueba el perfil en la terminal.",
+    "result": "Detalles del reinicio",
+    "incomplete": "No se pudo verificar todo el registro. Consulta los registros del daemon.",
+    "failed": "Error al registrar {{names}}.",
+    "fallback": "{{names}} usó un comando alternativo. Comprueba la ruta y los permisos.",
+    "verify": "Inicia una nueva ejecución para verificar el enrutamiento de terceros.",
+    "guide": "Reiniciar en {{name}}",
+    "original": "Elige el perfil original de la CLI. Conserva las opciones de inicio y carga en esa terminal las variables de entorno modificadas.",
+    "default": "Perfil predeterminado",
+    "named": "Perfil con nombre",
+    "invalid": "Comprueba el nombre del perfil antes de copiar los comandos.",
+    "before": "Comprueba que profile sea {{profile}} y active_task_count sea 0. Si launched_by es desktop, usa la aplicación de escritorio.",
+    "after": "Vuelve a ejecutar el primer comando. Comprueba el nuevo PID y el estado running.",
+    "copy": "Copiar {{command}}",
+    "manual": "Selecciona el comando y cópialo manualmente.",
+    "back": "Volver",
+    "close": "Cerrar"
+  },
   "machine": {
     "search_placeholder": "Buscar máquinas…",
     "filters": {
@@ -85,32 +121,15 @@
       "online": "En línea",
       "issues": "Tareas"
     },
-    "section_local": "Local",
-    "section_remote": "Remoto",
-    "section_cloud": "Nube",
     "this_machine": "Esta máquina",
-    "local_badge": "Local: esta máquina",
-    "pending_custom_runtimes": "Runtimes personalizados pendientes",
-    "busy_count_one": "{{count}} ocupado",
-    "busy_count_other": "{{count}} ocupados",
-    "no_matches_title": "Sin máquinas",
-    "no_matches_hint": "Ninguna máquina coincide con la búsqueda o el filtro actual.",
-    "select_machine": "Selecciona una máquina para inspeccionar sus runtimes.",
-    "select_runtime": "Los runtimes integrados aparecen automáticamente. Selecciona uno para ver sus ajustes, o añade un comando personalizado.",
     "no_runtimes_title": "Sin runtimes registrados",
     "no_runtimes_hint": "Arranca o reconecta el daemon de esta máquina. Sus runtimes de CLI instalados aparecerán aquí automáticamente.",
     "not_found_title": "Máquina no encontrada",
     "not_found_hint": "Puede estar desconectada, eliminada o ya no disponible para ti.",
     "metrics": {
       "runtimes": "Runtimes",
-      "runtimes_hint_one": "{{count}} en línea",
-      "runtimes_hint_other": "{{count}} en línea",
       "health": "Salud",
-      "health_clear": "Sin tareas",
-      "health_issues_one": "{{count}} tarea",
-      "health_issues_other": "{{count}} tareas",
       "workload": "Carga",
-      "workload_value_idle": "Inactivo",
       "workload_idle": "Todos inactivos",
       "workload_hint": "{{running}} en ejecución · {{queued}} en cola",
       "cli": "CLI",
@@ -291,45 +310,6 @@
     "view_runtime": "Ver runtime",
     "create_agent": "Crear un agente"
   },
-  "cloud_runtime": {
-    "action": "Runtime en la nube",
-    "title": "Runtime en la nube",
-    "description": "Crea un runtime en la nube.",
-    "create_title": "Nodo nuevo",
-    "nodes_title": "Nodos en la nube",
-    "refresh": "Actualizar",
-    "nodes_empty": "Sin nodos en la nube",
-    "nodes_failed": "Runtime en la nube no disponible",
-    "nodes_failed_hint": "No se han podido cargar los nodos en la nube. Inténtalo de nuevo.",
-    "node_fallback_name": "Nodo en la nube",
-    "create": "Crear nodo",
-    "creating": "Creando...",
-    "cancel": "Cancelar",
-    "toast_created": "Nodo de Runtime en la nube creado",
-    "toast_create_failed": "No se ha podido crear el nodo de Runtime en la nube",
-    "delete": "Eliminar nodo",
-    "delete_confirm": "¿Seguro que quieres eliminar este nodo en la nube? Esta acción no se puede deshacer.",
-    "toast_deleted": "Nodo en la nube eliminado",
-    "toast_delete_failed": "No se ha podido eliminar el nodo en la nube",
-    "fields": {
-      "name": "Nombre",
-      "instance_type": "Tipo de instancia",
-      "region": "Región",
-      "disk_size": "Tamaño del disco (GiB)",
-      "image_id": "ID de imagen (AMI)",
-      "subnet_id": "ID de subred",
-      "key_name": "Par de claves SSH",
-      "bootstrap_pat": "Token de arranque (PAT)"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "El tipo de instancia es obligatorio",
-      "disk_size_invalid": "El tamaño de disco debe ser un entero positivo"
-    }
-  },
   "update": {
     "cli_version_label": "Versión de la CLI:",
     "version_unknown": "desconocida",
@@ -382,13 +362,11 @@
     "col_cost": "Coste · 7d",
     "col_cli": "CLI",
     "cost_delta_flat": "estable",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Acciones de fila",
     "edit_action": "Editar runtime personalizado",
     "delete_action": "Eliminar",
     "delete_profile_action": "Eliminar del espacio de trabajo",
     "delete_permission_hint": "Solo el propietario del runtime y los administradores del espacio de trabajo pueden eliminar este runtime",
-    "delete_admin_hint": "Solo el propietario del runtime y los administradores del espacio de trabajo pueden eliminar un runtime.",
     "badge_builtin": "Integrado",
     "badge_custom": "Personalizado",
     "badge_registering": "Registrando",
@@ -695,10 +673,6 @@
       "remote": {
         "title": "Otra máquina, dos comandos",
         "description": "Instala la CLI en un servidor u otro ordenador y ejecuta multica setup para conectarlo."
-      },
-      "cloud": {
-        "title": "O usa un nodo en la nube",
-        "description": "¿Prefieres no gestionar máquinas? Crea un nodo en la nube alojado por Multica."
       }
     },
     "art": {
@@ -710,10 +684,10 @@
   },
   "rate_limits": {
     "title": "Límites",
-    "caption": "Los informa la CLI mientras se ejecutan tareas",
+    "caption": "Recopilado del CLI durante ejecuciones y comprobaciones periódicas",
     "updated": "Actualizado {{ago}}",
     "empty_title": "Aún no hay datos de límites",
-    "empty_hint": "Se registran la próxima vez que este runtime ejecute una tarea. Las cuentas con clave de API no tienen límites de plan.",
+    "empty_hint": "Se registra automáticamente cuando este entorno informa sus límites. Las cuentas con clave API no tienen límites de plan.",
     "window_session": "Sesión",
     "window_session_hours": "Sesión de {{hours}} h",
     "window_weekly": "Semanal",
@@ -739,6 +713,21 @@
     "credits_none": "Ninguno",
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
-    "duration_days": "{{days}} d {{hours}} h"
+    "duration_days": "{{days}} d {{hours}} h",
+    "window_monthly": "Mensual",
+    "short_monthly": "Mes",
+    "remaining": "{{pct}}% restante",
+    "remaining_short": "{{pct}}% rest.",
+    "reset_short": "Reiniciado",
+    "bar_trigger": "Cuota",
+    "bar_aria": "Cuota restante del entorno",
+    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
+    "bar_provider_limited": "{{provider}} al límite",
+    "tab_my_online": "Mis en línea",
+    "tab_others": "Otros",
+    "group_my_offline": "Mis entornos sin conexión",
+    "group_shared": "Compartidos en el espacio",
+    "empty_my_online": "No hay entornos personales en línea",
+    "manage_runtimes": "Gestionar entornos"
   }
 }

@@ -42,7 +42,7 @@ function PrefixHint({ prefix, children }: { prefix: string; children: ReactNode 
 export function PaletteFooter({ mode }: { mode: "root" | "page" }) {
   const { t } = useT("search");
   return (
-    <div className="flex items-center gap-4 border-t px-3 py-2 text-caption text-muted-foreground">
+    <div className="flex items-center gap-4 border-t border-border/80 bg-surface-hover/50 px-4 py-2 text-caption text-muted-foreground">
       <div className="flex min-w-0 items-center gap-4 overflow-hidden">
         <Hint
           keys={
