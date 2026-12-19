@@ -70,8 +70,12 @@ func TestOpencodeACPMcpServers(t *testing.T) {
 		t.Fatalf("servers =\n%s\nwant\n%s", data, want)
 	}
 
-	if _, err := opencodeACPMcpServers(json.RawMessage(`{"mcp":{"r":{"type":"remote","url":"https://x","oauth":{"clientId":"c"}}}}`), cfg); err == nil || !strings.Contains(err.Error(), "OAuth") {
+	_, err = opencodeACPMcpServers(json.RawMessage(`{"mcp":{"r":{"type":"remote","url":"https://x","oauth":{"clientId":"c"}}}}`), cfg)
+	if err == nil || !strings.Contains(err.Error(), "OAuth") {
 		t.Fatalf("OAuth server must be refused, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "OpenCode 1.x") || strings.Contains(err.Error(), opencodeTransportEnv+"=run") {
+		t.Errorf("OAuth refusal should name the supported runtime fallback, got %v", err)
 	}
 	if _, err := opencodeACPMcpServers(json.RawMessage(`{"mcp":{"inherited":{"enabled":false}}}`), cfg); err == nil {
 		t.Fatal("bare enabled override must be refused")
