@@ -46,7 +46,7 @@ function Entry({ entry, onCommit }: { entry: DiffTextEntry; onCommit: () => void
         : t(($) => $.reply.annotations.comment_on_lines, values)}
       onPointerDown={(event) => event.preventDefault()}
       onClick={onCommit}
-      className="absolute z-30 inline-flex min-h-7 items-center gap-1.5 rounded-md border bg-surface-raised px-2.5 text-caption leading-[1.25] font-medium whitespace-nowrap text-foreground shadow-md transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-muted active:bg-muted/80 motion-reduce:transition-none"
+      className="absolute z-30 inline-flex min-h-7 items-center gap-1.5 rounded-md border bg-surface-raised px-2.5 text-caption leading-[1.25] font-medium whitespace-nowrap text-foreground shadow-floating transition-colors before:absolute before:-inset-y-1.5 before:inset-x-0 hover:bg-muted active:bg-muted/80 motion-reduce:transition-none"
       style={{ top: entry.top, left: entry.left, maxWidth: entry.maxWidth }}
       initial={{ opacity: 0, y: reducedMotion ? 0 : 2 }}
       animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : 0.12, ease: UI_EASE_OUT } }}
