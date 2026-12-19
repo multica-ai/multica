@@ -37,6 +37,18 @@ const legacyUnavailableFileChanges = vi.hoisted(() => ({
   nextCursor: null,
 }));
 
+// The reply composer's trigger preview is covered in the issues suite.
+const triggerPreview = vi.hoisted(() => ({
+  agents: [] as unknown[],
+  blocked: [] as unknown[],
+  hasAllMembersMention: false,
+  isCurrent: true,
+}));
+vi.mock("../../issues/hooks/use-comment-trigger-preview", () => ({
+  useCommentTriggerPreview: () => triggerPreview,
+  commentTriggerPreviewSignature: (content: string) => content,
+}));
+
 vi.mock("@multica/core/api", () => ({
   api: {
     listRunFileChanges: vi.fn().mockResolvedValue(legacyUnavailableFileChanges),
@@ -131,7 +143,9 @@ vi.mock("@multica/ui/components/ui/dialog", async () => {
   };
 });
 
-vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
+vi.mock("@multica/ui/components/ui/dropdown-menu", async (importOriginal) => {
+  // Menus the dialog does not open here (e.g. the reply composer's) keep the real parts.
+  const actual = await importOriginal<object>();
   const React = await import("react");
   const RadioContext = React.createContext<{
     value?: string;
@@ -139,6 +153,7 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   }>({});
 
   return {
+    ...actual,
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({
     children,

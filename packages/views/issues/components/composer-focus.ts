@@ -39,3 +39,20 @@ export function registerReplyComposerFocus(draftKey: string, focus: () => void):
 export function replyComposerFocusFor(draftKey: string): (() => void) | null {
   return replyComposers.get(draftKey)?.at(-1) ?? null;
 }
+
+/** Mounted reply boxes by draft key, so a run's file panel can hand off to one. */
+const replies = new Map<string, (() => void)[]>();
+
+export function registerReplyFocus(draftKey: string, focus: () => void): () => void {
+  replies.set(draftKey, [...(replies.get(draftKey) ?? []), focus]);
+  return () => {
+    const remaining = (replies.get(draftKey) ?? []).filter((entry) => entry !== focus);
+    if (remaining.length > 0) replies.set(draftKey, remaining);
+    else replies.delete(draftKey);
+  };
+}
+
+/** Focuses the mounted reply box that owns `draftKey`, or null when none is. */
+export function replyFocusFor(draftKey: string): (() => void) | null {
+  return replies.get(draftKey)?.at(-1) ?? null;
+}
