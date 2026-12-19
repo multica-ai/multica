@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+const larkWSClosePingTimeout = 3003
 
 // WSLongConnConnector bootstraps and maintains the Lark WebSocket connection.
 // Use the returned service ID and application-level ping interval, not WebSocket
@@ -233,9 +236,11 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 	receiptRecorded := false
 
 	// Ping loop: app-layer binary ping frames at the server's PingInterval.
+	var lastPing atomic.Pointer[time.Time]
+	var lastPong time.Time
 	pingDone := make(chan struct{})
 	pingUpdates := make(chan time.Duration)
-	go c.pingLoop(runCtx, conn, &writeMu, endpoint.ServiceID, pingInterval, pingUpdates, closeConn, log, pingDone)
+	go c.pingLoop(runCtx, conn, &writeMu, endpoint.ServiceID, pingInterval, pingUpdates, closeConn, log, pingDone, &lastPing)
 
 	defer func() {
 		runCancel()
@@ -271,6 +276,16 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 				log.Info("lark ws connector: server closed connection", "err", err.Error())
 				return nil
 			}
+			if websocket.IsCloseError(err, larkWSClosePingTimeout) {
+				sentAt := lastPing.Load()
+				now := c.cfg.Now()
+				log.Warn("lark ws connector: remote ping timeout",
+					"close_code", larkWSClosePingTimeout,
+					"ping_interval", pingInterval.String(),
+					"last_ping_age", heartbeatAge(now, sentAt),
+					"last_pong_age", heartbeatAge(now, &lastPong),
+				)
+			}
 			return fmt.Errorf("read message: %w", err)
 		}
 		// Lark only sends binary frames. A text frame is a Lark-side
@@ -300,6 +315,7 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 					log.Warn("lark ws connector: pong write failed", "err", werr.Error())
 				}
 			case FrameHeaderTypePong:
+				lastPong = c.cfg.Now()
 				if len(frame.Payload) == 0 {
 					break
 				}
@@ -481,10 +497,17 @@ func readDeadlineFor(base, pingInterval time.Duration) time.Duration {
 	return base
 }
 
+func heartbeatAge(now time.Time, at *time.Time) string {
+	if at == nil || at.IsZero() {
+		return "unavailable"
+	}
+	return now.Sub(*at).String()
+}
+
 // pingLoop sends a periodic app-layer ping frame on the cadence Lark
 // asked for. The previous implementation used WebSocket protocol PING
 // (WriteControl), which the SDK source confirms Lark ignores.
-func (c *WSLongConnConnector) pingLoop(ctx context.Context, conn WSConn, writeMu *sync.Mutex, serviceID int32, interval time.Duration, updates <-chan time.Duration, closeConn func(), log *slog.Logger, done chan<- struct{}) {
+func (c *WSLongConnConnector) pingLoop(ctx context.Context, conn WSConn, writeMu *sync.Mutex, serviceID int32, interval time.Duration, updates <-chan time.Duration, closeConn func(), log *slog.Logger, done chan<- struct{}, lastPing *atomic.Pointer[time.Time]) {
 	defer close(done)
 	// A zero / negative interval would tick infinitely, so the ticker
 	// stays unarmed until a positive update arrives. Updates are still
@@ -519,6 +542,8 @@ func (c *WSLongConnConnector) pingLoop(ctx context.Context, conn WSConn, writeMu
 				closeConn()
 				return
 			}
+			sentAt := c.cfg.Now()
+			lastPing.Store(&sentAt)
 		}
 	}
 }
