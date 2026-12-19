@@ -513,15 +513,35 @@ export function ManualCreatePanel({
   const batchContinuationRef = useRef(false);
   useLayoutEffect(() => {
     mountedRef.current = true;
+    // The draft session this form writes into. An isolated or source-context
+    // wrapper swaps the session in before this form mounts and restores the
+    // ordinary draft in its own layout cleanup, which runs BEFORE this one.
+    const sessionBackup = useIssueDraftStore.getState().isolatedDraftBackup;
     return () => {
       mountedRef.current = false;
+      // Keep the description the user last saw when the form closes inside the
+      // editor's debounce window. Consume it here, synchronously and before
+      // the batch check below, rather than letting the editor flush on its
+      // own unmount: that later write would judge the continuation as
+      // untouched first, and after an isolated session ended it would land in
+      // the restored ordinary draft. A stale session's edit is dropped.
+      // The live handle is read at close on purpose: the editor initializes
+      // after first paint, so a handle captured at mount can still point at
+      // an instance without a document. The child's handle stays attached
+      // while this parent cleanup runs.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
+      const store = useIssueDraftStore.getState();
+      if (pendingDesc != null && store.isolatedDraftBackup === sessionBackup) {
+        store.setManual({ description: pendingDesc });
+      }
       // A keep-open form nobody edited is only a batch continuation. Ending it
       // as the form closes drops the inherited batch status, so the next fresh
       // dialog starts from todo, while a continuation the user did edit keeps
       // its fields. The store action decides, and no-ops when a source-context
       // wrapper already restored the ordinary draft.
       if (batchContinuationRef.current) {
-        useIssueDraftStore.getState().endBatchContinuation();
+        store.endBatchContinuation();
       }
     };
   }, []);
