@@ -140,6 +140,7 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"868_attachment_issue_workspace_idx":                        "idx_attachment_issue_workspace",
 	"864_issue_wakeup_review_mirror_idx":                        "issue_wakeup_review_mirror_idx",
 	"863_issue_wakeup_review_forward_idx":                       "issue_wakeup_review_forward_idx",
 	"861_secret_finding_issue_idx":                              "idx_secret_finding_issue",
@@ -508,6 +509,7 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"862_drop_redundant_task_usage_task_id_index":           "idx_task_usage_task_id",
 	"826_agent_name_unique_rollback_idx":                    "agent_workspace_name_unique",
 	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
 	"740_task_usage_hourly_drop_legacy_key":                 "uq_task_usage_hourly_key",
@@ -537,6 +539,7 @@ var concurrentDownIndexCleanups = map[string]string{
 	"464_drop_issue_description_trgm_index":                 "idx_issue_description_trgm",
 	"473_drop_agent_task_queue_chat_with_session_index":     "idx_agent_task_queue_chat_with_session_created_at",
 	"709_drop_attachment_workspace_index":                   "idx_attachment_workspace",
+	"869_drop_attachment_issue_index":                       "idx_attachment_issue",
 }
 
 var preMigrationHooks = func() map[string]preMigrationHook {
