@@ -20,7 +20,7 @@ Par exemple, si un ordinateur sur lequel sont installés Claude Code et Codex es
 
 Les outils de codage IA qu'invoque un runtime local, leurs propres identifiants de connexion et vos répertoires de code locaux restent tous sur l'ordinateur connecté. Le serveur Multica n'exécute pas de commandes à la place des outils locaux et ne téléverse pas automatiquement l'intégralité de votre répertoire de travail.
 
-Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Ce contenu peut inclure des extraits de code ou d'autres éléments de contexte du projet qu'un agent a choisi de lire et d'inclure dans ses réponses.
+Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Le daemon envoie au serveur les entrées des outils et un aperçu de leurs sorties pour le [journal d’exécution](/tasks). La lecture d’un fichier ou une commande `git diff` peut y faire apparaître du code, même si l’agent ne le cite pas dans sa réponse.
 
 <Callout type="warning">
 « Exécution locale » ne signifie pas que chaque secret n'existe que sur cette machine. Les variables d'environnement personnalisées d'un agent et la configuration MCP sont stockées sur le serveur, et leur affichage est limité par les règles applicables aux valeurs sensibles ; les variables d'environnement personnalisées sont envoyées au runtime au moment de l'exécution.

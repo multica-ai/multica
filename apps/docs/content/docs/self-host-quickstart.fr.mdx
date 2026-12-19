@@ -60,7 +60,7 @@ Relancer `make selfhost` réutilise le `.env` et les volumes existants ; les sec
 2. Génère un `JWT_SECRET` aléatoire, un mot de passe PostgreSQL et une `MULTICA_VCS_SECRET_KEY` (la clé de chiffrement des intégrations Git auto-hébergées)
 3. Télécharge les images PostgreSQL, backend Multica et frontend Multica
 4. Crée des volumes persistants et démarre les trois conteneurs
-5. Attend que le backend commence à répondre aux vérifications d'état
+5. Interroge `/health` pendant environ une minute.
 
 </Accordion>
 </Accordions>
@@ -81,10 +81,12 @@ git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
 
 ## Vérifier que les services sont prêts [#2-vérifier-que-les-services-sont-prêts]
 
+Si la vérification échoue encore et que le conteneur du backend est dans l’état `exited`, `dead` ou `restarting`, `make` affiche la commande de consultation des journaux et échoue. Pour tout autre état ou si l’état est inconnu, la commande peut afficher `Services are still starting` et se terminer avec succès. Vérifiez `/readyz` ci-dessous avant d’envoyer du trafic.
+
 Vérifiez l'état des conteneurs :
 
 ```bash
-docker compose -f docker-compose.selfhost.yml ps
+docker compose -f docker-compose.selfhost.yml ps --all
 ```
 
 `postgres` doit afficher `healthy`, et `backend` et `frontend` doivent être en cours d'exécution. Vérifiez ensuite le backend, la base de données et les migrations :
@@ -206,7 +208,7 @@ curl -fsS https://api.example.com/readyz
 curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
 ```
 
-La dernière commande affiche `daemon_server_url`, l'URL que les daemons utilisent pour joindre l'API. S'il affiche une adresse `localhost`, `.env` contient encore les valeurs locales par défaut : définissez explicitement `FRONTEND_ORIGIN` et `MULTICA_APP_URL` avec les URL publiques au lieu de vous appuyer sur les références `${FRONTEND_PORT}` copiées depuis `.env.example`, puis recréez les conteneurs.
+Ces commandes utilisent deux domaines. Pour une origine unique, donnez à `FRONTEND_ORIGIN`, `MULTICA_APP_URL` et `MULTICA_PUBLIC_URL` la valeur `https://multica.example.com`. Vérifiez `http://localhost:8080/readyz` sur le serveur et `/api/config` sur l’origine publique. Si `daemon_server_url` pointe vers le mauvais hôte, vérifiez d’abord `MULTICA_DAEMON_SERVER_URL`, qui prime sur `MULTICA_PUBLIC_URL`.
 
 <Accordions>
 <Accordion title="Comment daemon_server_url est déterminée" id="how-daemon-server-url-is-resolved">
@@ -429,13 +431,14 @@ Les migrations qui complètent rétroactivement des données historiques (comme 
 ### Vérifier avec `/readyz`, pas `/health`
 
 ```bash
-curl -s localhost:8080/readyz
+curl -sS -w '\nHTTP %{http_code}\n' http://localhost:8080/readyz
 # {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+# HTTP 200
 ```
 
-Toute réponse autre qu'un HTTP 200 avec les deux vérifications à `ok` signifie que la nouvelle version n'a pas terminé ses migrations ; consultez les journaux du backend avant de lui envoyer du trafic.
+Attendez une réponse HTTP 200 avec les deux vérifications à `ok`. En cas de réponse HTTP 503, la valeur `error` de `checks.db` indique un échec du contrôle de la base de données et `unknown` pour `checks.migrations` indique que les migrations n’ont pas pu être vérifiées. Si `checks.migrations` vaut `out_of_date`, il manque une migration requise. Consultez les journaux du backend et de PostgreSQL.
 
-`/health` est une sonde de **vivacité** (liveness) : elle renvoie `{"status":"ok"}` tant que le processus tourne, y compris lorsque les migrations ont échoué. `/readyz` (`readyHandler`, enregistré dans `server/cmd/server/router.go` ; `/healthz` en est un alias) vérifie la base de données et l'ensemble des migrations appliquées : c'est donc elle qui détecte une mise à niveau ratée.
+`/health` indique que le processus de l’API répond. Il ne vérifie ni la base de données ni les migrations. Avec Docker Compose, si `migrate up` échoue, le conteneur s’arrête avant le démarrage de l’API. `/healthz` est un alias de `/readyz`.
 
 </Step>
 </Steps>

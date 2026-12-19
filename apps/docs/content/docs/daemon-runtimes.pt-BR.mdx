@@ -20,7 +20,7 @@ Por exemplo, se um computador tiver tanto o Claude Code quanto o Codex instalado
 
 As ferramentas de código com IA invocadas por um runtime local, as próprias credenciais de login dessas ferramentas e os seus diretórios locais de código permanecem no computador conectado. O servidor do Multica não executa comandos em nome de ferramentas locais e não faz upload automático de todo o seu diretório de trabalho.
 
-Para que a equipe possa colaborar, o servidor armazena tarefas, comentários, configurações de agentes, contexto das execuções, registros de execuções e os resultados que os agentes escrevem de volta. Esse conteúdo pode incluir trechos de código ou outro contexto do projeto que um agente decidiu ler e incluir nas respostas.
+Para que a equipe possa colaborar, o servidor armazena tarefas, comentários, configurações de agentes, contexto das execuções, registros de execuções e os resultados que os agentes escrevem de volta. O daemon envia ao servidor as entradas das ferramentas e uma prévia das saídas para o [log de execução](/tasks). Ao ler um arquivo ou executar `git diff`, o agente pode deixar trechos de código no log mesmo sem citá-los na resposta.
 
 <Callout type="warning">
 "Execução local" não significa que todo segredo exista apenas nesta máquina. As variáveis de ambiente personalizadas e a configuração de MCP de um agente são armazenadas no servidor, e sua exibição é limitada pelas regras de valores sensíveis; variáveis de ambiente personalizadas são enviadas ao runtime no momento da execução.

@@ -20,7 +20,7 @@ For example, if a computer has both Claude Code and Codex installed and is conne
 
 The AI coding tools a local runtime invokes, those tools' own login credentials, and your local code directories all stay on the connected computer. The Multica server does not execute commands on behalf of local tools, and it does not automatically upload your entire working directory.
 
-So the team can collaborate, the server stores issues, comments, agent configuration, run context, run records, and the results agents write back. That content can include code snippets or other project context an agent chose to read and include in its replies.
+So the team can collaborate, the server stores issues, comments, agent configuration, run context, run records, and the results agents write back. The daemon sends tool inputs and output previews to the server for the [execution log](/tasks). A file read or a `git diff` can put code in that log even if the agent never quotes it in a reply.
 
 <Callout type="warning">
 "Local execution" does not mean every secret exists only on this machine. An agent's custom environment variables and MCP configuration are stored on the server, and their display is limited by the sensitive-value rules; custom environment variables are sent to the runtime at execution time.
