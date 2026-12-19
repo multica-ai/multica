@@ -26,7 +26,8 @@ type DashboardKeyPart =
   | "runtime-daily"
   | "failures-daily"
   | "failures-by-agent"
-  | "failures-by-squad";
+  | "failures-by-squad"
+  | "context";
 
 const dashboardKey = (
   wsId: string,
@@ -115,6 +116,12 @@ export const dashboardKeys = {
     historyLimit?: DashboardHistoryLimitParam,
     squadId: string | null = null,
   ) => dashboardKey(wsId, "failures-by-squad", days, projectId, tz, historyLimit, squadId),
+  context: (
+    wsId: string,
+    days: number,
+    tz: string,
+    historyLimit?: DashboardHistoryLimitParam,
+  ) => dashboardKey(wsId, "context", days, null, tz, historyLimit, null),
 };
 
 // The server materializes these rollups on a 5-minute cadence, so a mounted
@@ -381,4 +388,43 @@ export function dashboardFailuresBySquadOptions(
     historyLimit,
     squadId,
   );
+}
+
+// Context attribution is a single object response (totals + breakdowns), not a
+// row series, so it cannot share dashboardOptions' array placeholder logic. It
+// keeps the same key shape and history-limit gating so switching tabs stays
+// instant and plan changes invalidate it.
+export function dashboardContextOptions(
+  wsId: string,
+  days: number,
+  tz: string,
+  historyLimit: DashboardHistoryLimitParam,
+) {
+  const queryKey = dashboardKey(wsId, "context", days, null, tz, historyLimit, null);
+  return queryOptions({
+    queryKey,
+    queryFn: async ({ client }: { client: QueryClient }) => {
+      const requestedUnder = historyLimit ?? null;
+      let served: number | null | undefined;
+      const result = await api.getDashboardContext({
+        days,
+        tz,
+        onHistoryLimit: (limit) => {
+          served = limit;
+        },
+      });
+      if (served !== undefined) {
+        reportDashboardHistoryLimit(client, wsId, requestedUnder, served);
+        if (served !== null && isStricterHistoryLimit(served, requestedUnder)) {
+          throw new DashboardHistoryLimitTightenedError(requestedUnder, served);
+        }
+      }
+      return result;
+    },
+    enabled: !!wsId && historyLimit !== undefined,
+    retry: (failureCount: number, error: Error) =>
+      !isDashboardHistoryLimitTightened(error) && defaultQueryRetry(failureCount, error),
+    staleTime: STALE_TIME,
+    refetchInterval: REFETCH_INTERVAL,
+  });
 }

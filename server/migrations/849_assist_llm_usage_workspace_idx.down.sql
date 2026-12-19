@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_assist_llm_usage_workspace_created;

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -186,6 +188,7 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		req.Header.Set("X-Workspace-ID", cfg.WorkspaceHeader)
 	}
 
+	started := time.Now()
 	resp, err := cfg.HTTPClient.Do(req)
 	if err != nil {
 		if hasID {
@@ -220,9 +223,12 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return nil
 	}
 
-	// Record the tool schema size when a client lists the server's tools, so
-	// the run receipt can report the fixed MCP schema cost.
-	if mcpMethodOf(payload) == "tools/list" {
+	// Record MCP traffic for the run's tool-read attribution log. tools/list
+	// reports the fixed schema cost; tools/call records each tool result's byte
+	// count, argument digest and latency (metadata only — no content).
+	method := mcpMethodOf(payload)
+	switch method {
+	case "tools/list":
 		var envelope struct {
 			Result struct {
 				Tools []json.RawMessage `json:"tools"`
@@ -235,8 +241,24 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 				MCPToolCount:   len(envelope.Result.Tools),
 				MCPSchemaBytes: len(schema),
 				ResultBytes:    int64(len(body)),
+				DurationMS:     time.Since(started).Milliseconds(),
 			})
 		}
+	case "tools/call":
+		name := mcpToolCallName(payload)
+		if name == "" {
+			name = "unknown"
+		}
+		if len(name) > 96 {
+			name = name[:96]
+		}
+		sum := sha256.Sum256(payload)
+		cli.RecordToolRead(cli.ToolReadRecord{
+			Command:     "mcp " + name,
+			ArgsDigest:  hex.EncodeToString(sum[:6]),
+			ResultBytes: int64(len(body)),
+			DurationMS:  time.Since(started).Milliseconds(),
+		})
 	}
 
 	// Ensure single-line JSON output on stdout for newline-delimited stdio MCP framing.
@@ -260,6 +282,19 @@ func mcpMethodOf(payload []byte) string {
 		return ""
 	}
 	return envelope.Method
+}
+
+// mcpToolCallName returns params.name of a tools/call request, or "".
+func mcpToolCallName(payload []byte) string {
+	var envelope struct {
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(envelope.Params.Name)
 }
 
 func extractJSONRPCID(payload []byte) (json.RawMessage, bool) {

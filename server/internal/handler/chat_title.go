@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/llm"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -159,13 +160,22 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 //     the CAS write hit a real DB error. Callers treat this as best-effort and
 //     keep the original title.
 func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
+	// Resolve the workspace before the call so metering also captures spend for
+	// responses that are later discarded (empty title / CAS miss).
+	var workspaceID pgtype.UUID
+	if h.Queries != nil {
+		if session, err := h.Queries.GetChatSession(ctx, sessionID); err == nil {
+			workspaceID = session.WorkspaceID
+		}
+	}
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
 	// gpt-6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	raw, usage, err := h.LLM.GenerateTextWithUsage(ctx, "", chatTitleSystemPrompt, sourceText)
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}
+	h.recordAssistLLMUsage(ctx, workspaceID, sessionID, pgtype.UUID{}, "chat_title", usage)
 
 	title := sanitizeChatTitle(raw)
 	if title == "" {
@@ -188,6 +198,34 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 	return updated, true, nil
+}
+
+// recordAssistLLMUsage persists auxiliary LLM token accounting best-effort. A
+// failure here must never change the caller's outcome — the title or pills are
+// the user-visible feature, metering is observability.
+func (h *Handler) recordAssistLLMUsage(ctx context.Context, workspaceID, chatSessionID, taskID pgtype.UUID, purpose string, usage llm.Usage) {
+	if h.Queries == nil || !workspaceID.Valid {
+		return
+	}
+	if usage.Provider == "" && usage.Model == "" {
+		return
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := h.Queries.InsertAssistLLMUsage(recordCtx, db.InsertAssistLLMUsageParams{
+		WorkspaceID:      workspaceID,
+		Purpose:          purpose,
+		ChatSessionID:    chatSessionID,
+		TaskID:           taskID,
+		Provider:         usage.Provider,
+		Model:            usage.Model,
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}); err != nil {
+		slog.Warn("assist llm usage record failed", "purpose", purpose, "error", err)
+	}
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite

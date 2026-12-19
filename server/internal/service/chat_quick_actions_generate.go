@@ -14,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/llm"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -213,13 +214,32 @@ func (s *TaskService) GenerateChatQuickActionsForTask(ctx context.Context, task 
 		return err
 	}
 
-	raw, err := s.QuickActions.GenerateJSON(ctx,
-		"", // deployment default: MULTICA_LLM_DEFAULT_MODEL, else llm.FallbackModel
-		chatQuickActionsSystemPrompt,
-		prompt,
-		chatQuickActionsTemperature,
-		chatQuickActionsMaxCompletionTokens,
-	)
+	// The concrete *llm.Client also reports upstream token usage; the narrow
+	// interface keeps test fakes free of metering details.
+	var raw string
+	var usage llm.Usage
+	if metered, ok := s.QuickActions.(interface {
+		GenerateJSONWithUsage(context.Context, string, string, string, float64, int64) (string, llm.Usage, error)
+	}); ok {
+		raw, usage, err = metered.GenerateJSONWithUsage(ctx,
+			"", // deployment default: MULTICA_LLM_DEFAULT_MODEL, else llm.FallbackModel
+			chatQuickActionsSystemPrompt,
+			prompt,
+			chatQuickActionsTemperature,
+			chatQuickActionsMaxCompletionTokens,
+		)
+	} else {
+		raw, err = s.QuickActions.GenerateJSON(ctx,
+			"", // deployment default: MULTICA_LLM_DEFAULT_MODEL, else llm.FallbackModel
+			chatQuickActionsSystemPrompt,
+			prompt,
+			chatQuickActionsTemperature,
+			chatQuickActionsMaxCompletionTokens,
+		)
+	}
+	if err == nil {
+		s.recordAssistLLMUsage(ctx, task, "chat_quick_actions", usage)
+	}
 	if err != nil {
 		// Resolve the placeholder either way; only an explicit refresh reports
 		// the failure to the user (see origin).
@@ -312,6 +332,38 @@ func (s *TaskService) GenerateChatQuickActionsAsync(task db.AgentTaskQueue, orig
 func (s *TaskService) chatQuickActionsInFlight(sessionID pgtype.UUID) bool {
 	_, running := s.quickActionsInFlight.Load(util.UUIDToString(sessionID))
 	return running
+}
+
+// recordAssistLLMUsage persists auxiliary LLM token accounting best-effort.
+// Metering is observability and must never change the user-visible outcome.
+func (s *TaskService) recordAssistLLMUsage(ctx context.Context, task db.AgentTaskQueue, purpose string, usage llm.Usage) {
+	if s.Queries == nil || !task.ChatSessionID.Valid {
+		return
+	}
+	if usage.Provider == "" && usage.Model == "" {
+		return
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	session, err := s.Queries.GetChatSession(recordCtx, task.ChatSessionID)
+	if err != nil || !session.WorkspaceID.Valid {
+		return
+	}
+	chatSessionID := task.ChatSessionID
+	if err := s.Queries.InsertAssistLLMUsage(recordCtx, db.InsertAssistLLMUsageParams{
+		WorkspaceID:      session.WorkspaceID,
+		Purpose:          purpose,
+		ChatSessionID:    chatSessionID,
+		TaskID:           task.ID,
+		Provider:         usage.Provider,
+		Model:            usage.Model,
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}); err != nil {
+		slog.Warn("assist llm usage record failed", "purpose", purpose, "error", err)
+	}
 }
 
 // resolveChatQuickActionsPlaceholder ends a client's pending skeleton without

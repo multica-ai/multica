@@ -311,6 +311,21 @@ type AppToolClassOverride struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type AssistLlmUsage struct {
+	ID               int64              `json:"id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Purpose          string             `json:"purpose"`
+	ChatSessionID    pgtype.UUID        `json:"chat_session_id"`
+	TaskID           pgtype.UUID        `json:"task_id"`
+	Provider         string             `json:"provider"`
+	Model            string             `json:"model"`
+	InputTokens      int64              `json:"input_tokens"`
+	OutputTokens     int64              `json:"output_tokens"`
+	CacheReadTokens  int64              `json:"cache_read_tokens"`
+	CacheWriteTokens int64              `json:"cache_write_tokens"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type Attachment struct {
 	ID              pgtype.UUID        `json:"id"`
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`

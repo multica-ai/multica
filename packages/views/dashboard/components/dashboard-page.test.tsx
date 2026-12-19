@@ -160,6 +160,55 @@ vi.mock("@tanstack/react-query", async () => {
         if (bulkRows) {
           return { data: bulkRows, isLoading: false, isSuccess: true };
         }
+        if (kind === "context") {
+          return {
+            data: {
+              days: 30,
+              since: "2026-05-01T00:00:00Z",
+              task_count: 2,
+              input_tokens: 1000,
+              output_tokens: 200,
+              cache_read_tokens: 300,
+              cache_write_tokens: 100,
+              cache_read_ratio: 0.21,
+              input_tokens_p99: 800,
+              brief_bytes: 1000,
+              skill_bytes: 500,
+              prompt_bytes: 200,
+              mcp_schema_bytes: 300,
+              tool_read_bytes: 1200,
+              tool_read_calls: 3,
+              tool_read_truncated_calls: 1,
+              tool_read_duration_ms: 25,
+              total_reads: 3,
+              repeat_reads: 1,
+              repeat_read_rate: 0.33,
+              assist_calls: 1,
+              assist_input_tokens: 50,
+              assist_output_tokens: 10,
+              assist_cache_read_tokens: 0,
+              assist_cache_write_tokens: 0,
+              assist: [
+                { purpose: "chat_title", calls: 1, input_tokens: 50, output_tokens: 10 },
+              ],
+              sources: [
+                { source: "brief", bytes: 1000, estimated_tokens: 250, tokens: 0 },
+              ],
+              commands: [
+                {
+                  command: "issue get",
+                  calls: 3,
+                  result_bytes: 1200,
+                  truncated_calls: 1,
+                  duration_ms: 25,
+                },
+              ],
+              alerts: [],
+            },
+            isLoading: false,
+            isSuccess: true,
+          };
+        }
         const data =
           kind === "daily"
             ? [
@@ -714,6 +763,13 @@ describe("DashboardPage — the two questions are separate tabs", () => {
     renderDashboard("tab=errors");
 
     expect(screen.getByRole("list", { name: "Errors by agent" })).toBeInTheDocument();
+  });
+
+  it("opens straight onto Context attribution when the URL asks for it", () => {
+    renderDashboard("tab=context");
+
+    expect(screen.getByText("Context attribution")).toBeInTheDocument();
+    expect(screen.getByText("issue get")).toBeInTheDocument();
   });
 
   it("falls back to Usage for a tab value it does not recognise", () => {

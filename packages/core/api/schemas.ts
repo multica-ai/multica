@@ -5738,3 +5738,70 @@ export const ListMcpCallLogsResponseSchema = z.object({
   next_cursor: z.string().optional(),
   can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();
+
+// Context attribution (token optimization dashboard). Lenient defaults keep
+// installed clients rendering when a newer backend adds fields or when an old
+// backend predates this endpoint's newer counters.
+const DashboardContextSourceSchema = z.object({
+  source: z.string().default(""),
+  bytes: z.number().catch(0).default(0),
+  estimated_tokens: z.number().catch(0).default(0),
+  tokens: z.number().catch(0).default(0),
+}).loose();
+
+const DashboardContextCommandSchema = z.object({
+  command: z.string().default(""),
+  calls: z.number().catch(0).default(0),
+  result_bytes: z.number().catch(0).default(0),
+  truncated_calls: z.number().catch(0).default(0),
+  duration_ms: z.number().catch(0).default(0),
+}).loose();
+
+const DashboardContextAlertSchema = z.object({
+  type: z.string().default(""),
+  message: z.string().default(""),
+  current: z.number().catch(0).default(0),
+  previous: z.number().catch(0).default(0),
+}).loose();
+
+const DashboardAssistUsageSchema = z.object({
+  purpose: z.string().default(""),
+  calls: z.number().catch(0).default(0),
+  input_tokens: z.number().catch(0).default(0),
+  output_tokens: z.number().catch(0).default(0),
+}).loose();
+
+export const DashboardContextAttributionSchema = z.object({
+  days: z.number().catch(0).default(0),
+  since: z.string().default(""),
+  task_count: z.number().catch(0).default(0),
+  input_tokens: z.number().catch(0).default(0),
+  output_tokens: z.number().catch(0).default(0),
+  cache_read_tokens: z.number().catch(0).default(0),
+  cache_write_tokens: z.number().catch(0).default(0),
+  cache_read_ratio: z.number().catch(0).default(0),
+  input_tokens_p99: z.number().catch(0).default(0),
+  brief_bytes: z.number().catch(0).default(0),
+  skill_bytes: z.number().catch(0).default(0),
+  prompt_bytes: z.number().catch(0).default(0),
+  mcp_schema_bytes: z.number().catch(0).default(0),
+  tool_read_bytes: z.number().catch(0).default(0),
+  tool_read_calls: z.number().catch(0).default(0),
+  tool_read_truncated_calls: z.number().catch(0).default(0),
+  tool_read_duration_ms: z.number().catch(0).default(0),
+  total_reads: z.number().catch(0).default(0),
+  repeat_reads: z.number().catch(0).default(0),
+  repeat_read_rate: z.number().catch(0).default(0),
+  assist_calls: z.number().catch(0).default(0),
+  assist_input_tokens: z.number().catch(0).default(0),
+  assist_output_tokens: z.number().catch(0).default(0),
+  assist_cache_read_tokens: z.number().catch(0).default(0),
+  assist_cache_write_tokens: z.number().catch(0).default(0),
+  assist: z.array(DashboardAssistUsageSchema).catch([]).default([]),
+  sources: z.array(DashboardContextSourceSchema).catch([]).default([]),
+  commands: z.array(DashboardContextCommandSchema).catch([]).default([]),
+  alerts: z.array(DashboardContextAlertSchema).catch([]).default([]),
+}).loose();
+
+export const EMPTY_DASHBOARD_CONTEXT_ATTRIBUTION =
+  DashboardContextAttributionSchema.parse({});

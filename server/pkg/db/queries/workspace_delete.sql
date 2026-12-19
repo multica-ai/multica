@@ -264,6 +264,9 @@ deleted_task_context_receipts AS (
 ),
 deleted_task_tool_reads AS (
     DELETE FROM task_tool_read WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_assist_llm_usage AS (
+    DELETE FROM assist_llm_usage WHERE task_id IN (SELECT id FROM batch)
 )
 DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch);
 
@@ -378,6 +381,9 @@ deleted_orphan_task_context_receipts AS (
 ),
 deleted_orphan_task_tool_reads AS (
     DELETE FROM task_tool_read WHERE workspace_id = $1
+),
+deleted_orphan_assist_llm_usage AS (
+    DELETE FROM assist_llm_usage WHERE workspace_id = $1
 ),
 deleted_attachments AS (
     DELETE FROM attachment WHERE workspace_id = $1

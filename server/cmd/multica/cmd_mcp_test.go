@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func TestBuildMCPBridgeConfig(t *testing.T) {
@@ -138,5 +142,67 @@ func TestServeMCPStdio_ForwardsInitializeClientName(t *testing.T) {
 	}
 	if len(seenClients) != 2 || seenClients[0] != "codex-cli" || seenClients[1] != "codex-cli" {
 		t.Fatalf("seen X-MCP-Client headers = %v, want [codex-cli codex-cli]", seenClients)
+	}
+}
+
+// MCP tool calls made through the local bridge are part of the run's tool-read
+// attribution too: each call records its tool label, argument digest, response
+// bytes and duration, and tools/list keeps reporting the fixed schema size.
+func TestServeMCPStdio_RecordsToolReadTelemetry(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "tool_reads.jsonl")
+	t.Setenv(cli.ToolReadLogEnv, logPath)
+
+	const listBody = `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_issue","description":"Read an issue"}]}}`
+	const callBody = `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"issue body"}]}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "tools/list" {
+			_, _ = w.Write([]byte(listBody))
+			return
+		}
+		_, _ = w.Write([]byte(callBody))
+	}))
+	defer srv.Close()
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_issue","arguments":{"issue":"MUL-1"}}}`,
+		"",
+	}, "\n")
+	var out, errOut bytes.Buffer
+	cfg := buildMCPBridgeConfig(srv.URL, "mul_tok", "acme", "0.9.0", srv.Client())
+	if err := serveMCPStdio(context.Background(), strings.NewReader(input), &out, &errOut, cfg); err != nil {
+		t.Fatalf("serveMCPStdio: %v", err)
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read tool read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("log lines = %d, want 2 (%s)", len(lines), raw)
+	}
+	var records []cli.ToolReadRecord
+	for _, line := range lines {
+		var rec cli.ToolReadRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("decode record %q: %v", line, err)
+		}
+		records = append(records, rec)
+	}
+	if records[0].Command != "mcp tools/list" || records[0].MCPToolCount != 1 || records[0].MCPSchemaBytes == 0 {
+		t.Fatalf("tools/list record = %+v", records[0])
+	}
+	if records[1].Command != "mcp get_issue" || records[1].ResultBytes != int64(len(callBody)) {
+		t.Fatalf("tools/call record = %+v", records[1])
+	}
+	if records[1].ArgsDigest == "" {
+		t.Fatal("tools/call record missing args digest")
 	}
 }
