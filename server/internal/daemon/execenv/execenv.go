@@ -209,6 +209,10 @@ type TaskContextForEnv struct {
 	// question ask` only when it is true. Like DocsEnabled it is a server-wide
 	// fact, stable across a session's runs, so it may shape the brief.
 	AgentQuestionsEnabled bool
+	// TelepathyEnabled is whether the server takes Telepathy messages from a
+	// live run, from the claim. The brief teaches `multica telepathy send`
+	// only when it is true; like DocsEnabled it is server-wide and stable.
+	TelepathyEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string
