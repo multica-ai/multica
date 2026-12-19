@@ -69,6 +69,7 @@
     "bind_runtime": "ランタイムを設定",
     "edit": "編集",
     "run_now": "今すぐ実行",
+    "run_once_paused": "スケジュールを一時停止したまま、一度だけ実行します。",
     "running": "実行中...",
     "toast_triggered": "オートパイロットを実行しました",
     "toast_trigger_failed": "オートパイロットを実行できませんでした",

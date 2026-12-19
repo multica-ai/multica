@@ -69,6 +69,7 @@
     "bind_runtime": "Associer un runtime",
     "edit": "Modifier",
     "run_now": "Exécuter maintenant",
+    "run_once_paused": "Exécuter une fois en gardant la planification en pause.",
     "running": "Exécution...",
     "toast_triggered": "Automatisation déclenchée",
     "toast_trigger_failed": "Échec du déclenchement de l'automatisation",

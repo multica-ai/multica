@@ -188,10 +188,21 @@ describe("AutopilotDetailPage", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent("Edit autopilot dialog");
   });
 
-  it("can't run a paused autopilot", async () => {
+  it("runs a paused autopilot once without resuming it", async () => {
+    const user = userEvent.setup();
     detail.autopilot = makeAutopilot({ status: "paused" });
     mount();
 
+    const button = await screen.findByRole("button", { name: "Run now" });
+    expect(button).toHaveAccessibleDescription("Run once and keep the schedule paused.");
+    await user.click(button);
+    expect(runNow).toHaveBeenCalledExactlyOnceWith("ap-1");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("disables Run now on an archived autopilot", async () => {
+    detail.autopilot = makeAutopilot({ status: "archived" });
+    mount();
     expect(await screen.findByRole("button", { name: "Run now" })).toBeDisabled();
   });
 

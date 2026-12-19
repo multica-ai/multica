@@ -69,6 +69,7 @@
     "bind_runtime": "Vincular runtime",
     "edit": "Editar",
     "run_now": "Executar agora",
+    "run_once_paused": "Executar uma vez e manter o agendamento pausado.",
     "running": "Executando...",
     "toast_triggered": "Automação acionada",
     "toast_trigger_failed": "Falha ao acionar a automação",
