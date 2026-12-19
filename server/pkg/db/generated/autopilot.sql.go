@@ -223,13 +223,20 @@ const createAutopilotRun = `-- name: CreateAutopilotRun :one
 INSERT INTO autopilot_run (
     autopilot_id, trigger_id, source, status, trigger_payload, squad_id, planned_at,
     webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key, id
-) VALUES (
+)
+SELECT
     $1, $4, $2, $3, $5,
     $6, $7,
     $8, $9,
     $10, $11,
     COALESCE($12::uuid, gen_random_uuid())
-) RETURNING id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key
+WHERE $4::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM autopilot_trigger
+    WHERE autopilot_trigger.id = $4
+      AND autopilot_trigger.autopilot_id = $1
+    FOR KEY SHARE
+)
+RETURNING id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key
 `
 
 type CreateAutopilotRunParams struct {
@@ -265,6 +272,14 @@ type CreateAutopilotRunParams struct {
 // idempotency_key is set only for a run that is not metered against the
 // autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 // request reuse its run.
+//
+// trigger_id has no foreign key (migration 906), so a run that names a trigger
+// takes the FOR KEY SHARE lock on the trigger row that the key used to take.
+// DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
+// that took the lock first is committed before that cleanup reads, and one
+// that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
+// key's 23503 used to refuse it. The trigger must also belong to the run's
+// autopilot, which that cleanup's autopilot_id filter relies on.
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
 	row := q.db.QueryRow(ctx, createAutopilotRun,
 		arg.AutopilotID,
@@ -613,8 +628,33 @@ const deleteAutopilotTrigger = `-- name: DeleteAutopilotTrigger :exec
 DELETE FROM autopilot_trigger WHERE id = $1
 `
 
+// No foreign key points at autopilot_trigger any more (migration 906): run
+// DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
+// this, in the same transaction. Deleting the trigger first is what makes that
+// cleanup complete; see CreateAutopilotRun.
 func (q *Queries) DeleteAutopilotTrigger(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteAutopilotTrigger, id)
+	return err
+}
+
+const detachAutopilotRunsFromTrigger = `-- name: DetachAutopilotRunsFromTrigger :exec
+UPDATE autopilot_run
+SET trigger_id = NULL
+WHERE autopilot_id = $1
+  AND trigger_id = $2
+`
+
+type DetachAutopilotRunsFromTriggerParams struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	TriggerID   pgtype.UUID `json:"trigger_id"`
+}
+
+// Replaces the ON DELETE SET NULL of the dropped autopilot_run.trigger_id
+// foreign key: runs outlive their trigger as history. autopilot_id adds nothing
+// to the filter (a trigger belongs to one autopilot) but lets the statement use
+// the indexes that lead with it: no index covers trigger_id alone.
+func (q *Queries) DetachAutopilotRunsFromTrigger(ctx context.Context, arg DetachAutopilotRunsFromTriggerParams) error {
+	_, err := q.db.Exec(ctx, detachAutopilotRunsFromTrigger, arg.AutopilotID, arg.TriggerID)
 	return err
 }
 

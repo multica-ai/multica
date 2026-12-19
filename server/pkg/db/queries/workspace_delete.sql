@@ -317,27 +317,20 @@ DELETE FROM task_token WHERE agent_id = $1;
 --
 -- The task half of this step now lives in DetachTaskBatchReferences, which runs
 -- once per bounded batch instead of once for a whole workspace's task set.
-WITH
-detached_comments AS (
+--
+-- webhook_delivery.replayed_from_delivery_id needs no step here: migration 906
+-- dropped its foreign key, and DeleteWorkspaceLeafData deletes every delivery
+-- of the workspace in one statement, replays together with their originals.
+WITH detached_comments AS (
     UPDATE comment
     SET parent_id = NULL
     WHERE comment.workspace_id = $1
       AND parent_id IS NOT NULL
-),
-detached_issues AS (
-    UPDATE issue
-    SET parent_issue_id = NULL
-    WHERE issue.workspace_id = $1
-      AND parent_issue_id IS NOT NULL
 )
--- Through the workspace's autopilots, as DeleteWorkspaceLeafData deletes these
--- rows: webhook_delivery has no index on workspace_id.
-UPDATE webhook_delivery
-SET replayed_from_delivery_id = NULL
-WHERE webhook_delivery.autopilot_id IN (
-    SELECT autopilot.id FROM autopilot WHERE autopilot.workspace_id = $1
-)
-  AND replayed_from_delivery_id IS NOT NULL;
+UPDATE issue
+SET parent_issue_id = NULL
+WHERE issue.workspace_id = $1
+  AND parent_issue_id IS NOT NULL;
 
 -- name: DeleteWorkspaceLeafData :exec
 -- Everything task-keyed moved to DeleteTaskBatch, which runs in bounded batches

@@ -2205,7 +2205,26 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// No foreign key cleans up after the trigger (MUL-11570). Delete it first:
+	// CreateAutopilotRun and CreateWebhookDelivery take FOR KEY SHARE on it, so
+	// once this holds the row no new run or delivery can name it, and one that
+	// locked it earlier has committed before the statements below read.
+	// autopilot_id routes both through the autopilot's index.
 	if err := qtx.DeleteAutopilotTrigger(r.Context(), triggerUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DetachAutopilotRunsFromTrigger(r.Context(), db.DetachAutopilotRunsFromTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DeleteWebhookDeliveriesForTrigger(r.Context(), db.DeleteWebhookDeliveriesForTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
 		return
 	}
