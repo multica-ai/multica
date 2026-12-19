@@ -24,10 +24,11 @@ import {
 } from "@multica/ui/components/ui/input-otp";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useAuthStore } from "@multica/core/auth";
-import { useConfigStore } from "@multica/core/config";
+import { configStore, useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
 import type { User } from "@multica/core/types";
+import { toast } from "sonner";
 import { useT } from "../i18n";
 import {
   validateCliCallback,
@@ -97,7 +98,7 @@ export function LoginPage({
   const { t } = useT("auth");
   const qc = useQueryClient();
   const reduceMotion = useReducedMotion();
-  const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
+  const [step, setStep] = useState<"email" | "choose-method" | "code" | "totp" | "cli_confirm">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -189,10 +190,16 @@ export function LoginPage({
       setLoading(true);
       setError("");
       try {
-        await useAuthStore.getState().sendCode(email);
-        setStep("code");
-        setCode("");
-        setCooldown(60);
+        const totpAvailable = configStore.getState().totpSupported;
+        if (totpAvailable) {
+          setStep("choose-method");
+          setCode("");
+        } else {
+          await useAuthStore.getState().sendCode(email);
+          setStep("code");
+          setCode("");
+          setCooldown(60);
+        }
       } catch (err) {
         setError(
           err instanceof Error
@@ -333,7 +340,11 @@ export function LoginPage({
       ? "cli_confirm"
       : step === "code"
         ? "code"
-        : "email";
+        : step === "choose-method"
+          ? "choose-method"
+          : step === "totp"
+            ? "totp"
+            : "email";
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6">
@@ -435,6 +446,186 @@ export function LoginPage({
                     onClick={() => {
                       cancelPendingOtpClear();
                       setStep("email");
+                      setCode("");
+                      setError("");
+                    }}
+                  >
+                    {t(($) => $.common.back)}
+                  </Button>
+                </CardFooter>
+              </>
+            ) : activeStep === "choose-method" ? (
+              // Choose-method step (TOTP-enabled servers only)
+              <>
+                <CardHeader className="text-center">
+                  {logo && <div className="mx-auto mb-4">{logo}</div>}
+                  <CardTitle className="text-display-sm">
+                    {t(($) => $.signin.title)}
+                  </CardTitle>
+                  <CardDescription>
+                    {t(($) => $.totp.prompt_choose)}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={async () => {
+                      setLoading(true);
+                      setError("");
+                      try {
+                        await useAuthStore.getState().sendCode(email);
+                        // Both methods share `code`; never carry digits across.
+                        setCode("");
+                        setStep("code");
+                        setCooldown(60);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error
+                            ? err.message
+                            : `${t(($) => $.errors.send_failed)} ${t(($) => $.errors.server_unreachable)}`,
+                        );
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    disabled={loading}
+                  >
+                    {t(($) => $.totp.use_email)}
+                  </Button>
+                  <Button
+                    className="w-full"
+                    onClick={() => {
+                      setCode("");
+                      setStep("totp");
+                    }}
+                    disabled={loading}
+                  >
+                    {t(($) => $.totp.use_authenticator)}
+                  </Button>
+                  {error && (
+                    <p role="alert" className="text-body text-destructive">{error}</p>
+                  )}
+                </CardContent>
+                <CardFooter>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => {
+                      setStep("email");
+                      setCode("");
+                      setError("");
+                    }}
+                  >
+                    {t(($) => $.common.back)}
+                  </Button>
+                </CardFooter>
+              </>
+            ) : activeStep === "totp" ? (
+              // TOTP step (authenticator app)
+              <>
+                <CardHeader className="text-center">
+                  {logo && <div className="mx-auto mb-4">{logo}</div>}
+                  <CardTitle className="text-display-sm">
+                    {t(($) => $.totp.title)}
+                  </CardTitle>
+                  <CardDescription>
+                    {t(($) => $.totp.totp_prompt)}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-col items-center gap-4">
+                  <InputOTP
+                    maxLength={6}
+                    value={code}
+                    onChange={setCode}
+                    disabled={loading}
+                    aria-label={t(($) => $.totp.totp_prompt)}
+                  >
+                    <InputOTPGroup>
+                      <InputOTPSlot index={0} />
+                      <InputOTPSlot index={1} />
+                      <InputOTPSlot index={2} />
+                      <InputOTPSlot index={3} />
+                      <InputOTPSlot index={4} />
+                      <InputOTPSlot index={5} />
+                    </InputOTPGroup>
+                  </InputOTP>
+                  {error && (
+                    <p role="alert" className="text-center text-body text-destructive">
+                      {error}
+                    </p>
+                  )}
+                  <Button
+                    className="w-full"
+                    disabled={code.length !== 6 || loading}
+                    onClick={async () => {
+                      setLoading(true);
+                      setError("");
+                      try {
+                        if (cliCallback) {
+                          // CLI path: like handleVerify for the emailed code, show
+                          // the callback host and wait for Authorize before the
+                          // token leaves the page.
+                          const { token, user } = await api.loginWithTOTP(email, code);
+                          localStorage.setItem("multica_token", token);
+                          api.setToken(token);
+                          onTokenObtained?.();
+                          pendingCliTokenRef.current = token;
+                          authSourceRef.current = "verified";
+                          setExistingUser(user ?? ({ id: "", email, name: "" } as User));
+                          setStep("cli_confirm");
+                          setLoading(false);
+                          return;
+                        }
+                        await useAuthStore.getState().verifyTOTPLogin(email, code);
+                        const wsList = await api.listWorkspaces();
+                        qc.setQueryData(workspaceKeys.list(), wsList);
+                        onTokenObtained?.();
+                        onSuccess();
+                      } catch {
+                        toast.error(t(($) => $.totp.totp_invalid));
+                        setCode("");
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    {t(($) => $.totp.verify)}
+                  </Button>
+                  <Button
+                    variant="link"
+                    className="w-full"
+                    disabled={loading}
+                    onClick={async () => {
+                      setLoading(true);
+                      setError("");
+                      try {
+                        await useAuthStore.getState().sendCode(email);
+                        // Both methods share `code`; never carry digits across.
+                        setCode("");
+                        setStep("code");
+                        setCooldown(60);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error
+                            ? err.message
+                            : `${t(($) => $.errors.send_failed)} ${t(($) => $.errors.server_unreachable)}`,
+                        );
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    {t(($) => $.totp.use_email_instead)}
+                  </Button>
+                </CardContent>
+                <CardFooter>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => {
+                      setStep("choose-method");
                       setCode("");
                       setError("");
                     }}

@@ -183,6 +183,13 @@ UPDATE "user" SET
     timezone = NULL,
     starter_content_state = NULL,
     whats_new_seen_version = NULL,
+    -- TOTP state goes too: the sealed secret is personal data, and a
+    -- tombstone can never sign in again.
+    totp_secret_encrypted = NULL,
+    totp_enabled_at = NULL,
+    totp_last_used_step = NULL,
+    totp_failed_attempts = 0,
+    totp_locked_until = NULL,
     github_user_id = NULL,
     github_login = NULL,
     git_name = NULL,
