@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestParseDshModelID(t *testing.T) {
@@ -87,6 +89,68 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-1","status":"completed"
 	}
 	if len(messages) != 5 || messages[0].SessionID != "session-1" || messages[2].Tool != "bash" {
 		t.Fatalf("bad messages: %#v", messages)
+	}
+}
+
+// The bridge reports a max-tokens turn as status=completed with the stop
+// reason alongside. A turn cut at the output budget did not finish its work,
+// whether it emitted no text (reasoning only) or some text (GH #12273).
+func TestDshBackendReportsMaxTokensStopAsFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	for _, tc := range []struct {
+		name       string
+		stopReason string
+		output     string
+		wantStatus string
+		wantError  string
+	}{
+		{"completed", "completed", "done", "completed", ""},
+		{"no stop reason", "", "done", "completed", ""},
+		{"max-tokens with no text", "max-tokens", "", "failed", dshMaxTokensError},
+		{"max-tokens with partial text", "max-tokens", "partial", "failed", dshMaxTokensError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stop := ""
+			if tc.stopReason != "" {
+				stop = `,"stop_reason":"` + tc.stopReason + `"`
+			}
+			bin := writeDshFixture(t, `
+printf '%s\n' '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}'
+IFS= read -r command
+printf '%s\n' '{"v":1,"type":"session","request_id":"task-1","session_id":"session-1","resumed":false}'
+printf '%s\n' '{"v":1,"type":"thinking","request_id":"task-1","content":"long reasoning"}'
+printf '%s\n' '{"v":1,"type":"usage","request_id":"task-1","provider":"p","model":"m","input_tokens":12,"output_tokens":32768}'
+printf '%s\n' '{"v":1,"type":"result","request_id":"task-1","status":"completed","session_id":"session-1","output":"`+tc.output+`"`+stop+`,"resume_rejected":false}'
+`)
+			b, err := New("dsh", Config{ExecutablePath: bin, TaskID: "task-1", Logger: slog.Default()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := b.Execute(context.Background(), "compare releases", ExecOptions{Cwd: t.TempDir(), Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != tc.wantStatus || result.Error != tc.wantError {
+				t.Fatalf("status=%q error=%q, want status=%q error=%q", result.Status, result.Error, tc.wantStatus, tc.wantError)
+			}
+			if result.Output != tc.output || result.SessionID != "session-1" || result.ResumeRejected {
+				t.Fatalf("output/session not preserved: %#v", result)
+			}
+			if result.Usage["p/m"].OutputTokens != 32768 {
+				t.Fatalf("usage not preserved: %#v", result.Usage)
+			}
+			if tc.wantError != "" {
+				// An output budget is not evidence of a broken or oversized history.
+				if reason := taskfailure.Classify(result.Error); reason != taskfailure.ReasonAgentUnknown {
+					t.Fatalf("failure reason=%q, want generic agent failure", reason)
+				}
+			}
+		})
 	}
 }
 
