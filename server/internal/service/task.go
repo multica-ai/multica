@@ -94,6 +94,12 @@ type TaskService struct {
 	// state for a self-hosted deployment with no MULTICA_LLM_* configuration.
 	// Wired in router.go from the same *llm.Client that backs chat auto-titling.
 	QuickActions ChatQuickActionsLLM
+	// CommentTriggers dispatches the agent triggers of a comment this service
+	// synthesized itself (the completion fallback). Nil disables the dispatch.
+	// Only server-synthesized comments route here: the HTTP and daemon comment
+	// paths run the trigger pipeline from the request that carried the comment,
+	// and this path has no such request to reuse.
+	CommentTriggers CommentTriggerDispatcher
 	// quickActionsInFlight (chat session id -> struct{}{}) and
 	// quickActionsRunning admit suggestion passes: one per session, and a
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
@@ -110,6 +116,18 @@ type TaskService struct {
 type SourceContextObjectStore interface {
 	DeleteObject(ctx context.Context, key string) error
 	KeyFromURL(rawURL string) string
+}
+
+// CommentTriggerDispatcher runs the comment trigger pipeline for a comment the
+// service synthesized on an agent's behalf, so the mentions it carries reach
+// the same resolution, authorization and enqueue path an API-posted comment
+// takes. Implemented by internal/handler.Handler, which owns that pipeline.
+//
+// It reports nothing back: per-target outcomes have no caller to reach (the
+// comment is synthesized, not posted by a request), so the implementation logs
+// them itself and the completion path never waits on a dispatch result.
+type CommentTriggerDispatcher interface {
+	DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment)
 }
 
 // ComposioOverlayBuilder is the seam TaskService uses to build the per-task
@@ -8888,6 +8906,16 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	// The completion fallback carries whatever the agent wrote, including
+	// @mentions of other members, but it never passed through a request that
+	// runs the trigger pipeline. Dispatch them here. Only a "comment" row
+	// qualifies: a "system" row is a failure/repair notice whose text can
+	// contain '@' without meaning a mention. The dispatcher logs its own
+	// per-target outcomes — the comment is already committed, the task must
+	// still complete, and there is no caller to hand a result back to.
+	if commentType == "comment" && s.CommentTriggers != nil {
+		s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+	}
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a

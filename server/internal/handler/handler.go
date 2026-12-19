@@ -610,6 +610,10 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		LLM: llmClient,
 		cfg: cfg,
 	}
+	// Assigned after construction: the dispatcher is the Handler itself, and the
+	// Handler is built from the TaskService it must be handed back to. The
+	// service calls this only for comments it synthesizes itself.
+	taskSvc.CommentTriggers = h
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.
