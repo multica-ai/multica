@@ -133,6 +133,8 @@ WHERE id = $1 AND workspace_id = $2;
 -- wakes it. A joining row is the issue's newest, so it carries the issue's
 -- return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 -- row that held it (HandInboxReturnToRow).
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title, body,
@@ -150,9 +152,10 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 -- A role this build does not know is no membership (see
 -- GetMemberByUserAndWorkspace), so it is sent nothing.
-WHERE (($2::text = 'member' AND EXISTS (
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
@@ -219,21 +222,49 @@ UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, 
 WHERE id = $1
 RETURNING *;
 
--- name: DeleteInboxGroup :execrows
+-- name: DeleteInboxGroup :one
 -- A visible inbox row groups notifications on an issue. Remove that group
 -- only in the selected view, so older siblings cannot bring the row back and
 -- deleting an active row does not erase its archived history.
+--
+-- The selected row goes by primary key and its siblings by recipient and
+-- issue, one statement per view so each can use that view's partial index:
+-- idx_inbox_active_by_issue or idx_inbox_archived_by_issue (MUL-11578).
+-- Matching siblings on the selected row's archived flag, or on its id OR its
+-- issue, can use neither index, and the planner then read every row the
+-- recipient has in the view, which for the archive is unbounded. The EXISTS
+-- gate skips the other view's statement, and both when the row has no issue.
+--
+-- The owner check on the selected row uses IS NOT DISTINCT FROM (the columns
+-- are NOT NULL, so it means =) to keep it out of index conditions. The planner
+-- estimates a recipient's rows at about one, the same as the primary key, and
+-- on that tie it can pick idx_inbox_recipient_archived_created and read the
+-- recipient's whole history to find one row.
 WITH target AS (
-    SELECT selected.* FROM inbox_item selected
-    WHERE selected.id = $1 AND selected.workspace_id = $2
-      AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+    DELETE FROM inbox_item selected
+    WHERE selected.id = $1
+      AND selected.workspace_id IS NOT DISTINCT FROM $2
+      AND selected.recipient_type IS NOT DISTINCT FROM 'member'
+      AND selected.recipient_id IS NOT DISTINCT FROM $3
+    RETURNING selected.issue_id, selected.archived
+), active_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND NOT target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = false AND sibling.id <> $1
+    RETURNING sibling.id
+), archived_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = true AND sibling.id <> $1
+    RETURNING sibling.id
 )
-DELETE FROM inbox_item item USING target
-WHERE item.workspace_id = target.workspace_id
-  AND item.recipient_type = target.recipient_type
-  AND item.recipient_id = target.recipient_id
-  AND item.archived = target.archived
-  AND (item.id = target.id OR item.issue_id = target.issue_id);
+SELECT ((SELECT count(*) FROM target)
+     + (SELECT count(*) FROM active_siblings)
+     + (SELECT count(*) FROM archived_siblings))::bigint AS deleted;
 
 -- name: ArchiveInboxByIssue :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
@@ -499,6 +530,8 @@ RETURNING item.*;
 -- concurrent snooze requests cannot insert duplicates; a caller receiving
 -- pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 -- keeps the initial updates-while-snoozed count at 0.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title,
@@ -509,7 +542,8 @@ SELECT sqlc.arg('workspace_id'), 'member', sqlc.arg('recipient_id'),
        'issue_snoozed', 'info', sqlc.arg('issue_id'), sqlc.arg('title'),
        'system', false, false,
        now(), sqlc.arg('snoozed_until')::timestamptz, now(), sqlc.arg('snoozed_until')::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg('workspace_id') FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = sqlc.arg('workspace_id')
       AND active.recipient_type = 'member'

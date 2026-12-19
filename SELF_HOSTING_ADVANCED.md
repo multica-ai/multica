@@ -624,6 +624,28 @@ REMOTE_API_URL=http://localhost:8080 pnpm start
 
 In production, put a reverse proxy in front of both the backend and frontend to handle TLS and routing.
 
+### Auth rate limiting behind a proxy
+
+The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
+using an in-memory limiter. By default it uses the connecting peer's address,
+so clients behind the same proxy share a limit.
+
+On a single domain, the frontend normally forwards auth requests to the
+backend. Route `POST /auth/*` directly from Caddy to the backend as shown
+below. This makes Caddy the backend's immediate peer while keeping
+`GET /auth/callback` on the frontend. With a separate API domain, the API
+proxy already forwards these requests directly.
+
+Set `RATE_LIMIT_TRUSTED_PROXIES` on the backend to a comma-separated list
+of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
+replace client-supplied forwarding headers with the verified client address.
+If there are multiple proxies, verify each trusted hop in the chain.
+
+For a container deployment, check the proxy's peer IP as seen by the backend.
+Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
+the entire Docker subnet, which could also include the frontend and other
+containers. Recheck the address after recreating the proxy.
+
 ### Caddy (Recommended)
 
 **Single-domain layout** — frontend and backend served on the same hostname (this is what `docker-compose.selfhost.yml` defaults to):
@@ -636,6 +658,15 @@ multica.example.com {
         reverse_proxy localhost:8080 {
             flush_interval -1
         }
+    }
+
+    # Send auth API requests directly to the backend for per-IP limits.
+    @multica_auth {
+        method POST
+        path /auth/*
+    }
+    handle @multica_auth {
+        reverse_proxy localhost:8080
     }
 
     # Everything else → frontend

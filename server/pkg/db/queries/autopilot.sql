@@ -56,15 +56,18 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: CreateAutopilot :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
     $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
     $7, $8
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: UpdateAutopilot :one
 UPDATE autopilot SET
@@ -288,7 +291,21 @@ WHERE id = $1
 RETURNING *;
 
 -- name: DeleteAutopilotTrigger :exec
+-- No foreign key points at autopilot_trigger any more (migration 906): run
+-- DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
+-- this, in the same transaction. Deleting the trigger first is what makes that
+-- cleanup complete; see CreateAutopilotRun.
 DELETE FROM autopilot_trigger WHERE id = $1;
+
+-- name: DetachAutopilotRunsFromTrigger :exec
+-- Replaces the ON DELETE SET NULL of the dropped autopilot_run.trigger_id
+-- foreign key: runs outlive their trigger as history. autopilot_id adds nothing
+-- to the filter (a trigger belongs to one autopilot) but lets the statement use
+-- the indexes that lead with it: no index covers trigger_id alone.
+UPDATE autopilot_run
+SET trigger_id = NULL
+WHERE autopilot_id = $1
+  AND trigger_id = $2;
 
 -- name: AdvanceTriggerNextRun :exec
 UPDATE autopilot_trigger
@@ -363,16 +380,31 @@ RETURNING *;
 -- idempotency_key is set only for a run that is not metered against the
 -- autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 -- request reuse its run.
+--
+-- trigger_id has no foreign key (migration 906), so a run that names a trigger
+-- takes the FOR KEY SHARE lock on the trigger row that the key used to take.
+-- DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
+-- that took the lock first is committed before that cleanup reads, and one
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
+-- key's 23503 used to refuse it. The trigger must also belong to the run's
+-- autopilot, which that cleanup's autopilot_id filter relies on.
 INSERT INTO autopilot_run (
     autopilot_id, trigger_id, source, status, trigger_payload, squad_id, planned_at,
     webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key, id
-) VALUES (
+)
+SELECT
     $1, sqlc.narg('trigger_id'), $2, $3, sqlc.narg('trigger_payload'),
     sqlc.narg('squad_id'), sqlc.narg('planned_at'),
     sqlc.narg('webhook_delivery_id'), sqlc.narg('quota_reservation_id'),
     sqlc.narg('reason_code'), sqlc.narg('idempotency_key'),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+WHERE sqlc.narg('trigger_id')::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM autopilot_trigger
+    WHERE autopilot_trigger.id = sqlc.narg('trigger_id')
+      AND autopilot_trigger.autopilot_id = $1
+    FOR KEY SHARE
+)
+RETURNING *;
 
 -- name: GetAutopilotRunByIdempotencyKey :one
 SELECT * FROM autopilot_run

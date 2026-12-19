@@ -27,9 +27,12 @@ SELECT * FROM (
 ORDER BY created_at ASC, id ASC;
 
 -- name: CreateActivity :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO activity_log (
     workspace_id, issue_id, actor_type, actor_id, action, details, id
-) VALUES ($1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()))
+)
+SELECT $1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: HasSquadLeaderNoActionEvaluationForTask :one

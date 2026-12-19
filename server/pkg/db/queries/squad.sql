@@ -1,6 +1,8 @@
 -- name: CreateSquad :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetSquad :one
