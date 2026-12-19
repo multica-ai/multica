@@ -108,6 +108,8 @@ type Manager struct {
 	chaseBackoff   []time.Duration
 	now            func() time.Time
 	jitter         func() time.Duration
+	// afterFunc schedules chase retries; tests replace it to fire them on demand.
+	afterFunc func(time.Duration, func()) *time.Timer
 	// fetch is the snapshot fetcher, a seam so tests can drive the queue /
 	// backoff without a live GitHub. Defaults to FetchPRSnapshot.
 	fetch func(ctx context.Context, c *Client, installationID int64, owner, repo string, number int32) (*PRSnapshot, error)
@@ -160,6 +162,7 @@ func NewManager(client *Client, queries *db.Queries, pool TxBeginner, onApplied 
 		chaseBackoff:   defaultChaseBackoff,
 		now:            time.Now,
 		jitter:         func() time.Duration { return time.Duration(rand.Int63n(int64(250 * time.Millisecond))) },
+		afterFunc:      time.AfterFunc,
 		fetch:          FetchPRSnapshot,
 		queue:          make(chan address, queueBuffer),
 		active:         map[address]bool{},
@@ -718,7 +721,7 @@ func (m *Manager) scheduleChaseLocked(addr address) {
 	m.attempts[addr] = attempt + 1
 	delay := m.chaseBackoff[min(attempt, len(m.chaseBackoff)-1)]
 	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
+	timer = m.afterFunc(delay, func() {
 		m.mu.Lock()
 		// Stop may have lost a race with this callback.
 		if m.chaseTimers[addr] != timer {
