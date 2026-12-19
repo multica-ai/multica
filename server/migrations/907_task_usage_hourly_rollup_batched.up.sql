@@ -21,8 +21,15 @@
 --     later batch. Hours are never split: every key of a batch hour is
 --     recomputed and drained together.
 --   * Window keys outside the batch hours are put on the queue, so the
---     watermark still advances to p_to. They are enqueued at now(), which a
---     later tick's cutoff passes.
+--     watermark still advances to p_to. They are enqueued just before p_to,
+--     the new watermark, so the drain that follows the tick takes them in the
+--     same scheduler run. Enqueuing them at now() would starve them: an hour
+--     that stays active (a long-running task reports usage every 30 s) is
+--     deferred again by every tick, and the conflict update would push its
+--     row past the watermark each time. A row enqueued later by a trigger
+--     keeps its newer enqueued_at. During a catch-up more than six days
+--     behind, the value is held at now() - 6 days so the 7-day prune at the
+--     end of the same tick cannot delete it.
 --   * The queue delete now shares the recompute's statement and snapshot. 821
 --     deleted in a second statement, whose newer snapshot could also remove
 --     queue rows committed after the recompute had read the queue.
@@ -105,10 +112,11 @@ BEGIN
     deferred AS (
         INSERT INTO task_usage_hourly_dirty (
             bucket_hour, workspace_id, runtime_id, agent_id,
-            project_id, provider, model
+            project_id, provider, model, enqueued_at
         )
         SELECT bucket_hour, workspace_id, runtime_id, agent_id,
-               project_id, provider, model
+               project_id, provider, model,
+               GREATEST(p_to - INTERVAL '1 microsecond', now() - INTERVAL '6 days')
           FROM window_keys
          WHERE bucket_hour NOT IN (SELECT bucket_hour FROM batch_hours)
         ON CONFLICT (bucket_hour, workspace_id, runtime_id, agent_id, project_id, squad_id, provider, model) DO UPDATE

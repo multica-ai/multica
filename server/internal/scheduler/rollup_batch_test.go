@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// rollupBatchHours mirrors the per-transaction hour cap that migration 906
+// rollupBatchHours mirrors the per-transaction hour cap that migration 907
 // passes to rollup_task_usage_hourly_batch from both the tick and the drain.
 const rollupBatchHours = 6
 
@@ -206,7 +206,7 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 		t.Fatalf("park watermark: %v", err)
 	}
 
-	// One tick: bounded. Before 906 it recomputed and drained every queued hour.
+	// One tick: bounded. Before 907 it recomputed and drained every queued hour.
 	tickRollup(t, pool)
 	st := readRollupBatchState(t, pool, ws)
 	if done := rollupBacklogHours - st.queuedHours; done > rollupBatchHours {
@@ -237,10 +237,14 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 }
 
 // TestRollupTaskUsageHourlyQueuesWindowOverflow covers the other source of a
-// large tick: usage rows updated in the window whose hours are historical (a
-// bulk correction of old rows). The tick still advances the watermark past
-// them, recomputes at most rollupBatchHours of their hours, and queues the
-// rest instead of dropping them.
+// large tick: usage rows updated in the window whose hours span more than
+// rollupBatchHours, as when many long-running tasks report usage every 30 s
+// against the hours they started in, or old rows are corrected in bulk. The
+// tick still advances the watermark past them, recomputes at most
+// rollupBatchHours of their hours and queues the rest where the same run's
+// drain picks them up. Because hours that stay active are deferred again by
+// every tick, each round must still leave every hour current: queuing the
+// overflow past the watermark starved them.
 func TestRollupTaskUsageHourlyQueuesWindowOverflow(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
@@ -249,23 +253,42 @@ func TestRollupTaskUsageHourlyQueuesWindowOverflow(t *testing.T) {
 	ws, rt, _, task := seedRollupFixture(t, pool)
 	t.Cleanup(func() { cleanupRollupBatchFixture(t, pool, ws) })
 
-	// Every row was corrected eight minutes ago, inside the next tick's window.
-	_, total := seedRollupHistory(t, pool, task, time.Now().Add(-8*time.Minute).UTC().Format(time.RFC3339Nano))
-	var watermarkBefore time.Time
-	if err := pool.QueryRow(ctx, `
-		UPDATE task_usage_hourly_rollup_state SET watermark_at = now() - interval '10 minutes' WHERE id = 1
-		RETURNING watermark_at
-	`).Scan(&watermarkBefore); err != nil {
-		t.Fatalf("park watermark: %v", err)
+	// Every row was updated eight minutes ago, inside the next tick's window.
+	seedRollupHistory(t, pool, task, time.Now().Add(-8*time.Minute).UTC().Format(time.RFC3339Nano))
+	parkWatermark := func() time.Time {
+		t.Helper()
+		var wm time.Time
+		if err := pool.QueryRow(ctx, `
+			UPDATE task_usage_hourly_rollup_state SET watermark_at = now() - interval '10 minutes' WHERE id = 1
+			RETURNING watermark_at
+		`).Scan(&wm); err != nil {
+			t.Fatalf("park watermark: %v", err)
+		}
+		return wm
+	}
+	rawTokens := func() int64 {
+		t.Helper()
+		var n int64
+		if err := pool.QueryRow(ctx, `SELECT SUM(input_tokens)::bigint FROM task_usage WHERE task_id = $1`, task).Scan(&n); err != nil {
+			t.Fatalf("sum raw usage: %v", err)
+		}
+		return n
 	}
 
+	watermarkBefore := parkWatermark()
 	tickRollup(t, pool)
 	var watermarkAfter time.Time
-	if err := pool.QueryRow(ctx, `SELECT watermark_at FROM task_usage_hourly_rollup_state WHERE id = 1`).Scan(&watermarkAfter); err != nil {
+	var ineligible int
+	if err := pool.QueryRow(ctx, `
+		SELECT s.watermark_at,
+		       (SELECT COUNT(*)::int FROM task_usage_hourly_dirty d
+		         WHERE d.workspace_id = $1 AND d.enqueued_at >= s.watermark_at)
+		  FROM task_usage_hourly_rollup_state s WHERE s.id = 1
+	`, ws).Scan(&watermarkAfter, &ineligible); err != nil {
 		t.Fatalf("read watermark: %v", err)
 	}
 	if !watermarkAfter.After(watermarkBefore.Add(4 * time.Minute)) {
-		t.Fatalf("watermark moved from %s to %s, want past the corrected rows", watermarkBefore, watermarkAfter)
+		t.Fatalf("watermark moved from %s to %s, want past the updated rows", watermarkBefore, watermarkAfter)
 	}
 	st := readRollupBatchState(t, pool, ws)
 	if st.hoursPerRuntime[rt] > rollupBatchHours {
@@ -275,18 +298,28 @@ func TestRollupTaskUsageHourlyQueuesWindowOverflow(t *testing.T) {
 		t.Fatalf("recomputed %d + queued %d window hours, want all %d accounted for",
 			st.hoursPerRuntime[rt], st.queuedHours, rollupBacklogHours)
 	}
-
-	// The overflow is queued at the tick's now(); a later tick's cutoff passes
-	// it. Stand in for that by backdating, then drain.
-	if _, err := pool.Exec(ctx, `
-		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - interval '1 hour' WHERE workspace_id = $1
-	`, ws); err != nil {
-		t.Fatalf("backdate queue rows: %v", err)
+	if ineligible != 0 {
+		t.Fatalf("%d deferred queue rows sit at or past the watermark, out of the drain's reach", ineligible)
 	}
-	drainRollupFixture(t, pool, ws)
-	st = readRollupBatchState(t, pool, ws)
-	if st.hoursPerRuntime[rt] != rollupBacklogHours || st.tokens != total {
-		t.Fatalf("after draining: %d hours / %d tokens, want %d / %d",
-			st.hoursPerRuntime[rt], st.tokens, rollupBacklogHours, total)
+
+	// The same handler run drains the overflow. Then keep every hour active,
+	// as a 30 s usage flush does, and check that each later run still brings
+	// every hour up to date.
+	for round := 0; round < 3; round++ {
+		if round > 0 {
+			if _, err := pool.Exec(ctx, `
+				UPDATE task_usage SET input_tokens = input_tokens + 1, updated_at = now() - interval '8 minutes'
+				 WHERE task_id = $1
+			`, task); err != nil {
+				t.Fatalf("round %d: touch usage: %v", round, err)
+			}
+			parkWatermark()
+		}
+		drainRollupFixture(t, pool, ws)
+		st = readRollupBatchState(t, pool, ws)
+		if want := rawTokens(); st.hoursPerRuntime[rt] != rollupBacklogHours || st.tokens != want {
+			t.Fatalf("round %d: %d hours / %d tokens in the rollup, want %d / %d",
+				round, st.hoursPerRuntime[rt], st.tokens, rollupBacklogHours, want)
+		}
 	}
 }
