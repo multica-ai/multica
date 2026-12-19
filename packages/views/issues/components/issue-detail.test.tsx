@@ -1603,6 +1603,43 @@ describe("IssueDetail (shared)", () => {
       .toHaveTextContent(`${mockIssue.identifier} ${mockIssue.title}`);
   });
 
+  describe("Mark as done", () => {
+    it("sets the issue done from the issue page's header checkmark", async () => {
+      const { container } = renderIssueDetail();
+
+      const checkmark = await screen.findByRole("button", { name: enIssues.detail.mark_done_tooltip });
+      expect(checkmark.closest("header")).toBe(container.querySelector("header"));
+      fireEvent.click(checkmark);
+
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledWith(
+        "issue-1",
+        expect.objectContaining({ status: "done" }),
+      ));
+    });
+
+    it("offers the same checkmark in the peek", async () => {
+      const queryClient = createTestQueryClient();
+      const { container } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" variant="peek" defaultSidebarOpen={false} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      const checkmark = await screen.findByRole("button", { name: enIssues.detail.mark_done_tooltip });
+      expect(checkmark.closest("header")).toBe(container.querySelector("header"));
+    });
+
+    it("leaves the checkmark out once the issue is done or cancelled", async () => {
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, status: "cancelled" });
+      renderIssueDetail();
+
+      await screen.findByRole("button", { name: enCommon.more_actions });
+      expect(screen.queryByRole("button", { name: enIssues.detail.mark_done_tooltip })).not.toBeInTheDocument();
+    });
+  });
+
   describe("Inbox bar", () => {
     const inboxItem: InboxItem = {
       id: "n-1",

@@ -605,6 +605,7 @@
     "change_subscribers_placeholder": "購読者を変更...",
     "members_group": "メンバー",
     "agents_group": "エージェント",
+    "mark_done_tooltip": "完了にする",
     "archive_tooltip": "アーカイブ",
     "quick_jump_label": "クイックナビゲーション",
     "scroll_to_top": "先頭に戻る",

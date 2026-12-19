@@ -615,6 +615,7 @@
     "change_subscribers_placeholder": "Change subscribers...",
     "members_group": "Members",
     "agents_group": "Agents",
+    "mark_done_tooltip": "Mark as done",
     "archive_tooltip": "Archive",
     "quick_jump_label": "Quick navigation",
     "scroll_to_top": "Back to top",
