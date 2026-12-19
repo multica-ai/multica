@@ -145,6 +145,8 @@ Abra um arquivo Markdown ou PDF na descrição, em um comentário ou nas **Entre
 
 Uma tarefa pertence a no máximo um [projeto](/projects); o projeto fornece instruções e recursos compartilhados para as execuções dentro dele. Mover uma tarefa para outro projeto não cria uma cópia.
 
+Se o projeto tiver um único recurso de repositório do GitHub, referências explícitas como `commit 716c854` ou `head a61a00da` na descrição e nos comentários abrem o commit no GitHub. Um intervalo como `87757b4..f98adf6` abre a comparação. Um hash curto sem contexto de commit permanece como texto. Em projetos com vários recursos de repositório, essas referências permanecem como texto.
+
 Trabalhos maiores podem ser divididos em subtarefas: a tarefa pai mantém o objetivo geral enquanto as subtarefas avançam de forma independente. Os status da tarefa pai e das filhas não afetam uns aos outros.
 
 As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descrição, com o progresso contabilizando todas as filhas. Abra uma filha diretamente dali.
