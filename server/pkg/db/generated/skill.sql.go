@@ -744,8 +744,8 @@ ORDER BY skill_id, path ASC
 // round trip so LoadAgentSkills doesn't issue one query per skill on the
 // task-claim hot path. Ordered by skill_id so the caller can group in a single
 // linear pass. Like ListSkillFiles it returns full file bodies — callers that
-// only need metadata must use ListSkillFileMetadata instead. Uses
-// idx_skill_file_skill.
+// only need metadata must use ListSkillFileMetadata instead. Uses the
+// skill_file (skill_id, path) unique key.
 func (q *Queries) ListSkillFilesBySkillIDs(ctx context.Context, skillIds []pgtype.UUID) ([]SkillFile, error) {
 	rows, err := q.db.Query(ctx, listSkillFilesBySkillIDs, skillIds)
 	if err != nil {

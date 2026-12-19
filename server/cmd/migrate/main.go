@@ -537,6 +537,18 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"885_drop_redundant_agent_task_queue_issue_id_index":    "idx_agent_task_queue_issue_id",
+	"886_drop_redundant_issue_project_index":                "idx_issue_project",
+	"887_drop_redundant_issue_workspace_index":              "idx_issue_workspace",
+	"888_drop_redundant_agent_runtime_workspace_index":      "idx_agent_runtime_workspace",
+	"889_drop_redundant_github_pr_workspace_index":          "idx_github_pull_request_workspace",
+	"890_drop_redundant_skill_file_skill_index":             "idx_skill_file_skill",
+	"891_drop_redundant_agent_skill_agent_index":            "idx_agent_skill_agent",
+	"892_drop_redundant_invocation_target_agent_index":      "agent_invocation_target_agent_id_idx",
+	"893_drop_redundant_agent_workspace_index":              "idx_agent_workspace",
+	"894_drop_redundant_skill_workspace_index":              "idx_skill_workspace",
+	"895_drop_redundant_member_workspace_index":             "idx_member_workspace",
+	"896_drop_redundant_squad_member_squad_index":           "idx_squad_member_squad",
 	"870_drop_issue_title_trgm_index":                       "idx_issue_title_trgm",
 	"871_drop_project_title_trgm_index":                     "idx_project_title_trgm",
 	"872_drop_project_description_trgm_index":               "idx_project_description_trgm",
