@@ -156,6 +156,16 @@ describe("IssueWindow", () => {
     expect(screen.queryByTestId("workspace-loading")).toBeNull();
   });
 
+  it("stacks the issue page vertically so wide sidebar content cannot stretch the window", async () => {
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    render(<IssueWindow context={context} />);
+
+    const page = await screen.findByTestId("issue-detail");
+    expect(page.parentElement).toHaveClass("flex", "flex-col");
+  });
+
   it("lets the issue header be the title bar instead of stacking a drag strip over it", async () => {
     state.ready = true;
     state.workspaces = [{ id: "ws-1", slug: "acme" }];
