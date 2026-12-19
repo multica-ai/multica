@@ -303,3 +303,76 @@ SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY (pg_blocking_p
 	}
 	t.Fatalf("nothing ever waited on backend %d; the race was not set up", blocker)
 }
+
+// CreateWebhookDelivery takes two locks in one statement: the workspace fence
+// and the trigger lock. Teardown holds the workspace and then deletes the
+// workspace's triggers, so a delivery that locked the trigger first and then
+// queued on the workspace would deadlock with it. The fence has to come first:
+// the delivery then waits holding nothing, and writes nothing once teardown
+// commits.
+func TestCreateWebhookDelivery_TakesWorkspaceFenceBeforeTriggerLock(t *testing.T) {
+	requireNoForeignKeys(t, deliveryTriggerRef)
+	ctx := context.Background()
+	ws, _ := newFencedWorkspace(t, "trigger-fence-order")
+	agentID := createWebhookTestAgent(t, "TriggerFenceOrder Agent")
+	autopilotID := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": uuidToString(ws), "title": "fence order", "assignee_id": agentID,
+		"execution_mode": "run_only", "created_by_type": "member", "created_by_id": testUserID,
+	})
+	triggerID := dbfx.Insert(t, "autopilot_trigger", testutil.Cols{"autopilot_id": autopilotID, "kind": "api"})
+
+	teardown, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer teardown.Rollback(ctx)
+	qtx := db.New(teardown)
+	if _, err := qtx.LockWorkspaceForDelete(ctx, ws); err != nil {
+		t.Fatalf("lock workspace: %v", err)
+	}
+
+	conn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	var pid int32
+	if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := db.New(conn).CreateWebhookDelivery(ctx, db.CreateWebhookDeliveryParams{
+			WorkspaceID:     ws,
+			AutopilotID:     parseUUID(autopilotID),
+			TriggerID:       parseUUID(triggerID),
+			Provider:        "generic",
+			Event:           "webhook.received",
+			SignatureStatus: sigStatusNotRequired,
+			Status:          deliveryStatusDispatched,
+			SelectedHeaders: []byte("{}"),
+		})
+		result <- err
+	}()
+	waitForBlockedWriter(t, ctx, pid)
+
+	// Teardown's own statement, not a cascade, so this still holds once the
+	// workspace foreign keys are gone.
+	if err := qtx.DeleteWorkspaceAutopilotChildren(ctx, ws); err != nil {
+		t.Fatalf("teardown deleting the triggers while a delivery waits: %v", err)
+	}
+	if _, err := teardown.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, ws); err != nil {
+		t.Fatalf("delete workspace: %v", err)
+	}
+	if err := teardown.Commit(ctx); err != nil {
+		t.Fatalf("commit teardown: %v", err)
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("delivery queued behind teardown: err = %v, want pgx.ErrNoRows", err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the delivery never returned after the teardown committed")
+	}
+}
