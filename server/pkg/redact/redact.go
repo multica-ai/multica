@@ -5,6 +5,7 @@ package redact
 import (
 	"encoding/base64"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -27,7 +28,15 @@ type secretPattern struct {
 }
 
 // Patterns are checked in order; first match wins per position.
-var patterns = []secretPattern{
+var (
+	patterns      = slices.Concat(shapePatterns, namedValuePatterns)
+	prosePatterns = slices.Concat(shapePatterns, proseNamedValuePatterns)
+)
+
+// shapePatterns recognise credentials by their own distinct structure (known
+// prefixes, PEM headers, JWTs, or embedded connection-string passwords), so
+// they rarely touch ordinary prose, code snippets, or URL query parameters.
+var shapePatterns = []secretPattern{
 	// AWS access key IDs (always start with AKIA)
 	{
 		re:          regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
@@ -153,19 +162,29 @@ var patterns = []secretPattern{
 		replacement: "[REDACTED JWT]",
 	},
 
-	// Generic "Bearer <token>" in output
+	// Connection strings with embedded passwords (including TLS/SRV schemes,
+	// password-only URIs such as rediss://:password@host:6380, and passwords
+	// containing path slashes before '@', while stopping before query '?').
 	{
-		re:          regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`),
-		replacement: "Bearer [REDACTED]",
-	},
-
-	// Connection strings with embedded passwords
-	{
-		re:          regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:(?P<secret>[^@\s]+)@`),
+		re:          regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:@/\s]*:(?P<secret>[^@/\s]+(?:/[^@/?#\s]+)*)@`),
 		replacement: "[REDACTED CONNECTION STRING]@",
 		rule:        RuleConnectionPassword,
 		placeholder: "[REDACTED PASSWORD]",
 		literals:    []string{"://"},
+	},
+}
+
+// namedValuePatterns match opaque tokens after "Bearer" or a secret-sounding
+// variable/parameter name. That is right for transcripts, tool I/O, and error
+// diagnostics, but in human-facing Markdown replies it corrupts URL query
+// parameters (such as link_token= inside a Markdown link, eating the closing
+// parenthesis), code snippets (`token := ...`), and ordinary prose ("send a
+// Bearer token"), so Prose uses the narrower proseNamedValuePatterns instead.
+var namedValuePatterns = []secretPattern{
+	// Generic "Bearer <token>" in output
+	{
+		re:          regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`),
+		replacement: "Bearer [REDACTED]",
 	},
 }
 
@@ -502,6 +521,30 @@ var credentialAssignment = regexp.MustCompile(
 		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
 )
 
+// proseNamedValuePatterns catch secret-bearing env assignments and long opaque
+// Bearer tokens in human-facing replies without corrupting URL query
+// parameters (lowercase link_token=/page_token=), Markdown link delimiters,
+// lowercase code (`token := ...`, `password: string`), or ordinary prose
+// ("send a Bearer token").
+var proseNamedValuePatterns = []secretPattern{
+	// Opaque Bearer token (at least 20 RFC 6750 b64token characters on the
+	// same line, excluding ordinary short words such as "a Bearer token").
+	{
+		re:          regexp.MustCompile(`\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}=*`),
+		replacement: "Bearer [REDACTED]",
+	},
+
+	// Case-sensitive uppercase ENV=value assignments for secret variable names.
+	// Matches "=" only (not ":" or "=="), stops at whitespace or common
+	// Markdown/code/HTML delimiters so closing brackets/tags/quotes/backticks
+	// stay intact, and masks quoted values (KEY="value" / KEY='value') while
+	// leaving already-redacted [REDACTED...] placeholders untouched.
+	{
+		re:          regexp.MustCompile(`\b(?:[A-Z0-9]+_)*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)=(?:"[^\s[\]"'` + "`" + `]+"|'[^\s[\]"'` + "`" + `]+'|[^\s()[\]<>"'` + "`" + `=][^\s()[\]<>"'` + "`" + `]*)`),
+		replacement: "[REDACTED CREDENTIAL]",
+	},
+}
+
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
 // daemon-supplied JSON, so nesting depth is attacker-influenced; without a
 // bound a pathologically nested payload would recurse until the stack blows and
@@ -593,27 +636,40 @@ func redactValue(v any, depth int) any {
 // running the agent. Transcript visibility is an authorization concern and is
 // handled at that layer, not by string replacement here.
 func Text(s string) string {
-	return redactText(s, 0)
+	return redactText(s, 0, patterns, true)
 }
 
-func redactText(s string, depth int) string {
-	for _, p := range patterns {
+// Prose scans human-facing Markdown prose (such as final chat replies and
+// fallback issue/doc comments) using shapePatterns, proseNamedValuePatterns,
+// and base64 decoding. Loose case-insensitive named-value rules (lowercase
+// token=, password:, short Bearer words) are skipped so URL query parameters
+// (e.g. link_token= inside Markdown links), Markdown delimiters, code snippets,
+// and ordinary prose stay intact while recognizable credential shapes,
+// uppercase ENV=value secrets, and opaque Bearer tokens are masked.
+func Prose(s string) string {
+	return redactText(s, 0, prosePatterns, false)
+}
+
+func redactText(s string, depth int, rules []secretPattern, applyCredentialAssignment bool) string {
+	for _, p := range rules {
 		s = p.re.ReplaceAllString(s, p.replacement)
 	}
-	s = credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
-		parts := credentialAssignment.FindStringSubmatch(match)
-		assignment, quote, marker, suffix := parts[1], parts[2], parts[3], parts[4]
-		// Preserve a complete marker only when it is the whole value.
-		if quote == "" && marker != "" && suffix == "" {
-			return match
-		}
-		return assignment + "[REDACTED CREDENTIAL]"
-	})
+	if applyCredentialAssignment {
+		s = credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
+			parts := credentialAssignment.FindStringSubmatch(match)
+			assignment, quote, marker, suffix := parts[1], parts[2], parts[3], parts[4]
+			// Preserve a complete marker only when it is the whole value.
+			if quote == "" && marker != "" && suffix == "" {
+				return match
+			}
+			return assignment + "[REDACTED CREDENTIAL]"
+		})
+	}
 	if depth >= maxBase64Depth {
 		return s
 	}
 	return base64Run.ReplaceAllStringFunc(s, func(run string) string {
-		if base64HidesSecret(run, depth) {
+		if base64HidesSecret(run, depth, rules, applyCredentialAssignment) {
 			return base64Placeholder
 		}
 		return run
@@ -650,7 +706,7 @@ var (
 	base64URLAlphabet = strings.NewReplacer("-", "+", "_", "/")
 )
 
-func base64HidesSecret(run string, depth int) bool {
+func base64HidesSecret(run string, depth int, rules []secretPattern, applyCredentialAssignment bool) bool {
 	compact := strings.TrimRight(base64LineBreaks.Replace(run), "=")
 	if len(compact) < minBase64Run || len(compact) > maxBase64Run || !mixedCase(compact) {
 		return false
@@ -666,7 +722,7 @@ func base64HidesSecret(run string, depth int) bool {
 		if err != nil {
 			continue
 		}
-		if textHidesSecret(decoded, depth) {
+		if textHidesSecret(decoded, depth, rules, applyCredentialAssignment) {
 			return true
 		}
 	}
@@ -697,7 +753,7 @@ const minBase64Text = 12
 // lines swallowed with it decode to junk bytes around the real text, so the
 // junk splits the stretches rather than disqualifying the run; binary rarely
 // holds a stretch long enough to scan, and never one that matches a secret.
-func textHidesSecret(b []byte, depth int) bool {
+func textHidesSecret(b []byte, depth int, rules []secretPattern, applyCredentialAssignment bool) bool {
 	start := 0
 	for i := 0; i <= len(b); {
 		size := 1
@@ -711,7 +767,7 @@ func textHidesSecret(b []byte, depth int) bool {
 		}
 		if i-start >= minBase64Text {
 			text := string(b[start:i])
-			if redactText(text, depth+1) != text {
+			if redactText(text, depth+1, rules, applyCredentialAssignment) != text {
 				return true
 			}
 		}
