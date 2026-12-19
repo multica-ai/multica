@@ -229,7 +229,7 @@ WITH watched_issue_prs AS (
     JOIN issue_pull_request AS ipr ON ipr.issue_id = w.issue_id
     WHERE w.enabled
       AND w.condition->>'type' = 'pull_request'
-      AND w.condition->>'event' = 'checks_finished'
+      AND w.condition->>'event' IN ('checks_finished', 'checks_passed', 'checks_failed')
 ),
 watched_chat_prs AS (
     SELECT pr.id AS pr_id

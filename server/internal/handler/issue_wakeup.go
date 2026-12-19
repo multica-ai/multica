@@ -324,7 +324,7 @@ func (h *Handler) maybeRefreshPRsForIssueWakeup(ctx context.Context, issueID pgt
 	if json.Unmarshal(rawCondition, &cond) != nil || cond.Type != "pull_request" {
 		return
 	}
-	if cond.Event != "checks_finished" && cond.Event != "conflicts" {
+	if !cond.WatchesPRChecks() && cond.Event != "conflicts" {
 		return
 	}
 	rows, err := h.Queries.ListPullRequestsByIssue(ctx, issueID)

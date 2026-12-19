@@ -355,6 +355,21 @@ func rollupContexts(contexts []CheckContext) string {
 	return "SUCCESS"
 }
 
+// ChecksConclusion maps a stored rollup to the checks_conclusion exposed
+// for a pull request. An absent or unrecognized rollup has no verdict.
+func ChecksConclusion(rollup string) string {
+	switch rollup {
+	case "SUCCESS":
+		return "passed"
+	case "FAILURE", "ERROR":
+		return "failed"
+	case "PENDING", "EXPECTED":
+		return "pending"
+	default:
+		return ""
+	}
+}
+
 func rollupConclusion(conclusion string) string {
 	switch conclusion {
 	case "failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale", "error":

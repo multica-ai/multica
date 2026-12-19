@@ -433,6 +433,36 @@ func TestWakeupConditionChildrenAndOtherIssue(t *testing.T) {
 	}
 }
 
+func TestWakeupConditionPRChecksOncePerOutcome(t *testing.T) {
+	f, s, issue, coder := conditionFixture(t)
+	reviewer := f.privateAgentOwnedBy(t, f.UserID, "reviewer")
+	connection := newConnection(t, f)
+	pr := linkVCSPR(t, f, issue, connection, "gitlab", 7, "original")
+	setVCSStatus(t, f, connection, "original", "pending")
+	passed := wakeCreate(t, f, s, issue, WakeupInput{AgentID: reviewer, Kind: "event", Instruction: "Review the PR",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_passed"})})
+	failed := wakeCreate(t, f, s, issue, WakeupInput{AgentID: coder, Kind: "event", Instruction: "Fix CI",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_failed"})})
+
+	setVCSStatus(t, f, connection, "original", "failed")
+	failed = wakeTick(t, f, s, failed.ID)
+	passed = wakeTick(t, f, s, passed.ID)
+	if failed.Enabled || !passed.Enabled || wakeRuns(t, f, failed.ID) != 1 || wakeRuns(t, f, passed.ID) != 0 {
+		t.Fatal("the failure should consume only the coding agent's rule")
+	}
+	f.Exec(t, "UPDATE vcs_pull_request SET head_sha='fix' WHERE id=$1", pr)
+	setVCSStatus(t, f, connection, "fix", "passed")
+	passed = wakeTick(t, f, s, passed.ID)
+	if passed.Enabled || wakeRuns(t, f, passed.ID) != 1 {
+		t.Fatal("the fix should consume the reviewer's rule")
+	}
+	setVCSStatus(t, f, connection, "fix", "failed")
+	wakeTick(t, f, s, failed.ID)
+	if wakeRuns(t, f, failed.ID) != 1 {
+		t.Fatal("a rerun must not reactivate the consumed failure rule")
+	}
+}
+
 func TestWakeupConditionPullRequestChecksWaitForNewResult(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
 	s.Tasks.PRSnapshotsEnabled = true
