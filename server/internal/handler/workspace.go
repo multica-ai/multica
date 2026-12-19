@@ -1328,8 +1328,8 @@ func (h *Handler) purgeWorkspaceBulkData(ctx context.Context, workspaceID pgtype
 	if err := h.purgeWorkspaceAgentTasks(ctx, workspaceID); err != nil {
 		return "purge tasks", err
 	}
-	if err := h.purgeWorkspaceIssueLeaves(ctx, workspaceID); err != nil {
-		return "purge issue leaf rows", err
+	if err := h.purgeWorkspaceIssueFeed(ctx, workspaceID); err != nil {
+		return "purge issue activity", err
 	}
 	return "", nil
 }
@@ -1419,28 +1419,35 @@ func (h *Handler) purgeOwnerTasks(ctx context.Context, kind workspaceTaskOwnerKi
 	}
 }
 
-// purgeWorkspaceIssueLeaves deletes the leaf rows of the workspace's issues
-// (activity, inbox rows, reactions) one page of issues per transaction
-// (DeleteWorkspaceIssueLeafBatch).
-func (h *Handler) purgeWorkspaceIssueLeaves(ctx context.Context, workspaceID pgtype.UUID) error {
+// purgeWorkspaceIssueFeed deletes the workspace's issue activity and inbox rows
+// one page of issues per transaction (DeleteWorkspaceIssueFeedBatch).
+// Reactions are left to the teardown transaction: deleting one writes a wakeup
+// receipt that only that transaction cleans up (DeleteWorkspaceIssueReactionBatch).
+func (h *Handler) purgeWorkspaceIssueFeed(ctx context.Context, workspaceID pgtype.UUID) error {
 	return walkWorkspaceIssuePages(ctx, h.Queries, workspaceID, func(page []pgtype.UUID) error {
 		if err := h.inWorkspaceDeleteBatch(ctx, func(qtx *db.Queries) error {
-			return qtx.DeleteWorkspaceIssueLeafBatch(ctx, db.DeleteWorkspaceIssueLeafBatchParams{
+			return qtx.DeleteWorkspaceIssueFeedBatch(ctx, db.DeleteWorkspaceIssueFeedBatchParams{
 				IssueIds: page, WorkspaceID: workspaceID,
 			})
 		}); err != nil {
-			return fmt.Errorf("delete issue leaf page: %w", err)
+			return fmt.Errorf("delete issue activity page: %w", err)
 		}
 		return nil
 	})
 }
 
-// deleteWorkspaceIssueLeaves is purgeWorkspaceIssueLeaves inside the teardown
-// transaction: it catches the leaf rows written between the purge and the
-// workspace lock, after which the write fence admits no more.
+// deleteWorkspaceIssueLeaves deletes, inside the teardown transaction, the
+// activity and inbox rows written since purgeWorkspaceIssueFeed and every
+// issue and comment reaction, one page of issues at a time. After the
+// workspace lock the write fence admits no more.
 func deleteWorkspaceIssueLeaves(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID) error {
 	return walkWorkspaceIssuePages(ctx, qtx, workspaceID, func(page []pgtype.UUID) error {
-		return qtx.DeleteWorkspaceIssueLeafBatch(ctx, db.DeleteWorkspaceIssueLeafBatchParams{
+		if err := qtx.DeleteWorkspaceIssueFeedBatch(ctx, db.DeleteWorkspaceIssueFeedBatchParams{
+			IssueIds: page, WorkspaceID: workspaceID,
+		}); err != nil {
+			return err
+		}
+		return qtx.DeleteWorkspaceIssueReactionBatch(ctx, db.DeleteWorkspaceIssueReactionBatchParams{
 			IssueIds: page, WorkspaceID: workspaceID,
 		})
 	})

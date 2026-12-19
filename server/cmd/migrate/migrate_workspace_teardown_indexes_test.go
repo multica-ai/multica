@@ -12,7 +12,7 @@ import (
 // MUL-11574: workspace teardown deleted activity, feedback and invitations by
 // workspace_id, which none of those tables indexes, so each statement read its
 // whole table. Activity on an issue is now deleted one page of issues at a time
-// through idx_activity_log_issue_keyset (DeleteWorkspaceIssueLeafBatch), and
+// through idx_activity_log_issue_keyset (DeleteWorkspaceIssueFeedBatch), and
 // activity without an issue through the same index's issue_id IS NULL entries.
 // Feedback and invitations have no owner but the workspace, so migrations 904
 // and 905 index them by it. The test explains the statements teardown runs, as
@@ -92,7 +92,7 @@ func TestWorkspaceTeardownIndexMigrationsAndPlans(t *testing.T) {
 	}
 
 	issueArm := strings.NewReplacer("@issue_ids", "$1", "@workspace_id", "$2").Replace(
-		cteBody(t, readNamedQuery(t, "workspace_delete.sql", "DeleteWorkspaceIssueLeafBatch :exec"), "deleted_activity"))
+		cteBody(t, readNamedQuery(t, "workspace_delete.sql", "DeleteWorkspaceIssueFeedBatch :exec"), "deleted_activity"))
 	leafData := readNamedQuery(t, "workspace_delete.sql", "DeleteWorkspaceLeafData :exec")
 	administration := readNamedQuery(t, "workspace_delete.sql", "DeleteWorkspaceAdministration :exec")
 	unlinkedArm := cteBody(t, leafData, "deleted_unlinked_activity")
