@@ -1,12 +1,12 @@
 ---
 title: 支持的 AI 编程工具
-description: Multica 支持的 31 款 AI 编程工具，包括 Claude Code、Codex、Cursor 和 Copilot，以及检测、模型、MCP、会话、插话和 Skill 的差异。
+description: Multica 支持的 32 款 AI 编程工具，包括 Claude Code、Codex、Cursor 和 Copilot，以及检测、模型、MCP、会话、插话和 Skill 的差异。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica 支持 31 款 AI 编程工具。它不替代你在用的工具：运行时调用电脑上已经安装并登录的工具，再把执行进度和结果写回任务。已经在用其中一款的，通常直接沿用就行。还没定的话，看四件事：
+Multica 支持 32 款 AI 编程工具。它不替代你在用的工具：运行时调用电脑上已经安装并登录的工具，再把执行进度和结果写回任务。已经在用其中一款的，通常直接沿用就行。还没定的话，看四件事：
 
 - 电脑上是否已经安装；
 - 账号可以使用哪些模型；
@@ -37,6 +37,7 @@ Multica 支持 31 款 AI 编程工具。它不替代你在用的工具：运行�
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
+| Doubao | `doubao` | ✓ | ✓ | ✓ | `.doubao/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
 | OpenCode | `opencode` | ✓ | ✓ | ✓ | `.opencode/skills/` |
 | Pi | `pi` | ✓ | ✓ | ✓ | `.pi/skills/` |
@@ -63,6 +64,7 @@ Amp 的模型字段用于选择 Amp **模式**（如 `high`），而不是底层
 
 Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有交互式登录记录不够。
 
+Doubao 的 ACP 服务只声明 stdio MCP 传输，因此 HTTP/SSE 服务器条目不会转发给它。
 "Multica 管理 MCP"指可以在智能体配置中填写 MCP server，由 Multica 在执行前传给对应工具。这一列只说明 Multica 能否代为配置，不说明工具自身有没有别的 MCP 配置方式。
 
 "在 Multica 选模型"为 — 的工具，模型要在工具自己的配置里选，见[模型来源](#模型来源)。
