@@ -134,35 +134,42 @@ func parseMessageRef(ref string) int64 {
 
 // chunkMessage splits text into <=maxUnits UTF-16 code-unit pieces on rune
 // boundaries, preferring newline breaks so code blocks and paragraphs split
-// cleanly.
+// cleanly. Each chunk is rendered on its own, so a code fence still open at a
+// split is reopened at the start of the next chunk.
 func chunkMessage(text string, maxUnits int) []string {
 	spans := chunkSpans(text, maxUnits)
 	chunks := make([]string, len(spans))
 	for i, span := range spans {
-		chunks[i] = text[span.start:span.end]
+		chunks[i] = span.reopen + text[span.start:span.end]
 	}
 	return chunks
 }
 
-// textSpan is a byte range of the text chunkSpans split.
-type textSpan struct{ start, end int }
+// textSpan is a byte range of the text chunkSpans split. reopen is the opening
+// line of a code fence the split cut, to put in front of the piece.
+type textSpan struct {
+	start, end int
+	reopen     string
+}
 
 // chunkSpans is chunkMessage as byte ranges of text, so a caller can map
 // offsets computed on the whole text into each piece.
 func chunkSpans(text string, maxUnits int) []textSpan {
 	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
-		return []textSpan{{0, len(text)}}
+		return []textSpan{{end: len(text)}}
 	}
 	var spans []textSpan
+	reopen := ""
 	for offset := 0; offset < len(text); {
 		rest := text[offset:]
+		budget := maxUnits - utf16Units(reopen)
 		n, end, lastNewline := 0, 0, -1
 		for i, r := range rest {
 			units := 1
 			if r > 0xFFFF {
 				units = 2
 			}
-			if n+units > maxUnits {
+			if n+units > budget {
 				break
 			}
 			n += units
@@ -177,13 +184,51 @@ func chunkSpans(text string, maxUnits int) []textSpan {
 		}
 		// Prefer the last newline in the window, but only when it leaves a
 		// substantial first chunk rather than producing tiny fragments.
-		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > maxUnits/2 {
+		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > budget/2 {
 			end = lastNewline + 1
 		}
-		spans = append(spans, textSpan{offset, offset + len(strings.TrimRight(rest[:end], "\n"))})
+		piece := strings.TrimRight(rest[:end], "\n")
+		spans = append(spans, textSpan{offset, offset + len(piece), reopen})
 		offset += end
+
+		fence, fenceChar, fenceLen := openFenceAtEnd(reopen + piece)
+		reopen = ""
+		if fence == "" {
+			continue
+		}
+		firstLine, after, _ := strings.Cut(text[offset:], "\n")
+		if isFenceClose(strings.TrimSpace(firstLine), fenceChar, fenceLen) {
+			// The fence closes right at the split: drop the closing line
+			// instead of reopening an empty block.
+			offset = len(text) - len(strings.TrimLeft(after, "\n"))
+			continue
+		}
+		if utf16Units(fence) < maxUnits/4 {
+			reopen = fence + "\n"
+		}
 	}
 	return spans
+}
+
+// openFenceAtEnd returns the opening line of the code fence still open at the
+// end of text, using the same fence rules as formatHTML.
+func openFenceAtEnd(text string) (string, byte, int) {
+	open := ""
+	var fenceChar byte
+	var fenceLen int
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if open != "" {
+			if isFenceClose(trimmed, fenceChar, fenceLen) {
+				open = ""
+			}
+			continue
+		}
+		if ch, n, _, ok := parseFenceOpen(trimmed); ok {
+			open, fenceChar, fenceLen = trimmed, ch, n
+		}
+	}
+	return open, fenceChar, fenceLen
 }
 
 func utf16Units(s string) int {
