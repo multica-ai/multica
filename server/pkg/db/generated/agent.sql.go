@@ -3034,11 +3034,12 @@ INSERT INTO agent (
     workspace_id, name, runtime_mode, runtime_id, visibility, permission_mode,
     max_concurrent_tasks, owner_id, instructions, model, thinking_level,
     kind, system_key
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, 'private', 'private',
     1, $5, $6, $7, $8,
     'system', $9
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -3056,6 +3057,7 @@ type CreateOneShotAgentParams struct {
 
 // A private, immutable execution carrier for one API run, excluded from the
 // normal agent catalog by kind. The task retains its submitted input.
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateOneShotAgent(ctx context.Context, arg CreateOneShotAgentParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, createOneShotAgent,
 		arg.WorkspaceID,

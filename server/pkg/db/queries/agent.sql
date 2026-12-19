@@ -108,15 +108,17 @@ RETURNING *;
 -- name: CreateOneShotAgent :one
 -- A private, immutable execution carrier for one API run, excluded from the
 -- normal agent catalog by kind. The task retains its submitted input.
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, runtime_mode, runtime_id, visibility, permission_mode,
     max_concurrent_tasks, owner_id, instructions, model, thinking_level,
     kind, system_key
-) VALUES (
+)
+SELECT
     @workspace_id, @name, @runtime_mode, @runtime_id, 'private', 'private',
     1, @owner_id, @instructions, sqlc.narg(model), sqlc.narg(thinking_level),
     'system', @system_key
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: DeleteSystemAgentByID :exec
