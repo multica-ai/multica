@@ -20,6 +20,7 @@ import {
   useSaveQoder,
   type QoderConnection,
   type QoderRegion,
+  type QoderRegionSelection,
 } from "@multica/core/runtimes/qoder";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -35,33 +36,58 @@ import { useT } from "../../i18n";
 
 const DEFAULT_NAME = "Qoder Cloud Agents";
 
-export function regionOf(baseUrl: string): QoderRegion {
+export function normalizeQoderBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "");
+}
+
+export function regionOf(baseUrl: string): QoderRegionSelection {
+  const normalized = normalizeQoderBaseUrl(baseUrl);
+  if (!normalized) return "global";
   return (
     (Object.keys(QODER_REGIONS) as QoderRegion[]).find(
-      (key) => QODER_REGIONS[key] === baseUrl,
-    ) ?? "global"
+      (key) => QODER_REGIONS[key] === normalized,
+    ) ?? "custom"
   );
+}
+
+export function customEndpointHost(baseUrl: string): string {
+  const normalized = normalizeQoderBaseUrl(baseUrl);
+  if (!normalized) return "";
+  try {
+    return new URL(normalized).host;
+  } catch {
+    return normalized;
+  }
 }
 
 export function RegionToggle({
   value,
   onChange,
+  allowCustom = false,
   disabled,
   labelledBy,
 }: {
-  value: QoderRegion;
-  onChange: (region: QoderRegion) => void;
+  value: QoderRegionSelection;
+  onChange: (region: QoderRegionSelection) => void;
+  allowCustom?: boolean;
   disabled?: boolean;
   labelledBy: string;
 }) {
   const { t } = useT("runtimes");
+  const showCustom = allowCustom || value === "custom";
+  const options: QoderRegionSelection[] = showCustom
+    ? ["global", "cn", "custom"]
+    : ["global", "cn"];
   return (
     <div
       role="radiogroup"
       aria-labelledby={labelledBy}
-      className="grid grid-cols-2 gap-0.5 rounded-lg bg-muted p-0.5"
+      className={cn(
+        "grid gap-0.5 rounded-lg bg-muted p-0.5",
+        showCustom ? "grid-cols-3" : "grid-cols-2",
+      )}
     >
-      {(["global", "cn"] as const).map((region) => (
+      {options.map((region) => (
         <button
           key={region}
           type="button"
@@ -77,10 +103,51 @@ export function RegionToggle({
         >
           {region === "global"
             ? t(($) => $.qoder.region_global)
-            : t(($) => $.qoder.region_cn)}
+            : region === "cn"
+              ? t(($) => $.qoder.region_cn)
+              : t(($) => $.qoder.region_custom)}
         </button>
       ))}
     </div>
+  );
+}
+
+export function CustomEndpointField({
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  options: string[];
+  disabled?: boolean;
+  onChange: (next: string) => void;
+}) {
+  const { t } = useT("runtimes");
+  const listId = options.length > 1 ? "qoder-custom-base-urls" : undefined;
+  return (
+    <label className="block space-y-1.5">
+      <span className="block text-caption font-medium">
+        {t(($) => $.qoder.custom_endpoint)}
+      </span>
+      <Input
+        type="url"
+        required
+        list={listId}
+        value={value}
+        placeholder={options[0] ?? "https://gateway.example.com/api/v1/cloud"}
+        disabled={disabled}
+        className="font-mono"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {listId && (
+        <datalist id={listId}>
+          {options.map((url) => (
+            <option key={url} value={url} />
+          ))}
+        </datalist>
+      )}
+    </label>
   );
 }
 
@@ -106,8 +173,16 @@ export function QoderConnectForm({
   const environments = useQoderEnvironments(wsId);
   const { mutate: loadEnvironments, reset: resetEnvironments } = environments;
 
-  const [region, setRegion] = useState<QoderRegion>(() =>
+  const allowCustom = connection.customBaseUrls.length > 0;
+  const [region, setRegion] = useState<QoderRegionSelection>(() =>
     regionOf(connection.baseUrl),
+  );
+  const [customBaseUrl, setCustomBaseUrl] = useState(() =>
+    regionOf(connection.baseUrl) === "custom"
+      ? connection.baseUrl
+      : connection.customBaseUrls.length === 1
+        ? connection.customBaseUrls[0]!
+        : "",
   );
   const [token, setToken] = useState("");
   const [environmentId, setEnvironmentId] = useState("");
@@ -121,13 +196,16 @@ export function QoderConnectForm({
     connection.runTimeoutMinutes,
   );
 
-  const baseUrl = QODER_REGIONS[region];
+  const baseUrl =
+    region === "custom"
+      ? normalizeQoderBaseUrl(customBaseUrl)
+      : QODER_REGIONS[region];
   const trimmedToken = token.trim();
 
   useEffect(() => {
     resetEnvironments();
     setEnvironmentId("");
-    if (!trimmedToken) return;
+    if (!trimmedToken || !baseUrl) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       loadEnvironments(
@@ -147,6 +225,7 @@ export function QoderConnectForm({
   }, [trimmedToken, baseUrl, loadEnvironments, resetEnvironments]);
 
   const environmentValid =
+    !!baseUrl &&
     !!environmentId &&
     environments.data?.some((item) => item.id === environmentId) === true;
   const reposValid = repos.every(
@@ -159,7 +238,8 @@ export function QoderConnectForm({
     runTimeoutMinutes <= MAX_RUN_TIMEOUT;
   const canSubmit =
     environmentValid && reposValid && limitsValid && !save.isPending;
-  const otherRegion: QoderRegion = region === "cn" ? "global" : "cn";
+  const otherRegion: QoderRegion | null =
+    region === "cn" ? "global" : region === "global" ? "cn" : null;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -197,6 +277,7 @@ export function QoderConnectForm({
         <RegionToggle
           value={region}
           onChange={setRegion}
+          allowCustom={allowCustom}
           disabled={save.isPending}
           labelledBy="qoder-connect-region"
         />
@@ -204,6 +285,15 @@ export function QoderConnectForm({
           {t(($) => $.qoder.region_hint)}
         </p>
       </div>
+
+      {region === "custom" && (
+        <CustomEndpointField
+          value={customBaseUrl}
+          options={connection.customBaseUrls}
+          disabled={save.isPending}
+          onChange={setCustomBaseUrl}
+        />
+      )}
 
       <label className="block space-y-2">
         <span className="block text-caption font-medium">
@@ -229,24 +319,28 @@ export function QoderConnectForm({
           >
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
             <span className="min-w-0 break-words">
-              {t(($) => $.qoder.connect.token_rejected, {
-                region:
-                  region === "global"
-                    ? t(($) => $.qoder.region_global)
-                    : t(($) => $.qoder.region_cn),
-              })}
+              {region === "custom"
+                ? environments.error.message
+                : t(($) => $.qoder.connect.token_rejected, {
+                    region:
+                      region === "global"
+                        ? t(($) => $.qoder.region_global)
+                        : t(($) => $.qoder.region_cn),
+                  })}
             </span>
           </p>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => setRegion(otherRegion)}
-          >
-            {otherRegion === "cn"
-              ? t(($) => $.qoder.connect.retry_cn)
-              : t(($) => $.qoder.connect.retry_global)}
-          </Button>
+          {otherRegion ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setRegion(otherRegion)}
+            >
+              {otherRegion === "cn"
+                ? t(($) => $.qoder.connect.retry_cn)
+                : t(($) => $.qoder.connect.retry_global)}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
