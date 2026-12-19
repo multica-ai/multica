@@ -1222,14 +1222,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	cfg.CLICommit = buildCommit
 	// Set by the Electron Desktop app when it spawns the CLI so the server
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
-<<<<<<< HEAD
 	cfg.LaunchedBy = launchedBy
-	lock, err := acquireDaemonProfileLock(profile, os.Getenv("MULTICA_DAEMON_HANDOFF") == "1")
-=======
-	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
 	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
 	lock, err := acquireDaemonProfileLock(profile, handoff)
->>>>>>> origin/main
 	if err != nil {
 		return err
 	}
