@@ -49,6 +49,10 @@ type TimelineEntry struct {
 	QuickActionID *string `json:"quick_action_id,omitempty"`
 	// Agent question card fields (MUL-7067); see CommentResponse.
 	Question                json.RawMessage `json:"question,omitempty"`
+	// Telepathy is set on the comment a live run sent with Telepathy;
+	// TelepathyReply on a person's reply to one.
+	Telepathy      *TelepathyResponse `json:"telepathy,omitempty"`
+	TelepathyReply *TelepathyReplyRef `json:"telepathy_reply,omitempty"`
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
@@ -328,6 +332,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 	reactions := h.groupReactions(r, ids)
 	attachments := h.groupAttachments(r, ids)
 	supplements := h.listCommentSupplements(r.Context(), comments[0].WorkspaceID, ids)
+	telepathy := h.listCommentTelepathy(r.Context(), comments[0].WorkspaceID, ids)
 
 	out := make([]TimelineEntry, len(comments))
 	for i, c := range comments {
@@ -364,6 +369,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			SourceTaskID:   uuidToPtr(c.SourceTaskID),
 			DeletedAt:      timestampToPtr(c.DeletedAt),
 		}
+		telepathy.applyTimeline(&out[i])
 		if receipts := supplements[cid]; len(receipts) > 0 {
 			out[i].Supplements = receipts
 			out[i].SupplementTaskID = receipts[0].TaskID

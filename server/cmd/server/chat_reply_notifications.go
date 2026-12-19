@@ -22,36 +22,52 @@ type chatReplyMembership interface {
 func registerChatReplyNotifications(bus *events.Bus, b realtime.Broadcaster, membership chatReplyMembership) {
 	bus.Subscribe(protocol.EventChatDone, func(e events.Event) {
 		p, ok := e.Payload.(protocol.ChatDonePayload)
-		if !ok || p.Notification == nil || p.MessageID == "" || p.ChatSessionID == "" ||
-			e.ChatSessionOwnerID == "" || e.WorkspaceID == "" || membership == nil ||
-			p.Notification.WorkspaceID != e.WorkspaceID || p.ChatSessionID != e.ChatSessionID {
+		if !ok {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		member, err := membership.IsMember(ctx, e.ChatSessionOwnerID, e.WorkspaceID)
-		if err != nil || !member {
-			if err != nil {
-				slog.Warn("chat reply alert membership lookup failed", "workspace_id", e.WorkspaceID, "error", err)
-			}
-			return
-		}
-		preview := []rune(strings.Join(strings.Fields(p.Content), " "))
-		if len(preview) > 200 {
-			preview = append(preview[:200], '…')
-		}
-		payload := protocol.ChatReplyNotificationPayload{
-			WorkspaceID: e.WorkspaceID, ChatSessionID: p.ChatSessionID, MessageID: p.MessageID,
-			Title: p.Notification.Title, Body: string(preview),
-		}
-		data, err := json.Marshal(map[string]any{
-			"type": protocol.EventChatReplyNotification, "payload": payload,
-			"actor_id": e.ActorID, "actor_type": e.ActorType,
-		})
-		if err != nil {
-			return
-		}
-		realtime.M.RecordEvent(protocol.EventChatReplyNotification)
-		b.SendToUser(e.ChatSessionOwnerID, data)
+		sendChatReplyNotification(b, membership, e, p.Notification, p.ChatSessionID, p.MessageID, p.Content)
 	})
+	// A Telepathy message from a live run alerts the owner the same way: the
+	// run is asking for something while it keeps working.
+	bus.Subscribe(protocol.EventChatMessage, func(e events.Event) {
+		p, ok := e.Payload.(protocol.ChatMessagePayload)
+		if !ok || p.MessageKind != protocol.ChatMessageKindTelepathy {
+			return
+		}
+		sendChatReplyNotification(b, membership, e, p.Notification, p.ChatSessionID, p.MessageID, p.Content)
+	})
+}
+
+func sendChatReplyNotification(b realtime.Broadcaster, membership chatReplyMembership, e events.Event, n *protocol.ChatReplyNotification, chatSessionID, messageID, content string) {
+	if n == nil || messageID == "" || chatSessionID == "" ||
+		e.ChatSessionOwnerID == "" || e.WorkspaceID == "" || membership == nil ||
+		n.WorkspaceID != e.WorkspaceID || chatSessionID != e.ChatSessionID {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	member, err := membership.IsMember(ctx, e.ChatSessionOwnerID, e.WorkspaceID)
+	if err != nil || !member {
+		if err != nil {
+			slog.Warn("chat reply alert membership lookup failed", "workspace_id", e.WorkspaceID, "error", err)
+		}
+		return
+	}
+	preview := []rune(strings.Join(strings.Fields(content), " "))
+	if len(preview) > 200 {
+		preview = append(preview[:200], '…')
+	}
+	payload := protocol.ChatReplyNotificationPayload{
+		WorkspaceID: e.WorkspaceID, ChatSessionID: chatSessionID, MessageID: messageID,
+		Title: n.Title, Body: string(preview),
+	}
+	data, err := json.Marshal(map[string]any{
+		"type": protocol.EventChatReplyNotification, "payload": payload,
+		"actor_id": e.ActorID, "actor_type": e.ActorType,
+	})
+	if err != nil {
+		return
+	}
+	realtime.M.RecordEvent(protocol.EventChatReplyNotification)
+	b.SendToUser(e.ChatSessionOwnerID, data)
 }

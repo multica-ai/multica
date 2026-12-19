@@ -70,6 +70,10 @@ type CommentResponse struct {
 	// on the question. Like QuickActionID, none of them is settable through a
 	// request field a member controls.
 	Question                json.RawMessage `json:"question,omitempty"`
+	// Telepathy is set on the comment a live run sent with Telepathy;
+	// TelepathyReply on a person's reply to one.
+	Telepathy      *TelepathyResponse `json:"telepathy,omitempty"`
+	TelepathyReply *TelepathyReplyRef `json:"telepathy_reply,omitempty"`
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
@@ -655,11 +659,13 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	}
 	grouped := h.groupReactions(r, commentIDs)
 	groupedAtt := h.groupAttachments(r, commentIDs)
+	telepathy := h.listCommentTelepathy(r.Context(), issue.WorkspaceID, commentIDs)
 
 	resp := make([]CommentResponse, len(result.Comments))
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		telepathy.applyComment(&resp[i])
 		if rootLimit > 0 {
 			resp[i].RootCursorAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 		}
@@ -1608,6 +1614,10 @@ type CreateCommentRequest struct {
 	// Question makes the comment an agent question card (MUL-7067). Only an
 	// agent posting from its task token may set it.
 	Question *agentquestion.Payload `json:"question,omitempty"`
+	// TelepathyReply makes the comment a person's reply to a Telepathy
+	// message. The server routes it: into the live run, to the run's wait,
+	// or (the run has ended) as an ordinary reply.
+	TelepathyReply *TelepathyReplyRequest `json:"telepathy_reply,omitempty"`
 }
 
 type CommentTriggerPreviewRequest struct {
@@ -1975,6 +1985,42 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		steer = commentSteerRequest{}
 	}
 
+	// A reply to a Telepathy message goes where the server decides, not
+	// where the composer's steering chip pointed.
+	telepathyPlan, ok := h.planTelepathyReply(w, r, req.TelepathyReply, issue.WorkspaceID, authorType, authorID, req.Content)
+	if !ok {
+		return
+	}
+	if telepathyPlan != nil {
+		if telepathyPlan.msg.IssueID != issue.ID || !telepathyPlan.msg.CommentID.Valid {
+			writeError(w, http.StatusBadRequest, "the Telepathy message is not on this issue")
+			return
+		}
+		if !parentID.Valid {
+			parent, err := h.Queries.GetComment(r.Context(), telepathyPlan.msg.CommentID)
+			if err != nil || parent.IssueID != issue.ID {
+				writeError(w, http.StatusBadRequest, "invalid parent comment")
+				return
+			}
+			parentID = parent.ID
+			parentComment = &parent
+		}
+		if telepathyPlan.sensitive {
+			req.Content = telepathySensitivePlaceholder(uuidToString(telepathyPlan.msg.ID))
+		}
+		switch telepathyPlan.delivery {
+		case telepathyDeliveryRun:
+			steer = commentSteerRequest{TaskIDs: []pgtype.UUID{telepathyPlan.task.ID}}
+		case telepathyDeliveryWait:
+			// The run's wait takes the reply; it must neither be injected
+			// into the turn too nor start another run.
+			steer = commentSteerRequest{}
+			suppressAgentIDs = append(suppressAgentIDs, telepathyPlan.msg.AgentID)
+		default:
+			steer = commentSteerRequest{}
+		}
+	}
+
 	// sourceTaskID captures the agent's currently-executing task when it posts
 	// via the CLI (X-Task-ID header). Stamping it on the comment row keeps the
 	// originator inheritance chain (resolveOriginatorFromTriggerComment →
@@ -2222,6 +2268,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
 	resp.IssueRevision = created.IssueRevision
+	if telepathyPlan != nil {
+		resp.TelepathyReply = h.recordTelepathyReply(r.Context(), telepathyPlan, comment.AuthorID, comment.ID, pgtype.UUID{})
+		defer h.publishTelepathyCarrierComment(r, telepathyPlan.msg)
+	}
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
 	createdPayload := map[string]any{
 		"comment":             resp,

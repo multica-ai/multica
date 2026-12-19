@@ -44,6 +44,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
+	"telepathy/{id}":                   func(f *privateRouteFixture, _ string) string { return f.telepathy() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
 	"wakeups/{wakeupID}":               func(f *privateRouteFixture, _ string) string { return f.issueWakeup() },
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
@@ -155,6 +156,8 @@ var routePrefixesNotProbed = map[string]string{
 var privateProjectRoutesNotProbed = map[string]string{
 	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
 	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"GET /api/telepathy/{id}/reply":             "agent runs only: just the run that sent the message waits on it, and a member session always gets not found; the Telepathy handler tests cover who may call it",
+	"POST /api/telepathy/{id}/read":             "agent runs only: just the agent that sent the message reads its reply, and a member session always gets not found; the Telepathy handler tests cover who may call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
@@ -240,6 +243,16 @@ func (f *privateRouteFixture) supplement() string {
 			"author_id": f.shared.insiderID, "client_request_id": uuid.NewString(), "status": "failed",
 		}, "comment_id = $1", comment)
 		return comment
+	})
+}
+
+// telepathy is a Telepathy message the issue's run posted in the thread.
+func (f *privateRouteFixture) telepathy() string {
+	return f.once("telepathy", func() string {
+		return f.fx.Insert(f.t, "telepathy_message", dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID, "task_id": f.issueRun(), "agent_id": f.shared.agentID,
+			"issue_id": f.issue(), "comment_id": f.comment(), "recipient_id": f.shared.insiderID, "source": "tool",
+		})
 	})
 }
 
