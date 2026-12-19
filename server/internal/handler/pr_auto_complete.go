@@ -513,6 +513,22 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
+		// A PR created before the GitHub App was installed has never produced a
+		// webhook, so no mirror row exists for the URL yet. Hydrate it through a
+		// workspace-bound installation and retry the normal lookup once.
+		if req.URL != "" {
+			if err := h.hydrateGitHubHistoricalPR(r.Context(), issue.WorkspaceID, req.URL); err != nil {
+				slog.Warn("link pull request: historical github hydration failed", "err", err)
+			}
+			pr, found, err = h.findPullRequestForLink(r.Context(), issue.WorkspaceID, req)
+			if err != nil {
+				slog.Warn("link pull request: lookup after historical hydration failed", "err", err)
+				writeError(w, http.StatusInternalServerError, "failed to link pull request")
+				return
+			}
+		}
+	}
+	if !found {
 		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
 		return
 	}
