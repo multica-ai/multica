@@ -43,6 +43,7 @@ describe("draftsFromEventFilters → resolveEventFilterDrafts", () => {
         ],
       },
       { event: "issues" },
+      { event: "price-list", forward_payload: false },
     ];
 
     const resolved = resolveEventFilterDrafts(draftsFromEventFilters(filters));

@@ -550,7 +550,8 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// 10. Event filter scope → ignored. If the trigger declares a concrete
 	//     event_filters list and the incoming event is outside that scope,
 	//     record an ignored delivery without creating an expensive run/task.
-	if decision := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope); !decision.Allowed {
+	decision := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
+	if !decision.Allowed {
 		respBody := map[string]any{
 			"status":      "ignored",
 			"delivery_id": uuidToString(delivery.ID),
@@ -560,6 +561,15 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, decision.storedError(), decision.ReasonCode)
 		writeJSON(w, http.StatusOK, respBody)
 		return
+	}
+	// Signal-only filter: the run sees the event name but not its payload.
+	// The delivery row keeps the original body.
+	if !decision.ForwardPayload {
+		envelope.EventPayload = json.RawMessage("{}")
+		if envelopeBytes, err = json.Marshal(envelope); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode envelope")
+			return
+		}
 	}
 
 	// 11. Allocate the idempotent run synchronously so existing webhook clients
@@ -636,10 +646,17 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 // WebhookEventFilter declares one event, an optional list of actions and
 // optional payload conditions. A nil/empty Actions means "any action" for
 // this event; every condition must hold for the filter to match.
+// ForwardPayload false makes the filter signal-only: the run receives an
+// empty eventPayload. Nil means true.
 type WebhookEventFilter struct {
-	Event      string                    `json:"event"`
-	Actions    []string                  `json:"actions,omitempty"`
-	Conditions []WebhookPayloadCondition `json:"conditions,omitempty"`
+	Event          string                    `json:"event"`
+	Actions        []string                  `json:"actions,omitempty"`
+	Conditions     []WebhookPayloadCondition `json:"conditions,omitempty"`
+	ForwardPayload *bool                     `json:"forward_payload,omitempty"`
+}
+
+func (f WebhookEventFilter) forwardsPayload() bool {
+	return f.ForwardPayload == nil || *f.ForwardPayload
 }
 
 // WebhookPayloadCondition tests one field of the event payload. Path is a
@@ -772,7 +789,7 @@ func encodeWebhookEventFiltersAlways(filters []WebhookEventFilter) ([]byte, erro
 // first event/action-compatible row, unless a later row accepts the delivery.
 func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) webhookFilterDecision {
 	if len(eventFilters) == 0 {
-		return webhookFilterDecision{Allowed: true}
+		return webhookFilterDecision{Allowed: true, ForwardPayload: true}
 	}
 	var filters []WebhookEventFilter
 	if err := json.Unmarshal(eventFilters, &filters); err != nil {
@@ -785,7 +802,7 @@ func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) 
 		return webhookFilterDecision{ReasonCode: "event_filtered"}
 	}
 	if len(filters) == 0 {
-		return webhookFilterDecision{Allowed: true}
+		return webhookFilterDecision{Allowed: true, ForwardPayload: true}
 	}
 	_, eventName, eventAction := splitWebhookEvent(envelope.Event)
 	actionCandidates := webhookActionCandidates(eventAction, envelope.EventPayload)
@@ -800,7 +817,7 @@ func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) 
 			continue
 		}
 		if len(f.Conditions) == 0 {
-			return webhookFilterDecision{Allowed: true}
+			return webhookFilterDecision{Allowed: true, ForwardPayload: f.forwardsPayload()}
 		}
 		if len(f.Conditions) > maxWebhookPayloadConditions {
 			decision.ReasonCode = "payload_filtered"
@@ -820,7 +837,7 @@ func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) 
 			}
 		}
 		if failure == nil {
-			return webhookFilterDecision{Allowed: true}
+			return webhookFilterDecision{Allowed: true, ForwardPayload: f.forwardsPayload()}
 		}
 		if decision.Failure == nil {
 			decision = webhookFilterDecision{ReasonCode: "payload_filtered", Failure: failure}

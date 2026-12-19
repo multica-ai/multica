@@ -194,6 +194,94 @@ func TestWebhookHandler_FiltersUndeclaredEvent(t *testing.T) {
 	}
 }
 
+func TestWebhookHandler_SignalOnlyFilterEmptiesRunPayload(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookSignalOnly Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	forward := false
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{
+		{Event: "price-list", ForwardPayload: &forward},
+	})
+	if len(trig.EventFilters) != 1 || trig.EventFilters[0].ForwardPayload == nil || *trig.EventFilters[0].ForwardPayload {
+		t.Fatalf("forward_payload:false should round-trip on create, got %#v", trig.EventFilters)
+	}
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{
+		"event":        "price-list",
+		"eventPayload": map[string]any{"secret": "do-not-forward"},
+	}, nil)
+	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, w))
+	if delivery.Status != deliveryStatusDispatched || !delivery.AutopilotRunID.Valid {
+		t.Fatalf("expected worker dispatch, got status=%s run=%v", delivery.Status, delivery.AutopilotRunID.Valid)
+	}
+	if !bytes.Contains(delivery.RawBody, []byte("do-not-forward")) {
+		t.Fatalf("delivery row must keep the original body, got %s", string(delivery.RawBody))
+	}
+
+	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), delivery.AutopilotRunID)
+	if err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	var payload struct {
+		Event        string          `json:"event"`
+		EventPayload json.RawMessage `json:"eventPayload"`
+	}
+	if err := json.Unmarshal(run.TriggerPayload, &payload); err != nil {
+		t.Fatalf("payload decode: %v body=%s", err, string(run.TriggerPayload))
+	}
+	if payload.Event != "price-list" {
+		t.Fatalf("envelope event: %q", payload.Event)
+	}
+	if string(payload.EventPayload) != "{}" {
+		t.Fatalf("signal-only run eventPayload = %s, want {}", string(payload.EventPayload))
+	}
+}
+
+// A replay is admitted by the delivery worker rather than at ingress, so it
+// covers the second place where a signal-only filter must empty the payload.
+func TestWebhookHandler_SignalOnlyFilterEmptiesReplayRunPayload(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookSignalOnlyReplay Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	forward := false
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{
+		{Event: "price-list", ForwardPayload: &forward},
+	})
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{
+		"event":        "price-list",
+		"eventPayload": map[string]any{"secret": "do-not-forward"},
+	}, nil)
+	originalID := requireAcceptedWebhookResponse(t, w)
+	processQueuedWebhookDelivery(t, originalID)
+
+	wr := httptest.NewRecorder()
+	req := newRequest("POST", fmt.Sprintf("/api/autopilots/%s/deliveries/%s/replay", apID, originalID), nil)
+	req = withURLParams(req, "id", apID, "deliveryId", originalID)
+	testHandler.ReplayAutopilotDelivery(wr, req)
+	if wr.Code != http.StatusAccepted {
+		t.Fatalf("replay: %d body=%s", wr.Code, wr.Body.String())
+	}
+	var replay map[string]any
+	if err := json.Unmarshal(wr.Body.Bytes(), &replay); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	replayed := processQueuedWebhookDelivery(t, replay["id"].(string))
+	if replayed.Status != deliveryStatusDispatched || !replayed.AutopilotRunID.Valid {
+		t.Fatalf("expected worker dispatch, got status=%s run=%v", replayed.Status, replayed.AutopilotRunID.Valid)
+	}
+	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), replayed.AutopilotRunID)
+	if err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	var payload struct {
+		EventPayload json.RawMessage `json:"eventPayload"`
+	}
+	if err := json.Unmarshal(run.TriggerPayload, &payload); err != nil {
+		t.Fatalf("payload decode: %v body=%s", err, string(run.TriggerPayload))
+	}
+	if string(payload.EventPayload) != "{}" {
+		t.Fatalf("replayed signal-only run eventPayload = %s, want {}", string(payload.EventPayload))
+	}
+}
+
 func TestWebhookHandler_AllowsDeclaredEvent(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookAllow Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")

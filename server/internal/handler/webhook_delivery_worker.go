@@ -184,8 +184,18 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 		case autopilot.Status != "active":
 			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, "autopilot_paused")
 		}
-		if decision := evaluateWebhookTriggerScope(trigger.EventFilters, envelope); !decision.Allowed {
+		decision := evaluateWebhookTriggerScope(trigger.EventFilters, envelope)
+		if !decision.Allowed {
 			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, decision.storedError(), decision.ReasonCode)
+		}
+		// Signal-only filter: the run gets an empty eventPayload; the
+		// delivery row keeps the original body. An already admitted run
+		// keeps the payload stored at ingress.
+		if !decision.ForwardPayload {
+			envelope.EventPayload = json.RawMessage("{}")
+			if payload, err = json.Marshal(envelope); err != nil {
+				return true, w.retryOrFail(ctx, delivery, fmt.Errorf("encode envelope: %w", err))
+			}
 		}
 	}
 
