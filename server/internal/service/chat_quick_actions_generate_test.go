@@ -269,3 +269,21 @@ func TestRenderChatQuickActionsContextClosesWithTheLanguageRule(t *testing.T) {
 		t.Fatalf("conversation and previous labels must survive intact:\n%s", out)
 	}
 }
+
+func TestChatQuickActionsFlightKeyDistinguishesTurnsAndSessions(t *testing.T) {
+	sessionA := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	sessionB := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	taskA := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
+	taskB := pgtype.UUID{Bytes: [16]byte{4}, Valid: true}
+
+	base := chatQuickActionsFlightKey(sessionA, taskA)
+	if base != chatQuickActionsFlightKey(sessionA, taskA) {
+		t.Fatal("same session/task produced different keys")
+	}
+	if base == chatQuickActionsFlightKey(sessionA, taskB) {
+		t.Fatal("different turns in the same session shared a key")
+	}
+	if base == chatQuickActionsFlightKey(sessionB, taskA) {
+		t.Fatal("different sessions shared a key")
+	}
+}

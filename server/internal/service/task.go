@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/singleflight"
+
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -94,11 +96,14 @@ type TaskService struct {
 	// state for a self-hosted deployment with no MULTICA_LLM_* configuration.
 	// Wired in router.go from the same *llm.Client that backs chat auto-titling.
 	QuickActions ChatQuickActionsLLM
-	// quickActionsInFlight (chat session id -> struct{}{}) and
-	// quickActionsRunning admit suggestion passes: one per session, and a
-	// process-wide ceiling. Both zero values are usable, so a TaskService built
-	// without NewTaskService still gates correctly rather than deadlocking or
-	// shedding everything.
+	// quickActionsFlight coalesces concurrent suggestion passes for the same
+	// turn (same chat session + task id): a duplicate trigger joins the
+	// in-flight LLM call instead of paying for a second one. quickActionsInFlight
+	// (chat session id -> flight key) marks the session busy and
+	// quickActionsRunning enforces a process-wide ceiling. All zero values are
+	// usable, so a TaskService built without NewTaskService still gates correctly
+	// rather than deadlocking or shedding everything.
+	quickActionsFlight   singleflight.Group
 	quickActionsInFlight sync.Map
 	quickActionsRunning  atomic.Int64
 
