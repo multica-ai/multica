@@ -47,12 +47,25 @@ function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
+/** macOS writes UTF-8 entry names without setting general purpose bit 11. */
+function clearZipUtf8Flags(zip: Uint8Array): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  for (let i = 0; i + 10 <= out.length; i++) {
+    const signature = view.getUint32(i, true);
+    const flags = signature === 0x04034b50 ? i + 6 : signature === 0x02014b50 ? i + 8 : null;
+    if (flags !== null) view.setUint16(flags, view.getUint16(flags, true) & ~0x0800, true);
+  }
+  return out;
+}
+
 describe("normalizeArchivePath", () => {
   it("strips traversal segments, leading slashes, and macOS clutter", () => {
     expect(normalizeArchivePath("/../../etc/passwd")).toBe("etc/passwd");
     expect(normalizeArchivePath("dir\\sub\\file.txt")).toBe("dir/sub/file.txt");
     expect(normalizeArchivePath("__MACOSX/._README.md")).toBeNull();
     expect(normalizeArchivePath("folder/.DS_Store")).toBeNull();
+    expect(normalizeArchivePath("folder/._README.md")).toBeNull();
     expect(normalizeArchivePath("/")).toBeNull();
   });
 });
@@ -75,6 +88,33 @@ describe("parseArchive", () => {
     const tree = buildArchiveTree(parsed.entries);
     // Folders sort before files.
     expect(tree.map((n) => `${n.kind}:${n.name}`)).toEqual(["dir:src", "file:README.md"]);
+  });
+
+  it("reads UTF-8 entry names whether or not the ZIP flags them as UTF-8", async () => {
+    const zipped = zipSync({ "报告/café.md": strToU8("body") });
+    for (const bytes of [zipped, clearZipUtf8Flags(zipped)]) {
+      const parsed = await parseArchive(toArrayBuffer(bytes), "zip");
+      expect(parsed.entries.map((e) => e.path)).toEqual(["报告/café.md"]);
+      expect(new TextDecoder().decode(await parsed.entries[0]!.readBytes())).toBe("body");
+    }
+  });
+
+  it("leaves names the ZIP flags as UTF-8 as they are", async () => {
+    const parsed = await parseArchive(
+      toArrayBuffer(zipSync({ "é.txt": strToU8("one"), "Ã©.txt": strToU8("two") })),
+      "zip",
+    );
+    expect(parsed.entries.map((e) => e.path)).toEqual(["é.txt", "Ã©.txt"]);
+    const contents = await Promise.all(parsed.entries.map((e) => e.readBytes()));
+    expect(contents.map((c) => new TextDecoder().decode(c))).toEqual(["one", "two"]);
+  });
+
+  it("keeps an unflagged entry name that is not UTF-8", async () => {
+    const zipped = zipSync({ "caf~.md": strToU8("body") });
+    const latin1 = zipped.map((byte) => (byte === "~".charCodeAt(0) ? 0xe9 : byte));
+    const parsed = await parseArchive(toArrayBuffer(latin1), "zip");
+    expect(parsed.entries.map((e) => e.path)).toEqual(["café.md"]);
+    expect(new TextDecoder().decode(await parsed.entries[0]!.readBytes())).toBe("body");
   });
 
   it("parses .tar and .tar.gz archives", async () => {

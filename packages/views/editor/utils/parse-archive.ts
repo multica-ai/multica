@@ -10,7 +10,7 @@
  *   - PAX extended headers slice record lengths in UTF-8 bytes (per POSIX spec)
  *     so multi-byte CJK/Unicode filenames never bleed into adjacent headers.
  *   - Entry paths are normalized to drop traversal segments (`..`), leading
- *     slashes, and macOS `__MACOSX/` metadata clutter.
+ *     slashes, and macOS metadata clutter (`__MACOSX/`, `._*`, `.DS_Store`).
  */
 
 import type { ArchiveFormat } from "./preview";
@@ -58,7 +58,9 @@ export function normalizeArchivePath(rawPath: string): string | null {
   }
   if (clean.length === 0) return null;
   if (clean[0] === "__MACOSX") return null;
-  if (clean[clean.length - 1] === ".DS_Store") return null;
+  const name = clean[clean.length - 1]!;
+  // `._name` holds the macOS metadata of `name`; macOS `tar` adds one per file.
+  if (name === ".DS_Store" || name.startsWith("._")) return null;
   return clean.join("/");
 }
 
@@ -260,12 +262,23 @@ export async function parseArchive(
   }
 
   // ZIP: index metadata without inflating payloads.
-  const { unzipSync } = await import("fflate");
+  const { strFromU8, unzipSync } = await import("fflate");
+  // `ditto` and `zip` on macOS write UTF-8 entry names without setting the ZIP
+  // UTF-8 flag. fflate passes only unflagged names here; names that are not
+  // valid UTF-8 keep fflate's default Latin-1 reading.
+  const decodeZipEntryName = (name: Uint8Array): string => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(name);
+    } catch {
+      return strFromU8(name, true);
+    }
+  };
   const entries: ArchiveEntry[] = [];
   let truncated = false;
   let totalBytes = 0;
 
   unzipSync(bytes, {
+    filenameDecoder: decodeZipEntryName,
     filter(file) {
       if (file.name.endsWith("/")) return false;
       const normalized = normalizeArchivePath(file.name);
@@ -285,6 +298,7 @@ export async function parseArchive(
             throw new PreviewBudgetExceededError("Entry exceeds safe decompression limit");
           }
           const extracted = unzipSync(bytes, {
+            filenameDecoder: decodeZipEntryName,
             filter: (candidate) => candidate.name === rawName,
           });
           const content = extracted[rawName];
