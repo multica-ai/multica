@@ -286,12 +286,13 @@ Inside an issue or chat run, an agent can message the person the run works for w
 
 ```bash
 multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
 multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
 multica telepathy wait <telepathy-id> --timeout 10m
 multica telepathy read <telepathy-id>
 ```
 
-`--wait` blocks until the reply arrives and prints it on stdout. It waits on the server instead of polling. If `--timeout` passes without a reply, it exits with status `6`; the message stays open, and a later reply still reaches the run. Set the shell tool's own timeout above `--timeout`. `--sensitive-reply` asks for a value that the history keeps only as a placeholder: a live run gets the value with the reply, and a later run reads it once with `telepathy read`.
+`--kind ask` (the default) asks for something; `--kind share` tells the person something now, and a reply is optional. `--wait` (questions only) blocks until the reply arrives and prints it on stdout. It waits on the server instead of polling. If `--timeout` passes without a reply, it exits with status `6`; the message stays open, and a later reply still reaches the run. Set the shell tool's own timeout above `--timeout`. `--sensitive-reply` asks for a value that the history keeps only as a placeholder: a live run gets the value with the reply, and a later run reads it once with `telepathy read`.
 
 ## Agents and skills
 
@@ -630,7 +631,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `briefs <squad>` | Show the squad context each agent member receives; requires permission to manage the squad | `--agent` (name or ID) |
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
-| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | Message the person a live run works for and get the reply back in the same run; see [Telepathy](#telepathy) | `send`: `--content` / `--content-stdin` / `--content-file`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
+| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | Message the person a live run works for and get the reply back in the same run; see [Telepathy](#telepathy) | `send`: `--content` / `--content-stdin` / `--content-file`, `--kind`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
 | `chat` | `history`, `thread [id]` | Read the external chat session an agent is currently handling | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |

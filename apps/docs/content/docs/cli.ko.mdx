@@ -286,12 +286,13 @@ multica chat wakeup list
 
 ```bash
 multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
 multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
 multica telepathy wait <telepathy-id> --timeout 10m
 multica telepathy read <telepathy-id>
 ```
 
-`--wait`는 답장이 올 때까지 기다렸다가 답장을 stdout에 출력합니다. 폴링하지 않고 서버에서 기다립니다. `--timeout`이 지나도록 답장이 없으면 상태 코드 `6`으로 종료합니다. 메시지는 열린 채로 남고, 나중에 온 답장도 실행에 전달됩니다. 셸 도구 자체의 타임아웃은 `--timeout`보다 길게 설정하세요. `--sensitive-reply`는 기록에 자리표시자로만 남는 값을 요청합니다. 진행 중인 실행은 답장과 함께 값을 받고, 이후 실행은 `telepathy read`로 한 번만 읽습니다.
+`--kind ask`(기본값)는 무언가를 묻고, `--kind share`는 지금 알려 줄 내용을 전하며 답장은 선택 사항입니다. `--wait`(질문에만 해당)는 답장이 올 때까지 기다렸다가 답장을 stdout에 출력합니다. 폴링하지 않고 서버에서 기다립니다. `--timeout`이 지나도록 답장이 없으면 상태 코드 `6`으로 종료합니다. 메시지는 열린 채로 남고, 나중에 온 답장도 실행에 전달됩니다. 셸 도구 자체의 타임아웃은 `--timeout`보다 길게 설정하세요. `--sensitive-reply`는 기록에 자리표시자로만 남는 값을 요청합니다. 진행 중인 실행은 답장과 함께 값을 받고, 이후 실행은 `telepathy read`로 한 번만 읽습니다.
 
 ## 에이전트와 스킬
 
@@ -613,7 +614,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `briefs <squad>` | 각 에이전트 멤버가 받는 스쿼드 내용 보기. 스쿼드를 관리할 권한 필요 | `--agent`(이름 또는 ID) |
 | | `member list/add/set-role/remove` | 스쿼드 멤버 관리 | |
 | | `activity <issue-id> <outcome>` | 리더 평가 기록 | |
-| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | 진행 중인 실행을 요청한 사람에게 메시지를 보내고 같은 실행에서 답장 받기; [Telepathy](#telepathy) 참고 | `send`: `--content` / `--content-stdin` / `--content-file`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
+| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | 진행 중인 실행을 요청한 사람에게 메시지를 보내고 같은 실행에서 답장 받기; [Telepathy](#telepathy) 참고 | `send`: `--content` / `--content-stdin` / `--content-file`, `--kind`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
 | `chat` | `history`, `thread [id]` | 에이전트가 현재 처리 중인 외부 채팅 대화 읽기 | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |

@@ -2245,6 +2245,8 @@
   },
   "telepathy": {
     "label": "Telepathy",
+    "kind_ask": "質問",
+    "kind_share": "お知らせ",
     "from": "{{name}} から",
     "live": "進行中の実行に届きます",
     "waiting": "エージェントが返信を待っています",

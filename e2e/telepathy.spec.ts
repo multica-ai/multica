@@ -78,14 +78,31 @@ async function runningIssueTurn(f: Fixture, title: string) {
 }
 
 /** The daemon's own request: its MCP tool ("tool") or a marker line it read ("marker"). */
-async function daemonSend(f: Fixture, taskId: string, content: string, source: "tool" | "marker", sensitiveReply = false) {
+async function daemonSend(
+  f: Fixture,
+  taskId: string,
+  content: string,
+  source: "tool" | "marker",
+  sensitiveReply = false,
+  kind: "ask" | "share" = "ask",
+) {
   const res = await fetch(`${API_BASE}/api/daemon/tasks/${taskId}/telepathy`, {
     method: "POST",
     headers: { Authorization: `Bearer ${f.api.getToken()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ content, source, sensitive_reply: sensitiveReply }),
+    body: JSON.stringify({ content, source, kind, sensitive_reply: sensitiveReply }),
   });
   expect(res.status).toBe(201);
-  return (await res.json()) as { id: string; source: string; comment_id?: string; chat_message_id?: string };
+  return (await res.json()) as { id: string; source: string; kind: string; comment_id?: string; chat_message_id?: string };
+}
+
+/** The daemon claims the run's added input at its next step, as the agent would read it. */
+async function daemonClaimIssueInput(f: Fixture, taskId: string) {
+  const res = await fetch(`${API_BASE}/api/daemon/tasks/${taskId}/supplements/claim`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${f.api.getToken()}`, "Content-Type": "application/json" },
+  });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { comment_id?: string; content?: string };
 }
 
 async function daemonWait(f: Fixture, taskId: string, id: string, seconds: number) {
@@ -149,6 +166,10 @@ for (const source of ["tool", "marker"] as const) {
       expect(pending.rows).toEqual([{ task_id: turnId }]);
       const runs = await f.db.query(`SELECT id FROM agent_task_queue WHERE issue_id = $1`, [issue.id]);
       expect(runs.rows).toHaveLength(1);
+      // At its next step the same run reads the answer, naming the message it answers.
+      const claimed = await daemonClaimIssueInput(f, turnId);
+      expect(claimed.comment_id).toBe(reply.id);
+      expect(claimed.content).toBe(`Telepathy reply to your message ${sent.id}:\n\neu-west`);
     } finally {
       await tearDown(f);
     }
@@ -368,3 +389,56 @@ test("chat: a question into the running reply gets a Telepathy answer while the 
     await tearDown(f);
   }
 });
+
+// Ask and share side by side: the card shows which at a glance, an open ask
+// stands out, and a share's reply is optional (one tap opens it).
+for (const surface of ["issue", "chat"] as const) {
+  test(`${surface}: an ask and a share show their kind, and a share takes an optional reply`, async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    let f: Fixture | undefined;
+    try {
+      f = await setUp(`${surface}-kinds`);
+      let path: string;
+      let replyPath: RegExp;
+      let turnId: string;
+      if (surface === "issue") {
+        const t = await runningIssueTurn(f, "Export orders (kinds)");
+        turnId = t.turnId;
+        path = `/${f.workspace.slug}/issues/${t.issue.identifier}`;
+        replyPath = new RegExp(`/api/issues/${t.issue.id}/comments$`);
+      } else {
+        const t = await runningChatTurn(f);
+        turnId = t.turnId;
+        path = `/${f.workspace.slug}/chat?session=${t.sessionId}`;
+        replyPath = new RegExp(`/api/chat/sessions/${t.sessionId}/messages$`);
+      }
+      const ask = await daemonSend(f, turnId, "Which region should the export use?", "tool");
+      const share = await daemonSend(f, turnId, "Heads up: the eu-west bucket is 90% full.", "marker", false, "share");
+      expect([ask.kind, share.kind]).toEqual(["ask", "share"]);
+
+      await signIn(page, f);
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      const askCard = card(page, ask.id);
+      const shareCard = card(page, share.id);
+      await expect(askCard).toBeVisible({ timeout: 45_000 });
+      await expect(shareCard).toBeVisible();
+      await expect(askCard).toHaveAttribute("data-telepathy-kind", "ask");
+      await expect(shareCard).toHaveAttribute("data-telepathy-kind", "share");
+      // The open ask has its reply box ready; the share keeps it behind one tap.
+      await expect(askCard.getByTestId("telepathy-reply-input")).toBeVisible();
+      await expect(shareCard.getByTestId("telepathy-reply-input")).toHaveCount(0);
+      await expect(shareCard.getByTestId("telepathy-sensitive-toggle")).toHaveCount(0);
+      await shareCard.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath(`${surface}-kinds.png`) });
+
+      await shareCard.getByTestId("telepathy-reply-open").click();
+      const reply = await replyOnCard(page, share.id, "Thanks, clear the old exports first.", replyPath);
+      expect(reply.telepathy_reply).toEqual(expect.objectContaining({ telepathy_id: share.id, delivery: "run" }));
+      await expect(shareCard).toHaveAttribute("data-telepathy-status", "answered");
+      await expect(askCard).toHaveAttribute("data-telepathy-status", "open");
+      await page.screenshot({ path: testInfo.outputPath(`${surface}-share-answered.png`) });
+    } finally {
+      await tearDown(f);
+    }
+  });
+}

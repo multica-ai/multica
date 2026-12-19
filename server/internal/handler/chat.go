@@ -958,9 +958,9 @@ type SendChatMessageRequest struct {
 	// message from this chat's live run; the server routes it.
 	TelepathyReply *TelepathyReplyRequest `json:"telepathy_reply,omitempty"`
 	Steer          bool                   `json:"steer"`
-	SubmissionID  *string  `json:"submission_id"`
-	Content       string   `json:"content"`
-	AttachmentIDs []string `json:"attachment_ids"`
+	SubmissionID   *string                `json:"submission_id"`
+	Content        string                 `json:"content"`
+	AttachmentIDs  []string               `json:"attachment_ids"`
 }
 
 type SendChatMessageResponse = service.ChatSubmissionResponse

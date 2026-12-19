@@ -1172,6 +1172,8 @@ const TelepathySchema = z.object({
   task_id: z.string().catch(""),
   agent_id: z.string().catch(""),
   source: z.enum(["tool", "marker"]).catch("tool"),
+  // An older server sends no kind; it and any unknown kind read as an ask.
+  kind: z.enum(["ask", "share"]).catch("ask"),
   sensitive_reply: z.boolean().catch(false),
   run_live: z.boolean().catch(false),
   waiting: z.boolean().catch(false),

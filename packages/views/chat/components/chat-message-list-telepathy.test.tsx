@@ -53,6 +53,7 @@ const telepathy: Telepathy = {
   task_id: "task-1",
   agent_id: "agent-1",
   source: "marker",
+  kind: "ask",
   sensitive_reply: false,
   run_live: true,
   waiting: true,

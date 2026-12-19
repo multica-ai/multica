@@ -286,12 +286,13 @@ Dans une exécution de tâche ou de chat, un agent peut envoyer un message à la
 
 ```bash
 multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
 multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
 multica telepathy wait <telepathy-id> --timeout 10m
 multica telepathy read <telepathy-id>
 ```
 
-`--wait` bloque jusqu'à l'arrivée de la réponse et l'affiche sur stdout. Il attend côté serveur au lieu d'interroger en boucle. Si `--timeout` s'écoule sans réponse, la commande se termine avec le statut `6` ; le message reste ouvert, et une réponse ultérieure parvient quand même à l'exécution. Réglez le délai de l'outil shell lui-même au-delà de `--timeout`. `--sensitive-reply` demande une valeur que l'historique ne garde que sous forme d'espace réservé : une exécution en cours reçoit la valeur avec la réponse, et une exécution ultérieure la lit une seule fois avec `telepathy read`.
+`--kind ask` (par défaut) demande quelque chose ; `--kind share` signale quelque chose à la personne dès maintenant, et la réponse est facultative. `--wait` (questions uniquement) bloque jusqu'à l'arrivée de la réponse et l'affiche sur stdout. Il attend côté serveur au lieu d'interroger en boucle. Si `--timeout` s'écoule sans réponse, la commande se termine avec le statut `6` ; le message reste ouvert, et une réponse ultérieure parvient quand même à l'exécution. Réglez le délai de l'outil shell lui-même au-delà de `--timeout`. `--sensitive-reply` demande une valeur que l'historique ne garde que sous forme d'espace réservé : une exécution en cours reçoit la valeur avec la réponse, et une exécution ultérieure la lit une seule fois avec `telepathy read`.
 
 ## Agents et skills
 
@@ -621,7 +622,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `briefs <squad>` | Afficher le contexte de squad que reçoit chaque agent membre ; nécessite le droit de gérer le squad | `--agent` (nom ou ID) |
 | | `member list/add/set-role/remove` | Gérer les membres d'un squad | |
 | | `activity <issue-id> <outcome>` | Enregistrer une évaluation du chef | |
-| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | Envoyer un message à la personne pour qui travaille une exécution en cours et recevoir la réponse dans la même exécution ; voir [Telepathy](#telepathy) | `send` : `--content` / `--content-stdin` / `--content-file`, `--sensitive-reply`, `--wait`, `--timeout`, `--output` ; `wait` : `--timeout` |
+| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | Envoyer un message à la personne pour qui travaille une exécution en cours et recevoir la réponse dans la même exécution ; voir [Telepathy](#telepathy) | `send` : `--content` / `--content-stdin` / `--content-file`, `--kind`, `--sensitive-reply`, `--wait`, `--timeout`, `--output` ; `wait` : `--timeout` |
 | `chat` | `history`, `thread [id]` | Lire la session de messagerie externe qu'un agent traite actuellement | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gérer le suivi dans l’exécution de chat en cours ; voir [Réveils de chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Lister vos notifications](/inbox) sans les marquer comme lues ; `--archived` ou `--snoozed` liste celles-ci à la place | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`) ; `--archived` lit toutes les pages |

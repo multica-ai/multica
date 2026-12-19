@@ -17,39 +17,54 @@ func TestParseTelepathyMarker(t *testing.T) {
 	for _, tc := range []struct {
 		line string
 		want string
+		kind string
 		ok   bool
 	}{
-		{"⟪telepathy⟫ What is the code on your phone?", "What is the code on your phone?", true},
-		{"<<telepathy>> Ship it?", "Ship it?", true},
-		{"   ⟪telepathy⟫ indented up to three spaces", "indented up to three spaces", true},
-		{"⟪telepathy⟫\tafter a tab", "after a tab", true},
-		{"⟪telepathy⟫ trailing CR\r", "trailing CR", true},
-		{"    ⟪telepathy⟫ four spaces is a code block", "", false},
-		{"I could write ⟪telepathy⟫ mid-line", "", false},
-		{"`⟪telepathy⟫ in inline code`", "", false},
-		{"> ⟪telepathy⟫ in a quote", "", false},
-		{"- ⟪telepathy⟫ in a list", "", false},
-		{"⟪telepathy⟫", "", false},
-		{"⟪telepathy⟫   ", "", false},
-		{"⟪telepathy⟫no space", "", false},
-		{"<<telepathy>>", "", false},
+		{"⟪telepathy⟫ What is the code on your phone?", "What is the code on your phone?", "", true},
+		{"<<telepathy>> Ship it?", "Ship it?", "", true},
+		{"   ⟪telepathy⟫ indented up to three spaces", "indented up to three spaces", "", true},
+		{"⟪telepathy⟫\tafter a tab", "after a tab", "", true},
+		{"⟪telepathy⟫ trailing CR\r", "trailing CR", "", true},
+		{"    ⟪telepathy⟫ four spaces is a code block", "", "", false},
+		{"I could write ⟪telepathy⟫ mid-line", "", "", false},
+		{"`⟪telepathy⟫ in inline code`", "", "", false},
+		{"> ⟪telepathy⟫ in a quote", "", "", false},
+		{"- ⟪telepathy⟫ in a list", "", "", false},
+		{"⟪telepathy⟫", "", "", false},
+		{"⟪telepathy⟫   ", "", "", false},
+		{"⟪telepathy⟫no space", "", "", false},
+		{"<<telepathy>>", "", "", false},
+		{"⟪telepathy:share⟫ The eu-west bucket is 90% full.", "The eu-west bucket is 90% full.", telepathyKindShare, true},
+		{"<<telepathy:share>> Heads up: deploying now.", "Heads up: deploying now.", telepathyKindShare, true},
+		{"⟪telepathy:share⟫", "", "", false},
+		{"⟪telepathy:shared⟫ not a marker", "", "", false},
+		{"⟪telepathy:poll⟫ not a kind", "", "", false},
 	} {
 		got, ok := parseTelepathyMarker(tc.line)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("parseTelepathyMarker(%q) = %q, %v; want %q, %v", tc.line, got, ok, tc.want, tc.ok)
+		wantKind := tc.kind
+		if tc.ok && wantKind == "" {
+			wantKind = telepathyKindAsk
+		}
+		if got.Content != tc.want || got.Kind != wantKind || ok != tc.ok {
+			t.Errorf("parseTelepathyMarker(%q) = %+v, %v; want %q (%s), %v", tc.line, got, ok, tc.want, wantKind, tc.ok)
 		}
 	}
 }
 
 type markerSink struct {
-	mu   sync.Mutex
-	sent []string
+	mu    sync.Mutex
+	sent  []string
+	kinds map[string]string
 }
 
-func (s *markerSink) send(content string) {
+func (s *markerSink) send(m telepathyMarkerMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sent = append(s.sent, content)
+	s.sent = append(s.sent, m.Content)
+	if s.kinds == nil {
+		s.kinds = map[string]string{}
+	}
+	s.kinds[m.Content] = m.Kind
 }
 
 func (s *markerSink) got(r *telepathyMarkerReader) []string {
@@ -218,7 +233,7 @@ func TestTelepathyMCPSendReturnsAtOnce(t *testing.T) {
 	if isErr || !strings.Contains(text, "tp-1") || !strings.Contains(text, "Keep working") {
 		t.Fatalf("send result %q (error %v)", text, isErr)
 	}
-	if len(fake.sends) != 1 || fake.sends[0]["source"] != "tool" || fake.sends[0]["sensitive_reply"] != true || fake.sends[0]["content"] != "Code?" {
+	if len(fake.sends) != 1 || fake.sends[0]["source"] != "tool" || fake.sends[0]["sensitive_reply"] != true || fake.sends[0]["content"] != "Code?" || fake.sends[0]["kind"] != "ask" {
 		t.Fatalf("server got %v", fake.sends)
 	}
 	if fake.waitHit != 0 {
@@ -229,6 +244,25 @@ func TestTelepathyMCPSendReturnsAtOnce(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"telepathy_send","arguments":{"message":"  "}}}`))
 	if !isErr {
 		t.Fatal("an empty message must be a tool error")
+	}
+
+	// A share returns at once too, and says a reply is optional.
+	text, isErr = toolText(t, callTelepathyMCP(t, s,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"telepathy_send","arguments":{"message":"Heads up: the bucket is 90% full.","kind":"share"}}}`))
+	if isErr || !strings.HasPrefix(text, "Shared") || !strings.Contains(text, "if they reply") {
+		t.Fatalf("share result %q (error %v)", text, isErr)
+	}
+	if len(fake.sends) != 2 || fake.sends[1]["kind"] != "share" {
+		t.Fatalf("server got %v", fake.sends)
+	}
+	for _, args := range []string{`{"message":"x","kind":"poll"}`, `{"message":"x","kind":"share","sensitive_reply":true}`} {
+		if _, isErr := toolText(t, callTelepathyMCP(t, s,
+			`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"telepathy_send","arguments":`+args+`}}`)); !isErr {
+			t.Fatalf("%s must be a tool error", args)
+		}
+	}
+	if len(fake.sends) != 2 {
+		t.Fatalf("a refused call reached the server: %v", fake.sends)
 	}
 }
 
@@ -266,9 +300,12 @@ func TestTelepathyMarkersSendThroughTheDaemonRoute(t *testing.T) {
 	r := newTaskTelepathyMarkers(Task{ID: "task-1", IssueID: "i", TelepathyEnabled: true}, NewClient(srv.URL), discardLogger())
 	r.Feed("text", "⟪telepathy⟫ Which branch?\n")
 	r.Wait(5 * time.Second)
+	r.Feed("text", "⟪telepathy:share⟫ Tests pass on main.\n")
+	r.Wait(5 * time.Second)
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if len(fake.sends) != 1 || fake.sends[0]["source"] != "marker" || fake.sends[0]["content"] != "Which branch?" {
+	if len(fake.sends) != 2 || fake.sends[0]["source"] != "marker" || fake.sends[0]["content"] != "Which branch?" || fake.sends[0]["kind"] != "ask" ||
+		fake.sends[1]["content"] != "Tests pass on main." || fake.sends[1]["kind"] != "share" {
 		t.Fatalf("server got %v", fake.sends)
 	}
 	if newTaskTelepathyMarkers(Task{ID: "task-2"}, NewClient(srv.URL), discardLogger()) != nil {

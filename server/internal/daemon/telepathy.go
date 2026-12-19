@@ -35,6 +35,9 @@ import (
 const (
 	telepathyMarker      = "⟪telepathy⟫"
 	telepathyMarkerASCII = "<<telepathy>>"
+	// A share (tell, don't ask) uses the same marker with ":share".
+	telepathyMarkerShare      = "⟪telepathy:share⟫"
+	telepathyMarkerShareASCII = "<<telepathy:share>>"
 
 	// telepathyDaemonHold is one held wait request; it stays under the
 	// control-plane client's 30s timeout.
@@ -46,6 +49,9 @@ const (
 
 	telepathySourceTool   = "tool"
 	telepathySourceMarker = "marker"
+
+	telepathyKindAsk   = "ask"
+	telepathyKindShare = "share"
 )
 
 // TelepathySent is the server's answer to a send.
@@ -67,10 +73,10 @@ type TelepathyReply struct {
 }
 
 // SendTelepathy posts a Telepathy message on a running task's behalf.
-func (c *Client) SendTelepathy(ctx context.Context, taskID, content string, sensitiveReply bool, source string) (TelepathySent, error) {
+func (c *Client) SendTelepathy(ctx context.Context, taskID, content, kind string, sensitiveReply bool, source string) (TelepathySent, error) {
 	var out TelepathySent
 	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/telepathy", url.PathEscape(taskID)), map[string]any{
-		"content": content, "sensitive_reply": sensitiveReply, "source": source,
+		"content": content, "kind": kind, "sensitive_reply": sensitiveReply, "source": source,
 	}, &out)
 	return out, err
 }
@@ -97,7 +103,7 @@ type telepathyMarkerReader struct {
 	inFence map[string]bool
 	sent    map[string]bool // message texts already sent this run
 	fired   int
-	send    func(content string)
+	send    func(m telepathyMarkerMessage)
 	wg      sync.WaitGroup
 }
 
@@ -114,10 +120,10 @@ func newTaskTelepathyMarkers(task Task, client *Client, logger *slog.Logger) *te
 		return nil
 	}
 	taskID := task.ID
-	return newTelepathyMarkerReader(func(content string) {
+	return newTelepathyMarkerReader(func(m telepathyMarkerMessage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		sent, err := client.SendTelepathy(ctx, taskID, content, false, telepathySourceMarker)
+		sent, err := client.SendTelepathy(ctx, taskID, m.Content, m.Kind, false, telepathySourceMarker)
 		if err != nil {
 			logger.Warn("telepathy marker not sent", "error", err)
 			return
@@ -144,13 +150,13 @@ func telepathyMarkersFromContext(ctx context.Context) *telepathyMarkerReader {
 
 // dispatch sends off the drain loop, so a slow server never stalls the
 // transcript.
-func (r *telepathyMarkerReader) dispatch(fire []string) {
-	for _, content := range fire {
+func (r *telepathyMarkerReader) dispatch(fire []telepathyMarkerMessage) {
+	for _, m := range fire {
 		r.wg.Add(1)
-		go func(content string) {
+		go func(m telepathyMarkerMessage) {
 			defer r.wg.Done()
-			r.send(content)
-		}(content)
+			r.send(m)
+		}(m)
 	}
 }
 
@@ -170,7 +176,13 @@ func (r *telepathyMarkerReader) Wait(d time.Duration) {
 	}
 }
 
-func newTelepathyMarkerReader(send func(content string)) *telepathyMarkerReader {
+// telepathyMarkerMessage is one marker line: its message and its kind.
+type telepathyMarkerMessage struct {
+	Content string
+	Kind    string
+}
+
+func newTelepathyMarkerReader(send func(m telepathyMarkerMessage)) *telepathyMarkerReader {
 	return &telepathyMarkerReader{partial: map[string]*strings.Builder{}, inFence: map[string]bool{}, sent: map[string]bool{}, send: send}
 }
 
@@ -210,7 +222,7 @@ func (r *telepathyMarkerReader) Seal() {
 		return
 	}
 	r.mu.Lock()
-	var fire []string
+	var fire []telepathyMarkerMessage
 	for kind, b := range r.partial {
 		if b.Len() == 0 {
 			continue
@@ -225,8 +237,8 @@ func (r *telepathyMarkerReader) Seal() {
 	r.dispatch(fire)
 }
 
-func (r *telepathyMarkerReader) judgeLocked(kind string, lines []string) []string {
-	var fire []string
+func (r *telepathyMarkerReader) judgeLocked(kind string, lines []string) []telepathyMarkerMessage {
+	var fire []telepathyMarkerMessage
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
@@ -236,45 +248,50 @@ func (r *telepathyMarkerReader) judgeLocked(kind string, lines []string) []strin
 		if r.inFence[kind] {
 			continue
 		}
-		content, ok := parseTelepathyMarker(line)
+		m, ok := parseTelepathyMarker(line)
 		// The same message in thinking and then in the reply text, or
 		// repeated, is sent once.
-		if !ok || r.fired >= telepathyMarkerMaxPerRun || r.sent[content] {
+		if !ok || r.fired >= telepathyMarkerMaxPerRun || r.sent[m.Content] {
 			continue
 		}
-		r.sent[content] = true
+		r.sent[m.Content] = true
 		r.fired++
-		fire = append(fire, content)
+		fire = append(fire, m)
 	}
 	return fire
 }
 
 // parseTelepathyMarker accepts a line that starts (after up to three spaces
-// of indent, as Markdown allows) with the marker, a space, and a message.
-// The marker anywhere else in a line, inline code, a quote or a list item
-// does not count.
-func parseTelepathyMarker(line string) (string, bool) {
+// of indent, as Markdown allows) with a marker, a space, and a message. The
+// plain marker asks; the ":share" marker shares. A marker anywhere else in a
+// line, inline code, a quote or a list item does not count.
+func parseTelepathyMarker(line string) (telepathyMarkerMessage, bool) {
 	line = strings.TrimRight(line, "\r")
 	indent := len(line) - len(strings.TrimLeft(line, " "))
 	if indent > 3 {
-		return "", false
+		return telepathyMarkerMessage{}, false
 	}
 	rest := line[indent:]
-	for _, marker := range []string{telepathyMarker, telepathyMarkerASCII} {
-		if !strings.HasPrefix(rest, marker) {
+	for _, marker := range []struct{ text, kind string }{
+		{telepathyMarker, telepathyKindAsk},
+		{telepathyMarkerASCII, telepathyKindAsk},
+		{telepathyMarkerShare, telepathyKindShare},
+		{telepathyMarkerShareASCII, telepathyKindShare},
+	} {
+		if !strings.HasPrefix(rest, marker.text) {
 			continue
 		}
-		after := rest[len(marker):]
+		after := rest[len(marker.text):]
 		if after == "" || (after[0] != ' ' && after[0] != '\t') {
-			return "", false
+			return telepathyMarkerMessage{}, false
 		}
 		content := strings.TrimSpace(after)
 		if content == "" {
-			return "", false
+			return telepathyMarkerMessage{}, false
 		}
-		return content, true
+		return telepathyMarkerMessage{Content: content, Kind: marker.kind}, true
 	}
-	return "", false
+	return telepathyMarkerMessage{}, false
 }
 
 // ---------------------------------------------------------------------------
@@ -332,10 +349,11 @@ var telepathyToolDescriptors = []map[string]any{
 	{
 		"name": "telepathy_send",
 		"description": "Message the person this run works for without ending your turn. The message appears in the issue thread or chat, marked as coming from this live run, and they are notified. " +
-			"Returns at once with the message id: keep working. Their reply reaches this run at your next step as an added message that names this message. " +
-			"Use it for something only they can give you mid-run (a code shown on their phone, a quick yes or no) or to answer a question they asked into this run. " +
-			"Set sensitive_reply for a value that must not stay in the visible history, such as a sign-in code.",
-		"inputSchema": json.RawMessage(`{"type":"object","properties":{"message":{"type":"string","description":"What to tell or ask the person. Plain, short, self-contained."},"sensitive_reply":{"type":"boolean","description":"Ask for a reply that is not kept in the visible history."}},"required":["message"]}`),
+			"Returns at once with the message id: keep working on everything that does not need the answer. Their reply reaches this run at your next step as an added message that names this message. " +
+			"kind \"ask\" (default): you want something only they can give (a value, a choice, a file, a yes). kind \"share\": they should know something now (a finding, a risk, a heads-up on what you are about to do); a reply is optional. " +
+			"Also use it to answer a question they asked into this run. " +
+			"Set sensitive_reply on an ask for a value that must not stay in the visible history, such as a sign-in code.",
+		"inputSchema": json.RawMessage(`{"type":"object","properties":{"message":{"type":"string","description":"What to ask or tell the person. Plain, short, self-contained."},"kind":{"type":"string","enum":["ask","share"],"description":"ask (default): you want something from them. share: tell them something now; a reply is optional."},"sensitive_reply":{"type":"boolean","description":"On an ask: ask for a reply that is not kept in the visible history."}},"required":["message"]}`),
 	},
 	{
 		"name":        "telepathy_wait",
@@ -382,6 +400,7 @@ func (s *telepathyMCPServer) handleCall(w http.ResponseWriter, r *http.Request, 
 		Name      string `json:"name"`
 		Arguments struct {
 			Message        string `json:"message"`
+			Kind           string `json:"kind"`
 			SensitiveReply bool   `json:"sensitive_reply"`
 			ID             string `json:"id"`
 			TimeoutSeconds int    `json:"timeout_seconds"`
@@ -409,14 +428,31 @@ func (s *telepathyMCPServer) handleCall(w http.ResponseWriter, r *http.Request, 
 			toolError("message is required")
 			return
 		}
+		kind := strings.TrimSpace(params.Arguments.Kind)
+		switch kind {
+		case "", telepathyKindAsk:
+			kind = telepathyKindAsk
+		case telepathyKindShare:
+			if params.Arguments.SensitiveReply {
+				toolError("a share asks for nothing: drop sensitive_reply, or send an ask")
+				return
+			}
+		default:
+			toolError(`kind must be "ask" or "share"`)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		sent, err := s.client.SendTelepathy(ctx, s.taskID, message, params.Arguments.SensitiveReply, telepathySourceTool)
+		sent, err := s.client.SendTelepathy(ctx, s.taskID, message, kind, params.Arguments.SensitiveReply, telepathySourceTool)
 		if err != nil {
 			toolError("could not send: " + err.Error())
 			return
 		}
-		text(fmt.Sprintf("Sent (id %s). Keep working: the reply reaches this run at your next step.", sent.ID))
+		if kind == telepathyKindShare {
+			text(fmt.Sprintf("Shared (id %s). Keep working: if they reply, it reaches this run at your next step.", sent.ID))
+			return
+		}
+		text(fmt.Sprintf("Sent (id %s). Keep working on what does not need the answer: the reply reaches this run at your next step.", sent.ID))
 	case "telepathy_wait":
 		id := strings.TrimSpace(params.Arguments.ID)
 		if id == "" {

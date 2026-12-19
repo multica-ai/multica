@@ -2536,6 +2536,8 @@
   },
   "telepathy": {
     "label": "Telepathy",
+    "kind_ask": "Вопрос",
+    "kind_share": "К сведению",
     "from": "от {{name}}",
     "live": "Попадёт в текущий запуск",
     "waiting": "Агент ждёт вашего ответа",
