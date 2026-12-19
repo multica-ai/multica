@@ -76,11 +76,11 @@ func taskGitWorktreeRetentionReason(ctx context.Context, checkout, taskDir strin
 	if !filepath.IsAbs(commonDir) {
 		commonDir = filepath.Join(checkout, commonDir)
 	}
-	commonDir, err = canonicalPath(commonDir)
+	commonDir, err = filepath.EvalSymlinks(commonDir)
 	if err != nil {
 		return "repository worktrees unavailable", err
 	}
-	root, err := canonicalPath(taskDir)
+	root, err := filepath.EvalSymlinks(taskDir)
 	if err != nil {
 		return "repository worktrees unavailable", err
 	}
@@ -98,7 +98,7 @@ func taskGitWorktreeRetentionReason(ctx context.Context, checkout, taskDir strin
 			continue
 		}
 		found = true
-		path, err = canonicalPath(path)
+		path, err = filepath.EvalSymlinks(path)
 		if err != nil {
 			// Stale registrations are retained too; inspection never prunes.
 			return "repository worktrees unavailable", err

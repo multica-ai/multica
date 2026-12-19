@@ -270,6 +270,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	h.resolveAppAutopilotInboxTitles(r.Context(), filters.WorkspaceID, hidden, resp.Items)
 	if resp.HasMore {
 		last := rows[len(rows)-1].InboxItem
 		encoded, _ := json.Marshal(archivedInboxCursor{Time: last.CreatedAt.Time.Format(time.RFC3339Nano), ID: uuidToString(last.ID), Scope: scope})

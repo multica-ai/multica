@@ -41,6 +41,7 @@
     "changelog": "変更ログ",
     "discord": "Discord",
     "star_on_github": "GitHub でスターする",
+    "starred_on_github": "GitHub でスター済み",
     "feedback": "フィードバック",
     "server_version": "サーバーバージョン {{version}}"
   },
@@ -71,7 +72,16 @@
     "star": "Star",
     "star_label": "GitHub で Multica にスターする",
     "later": "あとで",
-    "close": "閉じる"
+    "close": "閉じる",
+    "title_agents_other": "エージェントがタスクを {{count}} 件完了しました",
+    "body_direct": "Multica がお役に立っていたら、ワンクリックで GitHub にスターを付けられます。",
+    "body_fallback": "ローカルの gh でスターを付けられませんでした。GitHub を直接開けます。",
+    "starring": "スター中...",
+    "open_github": "GitHub を開く",
+    "dont_ask_again": "今後表示しない",
+    "starred_title": "Multica へのスターありがとうございます",
+    "starred_body": "ローカルの gh CLI から GitHub にスターを付けました。",
+    "dismiss_failed": "設定を保存できませんでした。もう一度お試しください。"
   },
   "workspace_loader": {
     "loading_workspace": "ワークスペースを読み込み中…",

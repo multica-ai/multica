@@ -199,11 +199,20 @@ export interface IssueAutopilotOrigin {
   webhook_event?: string;
 }
 
+export interface IssueRunOutcome {
+  target_type: "agent" | "squad" | (string & {});
+  target_id: string;
+  status: "queued" | "coalesced" | "deferred" | "blocked" | (string & {});
+  reason_code: string;
+}
+
 export interface Issue {
  blocked_by?: IssueBlocker[];
  blocked_count?: number;
  /** The issues waiting on this one. Only the detail read carries it. */
  blocking?: IssueBlocker[];
+ /** Caller-only run dispatch outcome on create/update responses. */
+ run_outcome?: IssueRunOutcome;
   id: string;
   workspace_id: string;
   number: number;

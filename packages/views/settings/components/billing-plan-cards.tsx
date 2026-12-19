@@ -269,6 +269,7 @@ export function BillingPlanCards({
       t(($) => $.workspace.upgrade.features.business_app_calls),
       t(($) => $.workspace.upgrade.features.business_storage),
       t(($) => $.workspace.upgrade.features.business_dashboard),
+      t(($) => $.workspace.upgrade.features.business_secret_scanning),
     ],
   };
 

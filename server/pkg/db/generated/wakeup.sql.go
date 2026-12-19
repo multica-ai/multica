@@ -432,6 +432,14 @@ SELECT
     ),
     COALESCE($24::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE $4::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = $4
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -481,6 +489,11 @@ type CreateWakeupTaskParams struct {
 // COALESCE keeps the column's gen_random_uuid() default reachable, so a caller
 // that passes no id still inserts — it just gets a random v4, exactly as before.
 // The same pattern is used by every INSERT listed in pkg/dbid's write table.
+// trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+// takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+// the comment is gone. The check reads enqueue_agent, so it runs after
+// lock_task_owner_rows has locked the issue: a comment delete holds the issue
+// and then the comment, and locking the comment first would deadlock with it.
 func (q *Queries) CreateWakeupTask(ctx context.Context, arg CreateWakeupTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createWakeupTask,
 		arg.AgentID,

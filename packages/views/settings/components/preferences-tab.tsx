@@ -88,6 +88,7 @@ export function PreferencesTab() {
           <StickyCommentBarRow />
           <RunningAgentReplyRow />
           <CommentImageLayoutRow />
+          <AutoFoldAgentHandoffsRow />
           <AutoFoldLongCommentsRow />
           <FloatingChatRow />
           <QuickChatAgentRow />
@@ -243,6 +244,26 @@ function CommentImageLayoutRow() {
           ]}
         />
       </div>
+    </SettingsRow>
+  );
+}
+
+function AutoFoldAgentHandoffsRow() {
+  const { t } = useT("settings");
+  const autoFold = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
+  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
+  const label = t(($) => $.preferences.auto_fold_agent_handoffs.title);
+  return (
+    <SettingsRow
+      anchor="auto-fold-agent-handoffs"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_agent_handoffs.hint)}
+    >
+      <Switch
+        checked={autoFold}
+        onCheckedChange={setAutoFold}
+        aria-label={label}
+      />
     </SettingsRow>
   );
 }

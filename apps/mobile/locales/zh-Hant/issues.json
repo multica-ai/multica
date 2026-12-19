@@ -357,5 +357,31 @@
     "open_file": "開啟 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 則新訊息"
+  "jump_new_other": "{{count}} 則新訊息",
+  "parked": {
+    "banner_agent": "{{name}} 尚未啟動 · {{status}} 不會自動執行",
+    "banner_move_and_start": "移至待辦並啟動",
+    "create_hint": "{{name}} 在「{{status}}」中不會自動啟動",
+    "switch_to_todo": "切換為待辦",
+    "assign_alert_title": "任務位於「{{status}}」",
+    "assign_alert_message": "在「{{status}}」中指派給 {{name}} 不會自動啟動執行。",
+    "assign_keep_parked": "僅在「{{status}}」中指派",
+    "assign_move_and_start": "移至待辦並啟動",
+    "handoff_alert_title": "移至「{{status}}」並交接？",
+    "handoff_alert_message": "依專案工作流規則，移至「{{status}}」會將此任務交接給 {{name}}。",
+    "handoff_alert_confirm": "移動並交接"
+  },
+  "handoff_fold": {
+    "single_dispatch": "1 則內部交接 · {{from}} 指派給 {{to}}",
+    "single_leader": "1 則內部交接 · {{from}} 交回 {{to}}",
+    "single_to": "1 則內部交接 · {{from}} 交給 {{to}}",
+    "single_generic": "1 則內部交接 · {{from}}",
+    "group_rounds_other": "{{count}} 則內部交接 · {{first}} ⇄ {{second}}（{{rounds}} 輪互審）",
+    "group_pair_other": "{{count}} 則內部交接 · {{first}}、{{second}}",
+    "group_generic_other": "{{count}} 則小隊內部交接",
+    "collapse_bar": "收合 · {{summary}}",
+    "show_all": "檢視過程 ({{count}})",
+    "show_remaining": "展開剩餘 ({{count}})",
+    "hide_all": "收合過程"
+  }
 }

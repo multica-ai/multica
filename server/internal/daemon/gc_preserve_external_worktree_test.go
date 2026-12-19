@@ -143,3 +143,20 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 		t.Fatalf("GC removed task after worktree inspection failed: %v", err)
 	}
 }
+
+func TestTaskGitWorktreeRetentionDirectoryMetadata(t *testing.T) {
+	root := t.TempDir()
+	repo := newPushedGCTestCheckout(t, root, "workdir")
+	if reason, err := taskGitWorktreeRetentionReason(t.Context(), repo, root); reason != "" || err != nil {
+		t.Fatalf("clean primary checkout retained: %q, %v", reason, err)
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGitForGC(t, repo, "worktree", "add", "--detach", linked)
+	if reason, err := taskGitWorktreeRetentionReason(t.Context(), repo, root); reason != "external linked worktree" || err != nil {
+		t.Fatalf("external checkout metadata not protected: %q, %v", reason, err)
+	}
+	runGitForGC(t, repo, "worktree", "remove", linked)
+	if reason, err := taskGitWorktreeRetentionReason(t.Context(), repo, root); reason != "" || err != nil {
+		t.Fatalf("released metadata retained: %q, %v", reason, err)
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
@@ -224,19 +225,13 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 	}
 }
 
-// prSnapshotStaleThreshold is how old an open PR's last successful fetch may be
-// before the card greys it out as stale. Healthy pipelines refresh open PRs at
-// least every sweep interval (~10m), so crossing 30m means refreshes are not
-// landing (GitHub outage, revoked key) and the shown data is last-known.
-const prSnapshotStaleThreshold = 30 * time.Minute
-
 func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnabled bool) GitHubPullRequestResponse {
 	snapshotAvailable := currentGitHubSnapshotAvailable(
 		snapshotEnabled, p.HeadSha, p.SnapshotHeadSha, p.SnapshotFetchedAt,
 	)
 	stale := false
 	if snapshotAvailable && (p.State == "open" || p.State == "draft") {
-		stale = time.Since(p.SnapshotFetchedAt.Time) > prSnapshotStaleThreshold
+		stale = time.Since(p.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
 	}
 	failedNames := p.FailedCheckNames
 	if failedNames == nil {
@@ -1274,13 +1269,20 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 		// older than the view TTL, kick an async refresh. Non-blocking — the
 		// current (possibly stale) response is returned immediately and the
 		// fresh snapshot arrives via the pull_request:updated realtime event.
-		h.PRRefresh.MaybeEnqueueOnView(
+		// Merged and closed cards show only their state, so viewing them never
+		// spends a refresh (MUL-11316), as with the wakeup triggers.
+		if row.State != "open" && row.State != "draft" {
+			continue
+		}
+		if h.PRRefresh.MaybeEnqueueOnView(
 			row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
 			row.SnapshotFetchedAt.Time,
 			row.SnapshotFetchedAt.Valid &&
 				row.SnapshotHeadSha != "" &&
 				row.SnapshotHeadSha == row.HeadSha,
-		)
+		) {
+			h.Metrics.RecordGitHubPRSnapshotViewRefresh()
+		}
 	}
 	// PRs from token-based providers (Forgejo / Gitea / GitLab) share the same
 	// card list. They live in their own provider-tagged tables, so they merge
@@ -1314,6 +1316,7 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	} else {
 		autoLink = &status
 	}
+	h.Metrics.RecordIssuePullRequestList(len(out) == 0)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
 		"auto_complete": prAutoCompleteToResponse(decision),

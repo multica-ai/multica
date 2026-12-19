@@ -347,7 +347,7 @@ func archiveStaleTaskFailedInbox(
 	for i, row := range rows {
 		recipients[i] = inboxArchivedRecipient{Type: row.RecipientType, ID: row.RecipientID}
 	}
-	count := publishInboxBatchArchived(bus, workspaceID, issueID, recipients)
+	count := publishInboxBatchArchived(bus, workspaceID, issueID, "issue_status_terminal", recipients)
 
 	slog.Info("auto-archive task_failed inbox: archived stale rows",
 		"workspace_id", workspaceID, "issue_id", issueID,
@@ -379,12 +379,14 @@ type inboxArchivedRecipient struct {
 }
 
 // publishInboxBatchArchived sends one inbox:batch-archived per member
-// recipient, so connected clients drop the archived rows. Returns the number
-// of recipients notified.
+// recipient, so connected clients drop the archived rows. reason tells the
+// client why (see packages/core/inbox/auto-archive.ts). Returns the number of
+// recipients notified.
 func publishInboxBatchArchived(
 	bus *events.Bus,
 	workspaceID string,
 	issueID string,
+	reason string,
 	rows []inboxArchivedRecipient,
 ) int {
 	// A recipient can hold several rows for one issue.
@@ -405,7 +407,7 @@ func publishInboxBatchArchived(
 				"recipient_id": recipientID,
 				"count":        int64(count),
 				"issue_id":     issueID,
-				"reason":       "issue_status_terminal",
+				"reason":       reason,
 			},
 		})
 	}
@@ -892,9 +894,14 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if !ok {
 			return
 		}
-		issue, ok := payload["issue"].(handler.IssueResponse)
+		// Issues created via handler use IssueResponse; autopilot-created issues
+		// use map[string]any (see service/autopilot.go → IssueToMap).
+		issue, ok := extractIssueFields(payload["issue"])
 		if !ok {
 			return
+		}
+		if issue.WorkspaceID == "" {
+			issue.WorkspaceID = e.WorkspaceID
 		}
 
 		// Track who already got notified to avoid duplicates
@@ -1156,22 +1163,35 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType, commentType, sourceTaskID string
+		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
+		var parentID, answeredQuestionID string
+		var isQuestion bool
 		switch c := payload["comment"].(type) {
 		case handler.CommentResponse:
 			issueID = c.IssueID
 			commentID = c.ID
 			commentContent = c.Content
 			authorType = c.AuthorType
+			authorID = c.AuthorID
 			commentType = c.Type
 			if c.SourceTaskID != nil {
 				sourceTaskID = *c.SourceTaskID
+			}
+			if c.ParentID != nil {
+				parentID = *c.ParentID
+			}
+			// Questions and answers are only written through the HTTP
+			// handler, so only this payload shape carries them.
+			isQuestion = len(c.Question) > 0
+			if len(c.QuestionAnswer) > 0 && c.ParentID != nil {
+				answeredQuestionID = *c.ParentID
 			}
 		case map[string]any:
 			issueID, _ = c["issue_id"].(string)
 			commentID, _ = c["id"].(string)
 			commentContent, _ = c["content"].(string)
 			authorType, _ = c["author_type"].(string)
+			authorID, _ = c["author_id"].(string)
 			commentType, _ = c["type"].(string)
 			switch st := c["source_task_id"].(type) {
 			case string:
@@ -1227,6 +1247,19 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 				issueTitle, commentContent, skip, commentDetails)
 		}
 
+		// An agent question (MUL-7067) goes to the one person it is for as an
+		// action item, like a mention: that person gets agent_question instead
+		// of new_comment. An answer retires that item.
+		if isQuestion && authorType == "agent" {
+			if recipient := deliverAgentQuestion(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, commentDetails, parentID, sourceTaskID); recipient != "" {
+				mentioned[recipient] = true
+			}
+		}
+		if answeredQuestionID != "" {
+			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
+		}
+
 		// Turn-Boundary delivery (MUL-10815):
 		//   - Agent comments with @member/@all cross the human boundary
 		//     immediately; mark the cursor settled so task completion does not
@@ -1241,7 +1274,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		newCommentDetails := commentDetails
 		if authorType == "agent" {
 			switch {
-			case hasHumanMention(mentions):
+			case hasHumanMention(mentions) || isQuestion:
 				if commentID != "" {
 					markIssueCommentSettled(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
 				}
@@ -1257,6 +1290,15 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,
 			newCommentDetails)
+
+		// Auto-subscribe @mentioned members AFTER dispatching notifications for
+		// this comment so existing subscriptions (issue, delegated, project)
+		// receive this comment's new_comment normally while newly mentioned
+		// members who muted mentions start following from subsequent comments.
+		if authorID == "" {
+			authorID = e.ActorID
+		}
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, mentions)
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.

@@ -12,12 +12,18 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
+const liveMax = fieldlimit.DocLiveMaxChars
 const docMax = fieldlimit.DocContentMaxChars
 
 func wantDocContentTooLong(t *testing.T, resp *testutil.Response, actual int) {
 	t.Helper()
+	wantDocTooLong(t, resp, docMax, actual)
+}
+
+func wantDocTooLong(t *testing.T, resp *testutil.Response, limit, actual int) {
+	t.Helper()
 	body := resp.Want(http.StatusRequestEntityTooLarge).Map()
-	if body["code"] != "field_too_long" || body["field"] != "content" || body["max_chars"] != float64(docMax) {
+	if body["code"] != "field_too_long" || body["field"] != "content" || body["max_chars"] != float64(limit) {
 		t.Fatalf("too-long response = %v", body)
 	}
 	if actual > 0 && body["actual_chars"] != float64(actual) {
@@ -53,7 +59,7 @@ func TestDocContentLimit(t *testing.T) {
 
 	doc := createDocForTest(t)
 	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": strings.Repeat("x", docMax+1)}), docMax+1)
-	// Counted in characters: CJK text at the limit is 192 KiB and still fits.
+	// Counted in characters: CJK text at the limit is 768 KiB and still fits.
 	patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "Status: draft " + strings.Repeat("界", docMax-14)}).Want(http.StatusOK)
 
 	wantDocContentTooLong(t, editDoc(t, doc.ID, collab.TextEdit{OldText: "draft", NewText: "ready!"}), docMax+1)
@@ -66,10 +72,10 @@ func TestDocContentLimit(t *testing.T) {
 	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": docRevision(t, doc.ID), "action": "restore", "action_ref": 1}), docMax+1)
 
 	// 413 is what ends a live session the service cannot store.
-	wantDocContentTooLong(t, testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/internal/collab/docs/"+doc.ID+"/store", map[string]any{
+	wantDocTooLong(t, testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/internal/collab/docs/"+doc.ID+"/store", map[string]any{
 		"base_revision": docRevision(t, doc.ID), "content": strings.Repeat("y", docMax+1), "ystate": "AQID",
 		"contributors": []DocContributor{{Type: "member", ID: testUserID}},
-	}), "id", doc.ID)), docMax+1)
+	}), "id", doc.ID)), liveMax, docMax+1)
 }
 
 // With live editing on, the session decides whether merged or edited text
@@ -86,8 +92,8 @@ func TestLiveDocWriteRefusedByTheSessionIsTooLong(t *testing.T) {
 	defer service.Close()
 	useCollab(t, service.URL)
 
-	wantDocContentTooLong(t, editDoc(t, doc.ID, collab.TextEdit{OldText: "Original", NewText: "Edited"}), 0)
-	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "Edited"}), 0)
+	wantDocTooLong(t, editDoc(t, doc.ID, collab.TextEdit{OldText: "Original", NewText: "Edited"}), liveMax, 0)
+	wantDocTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "Edited"}), liveMax, 0)
 }
 
 // A doc saved longer than the limit before it existed never goes through the
@@ -122,7 +128,7 @@ func TestOversizedDocFromBeforeTheLimitBypassesCollab(t *testing.T) {
 	if body := ticket.Want(http.StatusConflict).Map(); body["code"] != docTooLargeForLiveCode {
 		t.Fatalf("ticket response = %v", body)
 	}
-	wantDocContentTooLong(t, testutil.Call(t, testHandler.GetCollabDoc, withURLParam(newRequest("GET", "/internal/collab/docs/"+doc.ID, nil), "id", doc.ID)), docMax+100)
+	wantDocTooLong(t, testutil.Call(t, testHandler.GetCollabDoc, withURLParam(newRequest("GET", "/internal/collab/docs/"+doc.ID, nil), "id", doc.ID)), liveMax, docMax+100)
 	testutil.Call(t, testHandler.GetDoc, withURLParam(newRequest("GET", "/api/docs/"+doc.ID+"?flush=true", nil), "id", doc.ID)).Want(http.StatusOK)
 
 	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": stored + "b"}), docMax+101)
@@ -141,13 +147,13 @@ func TestOversizedDocFromBeforeTheLimitBypassesCollab(t *testing.T) {
 	}
 
 	// Cut under the limit: live editing again.
-	patchDoc(t, doc.ID, map[string]any{"base_revision": docRevision(t, doc.ID), "content": "M" + strings.Repeat("a", docMax-1)}).Want(http.StatusOK)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": docRevision(t, doc.ID), "content": "M" + strings.Repeat("a", liveMax-1)}).Want(http.StatusOK)
 	var resp DocCollabTicketResponse
 	testutil.Call(t, testHandler.CreateDocCollabTicket, withURLParam(newRequest("POST", "/api/docs/"+doc.ID+"/collab-ticket", nil), "id", doc.ID)).Want(http.StatusOK).JSON(&resp)
 	if !resp.Enabled {
 		t.Fatalf("a doc under the limit must get a ticket: %+v", resp)
 	}
-	editDoc(t, doc.ID, collab.TextEdit{OldText: "M", NewText: "Mark"}).Want(http.StatusOK)
+	editDoc(t, doc.ID, collab.TextEdit{OldText: "M", NewText: "Z"}).Want(http.StatusOK)
 	if got := sessionCalls(); len(got) != 1 || got[0] != "/internal/documents/doc:"+doc.ID+"/edit" {
 		t.Fatalf("a doc under the limit must be edited through the service: %v", got)
 	}
@@ -162,7 +168,7 @@ func TestDocWriteBasedOnARevisionOverTheLimitIsAConflict(t *testing.T) {
 	}
 	doc := createDocForTest(t)
 	patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": "# First\n\nCut down"}).Want(http.StatusOK)
-	dbfx.Exec(t, `UPDATE doc_revision SET content = $1 WHERE doc_id = $2 AND revision = 1`, strings.Repeat("<p>x</p>", docMax/8+1), doc.ID)
+	dbfx.Exec(t, `UPDATE doc_revision SET content = $1 WHERE doc_id = $2 AND revision = 1`, strings.Repeat("<p>x</p>", liveMax/8+1), doc.ID)
 
 	var mu sync.Mutex
 	var calls []string
@@ -193,7 +199,7 @@ func TestOversizedDocKeepsItsLengthInWiderCharacters(t *testing.T) {
 		t.Skip("database not available")
 	}
 	doc := createDocForTest(t)
-	const stored = 100_000
+	const stored = 300_000
 	dbfx.Exec(t, `UPDATE doc SET content = $1 WHERE id = $2`, strings.Repeat("a", stored), doc.ID)
 	var updated DocWriteResponse
 	editDoc(t, doc.ID, collab.TextEdit{OldText: "a", NewText: "🙂", ReplaceAll: true}).Want(http.StatusOK).JSON(&updated)
@@ -202,4 +208,82 @@ func TestOversizedDocKeepsItsLengthInWiderCharacters(t *testing.T) {
 	}
 	// Growing it by one character is still refused.
 	wantDocContentTooLong(t, patchDoc(t, doc.ID, map[string]any{"base_revision": updated.Revision, "content": updated.Content + "🙂"}), stored+1)
+}
+
+func TestDocTransitionsAcrossLiveLimit(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	doc := createDocForTest(t)
+	long := "MARK" + strings.Repeat("界", liveMax)
+	var mu sync.Mutex
+	var calls []string
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.URL.Path)
+		if r.URL.Path != "/internal/documents/doc:"+doc.ID+"/detach" || r.ContentLength > 10 {
+			t.Errorf("unexpected live payload: %s (%d bytes)", r.URL.Path, r.ContentLength)
+		}
+		_, _ = w.Write([]byte(`{"status":"detached"}`))
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 1, "content": long}).Want(http.StatusOK)
+	editDoc(t, doc.ID, collab.TextEdit{OldText: "MARK", NewText: "MARK!"}).Want(http.StatusOK)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 3, "content": long + "!"}).Want(http.StatusOK)
+	ticket := testutil.Call(t, testHandler.CreateDocCollabTicket, withURLParam(newRequest("POST", "/", nil), "id", doc.ID))
+	if ticket.Want(http.StatusConflict).Map()["code"] != docTooLargeForLiveCode {
+		t.Fatal("expected solo editing")
+	}
+	// A racing live store must never receive a long merge base.
+	stale := testutil.Call(t, testHandler.StoreCollabDoc, withURLParam(newRequest("POST", "/", map[string]any{
+		"base_revision": 1, "content": "Stale", "ystate": "AQID", "contributors": []DocContributor{{Type: "member", ID: testUserID}},
+	}), "id", doc.ID))
+	wantDocTooLong(t, stale, liveMax, liveMax+5)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 4, "content": "Small"}).Want(http.StatusOK)
+	editDoc(t, doc.ID, collab.TextEdit{OldText: "Small", NewText: long}).Want(http.StatusOK)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 6, "content": "Small"}).Want(http.StatusOK)
+	dbfx.Exec(t, `UPDATE doc_version SET content = $1 WHERE doc_id = $2 AND number = 1`, long, doc.ID)
+	patchDoc(t, doc.ID, map[string]any{"base_revision": 7, "action": "restore", "action_ref": 1}).Want(http.StatusOK)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 3 {
+		t.Fatalf("expected detach for write, edit and restore only: %v", calls)
+	}
+}
+
+func TestDocDetachRequiresAcknowledgementAndCurrentRevision(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	doc := createDocForTest(t)
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/detach") {
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+		if r.Header.Get(collab.SecretHeader) == "" {
+			t.Error("missing secret")
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer service.Close()
+	useCollab(t, service.URL)
+	body := map[string]any{"base_revision": 1, "content": strings.Repeat("x", liveMax+1)}
+	patchDoc(t, doc.ID, body).Want(http.StatusServiceUnavailable)
+	if docRevision(t, doc.ID) != 1 {
+		t.Fatal("wrote without detaching")
+	}
+	flushed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := testPool.Exec(r.Context(), `UPDATE doc SET revision=2, content='Live change' WHERE id=$1`, doc.ID); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"status":"detached"}`))
+	}))
+	defer flushed.Close()
+	useCollab(t, flushed.URL)
+	patchDoc(t, doc.ID, body).Want(http.StatusConflict)
+	if docRevision(t, doc.ID) != 2 {
+		t.Fatal("overwrote concurrent edit")
+	}
 }

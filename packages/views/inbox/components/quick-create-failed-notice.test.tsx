@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxItem } from "@multica/core/types";
 import en from "../../locales/en/inbox.json";
@@ -25,7 +25,7 @@ vi.mock("../../i18n", () => ({
 import { ApiError } from "@multica/core/api";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
-import { openQuickCreateFullForm } from "./quick-create-recovery";
+import { openQuickCreateFullForm, resubmitQuickCreate } from "./quick-create-recovery";
 
 // A real runtime failure: the daemon joins the stderr tail onto one short
 // line, which still belongs under "Technical details", not in the body.
@@ -199,7 +199,7 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
   });
 
   it("opens the full form as an isolated draft with the original fields and squad", async () => {
-    openQuickCreateFullForm(item({ details: fullDetails }));
+    openQuickCreateFullForm(item({ details: fullDetails }), vi.fn());
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     expect(modalOpen).toHaveBeenCalledWith("create-issue", {
@@ -219,7 +219,7 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
   // and neither dialog would show that parent, so the user could not submit.
   it.each([404, 403])("drops a parent issue the server answers %i for", async (status) => {
     getIssue.mockRejectedValue(new ApiError("parent issue not found", status, ""));
-    openQuickCreateFullForm(item({ details: fullDetails }));
+    openQuickCreateFullForm(item({ details: fullDetails }), vi.fn());
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     const data = modalOpen.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -242,8 +242,8 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
   it("opens only the latest click when an earlier lookup resolves after it", async () => {
     let resolveFirst: (v: unknown) => void = () => {};
     getIssue.mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)));
-    openQuickCreateFullForm(item({ details: fullDetails }));
-    openQuickCreateFullForm(item({ details: { ...fullDetails, priority: "low" } }));
+    openQuickCreateFullForm(item({ details: fullDetails }), vi.fn());
+    openQuickCreateFullForm(item({ details: { ...fullDetails, priority: "low" } }), vi.fn());
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     resolveFirst({ id: "parent-1", identifier: "DEV-3" });
@@ -255,7 +255,7 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
   it("does not open the dialog once the user has switched workspace", async () => {
     let resolveParent: (v: unknown) => void = () => {};
     getIssue.mockReturnValueOnce(new Promise((resolve) => (resolveParent = resolve)));
-    openQuickCreateFullForm(item({ details: fullDetails }));
+    openQuickCreateFullForm(item({ details: fullDetails }), vi.fn());
 
     setCurrentWorkspace("other", "workspace-2");
     resolveParent({ id: "parent-1", identifier: "DEV-3" });
@@ -278,7 +278,7 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
       content_type: "image/png",
     }));
     getAttachment.mockImplementationOnce(async () => {
-      throw new Error("not found");
+      throw new ApiError("not found", 404, "");
     });
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
@@ -287,4 +287,69 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
     const data = modalOpen.mock.calls[0]?.[1] as { initial_attachments?: Array<{ attachment: { id: string } }> };
     expect(data.initial_attachments?.map((u) => u.attachment.id)).toEqual(["att-1"]);
   });
+
+  it.each([
+    ["agent", resubmitQuickCreate], ["manual", openQuickCreateFullForm],
+  ] as const)("keeps %s recovery closed after a transient attachment failure and lets the user retry", async (_mode, recover) => {
+    const onError = vi.fn();
+    const notice = item({ details: { ...fullDetails, attachment_ids: ["att-1", "att-2"] } as unknown as InboxItem["details"] });
+    getAttachment.mockImplementation(async (id: string) => {
+      if (id === "att-2") throw new ApiError("temporary failure", 503, "");
+      return { id, filename: "spec.txt", url: `/uploads/${id}`, size_bytes: 12 };
+    });
+    await act(async () => { recover(notice, onError); });
+    expect(modalOpen).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    getAttachment.mockImplementation(async (id: string) => ({ id, filename: "spec.txt", url: `/uploads/${id}`, size_bytes: 12 }));
+    recover(notice, onError);
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
+    const data = modalOpen.mock.calls[0]?.[1] as { initial_attachments: Array<{ attachment: { id: string } }> };
+    expect(data.initial_attachments.map((upload) => upload.attachment.id)).toEqual(["att-1", "att-2"]);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([new TypeError("network down"), new ApiError("expired session", 401, ""), new ApiError("rate limited", 429, "")])(
+    "does not confuse a temporary lookup failure with a missing attachment", async (error) => {
+      const onError = vi.fn();
+      getAttachment.mockRejectedValue(error);
+      openQuickCreateFullForm(item({ details: { ...fullDetails, attachment_ids: ["att-1"] } as unknown as InboxItem["details"] }), onError);
+      await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+      expect(modalOpen).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([403, 404])("still skips an attachment that is permanently unavailable (%i)", async (status) => {
+    const onError = vi.fn();
+    getAttachment.mockRejectedValue(new ApiError("unavailable", status, ""));
+    openQuickCreateFullForm(item({ details: { ...fullDetails, attachment_ids: ["att-gone"] } as unknown as InboxItem["details"] }), onError);
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
+    expect(modalOpen.mock.calls[0]?.[1]).not.toHaveProperty("initial_attachments");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+
+  it.each(["workspace switch", "newer recovery"])("ignores a late attachment failure after %s", async (change) => {
+    let rejectFirst!: (error: Error) => void;
+    const onError = vi.fn();
+    getAttachment.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject; }));
+    openQuickCreateFullForm(item({ details: { ...fullDetails, attachment_ids: ["att-1"] } as unknown as InboxItem["details"] }), onError);
+    if (change === "workspace switch") setCurrentWorkspace("other", "workspace-2");
+    else openQuickCreateFullForm(item({ details: {} }), vi.fn());
+    await act(async () => { rejectFirst(new Error("late network error")); });
+    expect(onError).not.toHaveBeenCalled();
+    expect(modalOpen).toHaveBeenCalledTimes(change === "workspace switch" ? 0 : 1);
+  });
+
+
+  it.each(["", "different-upload"])("does not silently omit an unreadable attachment response (%s)", async (id) => {
+    const onError = vi.fn();
+    getAttachment.mockResolvedValue({ id, filename: "spec.txt", url: "/uploads/spec", size_bytes: 12 });
+    await act(async () => {
+      openQuickCreateFullForm(item({ details: { ...fullDetails, attachment_ids: ["att-1"] } as unknown as InboxItem["details"] }), onError);
+    });
+    expect(modalOpen).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
 });

@@ -49,16 +49,22 @@ func (h *Handler) loadToolDetailsAudience(ctx context.Context, agentID pgtype.UU
 	if err != nil {
 		return closedToolDetailsAudience, err
 	}
-	if row.ToolDetailsVisibility != toolDetailsRestricted {
-		return toolDetailsAudience{}, nil
+	return newToolDetailsAudience(row.ToolDetailsVisibility, row.Readers), nil
+}
+
+// newToolDetailsAudience builds the audience from an agent's visibility and
+// the readers its query listed.
+func newToolDetailsAudience(visibility string, readerIDs []pgtype.UUID) toolDetailsAudience {
+	if visibility != toolDetailsRestricted {
+		return toolDetailsAudience{}
 	}
-	readers := make(map[string]bool, len(row.Readers))
-	for _, id := range row.Readers {
+	readers := make(map[string]bool, len(readerIDs))
+	for _, id := range readerIDs {
 		if id.Valid {
 			readers[uuidToString(id)] = true
 		}
 	}
-	return toolDetailsAudience{restricted: true, readers: readers}, nil
+	return toolDetailsAudience{restricted: true, readers: readers}
 }
 
 // toolDetailsReader is the user a run-log read is for, or "" when the caller

@@ -130,26 +130,28 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		canAccess = allowAllAgents
 	}
 
-	// Only the fixed backlog key parks work. Leaving it for another unstarted
-	// or started status can enqueue a run; custom statuses do not inherit parking.
-	// Effective preserves built-in behavior and resolves custom terminal categories
-	// so moving to done/closed cannot start work.
+	// Per-status parking (MUL-11419): terminal statuses (done/closed categories,
+	// including custom terminal statuses) never auto-start agent or squad runs;
+	// statuses with parks_agent=true park work on assign, and leaving a parked
+	// status for any non-parked, non-terminal status promotes the issue.
 	currentStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-	prevStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, in.PrevStatus)
+	if currentStatus == issuestatus.Done || currentStatus == issuestatus.Cancelled {
+		return IssueRunTrigger{}, false
+	}
+	currentParked := issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status)
+	prevParked := in.StatusChanged && issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, in.PrevStatus)
 
 	var source RunEnqueueSource
 	switch {
 	case in.IsCreate || in.AssigneeChanged:
 		source = RunSourceAssign
-	case in.StatusChanged && prevStatus == "backlog" &&
-		currentStatus != "backlog" &&
-		currentStatus != "done" && currentStatus != "cancelled":
+	case in.StatusChanged && prevParked && !currentParked:
 		source = RunSourceStatus
 	default:
 		return IssueRunTrigger{}, false
 	}
 
-	// Triage is stricter than the backlog parking lot: backlog defers a run,
+	// Triage is stricter than a parked status: parked defers a run,
 	// Triage refuses one outright (MUL-7189 §2.3). Deciding it here is what
 	// keeps the trigger PREVIEW honest — the queue door would refuse the insert
 	// either way, but silently, and the preview would have promised a run.
@@ -164,8 +166,8 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	if issue.TriageState.Valid {
 		return declineRun(dispatch.ReasonIssueInTriage)
 	}
-	// Backlog is the parking lot: assigning into backlog never starts a run.
-	if source == RunSourceAssign && currentStatus == "backlog" {
+	// Parked status is a parking lot: assigning into it never starts a run.
+	if source == RunSourceAssign && currentParked {
 		return declineRun(dispatch.ReasonDeferred)
 	}
 

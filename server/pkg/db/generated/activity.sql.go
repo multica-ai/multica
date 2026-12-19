@@ -17,15 +17,18 @@ WHERE issue_id = $1
   AND action = 'squad_handoff'
   AND details->>'kind' = 'member'
   AND created_at > $2
+  AND details->>'comment_id' IS DISTINCT FROM $3::text
 `
 
 type CountSquadMemberHandoffsSinceParams struct {
-	IssueID pgtype.UUID        `json:"issue_id"`
-	Since   pgtype.Timestamptz `json:"since"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	ExcludeCommentID pgtype.Text        `json:"exclude_comment_id"`
 }
 
+// exclude_comment_id leaves out a replayed comment's own records.
 func (q *Queries) CountSquadMemberHandoffsSince(ctx context.Context, arg CountSquadMemberHandoffsSinceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since)
+	row := q.db.QueryRow(ctx, countSquadMemberHandoffsSince, arg.IssueID, arg.Since, arg.ExcludeCommentID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -34,7 +37,9 @@ func (q *Queries) CountSquadMemberHandoffsSince(ctx context.Context, arg CountSq
 const createActivity = `-- name: CreateActivity :one
 INSERT INTO activity_log (
     workspace_id, issue_id, actor_type, actor_id, action, details, id
-) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid()))
+)
+SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at
 `
 
@@ -48,6 +53,7 @@ type CreateActivityParams struct {
 	ID          pgtype.UUID `json:"id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) (ActivityLog, error) {
 	row := q.db.QueryRow(ctx, createActivity,
 		arg.WorkspaceID,

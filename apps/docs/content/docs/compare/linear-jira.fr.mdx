@@ -41,7 +41,7 @@ Les informations sur Linear et Jira de cette page proviennent de leur documentat
 ## Quand Multica convient mieux
 
 - **Vous payez déjà des CLI de codage.** Multica pilote les abonnements Claude Code, Codex, Cursor Agent, Copilot CLI, Kimi ou autres de vos développeurs, au lieu d'un service d'agent séparé par fournisseur.
-- **Le code et les identifiants doivent rester sur vos machines.** Les agents tournent sur les runtimes que vous connectez ; avec un Multica auto-hébergé, les données de l'espace de travail restent aussi sur vos serveurs. Voir [Modèle de sécurité](/security-model).
+- **Vous choisissez où s’exécutent les agents.** Les runtimes locaux utilisent les outils et les identifiants des machines que vous connectez. En auto-hébergement, vous gérez aussi le serveur qui conserve les journaux d’exécution et les autres données de l’espace de travail. Voir le [modèle de sécurité](/security-model).
 - **Plusieurs développeurs partagent les mêmes agents.** Agents, runtimes et skills appartiennent à l'espace de travail, l'accès décide qui peut exécuter chaque agent, et le tableau montre quel agent travaille sur quoi. Voir [Partager un pool d'agents dans une équipe](/team-agent-pool).
 - **Vous voulez voir exactement ce qu'a fait un agent.** Les appels d'outils et les commandes de chaque exécution restent sur la tâche, et vous pouvez [réorienter une exécution](/mentioning-agents#réorienter-un-agent-en-cours-dexécution) pendant qu'elle travaille.
 - **La revue est une étape, pas une réflexion après coup.** Les agents livrent en `in_review` ; un [workflow](/workflows) peut confier le résultat à un agent de revue ou à un collègue, et le renvoyer en cas de rejet.

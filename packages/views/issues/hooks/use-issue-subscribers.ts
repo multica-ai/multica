@@ -17,7 +17,7 @@ import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 // barrel drags the client singleton and ws-client into the module graph of
 // every consumer of this hook, which measurably slowed test startup and tipped
 // an unrelated timing-sensitive suite over its waitFor budget.
-import { ApiError } from "@multica/core/api/client";
+import { ApiError } from "@multica/core/api/errors";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
 

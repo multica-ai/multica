@@ -167,6 +167,21 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 	})
 }
 
+type commentDeliveryDrainer interface {
+	DrainCommentDeliveryObligations(context.Context, int32) error
+}
+
+func runCommentDeliveryObligationSweeper(ctx context.Context, drainer commentDeliveryDrainer) {
+	sweep := func() {
+		if err := drainer.DrainCommentDeliveryObligations(ctx, 50); err != nil && ctx.Err() == nil {
+			slog.Warn("comment delivery obligation replay failed", "error", err)
+		}
+	}
+	// Recover durable input at startup, before waiting for the first tick.
+	sweep()
+	runPeriodicSweep(ctx, 5*time.Second, sweep)
+}
+
 func runRuntimeGCSweeper(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Queries, metrics *obsmetrics.BusinessMetrics, publisher runtimeGCEventPublisher) {
 	runPeriodicSweep(ctx, runtimeGCSweepInterval, func() {
 		gcRuntimes(ctx, txStarter, queries, metrics, publisher)
@@ -502,6 +517,22 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 	}
 	result.workspaceID = util.UUIDToString(runtime.WorkspaceID)
 
+	// The same drain gate manual retirement takes, before any lock that waits:
+	// a writer already holding this runtime's agent, session or task while it
+	// waits for the runtime makes this round skip instead of deadlocking, and
+	// a system-agent run pinned to another runtime keeps the runtime in place.
+	if err := service.LockRuntimeDependenciesNoWait(ctx, qtx, runtimeID); err != nil {
+		if service.IsLockNotAvailable(err) {
+			result.skipReason = obsmetrics.RuntimeGCSkipDependencyBusy
+			return result, nil
+		}
+		if errors.Is(err, service.ErrRuntimeNotDrained) {
+			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask
+			return result, nil
+		}
+		return result, fmt.Errorf("lock runtime dependencies: %w", err)
+	}
+
 	lockedAgents, err := qtx.ListUserAgentsByRuntimeForUpdate(ctx, runtimeID)
 	if err != nil {
 		return result, fmt.Errorf("lock runtime agents: %w", err)
@@ -543,7 +574,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		return result, nil
 	}
 
-	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: false})
+	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask

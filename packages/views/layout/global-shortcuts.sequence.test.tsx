@@ -92,6 +92,17 @@ describe("GlobalShortcuts sequences", () => {
     expect(adapter.push).toHaveBeenCalledWith(path);
   });
 
+  it("lets a focused preview handle G but keeps G sequences on the page", () => {
+    const { getByRole } = render(<div role="region" aria-keyshortcuts="G I"><button>Zoom</button></div>);
+    expect(press("g", {}, getByRole("button")).defaultPrevented).toBe(false);
+    expect(pageKey).toHaveBeenCalledOnce();
+    press("i");
+    expect(adapter.push).not.toHaveBeenCalled();
+    press("g");
+    press("c");
+    expect(adapter.push).toHaveBeenCalledWith("/w/chat");
+  });
+
   it("takes G then T on the Issues page without going anywhere", () => {
     press("g");
     expect(press("t").defaultPrevented).toBe(true);

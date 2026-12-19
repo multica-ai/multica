@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
@@ -323,6 +323,67 @@ describe("MulticaMcpTab", () => {
 
     // Regular member does not see the workspace scope toggle.
     expect(screen.queryByRole("button", { name: "Workspace" })).not.toBeInTheDocument();
+  });
+
+  it("keeps client options while paging and reloads them on refresh", async () => {
+    const log = {
+      id: "first",
+      client_name: "Editor",
+      tool_name: "get_issue",
+      action_kind: "read",
+      status: "ok",
+      summary: "First call",
+      created_at: "2026-04-10T10:00:00Z",
+    };
+    apiMocks.listMcpCallLogs
+      .mockResolvedValueOnce({ logs: [log], clients: ["Editor"], has_more: true, next_cursor: "older" })
+      .mockResolvedValueOnce({
+        logs: [{ ...log, id: "second", summary: "Older call" }],
+        clients: [],
+        has_more: false,
+      });
+
+    renderTab();
+    await screen.findByText("Cursor");
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Older call")).toBeInTheDocument();
+    expect(screen.getByText("First call")).toBeInTheDocument();
+    expect(apiMocks.listMcpCallLogs).toHaveBeenLastCalledWith({
+      limit: 50,
+      before: "older",
+      include_clients: false,
+    });
+    expect(screen.getByLabelText("Filter by client")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByLabelText("Filter by client")).not.toBeInTheDocument());
+    expect(apiMocks.listMcpCallLogs).toHaveBeenLastCalledWith({ limit: 50 });
+  });
+
+  it("ignores late workspace options after switching back to Mine", async () => {
+    const mine = { logs: [], clients: [], has_more: false, can_view_workspace: true };
+    let finishWorkspace!: () => void;
+    const pending = new Promise((resolve) => {
+      finishWorkspace = () => resolve({ ...mine, clients: ["Team editor"] });
+    });
+    apiMocks.listMcpCallLogs
+      .mockResolvedValueOnce(mine)
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(mine);
+
+    renderTab();
+    await screen.findByText("Cursor");
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Workspace" }));
+    expect(apiMocks.listMcpCallLogs).toHaveBeenLastCalledWith({ limit: 50, scope: "workspace" });
+    fireEvent.click(screen.getByRole("button", { name: "Mine" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+    await act(async () => {
+      finishWorkspace();
+      await pending;
+    });
+    expect(screen.queryByLabelText("Filter by client")).not.toBeInTheDocument();
   });
 
   it("shows workspace scope toggle for owners/admins and renders resource reads with caller names", async () => {

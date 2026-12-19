@@ -60,7 +60,7 @@ make selfhost
 2. 隨機生成 `JWT_SECRET`、PostgreSQL 密碼和 `MULTICA_VCS_SECRET_KEY`（自託管 Git 整合的加密金鑰）
 3. 拉取 PostgreSQL、Multica backend 和 Multica frontend 映象
 4. 建立持久化資料卷並啟動三個容器
-5. 等待 backend 開始響應健康檢查
+5. 輪詢 `/health` 約一分鐘。
 
 </Accordion>
 </Accordions>
@@ -81,10 +81,12 @@ git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
 
 ## 確認服務已經就緒 [#2-確認服務已經就緒]
 
+若一直沒有成功回應，後端容器狀態為 `exited`、`dead` 或 `restarting` 時，`make` 會報錯並印出查看記錄的命令。其他狀態或查不到狀態時，命令可能顯示 `Services are still starting` 並成功結束。導入流量前，請依照下方步驟檢查 `/readyz`。
+
 檢視容器狀態：
 
 ```bash
-docker compose -f docker-compose.selfhost.yml ps
+docker compose -f docker-compose.selfhost.yml ps --all
 ```
 
 `postgres` 顯示為 `healthy`，`backend` 和 `frontend` 應處於執行狀態。然後檢查 backend、資料庫和 migration：
@@ -205,7 +207,7 @@ curl -fsS https://api.example.com/readyz
 curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
 ```
 
-最後一條命令輸出 `daemon_server_url`，也就是 daemon 連線 API 用的地址。如果輸出的是 `localhost`，說明 `.env` 裡還是本地預設值：不要依賴從 `.env.example` 複製來的 `${FRONTEND_PORT}` 引用，把 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL` 顯式設定為公網地址，然後重建容器。
+上面的命令使用兩個網域。只用一個網域時，將 `FRONTEND_ORIGIN`、`MULTICA_APP_URL` 和 `MULTICA_PUBLIC_URL` 都設為 `https://multica.example.com`。在伺服器上檢查 `http://localhost:8080/readyz`，用公開網域檢查 `/api/config`。如果 `daemon_server_url` 指向錯誤的主機，請先檢查 `MULTICA_DAEMON_SERVER_URL`，它優先於 `MULTICA_PUBLIC_URL`。
 
 <Accordions>
 <Accordion title="daemon_server_url 怎麼確定" id="how-daemon-server-url-is-resolved">
@@ -428,13 +430,14 @@ docker compose -f docker-compose.selfhost.yml logs -f backend
 ### 用 `/readyz` 驗證，不要用 `/health`
 
 ```bash
-curl -s localhost:8080/readyz
+curl -sS -w '\nHTTP %{http_code}\n' http://localhost:8080/readyz
 # {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+# HTTP 200
 ```
 
-只要不是 HTTP 200 且兩項都是 `ok`，就說明新版本沒把 migration 跑完，先去看 backend 日誌，別急著放流量進來。
+等到 HTTP 200 且兩項檢查都是 `ok` 再導入流量。回傳 HTTP 503 時，`checks.db` 為 `error` 表示資料庫檢查失敗，`checks.migrations` 為 `unknown` 表示未能檢查遷移。`checks.migrations` 為 `out_of_date` 表示缺少必要的遷移。請查看後端和 PostgreSQL 記錄。
 
-`/health` 是 **liveness** 探針，只要程序還活著就返回 `{"status":"ok"}`，migration 失敗了它照樣是 ok。`/readyz`（`server/cmd/server/router.go` 中註冊的 `readyHandler`，`/healthz` 是它的別名）會檢查資料庫和已應用的 migration 集合，升級出問題能被它攔下來。
+`/health` 只表示 API 程序有回應，不檢查資料庫或遷移。在 Docker Compose 中，`migrate up` 失敗時，容器會在啟動 API 前結束。`/healthz` 是 `/readyz` 的別名。
 
 </Step>
 </Steps>
