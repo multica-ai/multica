@@ -2375,6 +2375,29 @@ type TaskUsageHourlyRollupState struct {
 	LastError         pgtype.Text        `json:"last_error"`
 }
 
+type TelepathyMessage struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	CommentID          pgtype.UUID        `json:"comment_id"`
+	ChatSessionID      pgtype.UUID        `json:"chat_session_id"`
+	ChatMessageID      pgtype.UUID        `json:"chat_message_id"`
+	RecipientID        pgtype.UUID        `json:"recipient_id"`
+	Source             string             `json:"source"`
+	SensitiveReply     bool               `json:"sensitive_reply"`
+	WaitUntil          pgtype.Timestamptz `json:"wait_until"`
+	ReplyAuthorID      pgtype.UUID        `json:"reply_author_id"`
+	ReplyCommentID     pgtype.UUID        `json:"reply_comment_id"`
+	ReplyChatMessageID pgtype.UUID        `json:"reply_chat_message_id"`
+	ReplySensitive     bool               `json:"reply_sensitive"`
+	ReplyValue         pgtype.Text        `json:"reply_value"`
+	ReplyDelivery      pgtype.Text        `json:"reply_delivery"`
+	RepliedAt          pgtype.Timestamptz `json:"replied_at"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}
+
 type ThemeStoreDownload struct {
 	ThemeID   string             `json:"theme_id"`
 	Downloads int64              `json:"downloads"`
