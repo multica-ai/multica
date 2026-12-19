@@ -485,6 +485,7 @@ function CommentBody({
       content: failed.content,
       parentId: failed.parentId,
       attachmentIds: failed.attachmentIds,
+      idempotencyKey: failed.idempotencyKey,
     });
   }, [failed, qc, wsId, issueId, entry.id, createComment]);
 
