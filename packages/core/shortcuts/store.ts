@@ -178,6 +178,22 @@ export function getShortcut(actionId: ShortcutActionId): ShortcutChord | null {
 }
 
 /**
+ * The action whose saved binding matches `event`, or null. A binding the
+ * reader saved outranks a default: a version that adds a default on a key they
+ * had already bound must not take that key away from the action they chose. A
+ * saved sequence is not named here; the sequence handler runs first and
+ * already owns its first key.
+ */
+export function findSavedShortcutAction(event: KeyboardEvent): ShortcutActionId | null {
+  const { overrides } = useShortcutStore.getState();
+  for (const action of SHORTCUT_ACTIONS) {
+    if (!Object.prototype.hasOwnProperty.call(overrides, action.id)) continue;
+    if (shortcutMatchesEvent(overrides[action.id] ?? null, event)) return action.id;
+  }
+  return null;
+}
+
+/**
  * Pass the recorded `event` so bindings stored in an older form that the same
  * keypress would also trigger (an Option chord saved as "©") count as taken.
  * A key that starts another action's sequence is taken too, and so is a
