@@ -44,9 +44,10 @@ export function providerSupportsMcpConfig(provider: string | undefined | null): 
 /**
  * Whether a server in the runtime's own MCP configuration beats a
  * same-named Multica server. Antigravity always loads
- * ~/.gemini/config/mcp_config.json, and its entry wins the clash, so the
- * daemon fails such a run instead of letting the runtime entry stand in. For
- * every other provider the Multica server overrides the runtime one.
+ * ~/.gemini/config/mcp_config.json, and its entry wins on overlap, so the
+ * daemon skips the duplicate managed entry and logs/surfaces a non-blocking
+ * warning while continuing with the runtime entry. For every other provider
+ * the Multica server overrides the runtime one.
  */
 export function providerRuntimeMcpWinsNameClash(
   provider: string | undefined | null,
