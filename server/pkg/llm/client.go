@@ -37,7 +37,7 @@
 // reflected here.
 //
 //   - Chat auto-titling — server/internal/handler/chat_title.go. Sends the
-//     first user message of a new chat session, verbatim and uncapped.
+//     opening 2000 runes of the first user message of a new chat session.
 //     Attachments are never included.
 //   - Chat follow-up questions, a.k.a. quick actions —
 //     server/internal/service/chat_quick_actions_generate.go.

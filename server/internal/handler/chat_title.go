@@ -162,7 +162,7 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
 	// gpt-6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, chatTitleSourceText(sourceText))
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}
@@ -188,6 +188,21 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 	return updated, true, nil
+}
+
+// chatTitleSourceMaxRunes bounds the opening message sent to the title model.
+// A title summarizes the topic, so the head carries the signal; a pasted log
+// or long body would otherwise spend tokens and latency on text the title
+// never uses.
+const chatTitleSourceMaxRunes = 2000
+
+// chatTitleSourceText clips the title source to chatTitleSourceMaxRunes.
+func chatTitleSourceText(sourceText string) string {
+	runes := []rune(sourceText)
+	if len(runes) <= chatTitleSourceMaxRunes {
+		return sourceText
+	}
+	return string(runes[:chatTitleSourceMaxRunes]) + "…"
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite
