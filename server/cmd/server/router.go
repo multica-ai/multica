@@ -2544,6 +2544,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/unsubscribe/undo", h.UndoUnsubscribeFromIssue)
 					r.Post("/read", h.MarkIssueRead)
 					r.Post("/unread", h.MarkIssueUnread)
+					r.Get("/run-preset", h.GetIssueRunPreset)
+					r.Put("/run-preset", h.SetIssueRunPreset)
 					r.Get("/wakeups", h.ListIssueWakeups)
 					r.Post("/wakeups", h.CreateIssueWakeup)
 					r.Put("/wakeups/{wakeupID}", h.CreateIssueWakeup)
@@ -2847,6 +2849,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Agents
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
+			// Agent presets: named layers of agent settings an agent inherits
+			// from (base) or lets an issue or chat select for one run.
+			r.Route("/api/agent-presets", func(r chi.Router) {
+				r.Get("/", h.ListAgentPresets)
+				r.Post("/", h.CreateAgentPreset)
+				r.Get("/{presetId}", h.GetAgentPreset)
+				r.Put("/{presetId}", h.UpdateAgentPreset)
+				r.Delete("/{presetId}", h.DeleteAgentPreset)
+			})
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
@@ -2872,6 +2883,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/dingtalk/groups", h.ListDingTalkGroupsForAgent)
 					r.Get("/skills", h.ListAgentSkills)
 					r.Put("/skills", h.SetAgentSkills)
+					r.Get("/presets", h.GetAgentPresets)
+					r.Put("/presets", h.SetAgentPresets)
 					r.Post("/skills/add", h.AddAgentSkills)
 					r.Get("/labels", h.ListLabelsForAgent)
 					r.Post("/labels", h.AttachLabelToAgent)
@@ -3025,6 +3038,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{sessionId}", func(r chi.Router) {
 					r.Get("/", h.GetChatSession)
 					r.Patch("/", h.UpdateChatSession)
+					r.Get("/run-preset", h.GetChatSessionRunPreset)
+					r.Put("/run-preset", h.SetChatSessionRunPreset)
 					r.Patch("/pin", h.SetChatSessionPinned)
 					r.Patch("/archive", h.SetChatSessionArchived)
 					r.Delete("/", h.DeleteChatSession)

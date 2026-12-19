@@ -90,6 +90,10 @@ type IssueCreateParams struct {
 	AllowDuplicate bool
 	// PRAutoCompleteDisabled is persisted before the issue becomes visible.
 	PRAutoCompleteDisabled bool
+	// RunPresetID, when valid, selects the run preset for the issue's runs.
+	// It is written inside the create transaction, before any run is queued,
+	// so the first run already uses it. The caller validates it.
+	RunPresetID pgtype.UUID
 	// Stage groups this issue into an ordered barrier group under its parent
 	// (NULL = unstaged). See issue_wakeup_system.go for the staged-barrier wake.
 	Stage pgtype.Int4
@@ -522,6 +526,14 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 			UpdatedByType: pgtype.Text{String: p.CreatorType, Valid: true}, UpdatedByID: p.CreatorID,
 		}); err != nil {
 			return IssueCreateResult{}, fmt.Errorf("set issue PR auto-complete: %w", err)
+		}
+	}
+
+	if p.RunPresetID.Valid {
+		if _, err := qtx.SetIssueRunPreset(ctx, db.SetIssueRunPresetParams{
+			IssueID: issue.ID, WorkspaceID: issue.WorkspaceID, PresetID: p.RunPresetID, SetBy: p.CreatorID,
+		}); err != nil {
+			return IssueCreateResult{}, fmt.Errorf("set issue run preset: %w", err)
 		}
 	}
 

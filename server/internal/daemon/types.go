@@ -294,6 +294,10 @@ type AgentData struct {
 	ThinkingLevel         string                     `json:"thinking_level,omitempty"`
 	ServiceTier           string                     `json:"service_tier,omitempty"`
 	DisabledRuntimeSkills []DisabledRuntimeSkillData `json:"disabled_runtime_skills,omitempty"`
+	// RunPreset names the run preset the server applied to this run, empty
+	// when none did. Logged at launch; the fields above already carry the
+	// resolved settings.
+	RunPreset string `json:"run_preset,omitempty"`
 	// RuntimeConfig is the per-provider runtime_config JSON as stored on
 	// the agent record, forwarded verbatim by the claim endpoint. The
 	// daemon decodes provider-specific fields (e.g. openclaw mode +

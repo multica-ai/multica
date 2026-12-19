@@ -465,6 +465,18 @@ deleted_agent_invocation_targets AS (
     DELETE FROM agent_invocation_target
     WHERE agent_id IN (SELECT id FROM ws_agents)
 ),
+deleted_agent_preset_bindings AS (
+    DELETE FROM agent_preset_binding WHERE workspace_id = $1
+),
+deleted_issue_run_presets AS (
+    DELETE FROM issue_run_preset WHERE workspace_id = $1
+),
+deleted_chat_session_run_presets AS (
+    DELETE FROM chat_session_run_preset WHERE workspace_id = $1
+),
+deleted_agent_presets AS (
+    DELETE FROM agent_preset WHERE workspace_id = $1
+),
 deleted_agent_skills AS (
     DELETE FROM agent_skill
     WHERE agent_id IN (SELECT id FROM ws_agents)
