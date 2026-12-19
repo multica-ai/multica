@@ -4,10 +4,11 @@ import {
   parseInboxSnoozeCandidates,
   type InboxSnoozePreset,
 } from "@multica/core/inbox/snooze";
-import type { NaturalTimeError } from "@multica/core/time/natural";
+import { isNaturalTimePrefix, type NaturalTimeError } from "@multica/core/time/natural";
 import { useModalStore } from "@multica/core/modals";
 import { useMinuteNow } from "../../common/use-now";
 import { useLocale, useT } from "../../i18n";
+import { scoreRow } from "../../search/matching";
 
 /** Shared preset search keywords across Inbox menu, Issue menu, and Command Bar. */
 export const SNOOZE_PRESET_KEYWORDS: Record<InboxSnoozePreset, string[]> = {
@@ -42,10 +43,25 @@ export function useSnoozeNow(): Date {
   return new Date(Math.max(openedAt, useMinuteNow()));
 }
 
-function matchesPreset(option: SnoozePresetChoice, queryLower: string): boolean {
-  if (option.label.toLowerCase().includes(queryLower)) return true;
-  if (option.preset.replace(/_/g, " ").includes(queryLower)) return true;
-  return option.keywords.some((kw) => kw.toLowerCase().includes(queryLower));
+/**
+ * Shared preset ranking for Inbox menu, Issue submenu, and Command Bar so the
+ * same query always orders presets identically across all three surfaces.
+ */
+function rankSnoozePresets(options: SnoozePresetChoice[], queryLower: string): SnoozePresetChoice[] {
+  if (!queryLower) return options;
+  return options
+    .map((option, index) => ({
+      option,
+      index,
+      score: scoreRow(
+        option.label,
+        [option.preset.replace(/_/g, " "), ...option.keywords],
+        queryLower,
+      ),
+    }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((entry) => entry.option);
 }
 
 export function useSnoozeChoices(query: string) {
@@ -91,13 +107,15 @@ export function useSnoozeChoices(query: string) {
     .filter(({ hint }) => !candidatePreviews.has(hint));
 
   const queryLower = trimmed.toLowerCase();
-  const filteredOptions = trimmed
-    ? options.filter((option) => matchesPreset(option, queryLower))
-    : options;
+  const filteredOptions = rankSnoozePresets(options, queryLower);
 
-  // Never show an error while the user's prefix still matches at least one preset.
+  // Never show an error while the user's prefix still matches a preset or looks
+  // like an in-progress natural time expression (e.g. "mond", "next ", "12月").
   const error: NaturalTimeError | undefined =
-    trimmed && candidates.length === 0 && filteredOptions.length === 0
+    trimmed &&
+    candidates.length === 0 &&
+    filteredOptions.length === 0 &&
+    !(parsed.error === "unrecognized" && isNaturalTimePrefix(trimmed))
       ? (parsed.error ?? "unrecognized")
       : undefined;
 

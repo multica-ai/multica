@@ -236,6 +236,41 @@ describe("WakeupCreateForm", () => {
       vi.useRealTimers();
     }
   });
+
+  it("restores custom time display when switching presets and blocks empty submission", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      await renderForm();
+      await chooseCondition("在某个时间");
+      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
+
+      const timeInput = screen.getByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...");
+      fireEvent.change(timeInput, { target: { value: "fri 3pm" } });
+
+      // Switch to 1h preset and back to custom — saved draft value must display again.
+      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 自定义时间/ }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: "1 小时后" }));
+      await waitFor(() =>
+        expect(screen.queryByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...")).toBeNull(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /在某个时间: 1 小时后/ }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: "自定义时间" }));
+
+      const restoredInput = await screen.findByPlaceholderText("试试 monday 9am、下周三下午3点、2小时后...");
+      expect((restoredInput as HTMLInputElement).value).toMatch(/12月25日|Dec 25/);
+
+      // Clearing the input must also clear draft.atCustom and reject submission.
+      fireEvent.change(restoredInput, { target: { value: "" } });
+      fireEvent.change(screen.getByLabelText("唤醒后要做什么"), { target: { value: "跟进进度" } });
+      fireEvent.click(screen.getByRole("button", { name: /创建/ }));
+      expect(screen.getByRole("alert")).toHaveTextContent("请选择未来的时间。");
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("platform conditions in the form", () => {

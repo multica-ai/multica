@@ -1299,15 +1299,19 @@ describe("SearchCommand", () => {
           "snooze:custom",
         ]);
         await user.type(screen.getByRole("combobox"), "1 day");
-        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow", "snooze:custom"]);
         await user.clear(screen.getByRole("combobox"));
         await user.type(screen.getByRole("combobox"), "in 5 weeks");
-        expect(renderedValues()).toEqual(["snooze:typed"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
         expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
         await user.clear(screen.getByRole("combobox"));
         await user.type(screen.getByRole("combobox"), "monday");
-        expect(renderedValues()).toEqual(["snooze:typed"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
         expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "mond");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
         await user.clear(screen.getByRole("combobox"));
         await user.click(await rowText("Custom..."));
         expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
@@ -1316,10 +1320,10 @@ describe("SearchCommand", () => {
       }
     });
 
-    it("parses natural language dates on the Due Date subpage", async () => {
+    it("parses natural language dates on the Due Date subpage and separates 'next week' from '7 days'", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
-        vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+        vi.setSystemTime(new Date(2026, 11, 23, 10, 0)); // Wednesday Dec 23
         const user = userEvent.setup();
         renderSearch();
         await user.type(input(), "due date");
@@ -1327,6 +1331,16 @@ describe("SearchCommand", () => {
         await user.type(screen.getByRole("combobox"), "friday");
         expect(renderedValues()).toEqual(["due:typed"]);
         expect(screen.getByText("2026-12-25")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "next week");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-28")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "7 days");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-30")).toBeInTheDocument();
       } finally {
         vi.useRealTimers();
       }

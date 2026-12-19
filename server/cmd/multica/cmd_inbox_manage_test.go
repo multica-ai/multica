@@ -570,6 +570,8 @@ func TestParseInboxTime(t *testing.T) {
 		{"25 dec 2pm", sundayEarly, false, time.Date(2026, 12, 25, 14, 0, 0, 0, loc)},
 		{"12/25", sundayEarly, false, time.Date(2026, 12, 25, 9, 0, 0, 0, loc)},
 		{"4pm", afternoon, false, time.Date(2026, 11, 18, 16, 0, 0, 0, loc)},
+		{"tonight 8:30", sundayEarly, false, time.Date(2026, 12, 20, 20, 30, 0, 0, loc)},
+		{"eow 9pm", time.Date(2026, 12, 18, 19, 20, 0, 0, loc), false, time.Date(2026, 12, 18, 21, 0, 0, 0, loc)},
 		{"2d", night, true, time.Date(2026, 11, 16, 23, 10, 0, 0, loc)},
 		{"24h", afternoon, true, afternoon.Add(-24 * time.Hour)},
 	} {
@@ -587,5 +589,13 @@ func TestParseInboxTime(t *testing.T) {
 		if _, err := parseInboxTime(value, afternoon, true); err == nil {
 			t.Errorf("--since %q accepted", value)
 		}
+	}
+	nyc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load America/New_York: %v", err)
+	}
+	nycBeforeDST := time.Date(2027, 3, 13, 12, 0, 0, 0, nyc)
+	if got, err := parseInboxTime("2027-03-14 02:30", nycBeforeDST, false); err == nil {
+		t.Errorf("skipped DST wall time 2027-03-14 02:30 accepted as %v", got)
 	}
 }

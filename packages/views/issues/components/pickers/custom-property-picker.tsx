@@ -318,20 +318,18 @@ export function CustomPropertyValueInput({
             {valueTrigger}
           </PopoverTrigger>
           <PopoverContent className="w-auto gap-0 p-0" align="start">
-            {open && (
-              <DateOnlyPopoverBody
-                value={dateStr}
-                emptyLabel={t(($) => $.pickers.custom_property.none)}
-                onSelect={(next) => {
-                  commit(next);
-                  setOpen(false);
-                }}
-                onClear={() => {
-                  clear();
-                  setOpen(false);
-                }}
-              />
-            )}
+            <DateOnlyPopoverBody
+              value={dateStr}
+              emptyLabel={t(($) => $.pickers.custom_property.none)}
+              onSelect={(next) => {
+                commit(next);
+                setOpen(false);
+              }}
+              onClear={() => {
+                clear();
+                setOpen(false);
+              }}
+            />
           </PopoverContent>
         </Popover>
       );

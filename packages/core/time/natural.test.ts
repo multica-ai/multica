@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { parseNaturalDateOnly, parseNaturalDateTime } from "./natural";
+import { isNaturalTimePrefix, parseNaturalDateOnly, parseNaturalDateTime } from "./natural";
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(y, m - 1, d, h, min, 0, 0);
@@ -204,5 +204,81 @@ describe("parseNaturalDateOnly", () => {
     expect(parseNaturalDateOnly("4 pm", now).candidates).toEqual([]);
     expect(parseNaturalDateOnly("30m", now).candidates).toEqual([]);
     expect(parseNaturalDateOnly("2h", now).candidates).toEqual([]);
+  });
+
+  it("rolls yearless month/day and unqualified non-EN weekdays forward while keeping explicit past dates", () => {
+    expect(parseNaturalDateOnly("jan 5", now).candidates[0]?.dateOnly).toBe("2027-01-05");
+    expect(parseNaturalDateOnly("1/5", now).candidates[0]?.dateOnly).toBe("2027-01-05");
+    expect(parseNaturalDateOnly("1月5日", now).candidates[0]?.dateOnly).toBe("2027-01-05");
+    expect(parseNaturalDateOnly("vendredi", now, { locale: "fr" }).candidates[0]?.dateOnly).toBe("2026-12-25");
+    expect(parseNaturalDateOnly("金曜日", now, { locale: "ja" }).candidates[0]?.dateOnly).toBe("2026-12-25");
+    // Explicit past dates remain supported
+    expect(parseNaturalDateOnly("2026-01-05", now).candidates[0]?.dateOnly).toBe("2026-01-05");
+    expect(parseNaturalDateOnly("jan 5 2026", now).candidates[0]?.dateOnly).toBe("2026-01-05");
+    expect(parseNaturalDateOnly("last friday", now).candidates[0]?.dateOnly).toBe("2026-12-18");
+  });
+});
+
+describe("regression tests from Phase 3 review", () => {
+  const sundayEarly = at(2026, 12, 20, 2, 18);
+  const saturdayAfternoon = at(2026, 12, 19, 14, 20);
+  const fridayEvening = at(2026, 12, 18, 19, 20);
+
+  it("parses Chinese minute durations (simplified and traditional) at any hour", () => {
+    expect(parseNaturalDateTime("30分钟后", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 2, 48) }],
+    });
+    expect(parseNaturalDateTime("30分鐘後", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 2, 48) }],
+    });
+    expect(parseNaturalDateTime("30分钟后", saturdayAfternoon, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 19, 14, 50) }],
+    });
+  });
+
+  it("interprets 今晚/tonight + bare hour as evening PM", () => {
+    expect(parseNaturalDateTime("今晚8点", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 20, 0) }],
+    });
+    expect(parseNaturalDateTime("今晚8点半", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 20, 30) }],
+    });
+    expect(parseNaturalDateTime("tonight 8", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 20, 0) }],
+    });
+    expect(parseNaturalDateTime("tonight 8:30", sundayEarly, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 20, 20, 30) }],
+    });
+  });
+
+  it("checks eow with explicit tail against now rather than hardcoded 18:00", () => {
+    expect(parseNaturalDateTime("eow 9pm", fridayEvening, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 18, 21, 0) }],
+    });
+    expect(parseNaturalDateTime("eow", fridayEvening, { maxDays: 366 })).toEqual({
+      candidates: [{ date: at(2026, 12, 25, 18, 0) }],
+    });
+  });
+
+  it("never returns an Invalid Date for huge overflow durations", () => {
+    for (const huge of ["9999999999h", "999999999999m", "999999999d"]) {
+      expect(parseNaturalDateTime(huge, sundayEarly, { maxDays: 366 })).toEqual({
+        candidates: [],
+        error: "too_far",
+      });
+      expect(parseNaturalDateTime(huge, sundayEarly)).toEqual({
+        candidates: [],
+        error: "too_far",
+      });
+    }
+  });
+
+  it("detects in-progress prefixes without swallowing complete invalid input", () => {
+    for (const prefix of ["mond", "tomo", "next ", "in 2", "fri at", "2027-", "12月", "下周"]) {
+      expect(isNaturalTimePrefix(prefix)).toBe(true);
+    }
+    for (const complete of ["60 周后", "yesterday", "2028-01-01", "asdfgh", "hello monday"]) {
+      expect(isNaturalTimePrefix(complete)).toBe(false);
+    }
   });
 });

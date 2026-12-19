@@ -190,4 +190,29 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.change(input, { target: { value: "2028-01-01" } });
     expect(screen.getByRole("status")).toHaveTextContent("Exceeds the 1-year limit. Enter a time within a year.");
   });
+
+  it("commits the second disambiguated Monday with ArrowDown + Enter", async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "next monday" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 28, 9, 0));
+  });
+
+  it("ranks word-start preset matches first on 'm' and suppresses errors on in-progress 'mond'", async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+
+    fireEvent.change(input, { target: { value: "mond" } });
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "m" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 20, 9, 0));
+  });
 });

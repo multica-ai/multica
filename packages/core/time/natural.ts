@@ -5,6 +5,7 @@ export const DEFAULT_NATURAL_MORNING_HOUR = 9;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+const MAX_DATE_MS = 8.64e15;
 const LATE_NIGHT_START_HOUR = 22;
 const LATE_NIGHT_END_HOUR = 6;
 
@@ -153,9 +154,173 @@ const ZH_NUM: Record<string, number> = {
   十: 10,
 };
 
+const NATURAL_PREFIX_WORDS = [
+  "today",
+  "tonight",
+  "tomorrow",
+  "tmrw",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+  "morning",
+  "noon",
+  "midday",
+  "afternoon",
+  "evening",
+  "night",
+  "midnight",
+  "weekend",
+  "next week",
+  "next month",
+  "next monday",
+  "next tuesday",
+  "next wednesday",
+  "next thursday",
+  "next friday",
+  "next saturday",
+  "next sunday",
+  "this monday",
+  "this tuesday",
+  "this wednesday",
+  "this thursday",
+  "this friday",
+  "this saturday",
+  "this sunday",
+  "this weekend",
+  "end of day",
+  "end of week",
+  "end of month",
+  "eod",
+  "eow",
+  "eom",
+  "half an hour",
+  "day after tomorrow",
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+  "今天",
+  "今早",
+  "今晚",
+  "明天",
+  "明早",
+  "后天",
+  "後天",
+  "大后天",
+  "大後天",
+  "下周一",
+  "下周二",
+  "下周三",
+  "下周四",
+  "下周五",
+  "下周六",
+  "下周日",
+  "下週一",
+  "下週二",
+  "下週三",
+  "下週四",
+  "下週五",
+  "下週六",
+  "下週日",
+  "下星期",
+  "下个月",
+  "下個月",
+  "下月初",
+  "本周",
+  "本週",
+  "这周",
+  "這周",
+  "星期",
+  "礼拜",
+  "禮拜",
+  "周末",
+  "週末",
+  "本周末",
+  "本週末",
+  "月底",
+  "半小时后",
+  "半個小時後",
+  "上午",
+  "中午",
+  "下午",
+  "傍晚",
+  "晚上",
+  "午夜",
+  // Common non-EN chrono locale starts
+  "demain",
+  "lundi",
+  "mardi",
+  "mercredi",
+  "jeudi",
+  "vendredi",
+  "samedi",
+  "dimanche",
+  "mañana",
+  "lunes",
+  "martes",
+  "miércoles",
+  "jueves",
+  "viernes",
+  "sábado",
+  "domingo",
+  "amanhã",
+  "segunda",
+  "terça",
+  "quarta",
+  "quinta",
+  "sexta",
+  "明日",
+  "来週",
+  "завтра",
+];
+
+/**
+ * True when `input` looks like an in-progress natural time expression the user
+ * has not finished typing yet (e.g. `"mond"`, `"tomo"`, `"next "`, `"in 2 "`,
+ * `"下周三下"`, `"12月"`). Used to avoid flashing errors mid-word.
+ */
+export function isNaturalTimePrefix(input: string): boolean {
+  const normalized = input.trim().toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
+  if (!normalized) return false;
+  if (NATURAL_PREFIX_WORDS.some((word) => word.startsWith(normalized) && word !== normalized)) {
+    return true;
+  }
+  // Partial connectors/qualifiers in progress: "in", "in 2", "next", "this", "fri at", "2027-", "12月"
+  if (/^(?:in|next|this|at)$/.test(normalized)) return true;
+  if (/^(?:in\s+)?\d+(?:\.\d+)?$/.test(normalized)) return true;
+  if (/^(?:next|this)\s+[a-z]{1,8}$/.test(normalized)) {
+    const tail = normalized.split(" ")[1]!;
+    return NATURAL_PREFIX_WORDS.some((w) => w.startsWith(tail));
+  }
+  if (/^(?:in\s+)?\d+(?:\.\d+)?\s*(?:min|hour|day|week|mon|year|分|小|个|個)$/.test(normalized)) {
+    return true;
+  }
+  if (/^\d{4}-(?:\d{1,2}-?)?$/.test(normalized)) return true;
+  if (/^\d{1,2}[/月]$/.test(normalized)) return true;
+  if (/^(?:周|週|星期|礼拜|禮拜)$/.test(normalized)) return true;
+  if (/\s+at$/.test(normalized)) return true;
+  return false;
+}
+
 function parseAmount(raw: string): number | null {
   if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
   return raw in ZH_NUM ? ZH_NUM[raw]! : null;
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
 /** Construct a local wall-clock Date and reject DST skipped hours or day overflow. */
@@ -169,7 +334,7 @@ function buildLocalWallDate(
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
   const date = new Date(year, monthIndex, day, hour, minute, 0, 0);
   if (
-    Number.isNaN(date.getTime()) ||
+    !Number.isFinite(date.getTime()) ||
     date.getFullYear() !== year ||
     date.getMonth() !== monthIndex ||
     date.getDate() !== day ||
@@ -199,7 +364,7 @@ function buildOffsetLocalDate(
     0,
   );
   if (
-    Number.isNaN(date.getTime()) ||
+    !Number.isFinite(date.getTime()) ||
     date.getHours() !== hour ||
     date.getMinutes() !== minute
   ) {
@@ -208,9 +373,14 @@ function buildOffsetLocalDate(
   return date;
 }
 
-function parseTimeTail(raw: string): { hour: number; minute: number } | null {
+function parseTimeTail(
+  raw: string,
+  options: { implicitEvening?: boolean } = {},
+): { hour: number; minute: number } | null {
   const s = raw.trim().replace(/^at\s+/, "");
   if (!s) return null;
+  const { implicitEvening = false } = options;
+
   if (/^(?:in the )?morning$|^(?:上午|早上|早)$/.test(s)) {
     return { hour: DEFAULT_NATURAL_MORNING_HOUR, minute: 0 };
   }
@@ -223,13 +393,15 @@ function parseTimeTail(raw: string): { hour: number; minute: number } | null {
   if (/^(?:midnight|午夜)$/.test(s)) return { hour: 0, minute: 0 };
 
   const enClock = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(s);
-  if (enClock && (enClock[2] || enClock[3])) {
+  if (enClock && (enClock[2] || enClock[3] || implicitEvening)) {
     let hour = Number(enClock[1]);
     const minute = Number(enClock[2] ?? "0");
     if (minute > 59) return null;
     if (enClock[3]) {
       if (hour < 1 || hour > 12) return null;
       hour = (hour % 12) + (enClock[3] === "pm" ? 12 : 0);
+    } else if (implicitEvening && hour >= 1 && hour <= 11) {
+      hour += 12;
     }
     if (hour > 23) return null;
     return { hour, minute };
@@ -245,7 +417,7 @@ function parseTimeTail(raw: string): { hour: number; minute: number } | null {
     const minute = zhClock[3] === "半" ? 30 : zhClock[4] ? Number(zhClock[4]) : 0;
     if (minute > 59 || hour > 23) return null;
     if (
-      (period === "下午" || period === "傍晚" || period === "晚上") &&
+      (period === "下午" || period === "傍晚" || period === "晚上" || (!period && implicitEvening)) &&
       hour >= 1 &&
       hour <= 11
     ) {
@@ -305,6 +477,7 @@ function parseCoreRules(
   mode: "future_datetime" | "date_only",
 ): RawParsedCandidates | null {
   const defaultHour = mode === "date_only" ? 0 : DEFAULT_NATURAL_MORNING_HOUR;
+  const todayStart = startOfLocalDay(now);
 
   // 1. Half an hour
   if (
@@ -326,11 +499,12 @@ function parseCoreRules(
     const amount = parseAmount(ago[1]!);
     const unit = ago[2]!;
     if (amount === null || amount <= 0) return { candidates: [], error: "unrecognized" };
-    if (/^(d|天)/.test(unit)) {
+    if (amount > 100_000) return { candidates: [], error: "too_far" };
+    if (/^(?:d|days?|天)$/.test(unit)) {
       const date = buildOffsetLocalDate(now, -Math.round(amount), 0, 0);
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
-    if (/^(w|周|週)/.test(unit)) {
+    if (/^(?:w|weeks?|周|週)$/.test(unit)) {
       const date = buildOffsetLocalDate(now, -Math.round(amount * 7), 0, 0);
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
@@ -356,33 +530,43 @@ function parseCoreRules(
       return { candidates: [], error: mode === "future_datetime" ? "past" : "unrecognized" };
     }
 
-    if (/^(m|分)$/.test(unit) || unit.startsWith("min")) {
+    if (/^(?:m|min(?:ute)?s?|分钟|分鐘)$/.test(unit)) {
       if (mode === "date_only" || tail) return { candidates: [], error: "unrecognized" };
-      return {
-        candidates: [{ date: new Date(now.getTime() + Math.round(amount * MINUTE_MS)) }],
-      };
+      const targetMs = now.getTime() + Math.round(amount * MINUTE_MS);
+      if (!Number.isFinite(targetMs) || Math.abs(targetMs) > MAX_DATE_MS) {
+        return { candidates: [], error: "too_far" };
+      }
+      return { candidates: [{ date: new Date(targetMs) }] };
     }
-    if (/^(h|小)/.test(unit)) {
+    if (/^(?:h|hrs?|hours?|小时|小時)$/.test(unit)) {
       if (mode === "date_only" || tail) return { candidates: [], error: "unrecognized" };
-      return {
-        candidates: [{ date: new Date(now.getTime() + Math.round(amount * HOUR_MS)) }],
-      };
+      const targetMs = now.getTime() + Math.round(amount * HOUR_MS);
+      if (!Number.isFinite(targetMs) || Math.abs(targetMs) > MAX_DATE_MS) {
+        return { candidates: [], error: "too_far" };
+      }
+      return { candidates: [{ date: new Date(targetMs) }] };
     }
 
     const whole = Math.round(amount);
     if (whole !== amount) return { candidates: [], error: "unrecognized" };
+    if (whole > 100_000) return { candidates: [], error: "too_far" };
 
     const target = new Date(now);
-    if (/^(d|天)/.test(unit)) {
+    if (/^(?:d|days?|天)$/.test(unit)) {
       target.setDate(now.getDate() + whole);
-    } else if (/^(w|周|週)/.test(unit)) {
+    } else if (/^(?:w|weeks?|周|週)$/.test(unit)) {
       target.setDate(now.getDate() + whole * 7);
-    } else if (/^(mo|月)/.test(unit)) {
+    } else if (/^(?:mo|months?|月)$/.test(unit)) {
       const mTarget = now.getMonth() + whole;
       const last = new Date(now.getFullYear(), mTarget + 1, 0).getDate();
       target.setMonth(mTarget, Math.min(now.getDate(), last));
-    } else if (/^(y|年)/.test(unit)) {
+    } else if (/^(?:y|years?|年)$/.test(unit)) {
       target.setFullYear(now.getFullYear() + whole);
+    } else {
+      return { candidates: [], error: "unrecognized" };
+    }
+    if (!Number.isFinite(target.getTime())) {
+      return { candidates: [], error: "too_far" };
     }
 
     if (mode === "date_only") {
@@ -429,8 +613,9 @@ function parseCoreRules(
     );
   if (relDay) {
     const word = relDay[1]!;
+    const implicitEvening = word === "tonight" || word === "今晚";
     const tailStr = relDay[2]?.trim() ?? "";
-    const tail = tailStr ? parseTimeTail(tailStr) : null;
+    const tail = tailStr ? parseTimeTail(tailStr, { implicitEvening }) : null;
     if (tailStr && !tail) return null; // allow chrono fallback for phrases like "today at ..."
 
     let offset = 0;
@@ -438,7 +623,7 @@ function parseCoreRules(
     if (word === "today" || word === "今天" || word === "今早") {
       offset = 0;
       baseHour = defaultHour;
-    } else if (word === "tonight" || word === "今晚") {
+    } else if (implicitEvening) {
       offset = 0;
       baseHour = mode === "date_only" ? 0 : 18;
     } else if (/^(tomorrow|tom|tmr|tmrw|明天|明早)$/.test(word)) {
@@ -505,12 +690,10 @@ function parseCoreRules(
     }
 
     let diff = (targetDow - todayDow + 7) % 7;
-    if (diff === 0) {
-      if (mode === "future_datetime") {
-        const todayCandidate = buildOffsetLocalDate(now, 0, hour, minute);
-        if (!todayCandidate || todayCandidate <= now) {
-          diff = 7;
-        }
+    if (diff === 0 && mode === "future_datetime") {
+      const todayCandidate = buildOffsetLocalDate(now, 0, hour, minute);
+      if (!todayCandidate || todayCandidate <= now) {
+        diff = 7;
       }
     }
     const date = buildOffsetLocalDate(now, diff, hour, minute);
@@ -565,14 +748,26 @@ function parseCoreRules(
       );
       return { candidates: [{ date: next }] };
     }
-    if (word === "weekend" || word === "this weekend" || word === "周末" || word === "週末" || word === "本周末" || word === "本週末") {
+    if (
+      word === "weekend" ||
+      word === "this weekend" ||
+      word === "周末" ||
+      word === "週末" ||
+      word === "本周末" ||
+      word === "本週末"
+    ) {
       const satOffset = (6 - now.getDay() + 7) % 7 || 7;
       const date = buildOffsetLocalDate(now, satOffset, hour(DEFAULT_NATURAL_MORNING_HOUR), minute);
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (word === "eow" || word === "end of week") {
-      const friOffset = (5 - now.getDay() + 7) % 7 || (mode === "future_datetime" && now.getHours() >= 18 ? 7 : 0);
-      const date = buildOffsetLocalDate(now, friOffset, hour(18), minute);
+      const targetHour = hour(18);
+      let friOffset = (5 - now.getDay() + 7) % 7;
+      if (friOffset === 0 && mode === "future_datetime") {
+        const todayTarget = buildOffsetLocalDate(now, 0, targetHour, minute);
+        if (!todayTarget || todayTarget <= now) friOffset = 7;
+      }
+      const date = buildOffsetLocalDate(now, friOffset, targetHour, minute);
       return date ? { candidates: [{ date }] } : { candidates: [], error: "unrecognized" };
     }
     if (word === "eom" || word === "end of month" || word === "月底") {
@@ -595,8 +790,8 @@ function parseCoreRules(
     }
   }
 
-  // 8. Explicit calendar dates: YYYY-MM-DD, MM/DD, YYYY/MM/DD, 12月25日, 下月1号, dec 25, 25 dec
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(.+))?$/.exec(text);
+  // 8. Explicit calendar dates: YYYY-MM-DD, YYYY-MM-DDTHH:mm, MM/DD, YYYY/MM/DD, 12月25日, 下月1号, dec 25, 25 dec
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:\s+|t)(.+))?$/.exec(text);
   if (iso) {
     const y = Number(iso[1]);
     const m = Number(iso[2]) - 1;
@@ -647,7 +842,9 @@ function parseCoreRules(
     let y = explicitYear ?? now.getFullYear();
     let date = buildLocalWallDate(y, m, d, hour, minute);
     if (!date) return { candidates: [], error: "unrecognized" };
-    if (!explicitYear && mode === "future_datetime" && date <= now) {
+    const isPastYearless =
+      !explicitYear && (mode === "future_datetime" ? date <= now : date < todayStart);
+    if (isPastYearless) {
       y += 1;
       date = buildLocalWallDate(y, m, d, hour, minute);
     }
@@ -677,7 +874,9 @@ function parseCoreRules(
     let y = explicitYear ?? now.getFullYear();
     let date = buildLocalWallDate(y, m, d, hour, minute);
     if (!date) return { candidates: [], error: "unrecognized" };
-    if (!explicitYear && mode === "future_datetime" && date <= now) {
+    const isPastYearless =
+      !explicitYear && (mode === "future_datetime" ? date <= now : date < todayStart);
+    if (isPastYearless) {
       y += 1;
       date = buildLocalWallDate(y, m, d, hour, minute);
     }
@@ -698,6 +897,9 @@ function parseCoreRules(
   return null;
 }
 
+const EXPLICIT_PAST_QUALIFIER_RE =
+  /(?:^|\s)(?:last|past|yesterday|ago|hier|dernier|derni[eè]re|ayer|pasad[oa]|ontem|passad[oa]|вчера|прошл\p{L}*)|(?:上个?|上周|上週|上星期|昨日|昨天|前天|先週|先月|前$)/iu;
+
 function parseWithChrono(
   rawInput: string,
   now: Date,
@@ -708,7 +910,10 @@ function parseWithChrono(
   if (!trimmed) return null;
 
   const parsers = getChronoParsers(locale);
-  const forwardDate = mode === "future_datetime";
+  // Prefer upcoming dates for yearless month/day and unqualified weekdays
+  // (e.g. FR "vendredi", JA "金曜日"), but disable forwardDate when the user
+  // explicitly asked for a past anchor ("last friday", "vendredi dernier", "昨日").
+  const forwardDate = !EXPLICIT_PAST_QUALIFIER_RE.test(trimmed);
 
   for (const parser of parsers) {
     const results = parser.parse(trimmed, now, { forwardDate });
@@ -740,9 +945,13 @@ function parseWithChrono(
         DEFAULT_NATURAL_MORNING_HOUR,
         0,
       );
-      // If forwardDate resolved to today at 9:00 AM and 9:00 AM already passed, roll forward when
-      // the user didn't specify a fixed year+month+day.
-      if (date && date <= now && !start.isCertain("year") && start.isCertain("weekday") && !start.isCertain("day")) {
+      if (
+        date &&
+        date <= now &&
+        !start.isCertain("year") &&
+        start.isCertain("weekday") &&
+        !start.isCertain("day")
+      ) {
         date = buildOffsetLocalDate(now, 7, DEFAULT_NATURAL_MORNING_HOUR, 0);
       }
     } else {
@@ -800,6 +1009,11 @@ export function parseNaturalDateTime(
   const valid: NaturalDateTimeCandidate[] = [];
   let firstError: NaturalTimeError | undefined;
   for (const candidate of raw.candidates) {
+    const ms = candidate.date.getTime();
+    if (!Number.isFinite(ms)) {
+      firstError ??= "too_far";
+      continue;
+    }
     if (candidate.date <= now) {
       firstError ??= "past";
       continue;
@@ -820,7 +1034,8 @@ export function parseNaturalDateTime(
 /**
  * Parse natural language into one or more local calendar days ("YYYY-MM-DD").
  * Shares the same `chrono-node` + Multica adapter core as `parseNaturalDateTime`,
- * allowing both past and future calendar days within reasonable year bounds.
+ * rolling yearless dates and unqualified weekdays forward to the nearest
+ * upcoming day while still allowing explicit past dates.
  */
 export function parseNaturalDateOnly(
   input: string,
@@ -849,6 +1064,10 @@ export function parseNaturalDateOnly(
   let firstError: NaturalTimeError | undefined;
 
   for (const candidate of raw.candidates) {
+    if (!Number.isFinite(candidate.date.getTime())) {
+      firstError ??= "too_far";
+      continue;
+    }
     const year = candidate.date.getFullYear();
     if (year < minYear || year > maxYear) {
       firstError ??= "too_far";

@@ -67,4 +67,20 @@ describe("ProjectDueDatePicker", () => {
       vi.useRealTimers();
     }
   });
+
+  it("selects the second disambiguated Sunday 'next monday' with ArrowDown + Enter", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      const onUpdate = vi.fn();
+      const user = userEvent.setup();
+      renderWithI18n(<ProjectDueDatePicker dueDate={null} onUpdate={onUpdate} />);
+      await user.click(screen.getByText("Due date"));
+      const input = await screen.findByPlaceholderText("Try fri, in 2 weeks, dec 25...");
+      await user.type(input, "next monday{ArrowDown}{Enter}");
+      expect(onUpdate).toHaveBeenCalledWith({ due_date: "2026-12-28" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

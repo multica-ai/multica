@@ -7,7 +7,7 @@ import {
   formatDateOnly,
   isPastDateOnly,
 } from "@multica/core/issues/date";
-import { parseNaturalDateOnly } from "@multica/core/time/natural";
+import { isNaturalTimePrefix, parseNaturalDateOnly } from "@multica/core/time/natural";
 import { isImeComposing } from "@multica/core/utils";
 import { CalendarClock, Check, CornerDownLeft, X } from "@multica/ui/icons";
 import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
@@ -113,20 +113,35 @@ export function DateOnlyPopoverBody({
   const locale = useLocale();
   const date = dateOnlyToLocalDate(value);
   const [query, setQuery] = useState("");
+  const [navState, setNavState] = useState<{ query: string; index: number }>({
+    query: "",
+    index: 0,
+  });
   const [month, setMonth] = useState<Date | undefined>(() => date);
 
   const trimmed = query.trim();
   const now = new Date();
   const parsed = trimmed ? parseNaturalDateOnly(trimmed, now, { locale }) : { candidates: [] };
-  const primary = parsed.candidates[0];
-  const primaryMonthKey = primary ? `${primary.date.getFullYear()}-${primary.date.getMonth()}` : null;
+  const candidates = parsed.candidates;
+  const rawIndex = navState.query === query ? navState.index : 0;
+  const activeIndex =
+    candidates.length === 0 ? -1 : Math.min(Math.max(rawIndex, 0), candidates.length - 1);
+  const activeCandidate = activeIndex >= 0 ? candidates[activeIndex] : undefined;
+  const activeMonthKey = activeCandidate
+    ? `${activeCandidate.date.getFullYear()}-${activeCandidate.date.getMonth()}`
+    : null;
 
   useEffect(() => {
-    if (primary) {
-      setMonth(new Date(primary.date.getFullYear(), primary.date.getMonth(), 1));
+    if (activeCandidate) {
+      setMonth(new Date(activeCandidate.date.getFullYear(), activeCandidate.date.getMonth(), 1));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only jump month when parsed month changes
-  }, [primaryMonthKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only jump month when highlighted candidate month changes
+  }, [activeMonthKey]);
+
+  const showError =
+    !!trimmed &&
+    candidates.length === 0 &&
+    !(parsed.error === "unrecognized" && isNaturalTimePrefix(trimmed));
 
   const formatCandidate = (dateOnly: string, d: Date) =>
     formatDateOnly(
@@ -142,7 +157,7 @@ export function DateOnlyPopoverBody({
 
   return (
     <>
-      <div className="border-b px-2 py-1.5">
+      <div className="w-60 border-b px-2 py-1.5">
         <div className="relative flex items-center gap-1.5">
           <CalendarClock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
@@ -150,14 +165,31 @@ export function DateOnlyPopoverBody({
             type="text"
             autoComplete="off"
             aria-label={common(($) => $.date_input.placeholder)}
-            aria-invalid={!!trimmed && parsed.candidates.length === 0}
+            aria-invalid={showError}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setQuery(next);
+              setNavState({ query: next, index: 0 });
+            }}
             onKeyDown={(event) => {
               if (isImeComposing(event)) return;
-              if (event.key === "Enter" && primary) {
+              if (event.key === "ArrowDown" && candidates.length > 0) {
                 event.preventDefault();
-                onSelect(primary.dateOnly);
+                setNavState({ query, index: (activeIndex + 1) % candidates.length });
+                return;
+              }
+              if (event.key === "ArrowUp" && candidates.length > 0) {
+                event.preventDefault();
+                setNavState({
+                  query,
+                  index: (activeIndex - 1 + candidates.length) % candidates.length,
+                });
+                return;
+              }
+              if (event.key === "Enter" && activeCandidate) {
+                event.preventDefault();
+                onSelect(activeCandidate.dateOnly);
               }
             }}
             placeholder={common(($) => $.date_input.placeholder)}
@@ -167,16 +199,20 @@ export function DateOnlyPopoverBody({
             <button
               type="button"
               aria-label={common(($) => $.cancel)}
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                setNavState({ query: "", index: 0 });
+              }}
               className="absolute right-0 rounded-xs p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <X className="size-3" />
             </button>
           )}
         </div>
-        {parsed.candidates.length > 0 && (
+        {candidates.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5">
-            {parsed.candidates.map((candidate, index) => {
+            {candidates.map((candidate, index) => {
+              const isActive = index === activeIndex;
               const note =
                 candidate.disambiguation === "tomorrow_monday"
                   ? inbox(($) => $.snooze.disambiguate_tomorrow_monday)
@@ -187,9 +223,10 @@ export function DateOnlyPopoverBody({
                 <button
                   key={candidate.dateOnly}
                   type="button"
+                  onMouseEnter={() => setNavState({ query, index })}
                   onClick={() => onSelect(candidate.dateOnly)}
                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-body transition-colors ${
-                    index === 0 ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+                    isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
                   }`}
                 >
                   <span className="min-w-0 flex-1">
@@ -205,7 +242,7 @@ export function DateOnlyPopoverBody({
                   <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                     {candidate.dateOnly}
                   </span>
-                  {index === 0 && (
+                  {isActive && (
                     <CornerDownLeft className="size-3 shrink-0 text-muted-foreground" />
                   )}
                 </button>
@@ -213,7 +250,7 @@ export function DateOnlyPopoverBody({
             })}
           </div>
         )}
-        {trimmed && parsed.candidates.length === 0 && (
+        {showError && (
           <p role="status" className="mt-1 px-1 text-caption text-muted-foreground">
             {common(($) => $.date_input.invalid)}
           </p>
@@ -313,21 +350,21 @@ function DateOnlyPickerImpl({
       ) : (
         <DeferredTooltip trigger={popoverTrigger} content={tooltip} />
       )}
+      {/* Keep DateOnlyPopoverBody mounted through the Popover exit animation
+          so the popup never collapses to 0 height before fading out (motion.md). */}
       <PopoverContent className="w-auto gap-0 p-0" align={align}>
-        {open && (
-          <DateOnlyPopoverBody
-            value={value}
-            emptyLabel={emptyLabel}
-            onSelect={(next) => {
-              onChange(next);
-              setOpen(false);
-            }}
-            onClear={() => {
-              onChange(null);
-              setOpen(false);
-            }}
-          />
-        )}
+        <DateOnlyPopoverBody
+          value={value}
+          emptyLabel={emptyLabel}
+          onSelect={(next) => {
+            onChange(next);
+            setOpen(false);
+          }}
+          onClear={() => {
+            onChange(null);
+            setOpen(false);
+          }}
+        />
       </PopoverContent>
     </Popover>
   );

@@ -7,7 +7,7 @@ import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, Use
 import { Command as CommandPrimitive } from "cmdk";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, formatDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, formatDateOnly, nextWeekDateOnly, todayDateOnly } from "@multica/core/issues/date";
 import { parseNaturalDateOnly } from "@multica/core/time/natural";
 import {
   sharedWorkflowStatusKeys,
@@ -427,9 +427,9 @@ export function IssueDueDatePage({ target, query }: { target: IssueTarget; query
     {
       id: "next-week",
       label: tIssues(($) => $.actions.due_next_week),
-      value: addDaysDateOnly(7),
-      hint: addDaysDateOnly(7),
-      keywords: ["next week", "in 1 week", "1w", "下周"],
+      value: nextWeekDateOnly(now),
+      hint: nextWeekDateOnly(now),
+      keywords: ["next week", "下周", "下星期"],
     },
     ...(hasDueDate
       ? [
@@ -663,7 +663,7 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const palette = usePalette();
-  const { candidates, options, error } = useSnoozeChoices(query);
+  const { candidates, filteredOptions, error } = useSnoozeChoices(query);
   const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
@@ -675,13 +675,13 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     hint?: string;
     note?: string;
     keywords: string[];
-    icon: "cancel" | "unsnooze" | "preset" | "parsed";
+    icon: "cancel" | "unsnooze" | "preset" | "parsed" | "custom";
     run: () => void;
   };
 
-  const entries: SnoozeEntry[] = [];
+  const controlEntries: SnoozeEntry[] = [];
   if (snoozed?.standalone) {
-    entries.push({
+    controlEntries.push({
       id: "cancel",
       label: t(($) => $.snooze.cancel),
       keywords: ["cancel", "clear", "remove", "取消"],
@@ -690,7 +690,7 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     });
   }
   if (snoozed) {
-    entries.push({
+    controlEntries.push({
       id: "unsnooze",
       label: t(($) => $.snooze.unsnooze),
       keywords: ["unsnooze", "bring back", "inbox", "移回", "恢复"],
@@ -698,45 +698,42 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
       run: () => unsnoozeIssue(issue.id),
     });
   }
-  for (const { preset, label, hint, until, keywords } of options) {
-    entries.push({
-      id: preset,
-      label,
-      hint,
-      keywords: [preset.replace(/_/g, " "), ...keywords],
-      icon: "preset",
-      run: () => snooze(until),
-    });
-  }
-  entries.push({
-    id: "custom",
-    label: t(($) => $.snooze.pick_time),
-    keywords: ["custom", "date", "calendar", "自定义", "日期"],
-    icon: "preset",
-    run: () => openSnoozeDialog(snooze),
-  });
 
-  const visible = filterByLabel(
-    entries,
-    query,
-    (entry) => entry.label,
-    (entry) => entry.keywords,
-  );
-
-  for (let i = candidates.length - 1; i >= 0; i--) {
-    const candidate = candidates[i]!;
-    visible.unshift({
+  const visible: SnoozeEntry[] = [
+    ...candidates.map((candidate) => ({
       id: candidate.id,
       label: candidate.label,
       note: candidate.note,
       keywords: [],
-      icon: "parsed",
+      icon: "parsed" as const,
       run: () => snooze(candidate.until),
-    });
-  }
+    })),
+    ...filterByLabel(
+      controlEntries,
+      query,
+      (entry) => entry.label,
+      (entry) => entry.keywords,
+    ),
+    ...filteredOptions.map(({ preset, label, hint, until, keywords }) => ({
+      id: preset,
+      label,
+      hint,
+      keywords: [preset.replace(/_/g, " "), ...keywords],
+      icon: "preset" as const,
+      run: () => snooze(until),
+    })),
+    {
+      id: "custom",
+      label: t(($) => $.snooze.pick_time),
+      keywords: ["custom", "date", "calendar", "自定义", "日期"],
+      icon: "custom" as const,
+      run: () => openSnoozeDialog(snooze),
+    },
+  ];
 
+  const hasNonCustomMatch = candidates.length > 0 || filteredOptions.length > 0;
   const errorMessage =
-    visible.length === 0 && error
+    !hasNonCustomMatch && error
       ? error === "past"
         ? t(($) => $.snooze.input_past)
         : error === "too_far"
@@ -746,6 +743,16 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
 
   return (
     <PaletteGroup heading={snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}>
+      {errorMessage && (
+        <div
+          role="status"
+          className={`px-2 py-1.5 text-caption ${
+            error === "past" || error === "too_far" ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {errorMessage}
+        </div>
+      )}
       {visible.map((entry) => (
         <CommandPrimitive.Item
           data-mc="palette-item"
@@ -771,9 +778,6 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
           {(entry.note || entry.hint) && <RowHint>{entry.note ?? entry.hint}</RowHint>}
         </CommandPrimitive.Item>
       ))}
-      {errorMessage && (
-        <div className="px-2 py-2 text-caption text-muted-foreground">{errorMessage}</div>
-      )}
     </PaletteGroup>
   );
 }

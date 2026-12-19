@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { parseNaturalDateTime, type NaturalDateTimeCandidate } from "@multica/core/time/natural";
+import {
+  isNaturalTimePrefix,
+  parseNaturalDateTime,
+  type NaturalDateTimeCandidate,
+} from "@multica/core/time/natural";
 import { CalendarDays, Clock } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -36,21 +40,46 @@ function combineDayAndTime(day: Date, hhmm: string): Date | null {
   return result;
 }
 
+function formatWakeupInstant(date: Date, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const }),
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function parseExistingValue(value: string): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
 /**
  * Natural-language + calendar/time picker replacement for native
- * `<input type="datetime-local">` in Issue Wakeup creation. Emits a local
- * `YYYY-MM-DDTHH:mm` string (or `""` when empty/invalid) to stay compatible
- * with `WakeupDraft.atCustom`.
+ * `<input type="datetime-local">` in Issue Wakeup creation and rescheduling.
+ * Emits a local `YYYY-MM-DDTHH:mm` string (or `""` when empty/invalid) and
+ * restores its displayed text whenever mounted with an existing draft value.
  */
 export function WakeupCustomTimeInput({
+  id,
   value,
   onChange,
   ariaLabel,
+  ariaInvalid,
+  ariaDescribedBy,
+  disabled,
   className,
 }: {
+  id?: string;
   value: string;
   onChange: (next: string) => void;
   ariaLabel: string;
+  ariaInvalid?: boolean;
+  ariaDescribedBy?: string;
+  disabled?: boolean;
   className?: string;
 }) {
   const { t } = useT("issues");
@@ -58,14 +87,38 @@ export function WakeupCustomTimeInput({
   const { t: common } = useT("common");
   const locale = useLocale();
 
-  const [query, setQuery] = useState("");
-  const [candidates, setCandidates] = useState<NaturalDateTimeCandidate[]>([]);
+  const initialDate = parseExistingValue(value);
+  const [query, setQuery] = useState(() =>
+    initialDate ? formatWakeupInstant(initialDate, locale) : "",
+  );
+  const [lastSyncedValue, setLastSyncedValue] = useState(value);
+  const [candidates, setCandidates] = useState<NaturalDateTimeCandidate[]>(() =>
+    initialDate ? [{ date: initialDate }] : [],
+  );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [parseError, setParseError] = useState<"past" | "too_far" | "unrecognized" | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
 
-  const parsedValue = value ? new Date(value) : null;
-  const hasValidValue = parsedValue !== null && Number.isFinite(parsedValue.getTime());
+  // Sync external resets or changes (e.g. parent clearing value on dialog reopen).
+  if (value !== lastSyncedValue) {
+    setLastSyncedValue(value);
+    const externalDate = parseExistingValue(value);
+    if (!value) {
+      if (!parseError) {
+        setQuery("");
+        setCandidates([]);
+        setSelectedIndex(0);
+      }
+    } else if (externalDate) {
+      setQuery(formatWakeupInstant(externalDate, locale));
+      setCandidates([{ date: externalDate }]);
+      setSelectedIndex(0);
+      setParseError(null);
+    }
+  }
+
+  const parsedValue = parseExistingValue(value);
+  const hasValidValue = parsedValue !== null;
 
   const [pickedDay, setPickedDay] = useState<Date>(() => {
     const base = hasValidValue ? parsedValue : new Date(Date.now() + 3_600_000);
@@ -76,15 +129,10 @@ export function WakeupCustomTimeInput({
     return toHHMM(base);
   });
 
-  const formatDateTime = (date: Date) =>
-    new Intl.DateTimeFormat(locale, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const }),
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(date);
+  const emitValue = (next: string) => {
+    setLastSyncedValue(next);
+    onChange(next);
+  };
 
   const handleTextChange = (nextText: string) => {
     setQuery(nextText);
@@ -93,7 +141,7 @@ export function WakeupCustomTimeInput({
       setCandidates([]);
       setSelectedIndex(0);
       setParseError(null);
-      onChange("");
+      emitValue("");
       return;
     }
     const result = parseNaturalDateTime(trimmed, new Date(), { locale });
@@ -104,12 +152,14 @@ export function WakeupCustomTimeInput({
       const first = result.candidates[0]!.date;
       setPickedDay(startOfDay(first));
       setPickedTime(toHHMM(first));
-      onChange(toLocalDateTimeValue(first));
+      emitValue(toLocalDateTimeValue(first));
     } else {
       setCandidates([]);
       setSelectedIndex(0);
-      setParseError(result.error ?? "unrecognized");
-      onChange("");
+      const suppressError =
+        result.error === "unrecognized" && isNaturalTimePrefix(trimmed);
+      setParseError(suppressError ? null : (result.error ?? "unrecognized"));
+      emitValue("");
     }
   };
 
@@ -119,14 +169,15 @@ export function WakeupCustomTimeInput({
     setSelectedIndex(index);
     setPickedDay(startOfDay(candidate.date));
     setPickedTime(toHHMM(candidate.date));
-    onChange(toLocalDateTimeValue(candidate.date));
+    emitValue(toLocalDateTimeValue(candidate.date));
   };
 
   const openCalendar = (open: boolean) => {
     if (open) {
-      const base = hasValidValue && parsedValue.getTime() > Date.now()
-        ? parsedValue
-        : new Date(Date.now() + 3_600_000);
+      const base =
+        hasValidValue && parsedValue.getTime() > Date.now()
+          ? parsedValue
+          : new Date(Date.now() + 3_600_000);
       setPickedDay(startOfDay(base));
       setPickedTime(toHHMM(base));
     }
@@ -139,11 +190,11 @@ export function WakeupCustomTimeInput({
 
   const applyCalendar = () => {
     if (!pickedInstant || pickedInstant.getTime() <= Date.now()) return;
-    setCandidates([]);
+    setCandidates([{ date: pickedInstant }]);
     setSelectedIndex(0);
     setParseError(null);
-    setQuery(formatDateTime(pickedInstant));
-    onChange(toLocalDateTimeValue(pickedInstant));
+    setQuery(formatWakeupInstant(pickedInstant, locale));
+    emitValue(toLocalDateTimeValue(pickedInstant));
     setCalendarOpen(false);
   };
 
@@ -160,10 +211,13 @@ export function WakeupCustomTimeInput({
     <div className={cn("flex flex-col gap-1.5", className)}>
       <div className="flex items-center gap-1.5">
         <Input
+          id={id}
           type="text"
           autoComplete="off"
+          disabled={disabled}
           aria-label={ariaLabel}
-          aria-invalid={parseError !== null}
+          aria-invalid={ariaInvalid || parseError !== null}
+          aria-describedby={ariaDescribedBy}
           placeholder={t(($) => $.wakeups.custom_time_placeholder)}
           value={query}
           onChange={(event) => handleTextChange(event.target.value)}
@@ -176,6 +230,7 @@ export function WakeupCustomTimeInput({
                 type="button"
                 variant="outline"
                 size="icon-sm"
+                disabled={disabled}
                 aria-label={t(($) => $.wakeups.pick_date_time)}
                 className="size-8 shrink-0"
               />
@@ -221,7 +276,7 @@ export function WakeupCustomTimeInput({
                 : candidate.disambiguation === "following_monday"
                   ? inbox(($) => $.snooze.disambiguate_following_monday)
                   : undefined;
-            const label = formatDateTime(candidate.date);
+            const label = formatWakeupInstant(candidate.date, locale);
             if (candidates.length === 1) {
               return (
                 <span
