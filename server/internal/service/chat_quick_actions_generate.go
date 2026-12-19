@@ -239,15 +239,13 @@ func (s *TaskService) GenerateChatQuickActionsForTask(ctx context.Context, task 
 // where the user's reply is already delivered and must never wait on this, and
 // on the refresh path, which answers 202 before the pass runs.
 //
-// Two admission gates before anything is spawned:
-//
-//   - One pass per chat session. Concurrent passes on one session would race to
-//     write the same row and burn duplicate spend for a single visible outcome
-//     — two refreshes of one turn, or a refresh overlapping the automatic pass.
-//   - A process-wide ceiling (chatQuickActionsMaxConcurrent).
-//
-// A rejected pass still resolves the client's placeholder, so a skeleton never
-// hangs waiting for work that was never started.
+// Concurrent dispatches for the same completed turn (same chat session + task)
+// are collapsed by singleflight onto one in-flight pass and share its outcome,
+// so duplicate triggers never spend a second upstream request. The session is
+// marked busy synchronously so an explicit refresh sees the in-flight pass, and
+// a process-wide ceiling (chatQuickActionsMaxConcurrent) sheds excess passes
+// across sessions. A shed pass still resolves the client's placeholder, so a
+// skeleton never hangs waiting for work that was never started.
 //
 // The goroutine owns its own context: the caller's is typically an HTTP request
 // context that is cancelled the moment the completion callback returns.
@@ -259,26 +257,30 @@ func (s *TaskService) GenerateChatQuickActionsAsync(task db.AgentTaskQueue, orig
 	if sessionKey == "" {
 		return
 	}
-	if _, inFlight := s.quickActionsInFlight.LoadOrStore(sessionKey, struct{}{}); inFlight {
-		slog.Info("chat quick actions pass skipped: one already running for this session",
-			"chat_session_id", sessionKey, "task_id", util.UUIDToString(task.ID))
-		s.resolveChatQuickActionsPlaceholder(task)
-		return
-	}
-	if s.quickActionsRunning.Add(1) > chatQuickActionsMaxConcurrent {
-		s.quickActionsRunning.Add(-1)
-		s.quickActionsInFlight.Delete(sessionKey)
-		slog.Warn("chat quick actions pass shed: process-wide concurrency ceiling reached",
-			"ceiling", chatQuickActionsMaxConcurrent, "task_id", util.UUIDToString(task.ID))
-		s.resolveChatQuickActionsPlaceholder(task)
-		return
-	}
-
-	go func() {
+	// Singleflight per (chat session, task): a duplicate trigger for the same
+	// completed turn joins the in-flight LLM pass and shares its outcome, so
+	// concurrent callers never spend a second upstream request. Different turns
+	// (or sessions) have different keys and run independently.
+	flightKey := chatQuickActionsFlightKey(task.ChatSessionID, task.ID)
+	// Mark the session busy synchronously so an explicit refresh issued right
+	// after this dispatch sees the in-flight pass instead of racing past the
+	// singleflight gate. Only the flight that owns the marker clears it.
+	s.quickActionsInFlight.Store(sessionKey, flightKey)
+	s.quickActionsFlight.DoChan(flightKey, func() (any, error) {
 		defer func() {
-			s.quickActionsRunning.Add(-1)
-			s.quickActionsInFlight.Delete(sessionKey)
+			if current, ok := s.quickActionsInFlight.Load(sessionKey); ok && current == flightKey {
+				s.quickActionsInFlight.Delete(sessionKey)
+			}
 		}()
+		if s.quickActionsRunning.Add(1) > chatQuickActionsMaxConcurrent {
+			s.quickActionsRunning.Add(-1)
+			slog.Warn("chat quick actions pass shed: process-wide concurrency ceiling reached",
+				"ceiling", chatQuickActionsMaxConcurrent, "task_id", util.UUIDToString(task.ID))
+			s.resolveChatQuickActionsPlaceholder(task)
+			return nil, nil
+		}
+		defer s.quickActionsRunning.Add(-1)
+
 		// Panic containment: this goroutine is detached from the HTTP request,
 		// so chi's Recoverer middleware is not in the call stack and a panic
 		// here would take down the whole server process. Suggestions are a
@@ -302,7 +304,15 @@ func (s *TaskService) GenerateChatQuickActionsAsync(task db.AgentTaskQueue, orig
 				"error", err,
 			)
 		}
-	}()
+		return nil, nil
+	})
+}
+
+// chatQuickActionsFlightKey identifies one suggestion pass: same session and
+// same completed turn collapse; a different turn (or session) never shares a
+// pass generated for another reply.
+func chatQuickActionsFlightKey(sessionID, taskID pgtype.UUID) string {
+	return util.UUIDToString(sessionID) + "\x00" + util.UUIDToString(taskID)
 }
 
 // chatQuickActionsInFlight reports whether a pass is already running for this
