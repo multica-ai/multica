@@ -9,6 +9,7 @@ const base: Telepathy = {
   task_id: "task-1",
   agent_id: "agent-1",
   source: "tool",
+  kind: "ask",
   sensitive_reply: false,
   run_live: true,
   waiting: false,
@@ -157,6 +158,82 @@ describe("TelepathyCard", () => {
     expect(input()).toBeTruthy();
     // A later reply follows the same routing, so the hint comes back.
     expect(state()).toContain("Goes into the live run");
+  });
+
+  it("marks an ask as a Question and a share as FYI", () => {
+    const { unmount } = renderCard();
+    expect(screen.getByTestId("telepathy-kind").textContent).toBe("Question");
+    expect(screen.getByTestId("telepathy-card").getAttribute("data-telepathy-kind")).toBe("ask");
+    unmount();
+    renderCard({ telepathy: { ...base, kind: "share" } });
+    expect(screen.getByTestId("telepathy-kind").textContent).toBe("FYI");
+    expect(screen.getByTestId("telepathy-card").getAttribute("data-telepathy-kind")).toBe("share");
+  });
+
+  it("treats a payload without a kind as an ask", () => {
+    const { kind: _kind, ...legacy } = base;
+    renderCard({ telepathy: legacy as Telepathy });
+    expect(screen.getByTestId("telepathy-card").getAttribute("data-telepathy-kind")).toBe("ask");
+    expect(screen.getByTestId("telepathy-kind").textContent).toBe("Question");
+    expect(input()).toBeTruthy();
+    expect(screen.getByTestId("telepathy-sensitive-toggle")).toBeTruthy();
+  });
+
+  it("gives an open ask the warning accent and leaves an answered ask calm", () => {
+    const { unmount } = renderCard();
+    expect(screen.getByTestId("telepathy-card").className).toContain("border-warning/40");
+    expect(screen.getByTestId("telepathy-kind").className).toContain("text-warning");
+    unmount();
+    renderCard({ telepathy: answered("run"), answeredByName: "Sam" });
+    expect(screen.getByTestId("telepathy-card").className).not.toContain("warning");
+    expect(screen.getByTestId("telepathy-kind").className).not.toContain("warning");
+  });
+
+  it("makes an ask the agent is waiting on the strongest state", () => {
+    renderCard({ liveness: { live: true, waiting: true } });
+    const card = screen.getByTestId("telepathy-card");
+    expect(card.className).toContain("border-warning/60");
+    expect(card.className).toContain("bg-warning/5");
+    const waiting = screen.getByTestId("telepathy-waiting");
+    expect(waiting.textContent).toBe("The agent is waiting for your reply");
+    expect(waiting.className).toContain("text-warning");
+    expect(waiting.className).toContain("font-semibold");
+  });
+
+  it("keeps a share calm, with the reply box behind Reply and no Sensitive toggle", async () => {
+    const { onSend } = renderCard({
+      telepathy: { ...base, kind: "share", sensitive_reply: true, waiting: true },
+      liveness: { live: true, waiting: true },
+    });
+    const card = screen.getByTestId("telepathy-card");
+    expect(card.className).not.toContain("warning");
+    expect(screen.getByTestId("telepathy-kind").className).not.toContain("warning");
+    expect(screen.queryByTestId("telepathy-reply-input")).toBeNull();
+    expect(screen.queryByTestId("telepathy-send")).toBeNull();
+    expect(state()).toContain("Goes into the live run");
+    fireEvent.click(screen.getByTestId("telepathy-reply-open"));
+    expect(screen.queryByTestId("telepathy-reply-open")).toBeNull();
+    expect(screen.queryByTestId("telepathy-sensitive-toggle")).toBeNull();
+    expect(input().tagName).toBe("TEXTAREA");
+    expect(screen.getByTestId("telepathy-send")).toBeTruthy();
+    fireEvent.change(input(), { target: { value: "thanks, noted" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("telepathy-send"));
+    });
+    expect(onSend).toHaveBeenCalledWith("thanks, noted", false);
+    expect(screen.queryByTestId("telepathy-reply-input")).toBeNull();
+  });
+
+  it("says a reply to a share starts a new run once the run has ended", () => {
+    renderCard({ telepathy: { ...base, kind: "share" }, liveness: { live: false, waiting: false } });
+    expect(state()).toContain("The run has ended. Your reply starts a new run.");
+    expect(screen.getByTestId("telepathy-reply-open")).toBeTruthy();
+  });
+
+  it("offers no Reply on a share to readers who cannot reply", () => {
+    renderCard({ telepathy: { ...base, kind: "share" }, canReply: false });
+    expect(screen.queryByTestId("telepathy-reply-open")).toBeNull();
+    expect(screen.queryByTestId("telepathy-reply-input")).toBeNull();
   });
 
   it("hides the reply box from readers who cannot reply", () => {

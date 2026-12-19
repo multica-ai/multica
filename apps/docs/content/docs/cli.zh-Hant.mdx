@@ -277,12 +277,13 @@ multica chat wakeup list
 
 ```bash
 multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
 multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
 multica telepathy wait <telepathy-id> --timeout 10m
 multica telepathy read <telepathy-id>
 ```
 
-`--wait` 會阻塞到回覆到達，並把回覆印到 stdout。它在伺服器端等待，而不是輪詢。如果到了 `--timeout` 仍沒有回覆，命令以狀態碼 `6` 結束；訊息仍保持開啟，之後的回覆依然會送達這輪執行。把 shell 工具本身的逾時設得比 `--timeout` 更長。`--sensitive-reply` 請求一個在歷史記錄裡只保留為佔位符的值：正在進行的執行會隨回覆拿到這個值，之後的執行可用 `telepathy read` 讀取一次。
+`--kind ask`（預設）用於提問；`--kind share` 用於現在就告訴對方一件事，回覆是選擇性的。`--wait`（僅限提問）會阻塞到回覆到達，並把回覆印到 stdout。它在伺服器端等待，而不是輪詢。如果到了 `--timeout` 仍沒有回覆，命令以狀態碼 `6` 結束；訊息仍保持開啟，之後的回覆依然會送達這輪執行。把 shell 工具本身的逾時設得比 `--timeout` 更長。`--sensitive-reply` 請求一個在歷史記錄裡只保留為佔位符的值：正在進行的執行會隨回覆拿到這個值，之後的執行可用 `telepathy read` 讀取一次。
 
 ## AI 代理和 skill
 
@@ -607,7 +608,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `briefs <squad>` | 查看每個 AI 代理成員實際收到的小隊內容；需要有管理該小隊的權限 | `--agent`（名稱或 ID） |
 | | `member list/add/set-role/remove` | 管理小隊成員 | |
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
-| `telepathy` | `send [message]`、`wait <id>`、`read <id>` | 傳訊息給正在進行的執行所服務的人，並在同一輪執行裡收到回覆；參見 [Telepathy](#telepathy) | `send`：`--content` / `--content-stdin` / `--content-file`、`--sensitive-reply`、`--wait`、`--timeout`、`--output`；`wait`：`--timeout` |
+| `telepathy` | `send [message]`、`wait <id>`、`read <id>` | 傳訊息給正在進行的執行所服務的人，並在同一輪執行裡收到回覆；參見 [Telepathy](#telepathy) | `send`：`--content` / `--content-stdin` / `--content-file`、`--kind`、`--sensitive-reply`、`--wait`、`--timeout`、`--output`；`wait`：`--timeout` |
 | `chat` | `history`、`thread [id]` | 讀取 AI 代理當前正在處理的外部聊天會話 | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |

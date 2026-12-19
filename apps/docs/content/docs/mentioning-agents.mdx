@@ -73,7 +73,12 @@ Open the full log to see each delivered message in context with its full text, a
 
 ## Telepathy: an agent asks while it keeps working [#telepathy]
 
-Steering lets you reach a running agent. Telepathy works the other way: a running agent can message you mid-run, keep working, and get your answer back in the same run. Use it when the agent needs something only you can give it, such as a code shown on your phone or a quick yes or no, or when you ask it something while it works.
+Steering lets you reach a running agent. Telepathy works the other way: a running agent can message you mid-run, keep working, and get your answer back in the same run. A Telepathy message is one of two kinds, and the card shows which:
+
+- **Question** (an ask): the agent wants something only you can give it, such as a value, a choice, a code shown on your phone or a quick yes or no. It keeps working on everything that doesn't need the answer and uses your answer from the moment it arrives. An unanswered question stands out on the card.
+- **FYI** (a share): the agent tells you something you'd want to know now, such as a finding, a risk or a heads-up on what it is about to do. A reply is optional.
+
+The agent also uses Telepathy to answer when you ask it something while it works.
 
 The message appears where the run lives: in the issue thread under the run's trigger comment, or in the chat. It is marked as coming from a live run, carries its own reply box, and you are notified in your inbox and by push, as with a mention.
 
@@ -87,9 +92,9 @@ Agents send Telepathy messages in one of three ways:
 
 | Form | How | Where it works |
 |---|---|---|
-| CLI | `multica telepathy send "<message>"`; add `--wait` to block until the reply arrives | Every runtime |
-| Tool | The `telepathy_send` and `telepathy_wait` tools from the daemon's local MCP server | Runtimes that load Multica-managed MCP servers |
-| Marker | A line of the agent's reply text that starts with `⟪telepathy⟫ ` followed by the message | Every runtime; also read from thinking where the runtime streams it verbatim |
+| CLI | `multica telepathy send "<message>"`, with `--kind share` for an FYI; add `--wait` to a question to block until the reply arrives | Every runtime |
+| Tool | The `telepathy_send` tool (with `kind`: `ask` or `share`) and `telepathy_wait` from the daemon's local MCP server | Runtimes that load Multica-managed MCP servers |
+| Marker | A line of the agent's reply text that starts with `⟪telepathy⟫ ` (a question) or `⟪telepathy:share⟫ ` (an FYI) followed by the message | Every runtime; also read from thinking where the runtime streams it verbatim |
 
 The daemon sends a marker line once. It reads only a well-formed marker at the start of a line, never inside a code block.
 

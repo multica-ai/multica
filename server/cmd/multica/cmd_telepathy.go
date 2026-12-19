@@ -45,8 +45,10 @@ var telepathySendCmd = &cobra.Command{
 	Use:   "send [message]",
 	Short: "Send a Telepathy message and keep working",
 	Long: "Send a Telepathy message from this run to the person it works for, and return at once.\n\n" +
-		"Use it for something you need from them mid-run (a code shown on their phone, a quick yes or no, a file only they have) " +
-		"or to answer a question they asked into this run. Keep working after it returns: the reply reaches this run at your next step.\n\n" +
+		"--kind ask (the default) is for something you need from them mid-run (a value, a choice, a code shown on their phone, a yes, a file only they have). " +
+		"--kind share tells them something they would want to know now (a finding, a risk, a heads-up on what you are about to do); a reply is optional. " +
+		"Also use it to answer a question they asked into this run. " +
+		"Keep working on everything that does not need the answer after it returns: the reply reaches this run at your next step.\n\n" +
 		"--wait blocks until the reply arrives and prints it on stdout (exit 0), or exits " + fmt.Sprint(telepathyNoReplyExitCode) +
 		" when --timeout passes without one; the message stays open and a later reply still reaches this run. " +
 		"Set your shell tool's own timeout above --timeout.\n\n" +
@@ -77,8 +79,9 @@ func init() {
 	f.String("content", "", "Message text (or pass it as the argument)")
 	f.Bool("content-stdin", false, "Read the message from stdin")
 	f.String("content-file", "", "Read the message from a UTF-8 file inside the current working directory")
+	f.String("kind", "ask", "ask (you want something from them) or share (tell them something now; a reply is optional)")
 	f.Bool("sensitive-reply", false, "Ask for a reply that is not kept in the visible history, such as a sign-in code")
-	f.Bool("wait", false, "Block until the person replies, then print the reply")
+	f.Bool("wait", false, "Block until the person replies, then print the reply (asks only)")
 	f.Duration("timeout", 5*time.Minute, "With --wait: how long to wait for the reply")
 	f.String("output", "text", "Output format: text or json")
 
@@ -101,16 +104,27 @@ func runTelepathySend(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	kind, _ := cmd.Flags().GetString("kind")
 	sensitive, _ := cmd.Flags().GetBool("sensitive-reply")
 	wait, _ := cmd.Flags().GetBool("wait")
 	timeout, _ := cmd.Flags().GetDuration("timeout")
 	output, _ := cmd.Flags().GetString("output")
+	switch kind {
+	case "ask":
+	case "share":
+		if sensitive || wait {
+			return errors.New("a share asks for nothing: drop --sensitive-reply and --wait, or send --kind ask")
+		}
+	default:
+		return fmt.Errorf("--kind must be ask or share, not %q", kind)
+	}
 
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 	var sent map[string]any
 	if err := client.PostJSON(ctx, "/api/telepathy", map[string]any{
 		"content":         text,
+		"kind":            kind,
 		"sensitive_reply": sensitive,
 	}, &sent); err != nil {
 		var httpErr *cli.HTTPError
@@ -121,7 +135,11 @@ func runTelepathySend(cmd *cobra.Command, args []string) error {
 	}
 	id, _ := sent["id"].(string)
 	if !wait {
-		fmt.Fprintf(os.Stderr, "Telepathy message %s sent. Keep working: the reply reaches this run at your next step.\n", id)
+		if kind == "share" {
+			fmt.Fprintf(os.Stderr, "Telepathy message %s shared. Keep working: if they reply, it reaches this run at your next step.\n", id)
+		} else {
+			fmt.Fprintf(os.Stderr, "Telepathy message %s sent. Keep working on what does not need the answer: the reply reaches this run at your next step.\n", id)
+		}
 		if output == "json" {
 			return cli.PrintJSON(os.Stdout, sent)
 		}

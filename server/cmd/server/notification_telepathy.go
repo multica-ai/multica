@@ -33,8 +33,13 @@ func deliverTelepathy(
 		return ""
 	}
 	recipient := util.UUIDToString(msg.RecipientID)
+	// An ask needs the person; a share only informs them.
+	severity := "action_required"
+	if msg.Kind == "share" {
+		severity = "info"
+	}
 	_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipient,
-		e.WorkspaceID, issueID, issueStatus, telepathyInboxType, "action_required", issueTitle, body,
+		e.WorkspaceID, issueID, issueStatus, telepathyInboxType, severity, issueTitle, body,
 		details, nil))
 	if err != nil {
 		slog.Error("telepathy inbox creation failed", "issue_id", issueID, "recipient_id", recipient, "error", err)

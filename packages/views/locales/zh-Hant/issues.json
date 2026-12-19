@@ -2261,6 +2261,8 @@
   },
   "telepathy": {
     "label": "Telepathy",
+    "kind_ask": "提問",
+    "kind_share": "供參考",
     "from": "來自 {{name}}",
     "live": "會送進目前的執行",
     "waiting": "代理正在等你回覆",

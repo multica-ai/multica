@@ -228,6 +228,7 @@ export type {
   Telepathy,
   TelepathyDelivery,
   TelepathyFields,
+  TelepathyKind,
   TelepathyReply,
   TelepathyReplyInput,
   TelepathyReplyRecord,

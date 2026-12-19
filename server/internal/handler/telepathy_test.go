@@ -288,3 +288,64 @@ func TestTelepathyChatReplySteersTheRunningTurn(t *testing.T) {
 		t.Fatalf("stored delivery = %q", delivery)
 	}
 }
+
+// A share tells the person something now. It carries its kind on the card,
+// and a reply to it still goes into the live run.
+func TestTelepathyShareIsMarkedAndStillTakesAReply(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", true)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	ask := sendIssueTelepathy(t, f, map[string]any{"content": "Which region?"})
+	if ask.Kind != telepathyKindAsk {
+		t.Fatalf("default kind = %q, want ask", ask.Kind)
+	}
+	share := sendIssueTelepathy(t, f, map[string]any{"content": "Heads up: the eu-west bucket is 90% full.", "kind": "share"})
+	if share.Kind != telepathyKindShare || share.Status != "open" || !share.RunLive {
+		t.Fatalf("share = %+v", share)
+	}
+	var stored string
+	dbfx.QueryRow(t, `SELECT kind FROM telepathy_message WHERE id = $1`, share.ID).Scan(&stored)
+	if stored != telepathyKindShare {
+		t.Fatalf("stored kind = %q", stored)
+	}
+	// The kind survives a reload of the thread, where the card is drawn.
+	var listed []CommentResponse
+	testutil.Call(t, testHandler.ListComments, withURLParam(
+		newRequest(http.MethodGet, "/api/issues/"+f.issueID+"/comments", nil), "id", f.issueID),
+	).Want(http.StatusOK).JSON(&listed)
+	kinds := map[string]string{}
+	for _, c := range listed {
+		if c.Telepathy != nil {
+			kinds[c.Telepathy.ID] = c.Telepathy.Kind
+		}
+	}
+	if kinds[ask.ID] != telepathyKindAsk || kinds[share.ID] != telepathyKindShare {
+		t.Fatalf("listed kinds = %v", kinds)
+	}
+
+	reply := replyToTelepathy(t, f.issueID, share.ID, "Thanks, clear the old exports first.", false)
+	if reply.TelepathyReply == nil || reply.TelepathyReply.Delivery != telepathyDeliveryRun {
+		t.Fatalf("reply ref = %+v, want delivery into the run", reply.TelepathyReply)
+	}
+
+	sendTelepathyAs(t, f.agentID, f.taskID, map[string]any{"content": "x", "kind": "poll"}).Want(http.StatusBadRequest)
+	sendTelepathyAs(t, f.agentID, f.taskID, map[string]any{"content": "x", "kind": "share", "sensitive_reply": true}).Want(http.StatusBadRequest)
+}
+
+// The daemon's own wait route (its MCP tool) names no workspace on the
+// request; holding the wait still works and marks the card as waiting.
+func TestTelepathyDaemonWaitOnAnIssue(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", true)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	sent := sendIssueTelepathy(t, f, map[string]any{"content": "Ship it?"})
+
+	req := newOwnerDaemonRequest(http.MethodGet, "/api/daemon/tasks/"+f.taskID+"/telepathy/"+sent.ID+"/reply?wait=1", nil)
+	req.Header.Del("X-Workspace-ID")
+	req.Header.Del("X-Workspace-Slug")
+	var got TelepathyWaitResponse
+	testutil.Call(t, testHandler.DaemonWaitTelepathyReply, withURLParams(req,
+		"taskId", f.taskID, "id", sent.ID)).Want(http.StatusOK).JSON(&got)
+	if got.Status != "open" || !got.RunLive || got.Reply != nil {
+		t.Fatalf("wait = %+v, want open with the run live", got)
+	}
+}

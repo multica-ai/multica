@@ -54,6 +54,11 @@ const (
 
 	telepathySourceTool   = "tool"
 	telepathySourceMarker = "marker"
+
+	// An ask wants something from the person; a share tells them something
+	// now, and a reply is optional.
+	telepathyKindAsk   = "ask"
+	telepathyKindShare = "share"
 )
 
 var errTelepathyNotLive = errors.New("run is not running")
@@ -75,6 +80,7 @@ type TelepathyResponse struct {
 	TaskID         string              `json:"task_id"`
 	AgentID        string              `json:"agent_id"`
 	Source         string              `json:"source"`
+	Kind           string              `json:"kind"`
 	SensitiveReply bool                `json:"sensitive_reply"`
 	RunLive        bool                `json:"run_live"`
 	Waiting        bool                `json:"waiting"`
@@ -108,6 +114,7 @@ func telepathyToResponse(m db.TelepathyMessage, taskStatus string, now time.Time
 		TaskID:         uuidToString(m.TaskID),
 		AgentID:        uuidToString(m.AgentID),
 		Source:         m.Source,
+		Kind:           m.Kind,
 		SensitiveReply: m.SensitiveReply,
 		RunLive:        taskStatus == "running",
 		Status:         "open",
@@ -226,7 +233,7 @@ func telepathyFromCommentRow(r db.ListTelepathyForCommentsRow) db.TelepathyMessa
 	return db.TelepathyMessage{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, TaskID: r.TaskID, AgentID: r.AgentID, IssueID: r.IssueID,
 		CommentID: r.CommentID, ChatSessionID: r.ChatSessionID, ChatMessageID: r.ChatMessageID,
-		RecipientID: r.RecipientID, Source: r.Source, SensitiveReply: r.SensitiveReply, WaitUntil: r.WaitUntil,
+		RecipientID: r.RecipientID, Source: r.Source, Kind: r.Kind, SensitiveReply: r.SensitiveReply, WaitUntil: r.WaitUntil,
 		ReplyAuthorID: r.ReplyAuthorID, ReplyCommentID: r.ReplyCommentID, ReplyChatMessageID: r.ReplyChatMessageID,
 		ReplySensitive: r.ReplySensitive, ReplyDelivery: r.ReplyDelivery, RepliedAt: r.RepliedAt, CreatedAt: r.CreatedAt,
 	}
@@ -236,7 +243,7 @@ func telepathyFromChatRow(r db.ListTelepathyForChatMessagesRow) db.TelepathyMess
 	return db.TelepathyMessage{
 		ID: r.ID, WorkspaceID: r.WorkspaceID, TaskID: r.TaskID, AgentID: r.AgentID, IssueID: r.IssueID,
 		CommentID: r.CommentID, ChatSessionID: r.ChatSessionID, ChatMessageID: r.ChatMessageID,
-		RecipientID: r.RecipientID, Source: r.Source, SensitiveReply: r.SensitiveReply, WaitUntil: r.WaitUntil,
+		RecipientID: r.RecipientID, Source: r.Source, Kind: r.Kind, SensitiveReply: r.SensitiveReply, WaitUntil: r.WaitUntil,
 		ReplyAuthorID: r.ReplyAuthorID, ReplyCommentID: r.ReplyCommentID, ReplyChatMessageID: r.ReplyChatMessageID,
 		ReplySensitive: r.ReplySensitive, ReplyDelivery: r.ReplyDelivery, RepliedAt: r.RepliedAt, CreatedAt: r.CreatedAt,
 	}
@@ -253,6 +260,9 @@ type SendTelepathyRequest struct {
 	// SensitiveReply asks for an answer that should not stay in the visible
 	// history (a sign-in code). The card preselects "sensitive".
 	SensitiveReply bool `json:"sensitive_reply"`
+	// Kind is "ask" (the default) or "share": an ask wants something from
+	// the person, a share tells them something now and a reply is optional.
+	Kind string `json:"kind,omitempty"`
 	// Source is set by the daemon only: "tool" for its MCP tool, "marker"
 	// (the default) for a marker line it read in the run's output.
 	Source string `json:"source,omitempty"`
@@ -342,11 +352,24 @@ func (h *Handler) writeSendTelepathy(w http.ResponseWriter, r *http.Request, tas
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return
 	}
+	kind := req.Kind
+	switch kind {
+	case "", telepathyKindAsk:
+		kind = telepathyKindAsk
+	case telepathyKindShare:
+		if req.SensitiveReply {
+			writeError(w, http.StatusBadRequest, "a share asks for nothing, so it cannot ask for a sensitive reply")
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, `kind must be "ask" or "share"`)
+		return
+	}
 	if task.Status != "running" {
 		writeError(w, http.StatusConflict, "the run is not running; post an ordinary comment or message instead")
 		return
 	}
-	resp, status, err := h.sendTelepathy(r.Context(), task, content, req.SensitiveReply, source)
+	resp, status, err := h.sendTelepathy(r.Context(), task, content, kind, req.SensitiveReply, source)
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
@@ -356,18 +379,18 @@ func (h *Handler) writeSendTelepathy(w http.ResponseWriter, r *http.Request, tas
 
 // sendTelepathy creates the carrier and the telepathy row. The status is the
 // HTTP status to answer with when err is set.
-func (h *Handler) sendTelepathy(ctx context.Context, task db.AgentTaskQueue, content string, sensitive bool, source string) (TelepathyResponse, int, error) {
+func (h *Handler) sendTelepathy(ctx context.Context, task db.AgentTaskQueue, content, kind string, sensitive bool, source string) (TelepathyResponse, int, error) {
 	switch {
 	case task.IssueID.Valid:
-		return h.sendIssueTelepathy(ctx, task, content, sensitive, source)
+		return h.sendIssueTelepathy(ctx, task, content, kind, sensitive, source)
 	case task.ChatSessionID.Valid:
-		return h.sendChatTelepathy(ctx, task, content, sensitive, source)
+		return h.sendChatTelepathy(ctx, task, content, kind, sensitive, source)
 	default:
 		return TelepathyResponse{}, http.StatusConflict, errors.New("Telepathy needs an issue or chat run")
 	}
 }
 
-func (h *Handler) sendIssueTelepathy(ctx context.Context, task db.AgentTaskQueue, content string, sensitive bool, source string) (TelepathyResponse, int, error) {
+func (h *Handler) sendIssueTelepathy(ctx context.Context, task db.AgentTaskQueue, content, kind string, sensitive bool, source string) (TelepathyResponse, int, error) {
 	issue, err := h.Queries.GetIssue(ctx, task.IssueID)
 	if err != nil {
 		return TelepathyResponse{}, http.StatusNotFound, errors.New("issue not found")
@@ -403,7 +426,7 @@ func (h *Handler) sendIssueTelepathy(ctx context.Context, task db.AgentTaskQueue
 	comment := created.Comment()
 	msg, err := qtx.CreateTelepathyMessage(ctx, db.CreateTelepathyMessageParams{
 		ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, TaskID: task.ID, AgentID: task.AgentID,
-		IssueID: issue.ID, CommentID: comment.ID, RecipientID: recipient, Source: source, SensitiveReply: sensitive,
+		IssueID: issue.ID, CommentID: comment.ID, RecipientID: recipient, Source: source, Kind: kind, SensitiveReply: sensitive,
 	})
 	if err != nil {
 		return TelepathyResponse{}, http.StatusInternalServerError, errors.New("failed to send")
@@ -450,7 +473,7 @@ func (h *Handler) telepathyIssueRecipient(ctx context.Context, issue db.Issue, t
 	return pgtype.UUID{}
 }
 
-func (h *Handler) sendChatTelepathy(ctx context.Context, task db.AgentTaskQueue, content string, sensitive bool, source string) (TelepathyResponse, int, error) {
+func (h *Handler) sendChatTelepathy(ctx context.Context, task db.AgentTaskQueue, content, kind string, sensitive bool, source string) (TelepathyResponse, int, error) {
 	session, err := h.Queries.GetChatSession(ctx, task.ChatSessionID)
 	if err != nil {
 		return TelepathyResponse{}, http.StatusNotFound, errors.New("chat not found")
@@ -482,7 +505,7 @@ func (h *Handler) sendChatTelepathy(ctx context.Context, task db.AgentTaskQueue,
 	msg, err := qtx.CreateTelepathyMessage(ctx, db.CreateTelepathyMessageParams{
 		ID: dbid.NewV7(), WorkspaceID: session.WorkspaceID, TaskID: task.ID, AgentID: task.AgentID,
 		ChatSessionID: session.ID, ChatMessageID: chatMsg.ID, RecipientID: session.CreatorID,
-		Source: source, SensitiveReply: sensitive,
+		Source: source, Kind: kind, SensitiveReply: sensitive,
 	})
 	if err != nil {
 		return TelepathyResponse{}, http.StatusInternalServerError, errors.New("failed to send")
@@ -871,7 +894,14 @@ func (h *Handler) publishTelepathyCarrierComment(r *http.Request, msg db.Telepat
 	if err != nil {
 		return
 	}
-	resp := h.questionCommentResponse(r.WithContext(ctx), carrier)
+	// The caller may be the daemon, whose request names no workspace: load
+	// the carrier's reactions and attachments in the message's own workspace.
+	scoped := r.Clone(ctx)
+	scoped.Header.Del("X-Actor-Source")
+	scoped.Header.Del("X-Workspace-Slug")
+	scoped.URL.RawQuery = ""
+	scoped.Header.Set("X-Workspace-ID", uuidToString(msg.WorkspaceID))
+	resp := h.questionCommentResponse(scoped, carrier)
 	h.listCommentTelepathy(ctx, msg.WorkspaceID, []pgtype.UUID{carrier.ID}).applyComment(&resp)
 	h.publish(protocol.EventCommentUpdated, uuidToString(msg.WorkspaceID), "agent", uuidToString(msg.AgentID), map[string]any{"comment": resp})
 }

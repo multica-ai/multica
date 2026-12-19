@@ -2362,6 +2362,8 @@
   },
   "telepathy": {
     "label": "Telepathy",
+    "kind_ask": "Pregunta",
+    "kind_share": "Aviso",
     "from": "de {{name}}",
     "live": "Va a la ejecución en curso",
     "waiting": "El agente espera tu respuesta",

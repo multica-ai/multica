@@ -2261,6 +2261,8 @@
   },
   "telepathy": {
     "label": "Telepathy",
+    "kind_ask": "질문",
+    "kind_share": "참고",
     "from": "{{name}}에게서",
     "live": "진행 중인 실행으로 전달됩니다",
     "waiting": "에이전트가 답장을 기다리고 있습니다",
