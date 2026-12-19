@@ -1530,6 +1530,26 @@
     "toast_disconnect_failed": "Error al desconectar",
     "bot_token_label": "Bot token"
   },
+  "qq": {
+    "section_title": "QQ",
+    "page_description": "Chatea con agentes en QQ o usa /issue para crear una tarea.",
+    "app_id_label": "AppID",
+    "app_secret_label": "AppSecret",
+    "scan_option_title": "Escanear un código QR (recomendado)",
+    "byo_option_title": "Introducir AppID y AppSecret",
+    "scan_starting": "Preparando el código QR...",
+    "scan_instructions": "Escanea con QQ móvil y confirma el bot que quieres conectar.",
+    "scan_open_link": "Abrir el enlace del QR en un navegador o QQ",
+    "scan_error_expired": "El código QR ha caducado. Genera uno nuevo.",
+    "scan_error_session_lost": "Se perdió esta sesión de QR. Genera un código nuevo.",
+    "scan_error_forbidden": "Ya no tienes permiso para conectar este bot.",
+    "scan_error_installation_conflict": "Este bot ya está conectado a otro agente o espacio de trabajo. Desconéctalo allí primero.",
+    "scan_error_credentials_rejected": "QQ rechazó las credenciales del bot escaneado. Vuelve a escanear.",
+    "scan_error_credentials_unverifiable": "No se pudo contactar con QQ para verificar el bot. Inténtalo de nuevo en breve.",
+    "scan_error_decrypt_failed": "No se pudieron descifrar las credenciales escaneadas. Genera un nuevo QR.",
+    "scan_error_portal_unavailable": "El portal de QQ no está disponible ahora. Inténtalo de nuevo en breve.",
+    "scan_error_internal": "Algo salió mal al conectar el bot."
+  },
   "repositories": {
     "section_title": "Repositorios",
     "description": "Los agentes pueden usar estos repositorios para trabajar en el código.",

@@ -1519,6 +1519,26 @@
     "toast_disconnect_failed": "切断に失敗しました",
     "bot_token_label": "ボットトークン"
   },
+  "qq": {
+    "section_title": "QQ",
+    "page_description": "QQ でエージェントと対話し、/issue でタスクを作成できます。",
+    "app_id_label": "AppID",
+    "app_secret_label": "AppSecret",
+    "scan_option_title": "QR コードで接続（推奨）",
+    "byo_option_title": "AppID と AppSecret を入力",
+    "scan_starting": "QR コードを準備しています...",
+    "scan_instructions": "スマートフォンの QQ でスキャンし、接続するボットを確認してください。",
+    "scan_open_link": "QR リンクをブラウザまたは QQ で開く",
+    "scan_error_expired": "QR コードの有効期限が切れました。再生成してください。",
+    "scan_error_session_lost": "この QR セッションは失われました。新しいコードを生成してください。",
+    "scan_error_forbidden": "このボットに接続する権限がなくなりました。",
+    "scan_error_installation_conflict": "このボットは別のエージェントまたはワークスペースに接続済みです。先に切断してください。",
+    "scan_error_credentials_rejected": "QQ がスキャンしたボットの認証情報を拒否しました。もう一度スキャンしてください。",
+    "scan_error_credentials_unverifiable": "QQ に接続してボットを検証できませんでした。しばらくして再試行してください。",
+    "scan_error_decrypt_failed": "スキャンした認証情報を復号できませんでした。QR コードを再生成してください。",
+    "scan_error_portal_unavailable": "QQ ポータルは現在利用できません。しばらくして再試行してください。",
+    "scan_error_internal": "ボットの接続中に問題が発生しました。"
+  },
   "repositories": {
     "section_title": "リポジトリ",
     "description": "エージェントはこれらのリポジトリでコードを扱えます。",

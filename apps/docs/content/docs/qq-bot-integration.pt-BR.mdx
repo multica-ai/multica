@@ -1,0 +1,100 @@
+---
+title: Bot oficial do QQ
+description: Conecte um agente do Multica a um bot oficial do QQ (plataforma aberta QQ) por QR code ou AppID/AppSecret via WebSocket de saída.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+
+O Multica se conecta à plataforma oficial de bots do QQ pelo gateway WebSocket. Um bot corresponde a um agente do Multica: crie um bot separado para cada agente que precisa de sua própria identidade no QQ.
+
+<Callout type="info">
+Esta integração usa a plataforma oficial do QQ (q.qq.com), não um cliente QQ de terceiros. O Multica abre um WebSocket de saída para o QQ, então não é necessário URL de callback público nem porta de entrada. As respostas usam a OpenAPI v2.
+</Callout>
+
+## Antes de começar
+
+- Um owner ou admin do workspace precisa conectar o bot.
+- O servidor precisa acessar `https://q.qq.com`, `https://api.sgroup.qq.com` e `https://bots.qq.com`. Nenhum IP público é necessário.
+- Crie o bot na [plataforma aberta do QQ](https://q.qq.com/) e copie **AppID** e **AppSecret**, ou use o fluxo de QR abaixo. Trate o AppSecret como uma senha.
+
+## Conectar o bot
+
+<Steps>
+<Step>
+
+### Criar o bot
+
+1. Abra [q.qq.com](https://q.qq.com/) e crie um bot do QQ.
+2. Nas configurações de desenvolvimento do bot, copie **AppID** e **AppSecret**.
+3. Mantenha o bot em sandbox ou publique-o, conforme o público desejado.
+
+<Callout type="warning">
+Nunca cole o AppSecret em uma tarefa, mensagem, log ou repositório. Se ele vazar, redefina-o no console do QQ e reconecte o bot.
+</Callout>
+
+</Step>
+<Step>
+
+### Conectá-lo a um agente
+
+1. No Multica, abra **Configurações → Canais** e escolha **QQ**.
+2. Selecione o agente e escolha **Escanear um QR code** (recomendado) ou **Informar AppID e AppSecret**.
+3. QR: escaneie com o QQ no celular e confirme o bot. Manual: cole **AppID** e **AppSecret** e clique em **Conectar**.
+4. O Multica valida as credenciais na plataforma do QQ, criptografa o segredo e inicia uma conexão WebSocket supervisionada.
+
+</Step>
+<Step>
+
+### Mudar a entrega de eventos para WebSocket
+
+1. No console do QQ, abra as configurações **Assinatura de eventos** do bot.
+2. Escolha **WebSocket** como método de entrega (não Webhook).
+3. Assine `C2C_MESSAGE_CREATE` (mensagens privadas) e `GROUP_AT_MESSAGE_CREATE` (menções @ em grupos).
+4. Salve. A mudança entra em vigor imediatamente; nenhuma URL de callback é necessária.
+
+</Step>
+</Steps>
+
+## Primeiro uso e vínculo de conta
+
+Na primeira vez que um membro envia uma mensagem ao bot, ele responde com um link de vínculo do Multica de uso único. Abra-o, entre no mesmo workspace e envie a mensagem novamente. O link expira em 15 minutos; envie outra mensagem ao bot para receber um novo.
+
+Em um grupo, o bot nunca publica o link com token. Ele pede que o remetente abra uma conversa privada primeiro.
+
+O QQ dá à mesma pessoa um `user_openid` no privado e um `member_openid` diferente em cada grupo. O Multica vincula esses escopos separadamente, então quem vinculou em um grupo pode precisar vincular de novo no privado.
+
+## Falar com o agente
+
+- **Conversa privada**: envie texto diretamente, sem @.
+- **Grupo**: mencione o bot com @. Só mensagens endereçadas a ele iniciam um turno.
+- `/help` lista os comandos disponíveis.
+- `/new [mensagem]` inicia uma nova conversa do Multica; `/clear [mensagem]` mantém a conversa mas abre um contexto novo para o agente.
+- `/issue <título>` cria uma tarefa; as linhas seguintes viram a descrição.
+
+## Respostas e limites
+
+O QQ renderiza Markdown em conversas privadas e grupos, então títulos, listas, blocos de código e links são preservados. No privado, o Multica transmite a resposta com a API oficial `stream_messages` enquanto o agente escreve. Grupos não têm contrato de streaming, então a resposta Markdown final é publicada ao fim da execução; respostas longas são divididas em várias mensagens.
+
+Uma resposta a uma mensagem do usuário é uma mensagem **passiva**: deve ser enviada em até 60 minutos, e a plataforma limita o número de respostas por mensagem de disparo. O Multica envia as primeiras partes passivamente e o restante como mensagens ativas quando necessário; estas consomem a cota de mensagens ativas do bot. Em um grupo movimentado, uma resposta gerada muito depois do disparo pode chegar em partes ou ser recusada em parte pela plataforma. A resposta completa continua sempre disponível no Multica.
+
+As sessões de vínculo por QR ficam no processo da API que as criou, porque a chave AES que descriptografa o AppSecret retornado nunca sai do servidor. Em uma implantação com várias réplicas, ative sessões persistentes ou conclua o escaneamento em uma única réplica; o preenchimento manual de AppID e AppSecret não tem essa restrição.
+
+## Auto-hospedagem
+
+Defina uma chave de criptografia de 32 bytes antes de abrir o ponto de entrada de conexão:
+
+```dotenv
+MULTICA_QQ_SECRET_KEY=<chave de 32 bytes codificada em base64>
+```
+
+Gere uma com `openssl rand -base64 32`. A chave criptografa o AppSecret de cada bot em repouso. Mantenha-a estável: perdê-la ou substituí-la diretamente torna as credenciais armazenadas ilegíveis e exige reconectar cada bot. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_QQ_SECRET_KEY_PREVIOUS` e recriptografe os registros com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
+
+`MULTICA_QQ_API_BASE_URL`, `MULTICA_QQ_TOKEN_URL` e `MULTICA_QQ_PORTAL_BASE_URL` são opções de teste ou proxy. Deixe vazias em produção.
+
+## Solução de problemas
+
+- **O bot não responde.** Verifique se o console do QQ usa **WebSocket**, se os dois eventos de mensagem estão assinados e se o backend consegue acessar `api.sgroup.qq.com`.
+- **A conexão cai repetidamente.** Verifique se o AppSecret salvo no Multica corresponde ao console do QQ; redefina e reconecte se necessário.
+- **“Este bot já está conectado”.** Desconecte-o primeiro do outro agente ou workspace.
+- **Sem resposta em um grupo.** Verifique se o bot foi adicionado ao grupo e se o remetente o mencionou com @.

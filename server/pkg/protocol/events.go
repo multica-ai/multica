@@ -281,4 +281,9 @@ const (
 	EventWeixinInstallationRevoked   = "weixin_installation:revoked"
 	EventTelegramInstallationCreated = "telegram_installation:created"
 	EventTelegramInstallationRevoked = "telegram_installation:revoked"
+
+	// QQ official bot installation lifecycle. Same contract as the Telegram
+	// pair: front-ends invalidate the QQ installations query on either.
+	EventQQInstallationCreated = "qq_installation:created"
+	EventQQInstallationRevoked = "qq_installation:revoked"
 )

@@ -33,6 +33,8 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Telegram 会把图片、文件、视频和音频作为附件转交给智能体，并把智能体生成的文件发回聊天；这两个方向都需要服务端配置对象存储，未配置时媒体消息仍像以前一样收到不支持提示。贴纸等非文件消息会收到同样的提示，不会转交给智能体。
 
+QQ 官方机器人支持用手机 QQ 扫码连接，也可以手动填写 AppID 和 AppSecret；连接后使用出站 WebSocket，不需要公网回调地址。支持私聊和群聊 @ 机器人。QQ 私聊与每个群聊使用不同的 openid，因此 Multica 会为每种场景分别保留会话和账号绑定。
+
 详细步骤：
 
 - [飞书 / Lark Bot 接入](/lark-bot-integration)
@@ -40,6 +42,7 @@ Telegram 会把图片、文件、视频和音频作为附件转交给智能体�
 - [钉钉 Bot 接入](/dingtalk-bot-integration)
 - [Telegram Bot 接入](/telegram-bot-integration)
 - [微信 Bot 接入](/weixin-bot-integration)
+- [QQ 官方机器人](/qq-bot-integration)
 
 ## 消息的执行流程
 
@@ -105,6 +108,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_WECOM_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_TELEGRAM_SECRET_KEY=<base64 编码的 32 字节密钥>
 MULTICA_WEIXIN_SECRET_KEY=<base64 编码的 32 字节密钥>
+MULTICA_QQ_SECRET_KEY=<base64 编码的 32 字节密钥>
 ```
 
 这些密钥用于加密保存 Bot 凭据。生成、保存和轮换方法见[环境变量](/environment-variables)。Multica Cloud 已完成这项配置。
@@ -123,4 +127,5 @@ MULTICA_WEIXIN_SECRET_KEY=<base64 编码的 32 字节密钥>
 - [钉钉 Bot 接入](/dingtalk-bot-integration)
 - [Telegram Bot 接入](/telegram-bot-integration)
 - [微信 Bot 接入](/weixin-bot-integration)
+- [QQ 官方机器人](/qq-bot-integration) — 使用 AppID 和 AppSecret 连接机器人，再把回调地址填入 QQ 管理端。
 - [与智能体对话](/chat)
