@@ -145,6 +145,7 @@ type issueTableQuerySpec struct {
 }
 
 type issueTableGroupSpec struct {
+	FollowParent bool `json:"follow_parent,omitempty"`
 	// Empty preserves the seven-value protocol used by installed clients.
 	CategoryFormat  string   `json:"category_format,omitempty"`
 	Kind            string   `json:"kind"`
