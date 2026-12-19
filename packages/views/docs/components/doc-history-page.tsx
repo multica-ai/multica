@@ -19,11 +19,12 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { ReadonlyContent } from "../../editor";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { DocNotFound } from "./doc-not-found";
 
 export function DocHistoryPage({ docId }: { docId: string }) {
   const { t } = useT("docs");
+  const locale = useLocale();
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
@@ -112,7 +113,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                   </span>
                 )}
                 <span className="block text-caption text-muted-foreground">
-                  {new Date(v.updatedAt).toLocaleString()}
+                  {new Date(v.updatedAt).toLocaleString(locale)}
                 </span>
               </button>
             ))

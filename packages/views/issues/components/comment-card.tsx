@@ -421,6 +421,7 @@ function useEditAttachmentState(
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
+  const locale = useLocale();
   const [editing, setEditing] = useState(false);
   const [initialValue, setInitialValue] = useState(entry.content ?? "");
   const [initialContentBase, setInitialContentBase] = useState(entry.content ?? "");
@@ -573,7 +574,7 @@ function useEditAttachmentState(
         toast.error(
           errorCode(err) === "revision_conflict"
             ? t(($) => $.revision.conflict)
-            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed)),
+            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed), locale),
         );
         return false;
       }
