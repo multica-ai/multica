@@ -342,6 +342,13 @@ type Result struct {
 	DurationMs int64
 	SessionID  string
 	Usage      map[string]TokenUsage // keyed by model name
+	// FirstCallContextTokens and LastCallContextTokens are the context sizes
+	// (input + cache read + cache write tokens) of the first and the last
+	// model call this turn made in the main conversation; subagent calls do
+	// not count. Their difference is how much the conversation grew. Zero
+	// means the backend did not measure them.
+	FirstCallContextTokens int64
+	LastCallContextTokens  int64
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool

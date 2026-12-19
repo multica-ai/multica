@@ -130,7 +130,7 @@ func (h *Handler) PinTaskSession(w http.ResponseWriter, r *http.Request) {
 	// The statement re-reads the row, ignores anything that is not a cancelled
 	// chat task, and refuses to move the pointer when a newer turn already owns
 	// a session — so a straggler pin cannot drag the conversation backwards.
-	if err := qtx.AdvanceCancelledChatSessionPointer(r.Context(), params.ID); err != nil {
+	if err := service.AdvanceCancelledChatTurnPointer(r.Context(), qtx, params.ID); err != nil {
 		slog.Warn("advance cancelled chat session pointer failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusInternalServerError, "pin session failed")
 		return

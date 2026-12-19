@@ -114,6 +114,12 @@ export interface ChatSession {
   channel_source?: ChatChannelSource;
   /** Absent for first-party Chats. */
   is_current_channel_route?: boolean;
+  /**
+   * Context budget (tokens) after which a topic's next turn starts a fresh
+   * agent session. Null uses the server default; 0 never restarts. Absent on
+   * servers without chat topics.
+   */
+  topic_context_budget?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -179,6 +185,106 @@ export interface ChatMessage {
   quick_actions?: ChatQuickAction[];
   /** Set on a wakeup turn's input (message_kind "wakeup"). */
   wakeup_id?: string | null;
+  /**
+   * The chat topic this message belongs to; null keeps it in the general
+   * stream. Absent on servers without chat topics.
+   */
+  topic_id?: string | null;
+  /** How the message reached its topic. Null when it has none. */
+  topic_filed_by?: ChatTopicFiledBy | null;
+}
+
+/** How a message reached its topic. Unknown server values read as null. */
+export type ChatTopicFiledBy =
+  | "person"
+  | "prefix"
+  | "reply"
+  | "router"
+  | "fallback"
+  | "agent"
+  | "move"
+  | "wakeup";
+
+export type ChatTopicStatus = "open" | "closed" | "merged";
+
+/**
+ * A thread of work inside one chat. `ref` (`T7`) is the per-chat number the
+ * person and the agent use to name it; everything stored or sent uses `id`.
+ */
+export interface ChatTopic {
+  id: string;
+  chat_session_id: string;
+  number: number;
+  ref: string;
+  title: string;
+  status: ChatTopicStatus;
+  merged_into_id: string | null;
+  open_question_count: number;
+  /** The note's one-line status, for the rail. */
+  status_line: string;
+  last_activity_at: string;
+  created_at: string;
+  updated_at: string;
+  created_by_type: string;
+  created_by_id: string | null;
+  /**
+   * When a turn last started the topic's agent session fresh from its note
+   * because the history passed the chat's context budget; null if never.
+   */
+  restarted_at: string | null;
+}
+
+export interface ChatTopicDecision {
+  id: string;
+  text: string;
+  at: string;
+  by_type: string;
+  by_id: string | null;
+}
+
+export interface ChatTopicQuestion {
+  id: string;
+  text: string;
+  asked_at: string;
+  answered_at: string | null;
+  answer: string;
+  task_id: string | null;
+}
+
+export type ChatTopicLinkKind = "issue" | "pull_request" | "doc" | "url";
+
+export interface ChatTopicLink {
+  id: string;
+  kind: ChatTopicLinkKind;
+  ref: string;
+  title: string;
+}
+
+/** The structured note kept beside a topic. Revision 0 is the empty note. */
+export interface ChatTopicNote {
+  topic_id: string;
+  revision: number;
+  summary: string;
+  status: string;
+  decisions: ChatTopicDecision[];
+  open_questions: ChatTopicQuestion[];
+  links: ChatTopicLink[];
+  updated_at: string | null;
+  updated_by_type: string | null;
+  updated_by_id: string | null;
+}
+
+/** The writable part of a note, sent with the revision it was based on. */
+export type ChatTopicNoteBody = Pick<
+  ChatTopicNote,
+  "summary" | "status" | "decisions" | "open_questions" | "links"
+>;
+
+/** A topic looked up by id from outside its chat (mention chips). */
+export interface ChatTopicLookup {
+  topic: ChatTopic;
+  chat_session_id: string;
+  chat_title: string;
 }
 
 export interface ChatMessagesCursor {
@@ -379,6 +485,8 @@ export interface ChatWakeup {
   source_message_id: string | null;
   /** The turn that created it; its reply shows the wakeup card. */
   source_task_id: string | null;
+  /** The topic its report turn belongs to; null for the general stream. */
+  topic_id?: string | null;
   created_at: string;
   updated_at: string;
 }

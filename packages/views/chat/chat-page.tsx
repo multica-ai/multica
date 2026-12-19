@@ -35,6 +35,7 @@ import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
+import { ChatTopicEmptyState, isEmptyTopicView } from "./components/chat-topic-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
@@ -50,6 +51,20 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../editor/image-reply";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
+import {
+  ChatTopicsHeaderButton,
+  ChatTopicsRail,
+  ChatTopicsSplit,
+  useChatTopicsRail,
+} from "./components/chat-topics-rail";
+import { ChatTopicComposerChip } from "./components/chat-topic-composer-chip";
+import {
+  sendTopicIdForTarget,
+  topicTargetForFilter,
+  useChatTopicMerges,
+  type ChatTopicFilter,
+  type ChatTopicTarget,
+} from "./components/use-chat-topics";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -84,9 +99,59 @@ export function ChatPage() {
   const isCompact = useIsCompact();
 
   const isSurfaceActive = isCurrentChatRoute && getCurrentSlug() === workspaceSlug;
+
+  // Topics (behind the chat_topics flag, never for channel-bound chats). The
+  // selected topic lives in the URL (`&topic=<id|general>`) and filters the
+  // transcript on the server; the composer chip says where the next message
+  // goes and follows the selection. The controller drops both when the open
+  // chat has no topics.
+  const urlTopic = searchParams.get("topic") || null;
+  const [composerTarget, setComposerTarget] = useState<ChatTopicTarget>(() =>
+    topicTargetForFilter(urlTopic),
+  );
+
   const c = useChatController({
     isActive: isSurfaceActive,
+    topicFilter: urlTopic,
+    sendTopicId: sendTopicIdForTarget(composerTarget),
   });
+  const topicsEnabled = c.topicsEnabled ?? false;
+  const topicFilter: ChatTopicFilter = c.topicFilter ?? null;
+  // The filter of the messages on screen: the previous one while the new
+  // filter's first page loads, so the pane never empties between filters.
+  const shownFilter: ChatTopicFilter = c.messagesStale ? (c.messagesFilter ?? null) : topicFilter;
+  const targetScope = `${c.activeSessionId ?? ""}:${topicFilter ?? ""}`;
+  const [prevTargetScope, setPrevTargetScope] = useState(targetScope);
+  if (targetScope !== prevTargetScope) {
+    setPrevTargetScope(targetScope);
+    setComposerTarget(topicTargetForFilter(topicFilter));
+  }
+  // A merged topic's view and composer target follow it into the target,
+  // whether this client merged it or another one did.
+  const topicMerges = useChatTopicMerges(c.activeSessionId, topicsEnabled);
+  const filterMergedInto = topicFilter ? topicMerges[topicFilter] : undefined;
+  const targetMergedInto = topicMerges[composerTarget];
+  if (targetMergedInto && !filterMergedInto) setComposerTarget(targetMergedInto);
+  const topicsRail = useChatTopicsRail({ openOnMount: !!topicFilter });
+  const setTopicRailOpen = topicsRail.setOpen;
+  // A deep link to a topic (a mention chip) opens the rail on it.
+  useEffect(() => {
+    if (topicFilter && !topicsRail.isMobile) setTopicRailOpen(true, { focus: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open on a new selection, not on a layout change
+  }, [topicFilter, setTopicRailOpen]);
+  const setTopicFilter = (filter: ChatTopicFilter) => {
+    if (!c.activeSessionId) return;
+    replace(
+      filter
+        ? wsPaths.chatTopic(c.activeSessionId, filter)
+        : wsPaths.chatSession(c.activeSessionId),
+    );
+  };
+  const activeSessionId = c.activeSessionId;
+  useEffect(() => {
+    if (!filterMergedInto || !activeSessionId || !isSurfaceActive) return;
+    replace(wsPaths.chatTopic(activeSessionId, filterMergedInto));
+  }, [filterMergedInto, activeSessionId, isSurfaceActive, replace, wsPaths]);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -390,43 +455,19 @@ export function ChatPage() {
       : undefined;
   const reply = useImageReply();
   const canSend = !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound;
-  const conversation = (
-    <div className="flex flex-1 flex-col min-h-0 @container">
-      {c.currentSession ? (
-        <ChatSessionHeader
-          leading={
-            compactConversation ? (
-              <IconButton
-                label={t(($) => $.page.title)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-                onClick={backToList}
-              >
-                <ArrowLeft />
-              </IconButton>
-            ) : listCollapsed ? (
-              <CollapsedNavTrigger />
-            ) : undefined
-          }
-          session={c.currentSession}
-          agent={c.activeAgent}
-          onArchive={handleArchive}
-        />
-      ) : !isCompact && !listCollapsed && c.activeSessionId ? (
-        // Keep the 48px header band reserved while the active session row
-        // resolves from the sessions query so the message area never drops
-        // down when metadata lands. When `listCollapsed` is true, the desktop
-        // wrapper below already renders a 48px `<PageHeader>` above `conversation`.
-        <PageHeader leading={false} className="bg-background">
-          {null}
-        </PageHeader>
-      ) : null}
+  // The conversation below its header: the transcript, banners, queue and
+  // composer. Beside the topics rail when the chat offers topics.
+  const conversationBody = (
+    <>
       {c.showSkeleton ? (
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
         <ChatMessageList
-          key={c.activeSessionId}
+          // Remounts on the new filter's real page, not on the placeholder, so
+          // the list lands at that filter's newest message from a clean start.
+          key={`${c.activeSessionId}:${shownFilter ?? ""}`}
           revealKey={c.activeSessionId}
+          stale={c.messagesStale ?? false}
           enterTransition={activeTransition}
           messages={c.messages}
           pendingTask={c.pendingTask}
@@ -457,6 +498,19 @@ export function ChatPage() {
           annotations={annotations}
           wakeups={wakeups}
         />
+      ) : c.activeSessionId &&
+        shownFilter &&
+        isEmptyTopicView({ topicsEnabled, topicFilter: shownFilter, session: c.currentSession }) ? (
+        <div
+          key={`${c.activeSessionId}:${shownFilter}`}
+          aria-busy={c.messagesStale || undefined}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+            c.messagesStale && "opacity-60",
+          )}
+        >
+          <ChatTopicEmptyState sessionId={c.activeSessionId} filter={shownFilter} />
+        </div>
       ) : (
         <div
           key={c.activeSessionId ?? "new"}
@@ -526,10 +580,85 @@ export function ChatPage() {
           isProjectUpdating={c.isProjectUpdating}
           focusRequest={c.focusInputRequest}
           annotations={annotations}
+          leftAdornment={
+            topicsEnabled && c.activeSessionId ? (
+              <ChatTopicComposerChip
+                sessionId={c.activeSessionId}
+                target={composerTarget}
+                onTargetChange={setComposerTarget}
+                disabled={c.isSessionArchived}
+              />
+            ) : undefined
+          }
         />
       </ReplyComposer>
+    </>
+  );
+
+  const conversation = (
+    <div className="flex flex-1 flex-col min-h-0 @container">
+      {c.currentSession ? (
+        <ChatSessionHeader
+          leading={
+            compactConversation ? (
+              <IconButton
+                label={t(($) => $.page.title)}
+                tooltipSide="bottom"
+                className="text-muted-foreground"
+                onClick={backToList}
+              >
+                <ArrowLeft />
+              </IconButton>
+            ) : listCollapsed ? (
+              <CollapsedNavTrigger />
+            ) : undefined
+          }
+          session={c.currentSession}
+          agent={c.activeAgent}
+          onArchive={handleArchive}
+          topicsControl={
+            topicsEnabled ? (
+              <ChatTopicsHeaderButton
+                ref={topicsRail.buttonRef}
+                sessionId={c.currentSession.id}
+                open={topicsRail.open}
+                onToggle={topicsRail.toggle}
+              />
+            ) : undefined
+          }
+        />
+      ) : !isCompact && !listCollapsed && c.activeSessionId ? (
+        // Keep the 48px header band reserved while the active session row
+        // resolves from the sessions query so the message area never drops
+        // down when metadata lands. When `listCollapsed` is true, the desktop
+        // wrapper below already renders a 48px `<PageHeader>` above `conversation`.
+        <PageHeader leading={false} className="bg-background">
+          {null}
+        </PageHeader>
+      ) : null}
+      {topicsEnabled && c.activeSessionId ? (
+        <ChatTopicsSplit
+          controller={topicsRail}
+          railLabel={t(($) => $.topics.rail_title)}
+          rail={
+            <ChatTopicsRail
+              sessionId={c.activeSessionId}
+              filter={topicFilter}
+              onFilterChange={setTopicFilter}
+              onClose={() => topicsRail.setOpen(false, { returnFocus: true })}
+              focusRequest={topicsRail.focusRequest}
+              readOnly={c.isSessionArchived}
+            />
+          }
+        >
+          {conversationBody}
+        </ChatTopicsSplit>
+      ) : (
+        conversationBody
+      )}
     </div>
   );
+
 
   // Shift+Click on an issue mention, or Preview on its hover card, opens the
   // issue beside the conversation; the conversation narrows so both stay

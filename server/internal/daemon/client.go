@@ -744,30 +744,37 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
+	return c.completeTaskWithRetrySchedule(ctx, terminalTaskReport{
+		taskID: taskID, output: output, branchName: branchName, sessionID: sessionID, workDir: workDir,
+		sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir,
+	}, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
-	body := map[string]any{"output": output}
-	if branchName != "" {
-		body["branch_name"] = branchName
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
+	body := map[string]any{"output": report.output}
+	if report.branchName != "" {
+		body["branch_name"] = report.branchName
 	}
-	if sessionID != "" {
-		body["session_id"] = sessionID
+	if report.sessionID != "" {
+		body["session_id"] = report.sessionID
 	}
-	if workDir != "" {
-		body["work_dir"] = workDir
+	if report.workDir != "" {
+		body["work_dir"] = report.workDir
 	}
-	if durableWorkDir != "" {
-		body["durable_work_dir"] = durableWorkDir
+	if report.durableWorkDir != "" {
+		body["durable_work_dir"] = report.durableWorkDir
 	}
-	if sessionRolloutMissing {
+	if report.sessionRolloutMissing {
 		body["session_rollout_missing"] = true
 	}
-	if retiredSessionID != "" {
-		body["retired_session_id"] = retiredSessionID
+	if report.retiredSessionID != "" {
+		body["retired_session_id"] = report.retiredSessionID
 	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", taskID), body, nil, schedule)
+	if report.firstCallContextTokens > 0 && report.lastCallContextTokens > 0 {
+		body["first_call_context_tokens"] = report.firstCallContextTokens
+		body["last_call_context_tokens"] = report.lastCallContextTokens
+	}
+	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID), body, nil, schedule)
 }
 
 func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry) error {
@@ -926,6 +933,10 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		RetiredSessionID:      report.retiredSessionID,
 		NoToolCallsStarted:    report.noToolCallsStarted,
 		ProcessCleanupCheck:   report.processCleanupCheck,
+	}
+	if report.firstCallContextTokens > 0 && report.lastCallContextTokens > 0 {
+		body.FirstCallContextTokens = report.firstCallContextTokens
+		body.LastCallContextTokens = report.lastCallContextTokens
 	}
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.

@@ -152,6 +152,10 @@ import type {
   ChatDraftRestoresResponse,
   ChatWakeup,
   ChatWakeupTiming,
+  ChatTopic,
+  ChatTopicLookup,
+  ChatTopicNote,
+  ChatTopicNoteBody,
   ChatPendingTask,
   PrioritizeQueuedChatTaskResponse,
   PendingChatTasksResponse,
@@ -359,6 +363,11 @@ import {
   CancelTaskResponseSchema,
   ChatDraftRestoresResponseSchema,
   ChatWakeupListSchema,
+  ChatTopicListSchema,
+  ChatTopicLookupSchema,
+  ChatTopicNoteSchema,
+  ChatTopicSchema,
+  ChatMessageSchema,
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
@@ -543,6 +552,8 @@ import {
   EMPTY_CANCEL_TASK_RESPONSE,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_WAKEUP_LIST,
+  EMPTY_CHAT_TOPIC_LIST,
+  emptyChatTopicNote,
   CreateFeedbackResponseSchema,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   InboxUnreadSummarySchema,
@@ -4979,7 +4990,10 @@ export class ApiClient {
 
   async updateChatSession(
     id: string,
-    data: { title: string } | { project_id: string | null },
+    data:
+      | { title: string }
+      | { project_id: string | null }
+      | { topic_context_budget: number | null },
   ): Promise<ChatSession> {
     return this.fetch(`/api/chat/sessions/${id}`, {
       method: "PATCH",
@@ -5026,7 +5040,12 @@ export class ApiClient {
 
   async listChatMessagesPage(
     sessionId: string,
-    params: { before?: { created_at: string; id: string } | null; limit?: number } = {},
+    params: {
+      before?: { created_at: string; id: string } | null;
+      limit?: number;
+      /** A topic id, or "general" for messages without a topic. */
+      topicId?: string | null;
+    } = {},
   ): Promise<ChatMessagesPage> {
     const limit = params.limit ?? 50;
     const query = new URLSearchParams({ limit: String(limit) });
@@ -5034,6 +5053,7 @@ export class ApiClient {
       query.set("before_created_at", params.before.created_at);
       query.set("before_id", params.before.id);
     }
+    if (params.topicId) query.set("topic_id", params.topicId);
     try {
       const raw: unknown = await this.fetch(
         `/api/chat/sessions/${sessionId}/messages/page?${query.toString()}`,
@@ -5055,7 +5075,8 @@ export class ApiClient {
       // the fallback page reports has_more: false and there is no follow-up
       // request to translate. A 404 on a cursor request is an unexpected state
       // and propagates instead of duplicating the whole list.
-      if (err instanceof ApiError && err.status === 404 && !params.before) {
+      // A topic-filtered page never falls back: the legacy list is unfiltered.
+      if (err instanceof ApiError && err.status === 404 && !params.before && !params.topicId) {
         const messages = await this.listChatMessages(sessionId);
         return { messages, limit, has_more: false, next_cursor: null };
       }
@@ -5067,16 +5088,26 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean; workspace?: WorkspaceScope },
+    options?: {
+      queue?: boolean;
+      workspace?: WorkspaceScope;
+      /**
+       * Where the message is filed: a topic id, or "general". Omitted lets
+       * the server file it automatically.
+       */
+      topicId?: string;
+    },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
       steer: boolean;
       attachment_ids?: string[];
+      topic_id?: string;
     } = { content, steer: options?.queue !== true };
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
+    if (options?.topicId) body.topic_id = options.topicId;
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
       headers: workspaceHeader(options?.workspace),
@@ -5198,6 +5229,103 @@ export class ApiClient {
   async retryChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/retry`, {
       method: "POST",
+    });
+  }
+
+  // Chat topics. Every route answers 404 while the chat_topics flag is off;
+  // the UI only calls them once the flag is on.
+  async listChatTopics(sessionId: string): Promise<ChatTopic[]> {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/topics`);
+    return parseWithFallback(raw, ChatTopicListSchema, EMPTY_CHAT_TOPIC_LIST, {
+      endpoint: "GET /api/chat/sessions/:id/topics",
+    });
+  }
+
+  private parseChatTopic(raw: unknown, endpoint: string): ChatTopic {
+    const topic = parseWithFallback<ChatTopic | null>(raw, ChatTopicSchema, null, { endpoint });
+    if (!topic) throw new Error(`invalid chat topic response: ${endpoint}`);
+    return topic;
+  }
+
+  async createChatTopic(sessionId: string, title: string): Promise<ChatTopic> {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/topics`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    });
+    return this.parseChatTopic(raw, "POST /api/chat/sessions/:id/topics");
+  }
+
+  async updateChatTopic(
+    sessionId: string,
+    topicId: string,
+    data: { title?: string; status?: "open" | "closed" },
+  ): Promise<ChatTopic> {
+    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/topics/${topicId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+    return this.parseChatTopic(raw, "PATCH /api/chat/sessions/:id/topics/:topicId");
+  }
+
+  /** Merge a topic into another open topic; returns the target. */
+  async mergeChatTopic(sessionId: string, topicId: string, intoTopicId: string): Promise<ChatTopic> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/topics/${topicId}/merge`,
+      { method: "POST", body: JSON.stringify({ into_topic_id: intoTopicId }) },
+    );
+    return this.parseChatTopic(raw, "POST /api/chat/sessions/:id/topics/:topicId/merge");
+  }
+
+  async getChatTopicNote(sessionId: string, topicId: string): Promise<ChatTopicNote> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/topics/${topicId}/note`,
+    );
+    return parseWithFallback(raw, ChatTopicNoteSchema, emptyChatTopicNote(topicId), {
+      endpoint: "GET /api/chat/sessions/:id/topics/:topicId/note",
+    });
+  }
+
+  /** Compare-and-swap on `baseRevision`: a 409 carries the current note. */
+  async putChatTopicNote(
+    sessionId: string,
+    topicId: string,
+    baseRevision: number,
+    body: ChatTopicNoteBody,
+  ): Promise<ChatTopicNote> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/topics/${topicId}/note`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ base_revision: baseRevision, ...body }),
+      },
+    );
+    const note = parseWithFallback<ChatTopicNote | null>(raw, ChatTopicNoteSchema, null, {
+      endpoint: "PUT /api/chat/sessions/:id/topics/:topicId/note",
+    });
+    if (!note) throw new Error("invalid chat topic note response");
+    return note;
+  }
+
+  /** Files a message under a topic, or back in the general stream (null). */
+  async moveChatMessageTopic(
+    sessionId: string,
+    messageId: string,
+    topicId: string | null,
+  ): Promise<ChatMessage | null> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/messages/${messageId}/topic`,
+      { method: "PATCH", body: JSON.stringify({ topic_id: topicId }) },
+    );
+    return parseWithFallback<ChatMessage | null>(raw, ChatMessageSchema, null, {
+      endpoint: "PATCH /api/chat/sessions/:id/messages/:messageId/topic",
+    });
+  }
+
+  /** A topic seen from outside its chat; 404 when the caller can't see it. */
+  async getChatTopic(topicId: string): Promise<ChatTopicLookup | null> {
+    const raw = await this.fetch<unknown>(`/api/chat/topics/${topicId}`);
+    return parseWithFallback<ChatTopicLookup | null>(raw, ChatTopicLookupSchema, null, {
+      endpoint: "GET /api/chat/topics/:topicId",
     });
   }
 

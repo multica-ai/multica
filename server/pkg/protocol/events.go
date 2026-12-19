@@ -112,6 +112,14 @@ const (
 	EventChatSessionDeleted  = "chat:session_deleted"
 	EventChatSessionUpdated  = "chat:session_updated"
 	EventChatWakeupChanged   = "chat:wakeup_changed"
+	// Chat topic events. topic_changed carries the whole topic after a
+	// create, rename, close, reopen or merge (one event per topic touched);
+	// topic_note_changed only names the new note revision, so receivers
+	// refetch the note; message_topic_changed reports a message filed into
+	// another topic after it was sent.
+	EventChatTopicChanged        = "chat:topic_changed"
+	EventChatTopicNoteChanged    = "chat:topic_note_changed"
+	EventChatMessageTopicChanged = "chat:message_topic_changed"
 
 	// Project events
 	EventProjectCreated         = "project:created"

@@ -40,8 +40,11 @@ type ChatWakeupResponse struct {
 	LastError        *string         `json:"last_error"`
 	SourceMessageID  *string         `json:"source_message_id"`
 	SourceTaskID     *string         `json:"source_task_id"`
-	CreatedAt        string          `json:"created_at"`
-	UpdatedAt        string          `json:"updated_at"`
+	// TopicID is the chat topic the wakeup fires into (null: the general
+	// stream).
+	TopicID   *string `json:"topic_id"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -67,6 +70,7 @@ func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
 		LastError:       textToPtr(w.LastError),
 		SourceMessageID: uuidToPtr(w.SourceMessageID),
 		SourceTaskID:    uuidToPtr(w.SourceTaskID),
+		TopicID:         uuidToPtr(w.TopicID),
 		CreatedAt:       timestampToString(w.CreatedAt),
 		UpdatedAt:       timestampToString(w.UpdatedAt),
 	}
@@ -145,6 +149,7 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 			EndedAt: row.EndedAt, CheckCount: row.CheckCount, LastCheckNote: row.LastCheckNote,
 			LastCheckedAt: row.LastCheckedAt, LastCheckinTaskID: row.LastCheckinTaskID, LastTaskID: row.LastTaskID,
 			LastFiredAt: row.LastFiredAt, LastError: row.LastError, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			TopicID: row.TopicID,
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		resp = append(resp, item)
@@ -419,6 +424,7 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 			EndedAt: row.EndedAt, CheckCount: row.CheckCount, LastCheckNote: row.LastCheckNote,
 			LastCheckedAt: row.LastCheckedAt, LastCheckinTaskID: row.LastCheckinTaskID, LastTaskID: row.LastTaskID,
 			LastFiredAt: row.LastFiredAt, LastError: row.LastError, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			TopicID: row.TopicID,
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		item.ChatSessionTitle = row.ChatSessionTitle

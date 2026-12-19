@@ -67,6 +67,7 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("expires-at", "", "Stop waiting at this RFC3339 time")
 		f.String("output", "json", "Output format (json or table)")
 	}
+	create.Flags().String("topic", "", "Chat topic the wakeup fires into: a topic (T7) or general (default: this turn's topic)")
 
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List this conversation's wakeups",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -164,6 +165,11 @@ func runChatWakeupWrite(cmd *cobra.Command, id string) error {
 		return err
 	}
 	body := map[string]any{"title": title, "instruction": instruction}
+	if cmd.Flags().Lookup("topic") != nil {
+		if topic, _ := cmd.Flags().GetString("topic"); strings.TrimSpace(topic) != "" {
+			body["topic"] = strings.TrimSpace(topic)
+		}
+	}
 	condition, err := chatWakeupConditionFromFlags(ctx, cmd, client)
 	if err != nil {
 		return err

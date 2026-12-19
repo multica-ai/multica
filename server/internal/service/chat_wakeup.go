@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -84,6 +85,9 @@ type ChatWakeupInput struct {
 	IntervalSeconds  int64           `json:"interval_seconds,omitempty"`
 	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
 	ExpiresInSeconds int64           `json:"expires_in_seconds,omitempty"`
+	// Topic is the chat topic the wakeup fires into: a topic reference (T7,
+	// 7, a topic id) or "general". Empty keeps the creating turn's topic.
+	Topic string `json:"topic,omitempty"`
 }
 
 type chatWakeupPlan struct {
@@ -266,6 +270,10 @@ func (s *ChatWakeupService) Create(ctx context.Context, task db.AgentTaskQueue, 
 	}
 
 	requester := chatTurnRequester(task, session)
+	topicID, err := s.wakeupTopic(ctx, session, task, in.Topic)
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
 
 	var created db.ChatWakeup
 	err = s.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
@@ -318,6 +326,7 @@ func (s *ChatWakeupService) Create(ctx context.Context, task db.AgentTaskQueue, 
 			FireAt:          plan.fireAt,
 			NextEvalAt:      pgtype.Timestamptz{Time: plan.nextEval, Valid: true},
 			ExpiresAt:       pgtype.Timestamptz{Time: plan.expiresAt, Valid: true},
+			TopicID:         topicID,
 		})
 		if err != nil {
 			return err
@@ -330,6 +339,56 @@ func (s *ChatWakeupService) Create(ctx context.Context, task db.AgentTaskQueue, 
 	}
 	s.publish(ctx, created, pgtype.UUID{})
 	return created, nil
+}
+
+// wakeupTopic resolves the topic a new wakeup fires into. With chat topics
+// off, or in a chat bound to a messaging channel, wakeups have no topic.
+func (s *ChatWakeupService) wakeupTopic(ctx context.Context, session db.ChatSession, task db.AgentTaskQueue, ref string) (pgtype.UUID, error) {
+	ref = strings.TrimSpace(ref)
+	topics := &ChatTopicService{Tasks: s.Tasks}
+	if !featureflags.ChatTopicsEnabled(ctx, s.Tasks.FeatureFlags) {
+		if ref != "" {
+			return pgtype.UUID{}, chatWakeupInputError("chat topics are not enabled")
+		}
+		return pgtype.UUID{}, nil
+	}
+	if err := topics.RequireTopicSession(ctx, session.ID); err != nil {
+		if errors.Is(err, ErrChatTopicChannelSession) && ref == "" {
+			return pgtype.UUID{}, nil
+		}
+		if errors.Is(err, ErrChatTopicChannelSession) {
+			return pgtype.UUID{}, chatWakeupInputError("%s", err.Error())
+		}
+		return pgtype.UUID{}, err
+	}
+	switch {
+	case strings.EqualFold(ref, ChatTopicGeneral):
+		return pgtype.UUID{}, nil
+	case ref == "":
+		if !task.ChatTopicID.Valid {
+			return pgtype.UUID{}, nil
+		}
+		topic, err := topics.Get(ctx, session.ID, task.ChatTopicID)
+		if errors.Is(err, ErrChatTopicNotFound) {
+			return pgtype.UUID{}, nil
+		}
+		if err == nil {
+			topic, err = topics.Live(ctx, topic)
+		}
+		if errors.Is(err, ErrChatTopicNotFound) {
+			return pgtype.UUID{}, nil
+		}
+		return topic.ID, err
+	default:
+		topic, err := topics.Resolve(ctx, session.ID, ref)
+		if errors.Is(err, ErrChatTopicNotFound) {
+			return pgtype.UUID{}, chatWakeupInputError("topic %s does not exist in this chat; `multica chat topic list` shows its topics", ref)
+		}
+		if errors.Is(err, ErrChatTopicInput) {
+			return pgtype.UUID{}, chatWakeupInputError(`topic must be a topic (T<number>) or "general"`)
+		}
+		return topic.ID, err
+	}
 }
 
 // baseline records a checks condition's current result, so the wakeup fires on
