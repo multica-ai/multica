@@ -12,6 +12,7 @@ import {
   X,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
+import { plainTriggerSummary } from "../../../issues/components/task-run-labels";
 import { Virtuoso, type ListProps } from "react-virtuoso";
 import {
   Tooltip,
@@ -582,6 +583,7 @@ function useTaskRowModel(task: AgentTask) {
 /** The task title; hovering it says why the task ran. */
 function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
   if (!task.trigger_summary) {
     return <span className="min-w-0 truncate text-body">{title}</span>;
   }
@@ -598,7 +600,7 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
           {t(($) => $.tab_body.activity.triggered_by)}
         </div>
         <div className="mt-0.5 whitespace-pre-wrap text-caption">
-          {task.trigger_summary}
+          {plainTriggerSummary(task.trigger_summary, tIssues(($) => $.execution_log.trigger_image))}
         </div>
       </TooltipContent>
     </Tooltip>
