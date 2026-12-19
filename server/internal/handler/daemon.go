@@ -3868,6 +3868,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if issue.ParentIssueID.Valid {
 			resp.ParentIssue, parentIssueNumber = h.loadClaimParentIssue(r.Context(), task, issue)
 		}
+		// Report-backs waiting on this agent's work here. A failed read only
+		// drops the notice; the report call itself still works.
+		if pending, err := service.PendingReports(r.Context(), h.DB, issue.ID, task.AgentID); err == nil {
+			resp.PendingReports = pending
+		} else {
+			slog.Warn("claim: pending report-backs unavailable", "task_id", uuidToString(task.ID), "error", err)
+		}
 		// This claim's own snapshot, recorded by FinalizeTaskClaim so a LATER
 		// run that resumes this one's session can compare against what THIS run
 		// was actually handed. Building it here, from the issue row already

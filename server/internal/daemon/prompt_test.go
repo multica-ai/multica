@@ -2561,3 +2561,36 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 		}
 	}
 }
+
+// A delegate's run is told who waits for its report and how to hand back;
+// the block is absent when nobody waits and on chat runs.
+func TestPendingReportsBlock(t *testing.T) {
+	t.Parallel()
+
+	task := Task{IssueID: "issue-1", PendingReports: []PendingReportData{{ID: "01a2-report", Waiter: "a chat with the release agent", Title: "Delegated build", Progress: 2}}}
+	prompt := BuildPrompt(task, "claude")
+	for _, want := range []string{
+		"[Report-back pending]",
+		"report ID `01a2-report`: a chat with the release agent, waiting for \"Delegated build\" (2 progress notes so far)",
+		"`multica report-back 01a2-report --status done|blocked|needs-decision --summary-file <file>`",
+		"Ending a run does not report back",
+		"--status progress",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q\n---\n%s", want, prompt)
+		}
+	}
+	two := task
+	two.PendingReports = append(two.PendingReports, PendingReportData{ID: "01a2-other", Waiter: "MUL-9 (reviewer)"})
+	if p := BuildPrompt(two, "claude"); !strings.Contains(p, "multica report-back <report-id>") || !strings.Contains(p, "01a2-other") {
+		t.Errorf("two reports must both be listed with a generic command\n---\n%s", p)
+	}
+	for name, task := range map[string]Task{
+		"nobody waits": {IssueID: "issue-1"},
+		"chat run":     {IssueID: "issue-1", ChatSessionID: "chat-1", PendingReports: task.PendingReports},
+	} {
+		if strings.Contains(BuildPrompt(task, "claude"), "[Report-back pending]") {
+			t.Errorf("%s: unexpected report-back block", name)
+		}
+	}
+}

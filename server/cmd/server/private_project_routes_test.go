@@ -46,6 +46,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
 	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
 	"wakeups/{wakeupID}":               func(f *privateRouteFixture, _ string) string { return f.issueWakeup() },
+	"report-backs/{reportID}":          func(f *privateRouteFixture, _ string) string { return f.reportBack() },
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
@@ -271,6 +272,25 @@ func (f *privateRouteFixture) issueWakeup() string {
 			"id": uuid.NewString(), "workspace_id": f.fx.WorkspaceID, "issue_id": f.issue(),
 			"agent_id": f.shared.agentID, "created_by": f.shared.insiderID, "instruction": "Probe",
 			"kind": "event", "mode": "once", "event_types": dbfx.Raw("ARRAY['comment_created']"),
+		})
+	})
+}
+
+// reportBack is a report on the private issue that a rule of the insider's
+// waits for, so the insider reaches it as the waiting side.
+func (f *privateRouteFixture) reportBack() string {
+	return f.once("reportBack", func() string {
+		id, wakeupID := uuid.NewString(), uuid.NewString()
+		condition := `{"type":"report","issue_id":"` + f.issue() + `","report_id":"` + id + `","watchdog_seconds":3600,"activity_seconds":7200}`
+		f.fx.Insert(f.t, "issue_wakeup", dbfx.Cols{
+			"id": wakeupID, "workspace_id": f.fx.WorkspaceID, "issue_id": f.issue(),
+			"agent_id": f.shared.agentID, "created_by": f.shared.insiderID, "instruction": "Probe",
+			"kind": "event", "mode": "continuous", "event_types": dbfx.Raw("ARRAY[]::text[]"), "condition": condition,
+		})
+		return f.fx.Insert(f.t, "report_back", dbfx.Cols{
+			"id": id, "workspace_id": f.fx.WorkspaceID, "issue_id": f.issue(), "waiter_kind": "issue", "wakeup_id": wakeupID,
+			"watchdog_seconds": 3600, "activity_seconds": 7200,
+			"watchdog_at": dbfx.Raw("now() + interval '1 hour'"), "watchdog_started_at": dbfx.Raw("now()"),
 		})
 	})
 }

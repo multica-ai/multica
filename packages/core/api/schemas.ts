@@ -5324,6 +5324,15 @@ export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("children_done"), stage: z.number().int().nullish() }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
+  z.object({ type: z.literal("callback"), callback_id: z.string().optional(), label: z.string().optional() }),
+  z.object({
+    type: z.literal("report"),
+    issue_id: z.string(),
+    identifier: z.string().optional(),
+    report_id: z.string().optional(),
+    watchdog_seconds: z.number().optional(),
+    activity_seconds: z.number().optional(),
+  }),
 ]);
 
 export const WakeupRunSchema = z.object({
