@@ -115,6 +115,8 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return settle()
 	}
 	if coverage.Planned {
+		// The release backs off the next check; the task's terminal event
+		// wakes this input when the task ends (registerCommentDeliveryWakeups).
 		return nil
 	}
 	// Coverage and routing reads can wait while the author withdraws or edits
