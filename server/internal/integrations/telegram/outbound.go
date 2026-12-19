@@ -1165,7 +1165,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.parts = o.replyParts(ctx, reply.event.WorkspaceID, chatDoneContent(reply.event.Payload))
+	reply.parts = o.replyParts(ctx, reply.event.WorkspaceID, layoutTables(chatDoneContent(reply.event.Payload)))
 	if len(reply.parts) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
