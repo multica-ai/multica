@@ -1,11 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
-import { PanelBody, PanelDisclosure, PanelHeader, PanelScrollFadeContext, usePanelDisclosureSettled } from "./panel-nav";
+import {
+  PanelBody,
+  PanelDisclosure,
+  PanelHeader,
+  PanelScrollFadeContext,
+  PanelStickyCollapse,
+  keepCollapsedTargetInView,
+  usePanelDisclosureSettled,
+} from "./panel-nav";
 
 // jsdom drops `mask-image`, so the fade stands in as a style it keeps.
+const useScrollFadeMock = vi.hoisted(() =>
+  vi.fn((..._args: unknown[]) => ({ opacity: 0.5 })),
+);
 vi.mock("@multica/ui/hooks/use-scroll-fade", () => ({
-  useScrollFade: () => ({ opacity: 0.5 }),
+  useScrollFade: useScrollFadeMock,
 }));
 
 function scroller() {
@@ -44,7 +56,8 @@ describe("PanelBody scroll fade", () => {
         </PanelBody>
       </>,
     );
-    expect(scroller()).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel");
+    expect(scroller()).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel", "after:h-4");
+    expect(scroller()).not.toHaveClass("px-2");
     const header = screen.getByRole("heading", { name: "Work" }).closest("div")!.parentElement!;
     expect(header).toHaveClass("pe-panel-header");
   });
@@ -78,13 +91,15 @@ describe("PanelDisclosure", () => {
       </PanelDisclosure>,
     );
     const body = () => document.getElementById("sec-3")!;
-    expect(body().style.overflow).toBe("visible");
+    expect(body()).not.toHaveClass("overflow-hidden");
+    expect(body().style.overflow).toBe("");
 
     rerender(
       <PanelDisclosure open={false} id="sec-3">
         <span>clip body</span>
       </PanelDisclosure>,
     );
+    expect(body()).toHaveClass("overflow-hidden");
     await waitFor(() => expect(document.getElementById("sec-3")).toBeNull());
 
     rerender(
@@ -92,9 +107,35 @@ describe("PanelDisclosure", () => {
         <span>clip body</span>
       </PanelDisclosure>,
     );
-    // jsdom never applies Motion's discrete `transitionEnd`, so the return
-    // to `visible` after the enter animation is only observable in a browser.
-    expect(body().style.overflow).toBe("hidden");
+    expect(body()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(body()).not.toHaveClass("overflow-hidden"));
+    expect(body().style.overflow).toBe("");
+  });
+
+  it("drops overflow-hidden once settled when reopened mid-exit", async () => {
+    const { rerender } = render(
+      <PanelDisclosure open id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    const body = () => document.getElementById("sec-4")!;
+    expect(body()).not.toHaveClass("overflow-hidden");
+
+    rerender(
+      <PanelDisclosure open={false} id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    expect(body()).toHaveClass("overflow-hidden");
+
+    rerender(
+      <PanelDisclosure open id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    expect(body()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(body()).not.toHaveClass("overflow-hidden"));
+    expect(body().style.overflow).toBe("");
   });
 
   it("unmounts immediately in the same frame when reduced motion is enabled", () => {
@@ -161,5 +202,289 @@ describe("PanelDisclosure", () => {
       act(() => useAppearanceStore.setState({ ...DEFAULT_APPEARANCE }));
       expect(screen.getByText("settled")).toBeInTheDocument();
     });
+  });
+});
+
+function mockRect(el: HTMLElement, rect: { top: number; bottom: number; height?: number }) {
+  const height = rect.height ?? rect.bottom - rect.top;
+  Object.defineProperty(el, "getBoundingClientRect", {
+    configurable: true,
+    value: () =>
+      ({
+        top: rect.top,
+        bottom: rect.bottom,
+        height,
+        left: 0,
+        right: 240,
+        width: 240,
+        x: 0,
+        y: rect.top,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  });
+}
+
+describe("PanelStickyCollapse", () => {
+  beforeEach(() => {
+    useScrollFadeMock.mockClear();
+  });
+
+  it("renders plain in-flow container when collapsed (active=false)", () => {
+    render(
+      <PanelBody>
+        <PanelStickyCollapse active={false}>
+          <button type="button">Show 5 more...</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const btn = screen.getByRole("button", { name: "Show 5 more..." });
+    const wrapper = btn.parentElement!;
+    expect(wrapper).not.toHaveAttribute("data-slot", "panel-sticky-collapse");
+    expect(wrapper.className).not.toContain("sticky");
+    expect(wrapper.nextElementSibling).toBeNull();
+  });
+
+  it("matches PanelBody's classic-scrollbar end padding without hardcoded -mx-2/-mr-2 overflow", () => {
+    const { rerender } = render(
+      <PanelBody>
+        <PanelStickyCollapse active>
+          <button type="button">Show fewer</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const panelSticky = screen.getByRole("button", { name: "Show fewer" }).parentElement!;
+    expect(panelSticky.className).not.toContain("-mx-2");
+    expect(panelSticky.className).not.toContain("-mr-2");
+    expect(panelSticky.className).toContain("--sb-gutter");
+
+    rerender(
+      <PanelBody>
+        <PanelStickyCollapse active bleed="tree">
+          <button type="button">Show less</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const treeSticky = screen.getByRole("button", { name: "Show less" }).parentElement!;
+    expect(treeSticky.className).toContain("-ml-[9px]");
+    expect(treeSticky.className).not.toContain("-mr-2");
+    expect(treeSticky.className).toContain("--sb-gutter");
+  });
+
+  it("stays in flow without border or scroll-fade suppression on a short list", async () => {
+    render(
+      <PanelBody>
+        <PanelStickyCollapse active>
+          <button type="button">Show fewer</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const sticky = screen.getByRole("button", { name: "Show fewer" }).parentElement!;
+    const sentinel = sticky.nextElementSibling as HTMLElement;
+    const scrollerEl = sticky.parentElement!;
+
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(sticky, { top: 180, bottom: 220 });
+    mockRect(sentinel, { top: 220, bottom: 220 });
+
+    fireEvent.scroll(scrollerEl);
+    await waitFor(() => {
+      expect(sticky).toHaveAttribute("data-stuck", "false");
+    });
+    expect(sticky.className).toContain("border-transparent");
+    expect(sticky.className).toContain("bg-transparent");
+    expect(useScrollFadeMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      24,
+      "vertical",
+      { suppressEnd: false },
+    );
+  });
+
+  it("pins to bottom with opaque backdrop, hairline border, and suppresses end fade when overflowing", async () => {
+    render(
+      <PanelBody>
+        <PanelStickyCollapse active>
+          <button type="button">Show fewer</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const sticky = screen.getByRole("button", { name: "Show fewer" }).parentElement!;
+    const sentinel = sticky.nextElementSibling as HTMLElement;
+    const scrollerEl = sticky.parentElement!;
+
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(sticky, { top: 360, bottom: 400 });
+    mockRect(sentinel, { top: 680, bottom: 680 });
+
+    fireEvent.scroll(scrollerEl);
+    await waitFor(() => {
+      expect(sticky).toHaveAttribute("data-stuck", "true");
+    });
+    expect(sticky.className).toContain("border-surface-border");
+    expect(sticky.className).toContain("bg-page-canvas");
+    expect(useScrollFadeMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      24,
+      "vertical",
+      { suppressEnd: true },
+    );
+
+    // Scrolling to the list end restores natural flow and bottom scroll fade.
+    mockRect(sticky, { top: 360, bottom: 400 });
+    mockRect(sentinel, { top: 400, bottom: 400 });
+    fireEvent.scroll(scrollerEl);
+    await waitFor(() => {
+      expect(sticky).toHaveAttribute("data-stuck", "false");
+    });
+    expect(sticky.className).toContain("border-transparent");
+    expect(useScrollFadeMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      24,
+      "vertical",
+      { suppressEnd: false },
+    );
+  });
+
+  it("does not report stuck when the expanded section sits entirely below the viewport", async () => {
+    render(
+      <PanelBody>
+        <PanelStickyCollapse active>
+          <button type="button">Show fewer</button>
+        </PanelStickyCollapse>
+      </PanelBody>,
+    );
+    const sticky = screen.getByRole("button", { name: "Show fewer" }).parentElement!;
+    const sentinel = sticky.nextElementSibling as HTMLElement;
+    const scrollerEl = sticky.parentElement!;
+
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(sticky, { top: 450, bottom: 490 });
+    mockRect(sentinel, { top: 490, bottom: 490 });
+
+    fireEvent.scroll(scrollerEl);
+    await waitFor(() => {
+      expect(sticky).toHaveAttribute("data-stuck", "false");
+    });
+    expect(useScrollFadeMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      24,
+      "vertical",
+      { suppressEnd: false },
+    );
+  });
+
+  it("pulls scroll position back when collapsing while scrolled below the list head", () => {
+    function Harness() {
+      const [expanded, setExpanded] = useState(true);
+      return (
+        <PanelBody>
+          <PanelStickyCollapse active={expanded}>
+            <button type="button" onClick={() => setExpanded(false)}>
+              {expanded ? "Show fewer" : "Show 10 more..."}
+            </button>
+          </PanelStickyCollapse>
+        </PanelBody>
+      );
+    }
+
+    render(<Harness />);
+    const btn = screen.getByRole("button", { name: "Show fewer" });
+    const sticky = btn.parentElement!;
+    const scrollerEl = sticky.parentElement!;
+
+    scrollerEl.scrollTop = 900;
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(sticky, { top: -500, bottom: -460 });
+
+    fireEvent.click(btn);
+    expect(screen.getByRole("button", { name: "Show 10 more..." })).toBeInTheDocument();
+    // nextTop = 900 + (-460 - 400) + 16 = 56
+    expect(scrollerEl.scrollTop).toBe(56);
+  });
+
+  it("keeps scroll position unchanged in keepCollapsedTargetInView when target is already visible", () => {
+    const scrollerEl = document.createElement("div");
+    const targetEl = document.createElement("div");
+    scrollerEl.scrollTop = 120;
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(targetEl, { top: 80, bottom: 120 });
+
+    keepCollapsedTargetInView(scrollerEl, targetEl);
+    expect(scrollerEl.scrollTop).toBe(120);
+  });
+
+  it("follows animated parent shrink after collapse and stops on user wheel input", () => {
+    const observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private entry: { callback: ResizeObserverCallback; targets: Set<Element> };
+        constructor(callback: ResizeObserverCallback) {
+          this.entry = { callback, targets: new Set() };
+          observers.push(this.entry);
+        }
+        observe(target: Element) {
+          this.entry.targets.add(target);
+        }
+        unobserve(target: Element) {
+          this.entry.targets.delete(target);
+        }
+        disconnect() {
+          this.entry.targets.clear();
+        }
+      },
+    );
+
+    try {
+      function Harness() {
+        const [expanded, setExpanded] = useState(true);
+        return (
+          <PanelBody>
+            <div data-testid="animated-parent">
+              <PanelStickyCollapse active={expanded}>
+                <button type="button" onClick={() => setExpanded(false)}>
+                  {expanded ? "Show fewer" : "Show 10 more..."}
+                </button>
+              </PanelStickyCollapse>
+            </div>
+          </PanelBody>
+        );
+      }
+
+      render(<Harness />);
+      const btn = screen.getByRole("button", { name: "Show fewer" });
+      const parent = screen.getByTestId("animated-parent");
+      const scrollerEl = parent.parentElement!;
+
+      scrollerEl.scrollTop = 900;
+      mockRect(scrollerEl, { top: 0, bottom: 400 });
+      // Exiting rows are still at full height right when collapse starts.
+      mockRect(btn.parentElement!, { top: 450, bottom: 490 });
+
+      fireEvent.click(btn);
+      expect(scrollerEl.scrollTop).toBe(900);
+
+      // Simulate exiting rows shrinking so the collapsed button rises above scrollport.
+      const collapsedWrapper = screen.getByRole("button", { name: "Show 10 more..." }).parentElement!;
+      mockRect(collapsedWrapper, { top: -500, bottom: -460 });
+      act(() => {
+        for (const { callback, targets } of observers) {
+          if (targets.has(parent)) callback([], {} as ResizeObserver);
+        }
+      });
+      expect(scrollerEl.scrollTop).toBe(56);
+
+      // User wheel input cancels further resize tracking.
+      fireEvent.wheel(scrollerEl);
+      scrollerEl.scrollTop = 300;
+      act(() => {
+        for (const { callback, targets } of observers) {
+          if (targets.has(parent)) callback([], {} as ResizeObserver);
+        }
+      });
+      expect(scrollerEl.scrollTop).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

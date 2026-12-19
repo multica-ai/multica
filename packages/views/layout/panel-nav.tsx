@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronDown } from "@multica/ui/icons";
@@ -68,9 +68,31 @@ export function PanelHeader({
 
 const PanelScrollContext = createContext<RefObject<HTMLDivElement | null> | null>(null);
 
+const PanelStickyFooterContext = createContext<{
+  reportStuck: (id: string, stuck: boolean) => void;
+} | null>(null);
+
 /** The scroll container of the enclosing `PanelBody`, for lists that virtualize inside it. */
 export function usePanelScrollRef() {
   return useContext(PanelScrollContext);
+}
+
+/**
+ * After collapsing an expanded list while scrolled below its head, pulls the
+ * scroll position back up if the collapsed target landed above the scrollport.
+ */
+export function keepCollapsedTargetInView(
+  scroller: HTMLElement | null,
+  target: HTMLElement | null,
+) {
+  if (!scroller || !target) return;
+  const scrollerRect = scroller.getBoundingClientRect();
+  if (scrollerRect.height <= 0) return;
+  const targetRect = target.getBoundingClientRect();
+  if (targetRect.top < scrollerRect.top) {
+    const nextTop = scroller.scrollTop + (targetRect.bottom - scrollerRect.bottom) + 16;
+    scroller.scrollTop = Math.max(0, nextTop);
+  }
 }
 
 /**
@@ -91,7 +113,18 @@ export function PanelBody({
   onAuxClickCapture?: React.MouseEventHandler<HTMLDivElement>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const fadeStyle = useScrollFade(ref, 24);
+  const stuckIdsRef = useRef(new Set<string>());
+  const [hasStuckFooter, setHasStuckFooter] = useState(false);
+  const reportStuck = useCallback((id: string, stuck: boolean) => {
+    const set = stuckIdsRef.current;
+    const had = set.has(id);
+    if (stuck === had) return;
+    if (stuck) set.add(id);
+    else set.delete(id);
+    setHasStuckFooter(set.size > 0);
+  }, []);
+  const stickyFooterContext = useMemo(() => ({ reportStuck }), [reportStuck]);
+  const fadeStyle = useScrollFade(ref, 24, "vertical", { suppressEnd: hasStuckFooter });
   const fade = useContext(PanelScrollFadeContext);
   return (
     <div
@@ -99,10 +132,179 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel pb-4 [&>section:first-child]:mt-0"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel after:pointer-events-none after:block after:h-4 [&>section:first-child]:mt-0"
     >
-      <PanelScrollContext.Provider value={ref}>{children}</PanelScrollContext.Provider>
+      <PanelScrollContext.Provider value={ref}>
+        <PanelStickyFooterContext.Provider value={stickyFooterContext}>
+          {children}
+        </PanelStickyFooterContext.Provider>
+      </PanelScrollContext.Provider>
     </div>
+  );
+}
+
+/**
+ * Pins a list's collapse button ("Show fewer" / "Show less") to the bottom
+ * edge of `PanelBody` while `active` and the list overflows past the
+ * scrollport, returning seamlessly to normal document flow once the user
+ * scrolls to the end of the list.
+ */
+export function PanelStickyCollapse({
+  active,
+  as = "div",
+  bleed = "panel",
+  className,
+  children,
+}: {
+  active: boolean;
+  as?: "div" | "li";
+  bleed?: "panel" | "tree";
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const id = useId();
+  const scrollRef = usePanelScrollRef();
+  const stickyFooter = useContext(PanelStickyFooterContext);
+  const settled = usePanelDisclosureSettled();
+  const stickyRef = useRef<HTMLElement | null>(null);
+  const sentinelRef = useRef<HTMLElement | null>(null);
+  const clickedWhileActiveRef = useRef(false);
+  const [stuck, setStuck] = useState(false);
+
+  if (!active && stuck) setStuck(false);
+  const isStuck = active && stuck;
+
+  useLayoutEffect(() => {
+    if (active || !clickedWhileActiveRef.current) return;
+    clickedWhileActiveRef.current = false;
+    const scroller = scrollRef?.current ?? null;
+    const target = stickyRef.current;
+    if (!scroller || !target) return;
+
+    keepCollapsedTargetInView(scroller, target);
+
+    // Lists inside AnimatePresence (e.g. InboxSection <= 50 rows) shrink their
+    // exiting rows over ~150ms, so keep tracking the parent briefly unless the
+    // user takes over scrolling.
+    const parent = target.parentElement;
+    if (!parent) return;
+    const stop = () => {
+      ro.disconnect();
+      clearTimeout(timer);
+      scroller.removeEventListener("wheel", stop);
+      scroller.removeEventListener("pointerdown", stop);
+      scroller.removeEventListener("touchstart", stop);
+    };
+    const ro = new ResizeObserver(() => {
+      keepCollapsedTargetInView(scroller, target);
+    });
+    ro.observe(parent);
+    scroller.addEventListener("wheel", stop, { passive: true });
+    scroller.addEventListener("pointerdown", stop, { passive: true });
+    scroller.addEventListener("touchstart", stop, { passive: true });
+    const timer = window.setTimeout(stop, 300);
+    return stop;
+  }, [active, scrollRef]);
+
+  useEffect(() => {
+    if (!active) {
+      stickyFooter?.reportStuck(id, false);
+      return;
+    }
+    const scroller = scrollRef?.current;
+    const stickyEl = stickyRef.current;
+    const sentinelEl = sentinelRef.current;
+    if (!scroller || !stickyEl || !sentinelEl) return;
+
+    let last: boolean | null = null;
+    let raf = 0;
+
+    const measure = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      if (scrollerRect.height <= 0) return;
+      const stickyRect = stickyEl.getBoundingClientRect();
+      const sentinelRect = sentinelEl.getBoundingClientRect();
+      // Stuck only when the natural end sentinel still lies below the scrollport
+      // and the sticky footer itself is currently visible within the scrollport.
+      const next =
+        sentinelRect.top > scrollerRect.bottom + 1 &&
+        stickyRect.top < scrollerRect.bottom - 1 &&
+        stickyRect.bottom > scrollerRect.top + 1;
+      if (next !== last) {
+        last = next;
+        setStuck(next);
+        stickyFooter?.reportStuck(id, next);
+      }
+    };
+
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+
+    schedule();
+    // Synchronous scroll read avoids a one-frame lag at the bottom boundary.
+    scroller.addEventListener("scroll", measure, { passive: true });
+    const ro = new ResizeObserver(schedule);
+    ro.observe(scroller);
+    ro.observe(stickyEl);
+    if (stickyEl.parentElement) ro.observe(stickyEl.parentElement);
+
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(schedule, { root: scroller, threshold: [0, 1] })
+        : null;
+    io?.observe(stickyEl);
+    io?.observe(sentinelEl);
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scroller.removeEventListener("scroll", measure);
+      ro.disconnect();
+      io?.disconnect();
+      stickyFooter?.reportStuck(id, false);
+    };
+  }, [active, id, scrollRef, stickyFooter, settled]);
+
+  const Tag = as;
+  const endBleed =
+    "-me-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))] pe-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))]";
+  const bleedClass =
+    bleed === "tree"
+      ? `-ml-[9px] pl-[9px] ${endBleed}`
+      : `-ms-[var(--sb-pad,0.5rem)] ps-[var(--sb-pad,0.5rem)] ${endBleed}`;
+
+  if (!active) {
+    return (
+      <Tag ref={stickyRef as never} className={className}>
+        {children}
+      </Tag>
+    );
+  }
+
+  return (
+    <>
+      <Tag
+        ref={stickyRef as never}
+        data-slot="panel-sticky-collapse"
+        data-stuck={isStuck ? "true" : "false"}
+        onClickCapture={() => {
+          clickedWhileActiveRef.current = true;
+        }}
+        className={cn(
+          "sticky bottom-0 z-sticky border-t py-1 transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
+          bleedClass,
+          isStuck ? "border-surface-border bg-page-canvas" : "border-transparent bg-transparent",
+          className,
+        )}
+      >
+        {children}
+      </Tag>
+      <Tag ref={sentinelRef as never} aria-hidden="true" className="h-0" />
+    </>
   );
 }
 
@@ -116,41 +318,50 @@ export function usePanelDisclosureSettled() {
   return useContext(PanelDisclosureSettledContext);
 }
 
+const DISCLOSURE_INITIAL = { height: 0, opacity: 0 };
+const DISCLOSURE_OPEN = {
+  height: "auto",
+  opacity: 1,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const DISCLOSURE_EXIT = {
+  height: 0,
+  opacity: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+
 function PanelDisclosureInner({
   id,
   className,
+  settled,
   onOpened,
   children,
 }: {
   id?: string;
   className?: string;
+  settled: boolean;
   onOpened: () => void;
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // Drive clipping from React state rather than Motion's `transitionEnd`: when
+  // WAAPI opacity settles after JS height, `addValue("overflow", ...)` updates
+  // `latestValues` without scheduling a render, leaving `overflow: hidden`
+  // stuck in the DOM and trapping `position: sticky` inside the disclosure.
+  // `flow-root` keeps child margins (such as `SidebarIssueList`'s `mb-2`)
+  // inside the disclosure once clipping clears, without clipping or trapping sticky.
+  const clipping = !isPresent || !settled;
   return (
     <motion.div
       id={id}
       inert={!isPresent}
-      // Clip only while the height moves, so rows' focus outlines aren't cut
-      // off once the section rests open.
-      initial={{ height: 0, opacity: 0, overflow: "hidden" }}
-      animate={{
-        height: "auto",
-        opacity: 1,
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={DISCLOSURE_INITIAL}
+      animate={DISCLOSURE_OPEN}
+      exit={DISCLOSURE_EXIT}
+      onAnimationComplete={(definition) => {
+        if (isPresent && definition === DISCLOSURE_OPEN) onOpened();
       }}
-      exit={{
-        height: 0,
-        opacity: 0,
-        overflow: "hidden",
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      onAnimationComplete={() => {
-        if (isPresent) onOpened();
-      }}
-      className={cn(!isPresent && "pointer-events-none", className)}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none", className)}
     >
       {children}
     </motion.div>
@@ -179,7 +390,7 @@ export function PanelDisclosure({
   if (settled !== open && (!open || reduceMotion)) setSettled(open);
   if (reduceMotion) {
     return open ? (
-      <div id={id} className={className}>
+      <div id={id} className={cn("flow-root", className)}>
         {children}
       </div>
     ) : null;
@@ -188,7 +399,13 @@ export function PanelDisclosure({
     <PanelDisclosureSettledContext.Provider value={parentSettled && settled}>
       <AnimatePresence initial={false}>
         {open && (
-          <PanelDisclosureInner key="disclosure" id={id} className={className} onOpened={() => setSettled(true)}>
+          <PanelDisclosureInner
+            key="disclosure"
+            id={id}
+            className={className}
+            settled={settled}
+            onOpened={() => setSettled(true)}
+          >
             {children}
           </PanelDisclosureInner>
         )}
