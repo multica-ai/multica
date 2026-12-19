@@ -3,6 +3,7 @@ import { render } from "@testing-library/react";
 
 const mockFocus = vi.hoisted(() => vi.fn());
 const mockSetContent = vi.hoisted(() => vi.fn());
+const mockSetMeta = vi.hoisted(() => vi.fn());
 const mockBlur = vi.hoisted(() => vi.fn());
 const editorState = vi.hoisted(() => ({
   isFocused: false,
@@ -29,7 +30,20 @@ vi.mock("@tiptap/react", () => ({
         commands: {
           focus: mockFocus,
           blur: mockBlur,
-          setContent: mockSetContent,
+        },
+        chain: () => {
+          const chain = {
+            setMeta: (...args: unknown[]) => {
+              mockSetMeta(...args);
+              return chain;
+            },
+            setContent: (...args: unknown[]) => {
+              mockSetContent(...args);
+              return chain;
+            },
+            run: () => true,
+          };
+          return chain;
         },
         getText: () => editorState.text,
       };
@@ -72,6 +86,7 @@ describe("TitleEditor", () => {
       },
       { emitUpdate: false },
     );
+    expect(mockSetMeta).toHaveBeenCalledWith("addToHistory", false);
   });
 
   it("does not overwrite the user's in-flight edits when the editor is focused and dirty", () => {
