@@ -2862,6 +2862,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/env/batch", h.BatchUpdateAgentEnv)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetAgent)
+					r.Post("/copy-preview", h.PreviewAgentCopy)
+					r.Post("/copy-to-workspace", h.CopyAgentToWorkspace)
 					r.Put("/", h.UpdateAgent)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)

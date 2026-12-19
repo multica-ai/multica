@@ -91,6 +91,79 @@ function acmeGroup() {
   return useTabStore.getState().byWorkspace.acme;
 }
 
+it("retains the agent copy session across tab changes and guards late navigation", () => {
+  const adapter = renderProvider();
+  act(() => adapter().push("/acme/agents/new/manual?copyFrom=a&sourceWorkspace=source"));
+  const copy = adapter();
+  const tab = acmeGroup().activeTabId;
+  expect(copy.pageSession).toBeDefined();
+  act(() => copy.openInNewTab!("/acme/agents", "Agents", { activate: true }));
+  expect(copy.isCurrentPage?.()).toBe(false);
+  expect(adapter().pageSession).not.toBe(copy.pageSession);
+  act(() => useTabStore.getState().setActiveTab(tab));
+  expect(adapter().pageSession).toBe(copy.pageSession);
+  expect(copy.isCurrentPage?.()).toBe(true);
+  act(() => adapter().replace("/acme/agents/new/done/new"));
+  expect(copy.isCurrentPage?.()).toBe(false);
+});
+
+describe("agent copy completion", () => {
+  const url = "/acme/agents/new/manual?copyFrom=a&sourceWorkspace=source";
+  const done = "/acme/agents/new/done/new";
+
+  it("dismisses the dedicated tab before switching back to the origin", () => {
+    const adapter = renderProvider();
+    const previous = acmeGroup().activeTabId;
+    act(() => adapter().openInNewTab!(url, "", { activate: true }));
+    const copy = adapter();
+    act(() => {
+      copy.finishPageSession!("/acme/agents", { dismiss: true });
+      copy.replace("/source/agents");
+    });
+    expect(useTabStore.getState().activeWorkspaceSlug).toBe("source");
+    expect(acmeGroup().activeTabId).toBe(previous);
+    expect(acmeGroup().tabs.map((tab) => tab.url)).toEqual(["/acme/issues"]);
+  });
+
+  it("replaces the only tab without leaving a copy entry in its history", () => {
+    const adapter = renderProvider();
+    act(() => adapter().replace(url));
+    act(() => adapter().finishPageSession!("/acme/agents", { dismiss: true }));
+    expect(acmeGroup().tabs[0].history.stack).toEqual(["/acme/agents"]);
+  });
+
+  it("updates the original tab without changing active tabs or workspaces", () => {
+    const adapter = renderProvider();
+    act(() => adapter().push(url));
+    const copy = adapter();
+    act(() => adapter().openInNewTab!("/acme/agents", "", { activate: true }));
+    const other = acmeGroup().activeTabId;
+    act(() => adapter().push("/source/agents"));
+    act(() => copy.finishPageSession!(done));
+    expect(useTabStore.getState().activeWorkspaceSlug).toBe("source");
+    expect(acmeGroup().activeTabId).toBe(other);
+    expect(acmeGroup().tabs[0].history.stack).toEqual(["/acme/issues", done]);
+    expect(acmeGroup().tabs[0].url).toBe(done);
+    expect(acmeGroup().tabs[1].url).toBe("/acme/agents");
+    expect(acmeGroup().browsingHistory[0]).toBe("/acme/agents");
+  });
+
+  it("ignores late success after navigation or closing and reopening the same URL", () => {
+    const adapter = renderProvider();
+    act(() => adapter().push(url));
+    const copy = adapter();
+    act(() => adapter().push("/acme/agents"));
+    act(() => copy.finishPageSession!(done));
+    expect(acmeGroup().tabs[0].url).toBe("/acme/agents");
+    act(() => adapter().back());
+    const reopened = adapter();
+    act(() => useTabStore.getState().closeTab(acmeGroup().activeTabId));
+    act(() => adapter().replace(url));
+    act(() => reopened.finishPageSession!(done));
+    expect(acmeGroup().tabs[0].url).toBe(url);
+  });
+});
+
 describe("openInNewTab", () => {
   it("opens a background tab (active tab unchanged) for a same-workspace path", () => {
     const getAdapter = renderProvider();

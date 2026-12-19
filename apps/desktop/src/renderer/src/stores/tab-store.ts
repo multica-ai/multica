@@ -249,10 +249,12 @@ interface TabStore {
   rememberIssueIdentity: (tabId: string, uuid: string, identifier: string) => void;
   /**
    * In-tab navigation: update the active session's url/resourceKey and its
-   * virtual history. This is the ONLY way a session's url changes; the
+   * virtual history. Both navigation methods update the store and the
    * Coordinator reconciles the router afterwards.
    */
   navigateActiveSession: (url: string, opts?: { replace?: boolean }) => void;
+  /** Replace only the exact history snapshot that started an async action. */
+  replaceSessionPage: (history: TabSession["history"], url: string) => void;
   /** Session-driven back/forward (there is no router history to pop). */
   goBack: () => void;
   goForward: () => void;
@@ -357,6 +359,14 @@ export function splitTabUrl(url: string): { pathname: string; suffix: string } {
 export function resourceKeyForUrl(url: string): string {
   const { pathname, suffix } = splitTabUrl(url);
   const params = searchParamsOfSuffix(suffix);
+  // Copy sources are distinct drafts, even if a manual creation tab is open.
+  if (pathname.endsWith("/agents/new/manual")) {
+    const copyFrom = params.get("copyFrom");
+    const sourceWorkspace = params.get("sourceWorkspace");
+    if (copyFrom && sourceWorkspace) {
+      return pathname + "?" + new URLSearchParams({ copyFrom, sourceWorkspace });
+    }
+  }
   const view = params.get("view");
   if (view) return `${pathname}?view=${encodeURIComponent(view)}`;
   const scope = params.get("scope");
@@ -1233,43 +1243,32 @@ export const useTabStore = create<TabStore>()(
         const current = group.tabs[index];
         if (current.url === clean) return;
 
-        const replace = opts?.replace === true;
-        const stack = replace
-          ? [
-              ...current.history.stack.slice(0, current.history.index),
-              clean,
-              ...current.history.stack.slice(current.history.index + 1),
-            ]
-          : [...current.history.stack.slice(0, current.history.index + 1), clean];
-        const historyIndex = replace
-          ? current.history.index
-          : current.history.index + 1;
-
-        const next: TabSession = {
-          ...current,
-          url: clean,
-          resourceKey: resourceKeyForUrl(clean),
-          history: { stack, index: historyIndex },
-        };
-        const nextTabs = [...group.tabs];
-        nextTabs[index] = next;
-        const nextGroup = withBrowsingNavigation(
-          replace
-            ? withIssueAlias(
-                { ...group, tabs: nextTabs },
-                issueRouteSegment(current.url),
-                issueRouteSegment(clean),
-              )
-            : { ...group, tabs: nextTabs },
-          activeWorkspaceSlug,
-          current,
-          clean,
-          replace,
-        );
         set({
           byWorkspace: {
             ...byWorkspace,
-            [activeWorkspaceSlug]: nextGroup,
+            [activeWorkspaceSlug]: navigateGroupTab(group, activeWorkspaceSlug, index, clean, opts?.replace === true),
+          },
+        });
+      },
+
+      replaceSessionPage(history, url) {
+        const clean = sanitizeTabPath(url);
+        if (!clean) return;
+        const slug = workspaceSlugForPath(clean);
+        if (!slug) return;
+        const { byWorkspace } = get();
+        const group = byWorkspace[slug];
+        if (!group) return;
+        // Closing, reopening or navigating the tab changes its history identity.
+        const index = group.tabs.findIndex((tab) => tab.history === history);
+        if (index < 0 || group.tabs[index].url === clean) return;
+        const next = navigateGroupTab(group, slug, index, clean, true);
+        // A background completion is not a visit to the finished tab.
+        const foreground = group.tabs[index].id === group.activeTabId;
+        set({
+          byWorkspace: {
+            ...byWorkspace,
+            [slug]: foreground ? next : withActiveSessionVisit(next, slug),
           },
         });
       },
@@ -1715,6 +1714,48 @@ export function mergePersistedTabs<T extends PersistedTabState>(
       : (Object.keys(byWorkspace)[0] ?? null);
 
   return { ...currentState, byWorkspace, activeWorkspaceSlug };
+}
+
+function navigateGroupTab(
+  group: WorkspaceTabGroup,
+  slug: string,
+  index: number,
+  clean: string,
+  replace: boolean,
+): WorkspaceTabGroup {
+  const current = group.tabs[index];
+  const stack = replace
+    ? [
+        ...current.history.stack.slice(0, current.history.index),
+        clean,
+        ...current.history.stack.slice(current.history.index + 1),
+      ]
+    : [...current.history.stack.slice(0, current.history.index + 1), clean];
+  const historyIndex = replace
+    ? current.history.index
+    : current.history.index + 1;
+
+  const next: TabSession = {
+    ...current,
+    url: clean,
+    resourceKey: resourceKeyForUrl(clean),
+    history: { stack, index: historyIndex },
+  };
+  const nextTabs = [...group.tabs];
+  nextTabs[index] = next;
+  return withBrowsingNavigation(
+    replace
+      ? withIssueAlias(
+          { ...group, tabs: nextTabs },
+          issueRouteSegment(current.url),
+          issueRouteSegment(clean),
+        )
+      : { ...group, tabs: nextTabs },
+    slug,
+    current,
+    clean,
+    replace,
+  );
 }
 
 function stepHistory(

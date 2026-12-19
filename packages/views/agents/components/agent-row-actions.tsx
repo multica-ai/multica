@@ -10,15 +10,15 @@ import {
   Settings2,
   Square,
 } from "@multica/ui/icons";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
 import type { AgentPresenceDetail } from "@multica/core/agents";
 import { isArchivableAgent, isMikaAgent } from "@multica/core/onboarding";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
-import { workspaceKeys } from "@multica/core/workspace/queries";
+import { paths as routes, useWorkspacePaths } from "@multica/core/paths";
+import { workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,10 +32,41 @@ import {
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useT } from "../../i18n";
 import { AppLink, useIntentNavigate } from "../../navigation";
 import { CollectionRowMenu } from "../../layout/collection-list";
+
+function CopyWorkspaceMenu({ agent }: { agent: Agent }) {
+  const { t } = useT("agents");
+  const wsId = useWorkspaceId();
+  const { data: workspaces = [] } = useQuery(workspaceListOptions());
+  const targets = workspaces.filter((ws) => ws.id !== wsId && ws.viewer_role !== "guest");
+  if (!targets.length) return null;
+
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <Copy className="size-3.5" />
+        {t(($) => $.workspace_copy.action)}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-80 min-w-44 overflow-y-auto">
+        {targets.map((ws) => {
+          const query = new URLSearchParams({ copyFrom: agent.id, sourceWorkspace: wsId });
+          const href = routes.workspace(ws.slug).newAgentManual() + "?" + query;
+          return (
+            <DropdownMenuItem key={ws.id} render={<AppLink href={href} />}>
+              {ws.name}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
 
 interface AgentRowActionsProps {
   agent: Agent;
@@ -90,6 +121,7 @@ export function AgentRowActions({
   const showStop = canManage && !isArchived && hasActiveWork;
   const showDuplicate = !isArchived; // any workspace member can duplicate
   const showArchive = canManage && !isArchived && isArchivableAgent(agent);
+  const allowCopy = canManage && !isArchived && !agent.system_key;
   const showRestore = canManage && isArchived;
 
   const invalidateAgents = () => {
@@ -182,6 +214,7 @@ export function AgentRowActions({
             {t(($) => $.row_actions.duplicate)}
           </DropdownMenuItem>
         )}
+        {allowCopy && <CopyWorkspaceMenu agent={agent} />}
         {showRestore && (
           <DropdownMenuItem onClick={handleRestore}>
             <RotateCcw className="h-3.5 w-3.5" />
