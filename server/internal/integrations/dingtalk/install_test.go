@@ -135,6 +135,9 @@ func (f *fakeInstallQueries) ListChannelInstallationsByWorkspace(_ context.Conte
 }
 
 func (f *fakeInstallQueries) GetChannelInstallationInWorkspace(_ context.Context, _ db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error) {
+	if f.existing != nil {
+		return *f.existing, nil
+	}
 	return db.ChannelInstallation{}, nil
 }
 

@@ -17,17 +17,16 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// This file is the DingTalk install backend. DingTalk uses the
-// bring-your-own-app (BYO) model: an agent owner or workspace admin creates a
-// DingTalk Stream-mode robot, then pastes its AppKey (client id) + AppSecret
-// (client secret) into Multica (the paste path lives in byo_install.go). The
-// InstallService owns the at-rest encryption of the AppSecret — so no caller can
+// InstallService persists a DingTalk Stream-mode robot after manual setup or
+// device authorization. It owns the at-rest encryption so no caller can
 // write a channel_installation with a plaintext secret — plus the shared
 // persistInstall transaction and the list / get / revoke management surface.
 
 var (
 	// ErrInstallationNotFound surfaces "no row matches in this workspace".
 	ErrInstallationNotFound = errors.New("dingtalk installation not found")
+	// A pending scan must not replace a bot connected since the scan began.
+	ErrAgentAlreadyConnected = errors.New("dingtalk: this agent already has a connected robot")
 	// ErrRobotOwnedByAnotherWorkspace is returned when the pasted DingTalk robot
 	// is already connected to a live owner in a DIFFERENT Multica workspace — it
 	// would collide with the (channel_type, app_id) routing index. A DingTalk
@@ -132,8 +131,9 @@ type installPersist struct {
 	// appIDKey is the AppKey stored at config->>'app_id'; it MUST equal the
 	// app_id inside configJSON. It keys the dead-owner reclaim and the live-owner
 	// lookup that drives the accurate conflict message.
-	appIDKey   string
-	configJSON []byte
+	appIDKey           string
+	configJSON         []byte
+	requireUnconnected bool
 }
 
 // pgUniqueViolation is the Postgres SQLSTATE for a unique-constraint violation.
@@ -193,6 +193,19 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 		return db.ChannelInstallation{}, fmt.Errorf("load current dingtalk installation: %w", err)
 	}
 	if err == nil && current.AppID != p.appIDKey {
+		if p.requireUnconnected {
+			previous, err := qtx.GetChannelInstallationInWorkspace(ctx, db.GetChannelInstallationInWorkspaceParams{
+				ID:          current.ID,
+				WorkspaceID: p.wsID,
+				ChannelType: string(TypeDingTalk),
+			})
+			if err != nil {
+				return db.ChannelInstallation{}, fmt.Errorf("check existing dingtalk installation: %w", err)
+			}
+			if previous.Status != "revoked" {
+				return db.ChannelInstallation{}, ErrAgentAlreadyConnected
+			}
+		}
 		if _, err := qtx.DeleteDingTalkInstallationForReplacement(ctx, db.DeleteDingTalkInstallationForReplacementParams{
 			InstallationID: current.ID,
 			WorkspaceID:    p.wsID,

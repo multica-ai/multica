@@ -25,6 +25,7 @@ import {
   type ChannelIntegration,
 } from "./settings-navigation";
 import { useMessagingChannels } from "./use-messaging-channels";
+import { DingTalkChannelAuthorization } from "./dingtalk-channel-authorization";
 import { LarkChannelAuthorization } from "./lark-channel-authorization";
 import { WecomChannelAuthorization } from "./wecom-channel-authorization";
 import { WeixinChannelAuthorization } from "./weixin-channel-authorization";
@@ -93,6 +94,9 @@ function ChannelConnectSteps({
   const [wecomMethod, setWecomMethod] = useState<"scan" | "credentials">(
     "scan",
   );
+  const [dingtalkMethod, setDingTalkMethod] = useState<"scan" | "credentials">(
+    "scan",
+  );
   const agent =
     initialAgent ?? agents.find((candidate) => candidate.id === agentId);
   const connected = (id: ChannelIntegration) =>
@@ -110,10 +114,14 @@ function ChannelConnectSteps({
     openExternal(
       `https://multica.ai/docs${docsLocalePrefix(i18n.language)}/${channel}-bot-integration`,
     );
-  const scanWecom =
-    channel === "wecom" &&
-    queries.wecom.data?.scan_install_supported === true &&
-    wecomMethod === "scan";
+  const scanAvailable =
+    (channel === "wecom" && queries.wecom.data?.scan_install_supported === true) ||
+    (channel === "dingtalk" && queries.dingtalk.data?.scan_install_supported === true);
+  const [method, setMethod] =
+    channel === "dingtalk"
+      ? [dingtalkMethod, setDingTalkMethod]
+      : [wecomMethod, setWecomMethod];
+  const useScan = scanAvailable && method === "scan";
 
   return (
     <>
@@ -234,26 +242,30 @@ function ChannelConnectSteps({
               {t(($) => $.channels.setup_guide)}
             </Button>
           )}
-          {channel === "wecom" && queries.wecom.data?.scan_install_supported ? (
+          {scanAvailable ? (
             <div className="space-y-1.5">
               <Label htmlFor="channel-method">
                 {t(($) => $.channels.method_label)}
               </Label>
               <select
                 id="channel-method"
-                value={wecomMethod}
+                value={method}
                 onChange={(event) =>
-                  setWecomMethod(
+                  setMethod(
                     event.target.value === "scan" ? "scan" : "credentials",
                   )
                 }
                 className="h-9 w-full rounded-md border bg-background px-3 text-body"
               >
                 <option value="scan">
-                  {t(($) => $.wecom.scan_option_title)}
+                  {channel === "dingtalk"
+                    ? t(($) => $.dingtalk.scan_option_title)
+                    : t(($) => $.wecom.scan_option_title)}
                 </option>
                 <option value="credentials">
-                  {t(($) => $.wecom.byo_dialog_title)}
+                  {channel === "dingtalk"
+                    ? t(($) => $.dingtalk.scan_manual_option)
+                    : t(($) => $.wecom.byo_dialog_title)}
                 </option>
               </select>
             </div>
@@ -275,7 +287,14 @@ function ChannelConnectSteps({
               onOpenGuide={openGuide}
               onClose={onClose}
             />
-          ) : scanWecom ? (
+          ) : channel === "dingtalk" && useScan ? (
+            <DingTalkChannelAuthorization
+              key={`${wsId}/${agent.id}`}
+              wsId={wsId}
+              agentId={agent.id}
+              onClose={onClose}
+            />
+          ) : channel === "wecom" && useScan ? (
             <WecomChannelAuthorization
               wsId={wsId}
               agentId={agent.id}
