@@ -77,7 +77,8 @@ func (q *Queries) ArchiveSquad(ctx context.Context, arg ArchiveSquadParams) (Squ
 
 const createSquad = `-- name: CreateSquad :one
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode
 `
 
@@ -90,6 +91,7 @@ type CreateSquadParams struct {
 	AvatarUrl   pgtype.Text `json:"avatar_url"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSquad(ctx context.Context, arg CreateSquadParams) (Squad, error) {
 	row := q.db.QueryRow(ctx, createSquad,
 		arg.WorkspaceID,

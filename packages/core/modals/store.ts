@@ -18,6 +18,7 @@ type ModalType =
   | "issue-rename"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "inbox-snooze"
   | "issue-workflow-handoff"
   | "keyboard-shortcuts"
   | null;

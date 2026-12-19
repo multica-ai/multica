@@ -54,11 +54,11 @@ multica setup self-host
 ```
 </details>
 
-This installs the `multica` CLI, checks out the latest self-host assets, pulls the official Multica images from GHCR, and configures everything for localhost.
+The installer checks out the self-host assets, pulls the official Multica images from GHCR, and installs the `multica` CLI. On a fresh profile with no URL overrides, `multica setup self-host` connects to localhost. If you already use another server, check the addresses shown before confirming or use a separate [CLI profile](CLI_AND_DAEMON.md#profiles).
 
-Open http://localhost:3000. To log in, configure `RESEND_API_KEY` in `.env` for email-based codes (recommended), or leave Resend unset and copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
+Open http://localhost:3000. With SMTP or Resend configured, check your email for the verification code. If neither is configured, copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
 
-> **Prerequisites:** Docker and Docker Compose must be installed. The script checks for this and provides install links if missing.
+> **Prerequisites** — Install Git, Docker, and Docker Compose v2 or later. The macOS/Linux installer also uses OpenSSL to generate secrets for a new `.env` file.
 >
 > **CLI only?** If the self-host server is already running and you only need the CLI on a macOS/Linux machine, install it with Homebrew:
 >
@@ -82,13 +82,22 @@ cd multica
 make selfhost
 ```
 
-`make selfhost` automatically creates `.env` from the example, generates a random `JWT_SECRET`, and starts all services via Docker Compose.
+When `.env` is missing, `make selfhost` and `make selfhost-build` copy `.env.example` and generate random values for `JWT_SECRET`, `POSTGRES_PASSWORD` and `MULTICA_VCS_SECRET_KEY`. They reuse an existing `.env`.
 
 By default it pulls the latest stable release images from GHCR. To build the backend/web from your current checkout instead, run `make selfhost-build`.
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-Once ready:
+Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
+
+Check [readiness](SELF_HOSTING_ADVANCED.md#health-check) before signing in. Use the published backend port if you changed it. Wait for HTTP 200 with both `db` and `migrations` set to `ok`.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps --all
+curl -fsS http://localhost:8080/readyz
+```
+
+Use the following addresses with the default ports.
 
 - **Frontend:** http://localhost:3000
 - **Backend API:** http://localhost:8080
@@ -101,7 +110,7 @@ Once ready:
 
 Open http://localhost:3000 in your browser. The Docker self-host stack defaults to `APP_ENV=production` (set in `docker-compose.selfhost.yml`), and there is no fixed verification code by default. Pick one of the following to log in:
 
-- **Recommended (production):** configure `RESEND_API_KEY` in `.env`, then restart the backend. Real verification codes will be sent to the email address you enter. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
+- **Email (recommended for production)** — Configure SMTP or `RESEND_API_KEY` in `.env`, then run `docker compose -f docker-compose.selfhost.yml up -d backend` to apply the settings. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
 - **Without email configured:** the verification code is generated server-side and printed to the backend container logs (look for `[DEV] Verification code for ...:`). Useful for one-off testing on a single machine.
 - **Deterministic local/private testing:** set `APP_ENV=development` (or `dev`, `local`, `test`) and `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env`, then restart the backend. The fixed code is ignored for any other `APP_ENV` value (including empty or `production`).
 
@@ -161,8 +170,8 @@ multica setup self-host
 ```
 
 This automatically:
-1. Configures the CLI to connect to `localhost` (ports 8080/3000)
-2. Opens your browser for authentication
+1. Uses the [configured addresses](CLI_AND_DAEMON.md#setup), defaulting to `localhost` (ports 8080/3000) on a fresh local setup
+2. Checks that `<server-url>/health` returns HTTP 200 with JSON containing `"status":"ok"` before saving the addresses and opening the browser for sign-in
 3. Discovers your workspaces
 4. Starts the daemon in the background
 
@@ -171,6 +180,8 @@ For on-premise deployments with custom domains:
 ```bash
 multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
 ```
+
+For SSH sessions, add `--remote` to the setup command. Open the printed URL on a device that can reach the web app, approve sign-in, and paste the one-time code into the original terminal.
 
 To verify the daemon is running:
 

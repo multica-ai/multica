@@ -40,6 +40,7 @@ RETURNING t.*;
 -- Locking the exact task serializes against terminal transitions.
 -- Comment creation, explicit task binding and run coverage then
 -- commit as one statement: a terminal-race loser creates nothing.
+-- The comment is fenced through its issue row, as in CreateComment.
 WITH locked_task AS MATERIALIZED (
     SELECT t.id, t.issue_id, t.agent_id, t.trigger_comment_id
     FROM agent_task_queue t

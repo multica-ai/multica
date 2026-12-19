@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -127,6 +128,11 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// PinnedComments is detail-only and opt-in: GetIssue fills it when asked
+	// with ?include=pinned_comments, so `multica issue get` needs no second
+	// request (MUL-11318). Omitted when not asked for or when loading failed;
+	// an issue without pins gets [].
+	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -607,6 +613,12 @@ func (h *Handler) labelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueID
 		IssueIds:    issueIDs,
 		WorkspaceID: wsUUID,
 	})
+	return labelResponsesByIssue(rows, err)
+}
+
+// labelResponsesByIssue is labelsByIssue for rows already read.
+func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[string][]LabelResponse {
+	out := map[string][]LabelResponse{}
 	if err != nil {
 		slog.Warn("ListLabelsForIssues failed", "error", err)
 		return out
@@ -1022,23 +1034,41 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
 	// where terms may be spread across comments, while comment_all_terms keeps
 	// ranking/snippet tied to one comment.
+	//
+	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
+	// issue_id, id, created_at, and booleans reach the aggregation, and rows
+	// matching no pattern are dropped before it. The ordered snippet aggregate
+	// sorts its input by (issue_id, created_at, id); when the aggregates read the
+	// lowered body of every scanned comment, that sort carried a full copy of
+	// each one and spilled to temp files (MUL-11239). A row with every flag
+	// FALSE cannot change any BOOL_OR or pass the snippet FILTER, and an issue
+	// with no matching row was never a candidate, so filtering first is
+	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
-	commentFlagColumns := []string{
+	commentRowColumns := []string{
 		"c.issue_id",
-		fmt.Sprintf("BOOL_OR(%s LIKE %s) AS comment_phrase", loweredCommentContent, phraseContainsParam),
+		"c.id",
+		"c.created_at",
+		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
 	}
-	commentCandidateFlags := []string{"aggregated_comments.comment_phrase"}
+	commentFlagColumns := []string{
+		"comment_rows.issue_id",
+		"BOOL_OR(comment_rows.phrase) AS comment_phrase",
+	}
 	commentTerms := make([]string, 0, len(termContainsParams))
 	for index, termParam := range termContainsParams {
-		alias := fmt.Sprintf("comment_term_%d", index)
-		commentFlagColumns = append(commentFlagColumns,
-			fmt.Sprintf("BOOL_OR(%s LIKE %s) AS %s", loweredCommentContent, termParam, alias),
+		column := fmt.Sprintf("term_%d", index)
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
 		)
-		commentCandidateFlags = append(commentCandidateFlags, "aggregated_comments."+alias)
-		commentTerms = append(commentTerms, fmt.Sprintf("%s LIKE %s", loweredCommentContent, termParam))
+		commentFlagColumns = append(commentFlagColumns,
+			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
+		)
+		commentTerms = append(commentTerms, "comment_rows."+column)
 	}
+	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
-	commentSnippetPredicate := fmt.Sprintf("%s LIKE %s", loweredCommentContent, phraseContainsParam)
+	commentSnippetPredicate := "comment_rows.phrase"
 	if len(commentTerms) > 1 {
 		commentAllTerms := "(" + strings.Join(commentTerms, " AND ") + ")"
 		commentFlagColumns = append(commentFlagColumns,
@@ -1052,7 +1082,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// The aggregate stores matching UUIDs per issue (not content), and the ID
 	// tie-break makes equal created_at values deterministic.
 	commentFlagColumns = append(commentFlagColumns, fmt.Sprintf(
-		"(ARRAY_AGG(c.id ORDER BY c.created_at DESC, c.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
+		"(ARRAY_AGG(comment_rows.id ORDER BY comment_rows.created_at DESC, comment_rows.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
 		commentSnippetPredicate,
 	))
 
@@ -1071,9 +1101,13 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
 	// text predicates must stay outside this projection-only fence so an index on
-	// LOWER(c.content) can still match them.
+	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
+	// comment_rows from being flattened into the aggregation, which would turn
+	// its flags back into expressions over the lowered body and put that body
+	// into the sort again; it also keeps the row filter on the computed flags
+	// instead of pushing it down as repeated LIKE predicates.
 	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
-		SELECT *
+		SELECT %s
 		FROM (
 			SELECT %s
 			FROM comment c
@@ -1082,13 +1116,15 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 				OFFSET 0
 			) lowered_comment
 			WHERE %s
-			GROUP BY c.issue_id
-		) aggregated_comments
+			OFFSET 0
+		) comment_rows
 		WHERE %s
+		GROUP BY comment_rows.issue_id
 	)`,
-		strings.Join(commentFlagColumns, ",\n\t\t\t\t"),
+		strings.Join(commentFlagColumns, ",\n\t\t\t"),
+		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
 		commentWhere,
-		strings.Join(commentCandidateFlags, " OR "),
+		commentRowMatch,
 	)
 	// A digits-only query never scans comments. The empty stand-in carries the
 	// columns stage two reads (a digits-only query is always a single term), so
@@ -1517,6 +1553,14 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
+	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
+	// the description column when the response will not carry it.
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
+		return
+	}
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -1974,14 +2018,19 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+	descriptionColumn := "i.description"
+	if !selectDescription {
+		// The caller projected description out: skip reading the large column.
+		descriptionColumn = "NULL::text AS description"
+	}
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2021,9 +2070,13 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
+	var issuesPayload any = resp
+	if len(fields) > 0 {
+		issuesPayload = projectIssueListPayloads(resp, fields)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-		"issues":             resp,
+		"issues":             issuesPayload,
 		"total":              total,
 	})
 }
@@ -2704,87 +2757,150 @@ ORDER BY
 }
 
 func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	// The steps below share one read of the caller's hidden projects, the
+	// workspace row and the issue's blockers (MUL-11329).
+	r = h.withBlockerViewer(withRequestReads(r))
 	id := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUser(w, r, id)
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	compact := parseBoolQuery(r, "compact")
+	// Determine whether this response can carry description before loading the
+	// row, so an explicit fields whitelist without it never reads the column.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
 	}
+	if !validateIssueFields(w, fields, issueDetailUnsupportedFields) {
+		return
+	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave.
-	issue = h.flushIssueDescriptionCollab(r, issue)
+	// have typed, not the last autosave. Skipped when description is not in
+	// the response (the flush exists for the description value).
+	if selectDescription {
+		issue = h.flushIssueDescriptionCollab(r, issue)
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(issue.WorkspaceID))
 	if !ok {
 		return
 	}
+	needs := allIssueDetailReadNeeds()
+	if len(fields) > 0 {
+		needs = issueDetailReadNeeds{
+			SourceContext: slices.Contains(fields, "source_context"),
+			Reactions:     slices.Contains(fields, "reactions"),
+			Dependents:    slices.Contains(fields, "blocking"),
+			Labels:        slices.Contains(fields, "labels"),
+			Attachments:   slices.Contains(fields, "attachments"),
+		}
+	}
+	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
+		return
+	}
+
+	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
+		pinned, err := h.pinnedCommentResponses(r, issue)
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		if err != nil {
+			// Leave the key out; the CLI then asks the pinned-comments endpoint.
+			slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		} else {
+			resp.PinnedComments = &pinned
+		}
+	}
+
+	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
+	if len(fields) > 0 || compact {
+		writeJSON(w, http.StatusOK, projectIssueDetailPayload(resp, fields, compact))
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// errIssueSourceContext is issueDetailResponse failing to load the issue's
+// source context, without which the detail is not answered.
+var errIssueSourceContext = errors.New("load issue source context")
+
+// issueDetailResponse renders GetIssue's response body, before the opt-in
+// pinned comments and any field projection, for an issue already authorized
+// for a reader whose hidden projects are hidden. r supplies the context, the
+// log attributes and the blocker viewer (withBlockerViewer). It fails only on
+// a read the client abandoned, which writeQueryCancellation recognizes, or on
+// errIssueSourceContext; any other optional read that fails leaves its field
+// out. The daemon claim renders a run's first-turn issue through it too
+// (MUL-11514), so an agent reads the same record either way.
+func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue, needs)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := h.labelsByIssue(r.Context(), issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
 	if detailLabels == nil {
 		detailLabels = []LabelResponse{}
 	}
 	resp.Labels = &detailLabels
 
-	blocking, err := h.issueDependents(r.Context(), issue, prefix, hidden)
-	if writeQueryCancellation(w, r, err) {
-		return
+	if isQueryCancellation(r, detail.dependentsErr) {
+		return IssueResponse{}, detail.dependentsErr
 	}
-	if err != nil {
+	if detail.dependentsErr != nil {
 		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
 	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
 		resp.Blocking = &blocking
 	}
 
-	// Fetch issue reactions.
-	reactions, err := h.Queries.ListIssueReactions(r.Context(), issue.ID)
-	if writeQueryCancellation(w, r, err) {
-		return
+	if isQueryCancellation(r, detail.reactionsErr) {
+		return IssueResponse{}, detail.reactionsErr
 	}
-	if err == nil && len(reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(reactions))
-		for i, rx := range reactions {
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
 			resp.Reactions[i] = issueReactionToResponse(rx)
 		}
 	}
 
-	// Fetch issue-level attachments.
-	attachments, err := h.Queries.ListAttachmentsByIssue(r.Context(), db.ListAttachmentsByIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if writeQueryCancellation(w, r, err) {
-		return
+	if isQueryCancellation(r, detail.attachmentsErr) {
+		return IssueResponse{}, detail.attachmentsErr
 	}
-	if err == nil && len(attachments) > 0 {
-		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(attachments))
-		for i, a := range attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, mode)
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
+			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
 		}
 	}
 
-	if sourceContext, err := h.issueSourceContextDetail(r.Context(), issue, hidden); err == nil {
-		resp.SourceContext = sourceContext
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		if writeQueryCancellation(w, r, err) {
-			return
+	if needs.SourceContext {
+		var sourceContext *sourceContextDetailResponse
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
 		}
-		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-		// The frozen context is part of the issue's execution contract, not an
-		// optional decoration. Returning a successful detail response without it
-		// would let agents run with silently incomplete instructions.
-		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
-		return
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if isQueryCancellation(r, err) {
+				return IssueResponse{}, err
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			return IssueResponse{}, errIssueSourceContext
+		}
 	}
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
-
-	if writeQueryCancellation(w, r, r.Context().Err()) {
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp, nil
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
@@ -3371,6 +3487,7 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	SuppressRun            bool `json:"suppress_run,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3829,6 +3946,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
+		SuppressRun:      req.SuppressRun,
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
 			// The event other tabs receive must carry the category too — filling
@@ -3912,7 +4030,47 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
+	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+}
+
+func (h *Handler) createIssueRunOutcome(
+	r *http.Request,
+	issue db.Issue,
+	assignedTaskID pgtype.UUID,
+	suppressRun bool,
+	creatorType, creatorID, workspaceID string,
+) *IssueRunOutcome {
+	if !issue.AssigneeType.Valid || (issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") || !issue.AssigneeID.Valid {
+		return nil
+	}
+	if assignedTaskID.Valid {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchQueued,
+			ReasonCode: ReasonQueued,
+		}
+	}
+	probe := h.issueTriggerPreviewProbe(r, creatorType, creatorID, workspaceID, issue)
+	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe)
+	if suppressRun && wouldRun {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchDeferred,
+			ReasonCode: ReasonRunSuppressed,
+		}
+	}
+	if !wouldRun && trigger.DeclineReason != "" {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     declinedRunStatus(trigger.DeclineReason),
+			ReasonCode: trigger.DeclineReason,
+		}
+	}
+	return nil
 }
 
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
@@ -4603,6 +4761,16 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeRevisionConflict(w, "issue_description", prevIssue.ID, *req.DescriptionBaseRevision, prevIssue.DescriptionRevision)
 			return
 		}
+		// UpdateIssue writes nothing when the project it moves the issue to
+		// was deleted after the check above (MUL-11572).
+		if errors.Is(err, pgx.ErrNoRows) && params.ProjectID.Valid && params.ProjectID != prevIssue.ProjectID {
+			if _, getErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+				ID: params.ProjectID, WorkspaceID: prevIssue.WorkspaceID,
+			}); isNotFound(getErr) {
+				writeError(w, http.StatusBadRequest, "project not found in this workspace")
+				return
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
 			if reloadErr == nil {
@@ -4627,7 +4795,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	slog.Info("issue updated", append(logger.RequestAttrs(r), "issue_id", id, "workspace_id", workspaceID)...)
 
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, projectaccess.Hidden{}, &resp)
-	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
+	assigneeChanged := (touchedType || touchedID || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
@@ -5022,6 +5190,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	var cancelledAppRequests []db.AppActionRequest
+	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
 		if err = qtx.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID); err != nil {
 			return issueDeleteResult{}, err
@@ -5050,6 +5220,21 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		for _, duplicate := range cleared {
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
+		}
+		// An app request outlives the run that made it, but not its issue:
+		// approving it later would run the call for work that is gone.
+		withdrawn, err := qtx.CancelPendingAppActionRequestsForIssue(ctx, db.CancelPendingAppActionRequestsForIssueParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue app requests: %w", err)
+		}
+		cancelledAppRequests = append(cancelledAppRequests, withdrawn...)
+		if h.ConnectedApps != nil {
+			// Issue deletion also removes the inbox rows used to identify recipients.
+			if err := teamNoticeHolders.Capture(ctx, qtx, withdrawn); err != nil {
+				return issueDeleteResult{}, fmt.Errorf("capture team request notification holders: %w", err)
+			}
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
 		if err != nil {
@@ -5099,6 +5284,9 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
+	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
 	}
 	return result, nil
 }

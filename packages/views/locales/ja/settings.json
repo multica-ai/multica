@@ -75,13 +75,24 @@
       "in_review": "納品済み、レビュー待ち。オートパイロットの実行を完了します。",
       "blocked": "外部依存でブロック中。",
       "done": "完了。",
-      "cancelled": "見送り。"
+      "cancelled": "見送り。",
+      "backlog_auto_start": "未着手。エージェントまたはスクワッドを割り当てるとすぐに開始します。"
     },
     "pr_auto_complete_badge": "PR のマージで自動設定",
     "built_in_locked": "組み込みステータスはシステムの動作に使われるため、編集やアーカイブはできません。並び順は変更できます。",
     "builtin_badge": "組み込み",
     "workflow_usage_other": "{{count}} 件のワークフローで使用中",
-    "workflow_usage_none": "ワークフローで未使用"
+    "workflow_usage_none": "ワークフローで未使用",
+    "auto_start_column": "自動開始",
+    "auto_start_label": "エージェントを自動開始",
+    "auto_start_on_hint": "エージェントやスクワッドの割り当て後すぐに実行を開始します。",
+    "auto_start_off_hint": "保留状態。エージェントやスクワッドを割り当てても自動開始しません。",
+    "auto_start_safety_note": "変更は今後の割り当てやステータス変更にのみ適用され、既存タスクは開始されません。",
+    "auto_start_locked_todo": "ワークフローの既定開始ステータスのため常に自動開始します。",
+    "auto_start_locked_builtin": "組み込みステータスは既定の実行動作を維持します。",
+    "auto_start_locked_terminal": "完了・キャンセル状態ではエージェントを実行しません。",
+    "auto_start_toggle_aria": "{{name}} のエージェント自動開始を切り替え",
+    "auto_start_update_failed": "自動開始設定の更新に失敗しました"
   },
   "quick_actions": {
     "title": "クイックアクション",
@@ -187,6 +198,10 @@
       "quick": "エージェントで作成",
       "manual": "手動作成",
       "unsupported": "エージェントでの作成では使用できません"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "スクワッド内部の引き継ぎを折りたたむ",
+      "hint": "タイムライン上のエージェント間の中間引き継ぎコメントを折りたたみます。先頭コメント、メンバーへの @メンション、質問、実行中・失敗の実行、最終返信は展開されたままになります。"
     }
   },
   "appearance": {
@@ -351,9 +366,17 @@
     "layout": {
       "title": "レイアウトとアクセシビリティ"
     },
+    "content_width": {
+      "title": "ページ幅",
+      "description": "タスク、ドキュメント、チャット、詳細ページの本文幅。狭いペインでは余白を自動で調整します。",
+      "standard": "標準",
+      "wide": "ワイド",
+      "full": "全幅",
+      "switched_toast": "ページ幅：{{width}}"
+    },
     "density": {
       "title": "表示密度",
-      "description": "課題リスト、検索結果、サイドバーの行の高さと、ボードの余白。",
+      "description": "リスト・検索・サイドバーの行の高さ、ボードと詳細ページの余白。",
       "compact": "コンパクト",
       "default": "標準",
       "comfortable": "ゆったり"
@@ -419,6 +442,10 @@
         "label": "右サイドバーを切り替え",
         "description": "右サイドバーのあるページで使用できます。"
       },
+      "cyclePageWidth": {
+        "label": "ページ幅を切り替え",
+        "description": "詳細ページの本文幅を標準・ワイド・全幅の順に切り替えます。"
+      },
       "toggleChat": {
         "label": "チャットウィンドウを切り替え",
         "description": "フローティングチャットを開閉します。開いたときは入力欄にフォーカスします。"
@@ -434,6 +461,10 @@
       "archiveInboxItem": {
         "label": "通知をアーカイブ",
         "description": "開いているインボックス通知をアーカイブします。アーカイブ表示中はアーカイブを解除します。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "購読解除してアーカイブ",
@@ -1587,6 +1618,12 @@
       "signin_again": "再度ログイン",
       "external_description_before": "このデバイスのデーモンはアプリの外部（WSL2 など）で実行されているため、アプリから起動や停止はできません。その環境で次を実行してください：",
       "external_description_after": "。",
+      "codex_hooks": "Codex のユーザーフックを継承",
+      "codex_hooks_description": "他のメンバーからの依頼を含むすべての Codex タスクで、承認済みのローカルコマンドが実行されることがあります。この端末で利用できるスクリプトが必要です。",
+      "codex_hooks_pending": "保存しました。タスクの終了後にデーモンを再起動して適用してください。",
+      "codex_hooks_override": "次の環境変数で管理されています",
+      "codex_hooks_external": "デーモンの実行端末で設定し、再起動してください。",
+      "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
       "auto_start_title": "起動時に自動開始",
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
@@ -1620,6 +1657,7 @@
       "restarting": "デーモンを再起動しています",
       "restarting_description": "ランタイムは数秒後にオンラインへ戻ります。",
       "view_logs": "ログを表示",
+      "start_local": "ローカルデーモンを起動",
       "managed_externally": "アプリ外で管理されています",
       "restart": "再起動",
       "stop": "停止",
@@ -1810,6 +1848,9 @@
     "toast_invitation_pending": "{{email}} への招待はすでに保留中です。",
     "toast_invite_check_unavailable": "既存のメンバーと招待を確認できませんでした。しばらくしてからもう一度お試しください。",
     "member_limit_full_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。先にメンバーを削除することもできます。",
+    "member_limit_over_description": "メンバー枠 {{limit}} 人のうち {{used}} 人分が使われています（保留中の招待を含む）。Pro にアップグレードするとメンバー数は無制限です（メンバーごとに有料席が必要で、今回のアップグレードにはこの招待用の 1 席が含まれます）。または、使用中の枠が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
+    "member_limit_over_description_no_upgrade": "メンバー枠 {{limit}} 人のうち {{used}} 人分が使われています（保留中の招待を含む）。使用中の枠が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
+    "member_limit_over_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。または、使用中のメンバー枠（現在 {{used}} 人分）が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
     "open_billing": "請求とプランを開く",
     "guest_free_tag": "無料・席を使わない",
     "guest_paid_tag": "Business",
@@ -1823,9 +1864,8 @@
     "guest_count": "ゲスト {{count}} 人",
     "guest_limit_usage": "ゲスト {{used}} / {{limit}} 人",
     "guest_limit_full_title": "ゲストの上限に達しています",
-    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。ゲストを削除するか、上限引き上げについてお問い合わせください。",
-    "guest_limit_full_description_no_billing": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
-    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。ゲストを削除するか、上限引き上げについてお問い合わせください。",
+    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
+    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。先に保留中のゲスト招待を取り消すか、ゲストを削除してください。",
     "list_separator": "、",
     "takes_seat": "1 席を使用",
     "frees_seat": "席が空く",
@@ -1894,7 +1934,7 @@
   },
   "channels": {
     "breadcrumb": "パンくずリスト",
-    "add": "メッセージチャネルを追加",
+    "empty": "接続されたメッセージチャネルがありません",
     "connect": "接続",
     "disconnect": "接続を解除",
     "open": "開く",
@@ -2592,6 +2632,7 @@
         "list_docs": "ドキュメント一覧",
         "get_doc": "ドキュメントを取得",
         "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "list_members": "メンバー一覧",
         "create_issue": "イシューを作成",
         "update_issue": "イシューを更新",
         "add_comment": "コメントを追加",

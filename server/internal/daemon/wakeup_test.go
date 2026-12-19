@@ -198,14 +198,15 @@ func TestWSHeartbeatFreshnessSuppressesHTTP(t *testing.T) {
 	}
 }
 
-// TestHeartbeatSkipIsSilent pins that the WS-satisfied branch of the per-runtime
-// heartbeat writes nothing to the log. It is the steady state of a healthy
-// daemon, taken once per runtime per interval, so a line here grows daemon.log
+// TestHeartbeatSkipIsSilent pins that an HTTP heartbeat round whose runtimes
+// all have a fresh WS ack writes nothing to the log. It is the steady state of
+// a healthy daemon, taken every interval, so a line here grows daemon.log
 // without bound and keeps an idle daemon writing to disk around the clock.
 func TestHeartbeatSkipIsSilent(t *testing.T) {
 	var logs bytes.Buffer
 	d := New(Config{HeartbeatInterval: 15 * time.Second},
 		slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"runtime-1"}}
 
 	d.recordWSHeartbeatAck("runtime-1")
 	if !d.wsHeartbeatRecentlyAcked("runtime-1") {
@@ -214,9 +215,10 @@ func TestHeartbeatSkipIsSilent(t *testing.T) {
 
 	// The client is nil on purpose: a logging regression on this path is
 	// caught by the assertion below, while a behavioural regression (the
-	// branch letting the tick fall through to the HTTP call) panics here
-	// instead of quietly passing.
-	d.runHeartbeatTick(context.Background(), "runtime-1")
+	// round falling through to the HTTP call) panics here instead of quietly
+	// passing.
+	d.client = nil
+	d.runHeartbeatRound(context.Background(), &heartbeatRoundState{interval: 15 * time.Second})
 
 	if logs.Len() != 0 {
 		t.Fatalf("WS-satisfied heartbeat tick must not log, got: %q", logs.String())
@@ -405,12 +407,13 @@ func TestRuntimeHeartbeatClosesIdleConnectionsAfterRepeatedTransientFailures(t *
 	}
 	d := New(Config{HeartbeatInterval: 10 * time.Millisecond}, slog.Default())
 	d.client = client
+	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"runtime-1"}}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d.runRuntimeHeartbeat(ctx, "runtime-1")
+		d.heartbeatLoop(ctx)
 	}()
 
 	deadline := time.After(time.Second)
@@ -428,7 +431,7 @@ func TestRuntimeHeartbeatClosesIdleConnectionsAfterRepeatedTransientFailures(t *
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("runRuntimeHeartbeat did not stop after context cancellation")
+		t.Fatal("heartbeatLoop did not stop after context cancellation")
 	}
 	if got := transport.roundTrips.Load(); got < 2 {
 		t.Fatalf("RoundTrip count = %d, want at least 2", got)

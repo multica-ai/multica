@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { useReducedMotion } from "@multica/core/appearance";
+import { toast } from "sonner";
+import { nextContentWidth, useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import {
   formatShortcut,
   getShortcut,
   isEditableShortcutTarget,
+  isPlainShortcut,
   isPortalLayerShortcutTarget,
   isShortcutModifierKey,
   isShortcutRecorderTarget,
@@ -31,12 +33,14 @@ import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
 import { useAppShell } from "./app-shell-context";
 import { openCreateIssueForPath } from "./global-actions";
+import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 
 const GLOBAL_ACTIONS: readonly ShortcutActionId[] = [
   "openSearch",
   "createIssue",
   "toggleSidebar",
+  "cyclePageWidth",
   "toggleChat",
   "newChat",
   "showShortcuts",
@@ -67,6 +71,7 @@ export function shouldIgnoreGlobalShortcutEvent(event: KeyboardEvent): boolean {
  */
 const GUEST_UNAVAILABLE_ACTIONS = new Set<ShortcutActionId>([
   "createIssue",
+  "markDoneArchiveInboxItem",
   "toggleChat",
   "newChat",
   "goChat",
@@ -96,6 +101,7 @@ export const SHORTCUT_SEQUENCE_TIMEOUT_MS = 1500;
 export function GlobalShortcuts() {
   const { toggleSidebar } = useSidebar();
   const toggleNav = useAppShell()?.toggleNav ?? toggleSidebar;
+  const { t: tSettings } = useT("settings");
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
   const workspaceId = useCurrentWorkspace()?.id;
@@ -106,8 +112,8 @@ export function GlobalShortcuts() {
   // Keep the latest render values in a ref so updating `pendingFirst` for the
   // G … HUD never tears down the window/document listeners or cancels an
   // active sequence (`useWorkspacePaths()` returns a fresh object each render).
-  const depsRef = useRef({ guest, navigation, toggleNav, workspaceId, workspacePaths });
-  depsRef.current = { guest, navigation, toggleNav, workspaceId, workspacePaths };
+  const depsRef = useRef({ guest, navigation, tSettings, toggleNav, workspaceId, workspacePaths });
+  depsRef.current = { guest, navigation, tSettings, toggleNav, workspaceId, workspacePaths };
 
   // Subscribe so changing a binding in Settings refreshes any rendered HUD.
   useShortcutStore((state) => state.overrides);
@@ -161,6 +167,19 @@ export function GlobalShortcuts() {
       }
       if (actionId === "toggleSidebar") {
         toggle();
+        return;
+      }
+      if (actionId === "cyclePageWidth") {
+        const state = useAppearanceStore.getState();
+        const next = nextContentWidth(state.contentWidth);
+        state.set({ contentWidth: next });
+        const { tSettings: ts } = depsRef.current;
+        toast(
+          ts(($) => $.appearance.content_width.switched_toast, {
+            width: ts(($) => $.appearance.content_width[next]),
+          }),
+          { id: "content-width-toast" },
+        );
         return;
       }
       if (actionId === "goBack") {
@@ -265,6 +284,13 @@ export function GlobalShortcuts() {
       }
       const first = sequences().find((sequence) => shortcutMatchesEvent(sequence.first, event))?.first;
       if (!first) return;
+      // The focused attachment preview uses G for its overview. Yield at
+      // capture time so its key handler can run, leaving G sequences elsewhere.
+      if (
+        isPlainShortcut(first, "G") &&
+        event.target instanceof Element &&
+        event.target.closest('[role="region"][aria-keyshortcuts~="G"]')
+      ) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       pending = { first, timer: setTimeout(clearPending, SHORTCUT_SEQUENCE_TIMEOUT_MS) };

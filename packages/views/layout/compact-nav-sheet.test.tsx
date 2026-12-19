@@ -19,7 +19,11 @@ vi.mock("@multica/ui/components/ui/sidebar", () => ({
     setOpenMobile: state.setOpenMobile,
   }),
 }));
-vi.mock("./app-rail", () => ({ AppRail: () => <nav data-testid="rail" /> }));
+vi.mock("./app-rail", () => ({
+  AppRail: ({ footerSlot }: { footerSlot?: React.ReactNode }) => (
+    <nav data-testid="rail">{footerSlot}</nav>
+  ),
+}));
 vi.mock("./space-panel", async () => {
   const { useContext } = await import("react");
   const { PanelScrollFadeContext } = await import("./panel-nav");
@@ -71,6 +75,14 @@ describe("CompactNavSheet content", () => {
     const { getByTestId } = renderWithI18n(<CompactNavSheet />);
     expect(getByTestId("rail")).toBeInTheDocument();
     expect(getByTestId("panel-work")).toBeInTheDocument();
+  });
+
+  it("forwards railFooterSlot into the embedded AppRail", () => {
+    state.openMobile = true;
+    const { getByTestId } = renderWithI18n(
+      <CompactNavSheet railFooterSlot={<button type="button" data-testid="drawer-footer-slot" />} />,
+    );
+    expect(getByTestId("drawer-footer-slot")).toBeInTheDocument();
   });
 
   it("renders nothing above the compact breakpoint", () => {
