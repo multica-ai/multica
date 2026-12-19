@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parseMentions } from "../issues/comment-trigger-outcomes";
-import { composeAnnotatedReply, composeSelectionReply, hasReplyIntent, locateReplyAnnotation, normalizeReplyAnnotations, type ReplyAnnotation } from "./reply-annotation";
+import { composeAnnotatedReply, composeSelectionReply, diffLinesLabel, hasReplyIntent, locateReplyAnnotation, normalizeReplyAnnotations, sameAnnotationSource, type ReplyAnnotation } from "./reply-annotation";
 
 const annotation: ReplyAnnotation = {
   id: "a", sourceCommentId: "source", sourceActorName: "Emacs", quote: "first\nsecond",
@@ -83,5 +83,61 @@ describe("quote anchors", () => {
     expect(locateReplyAnnotation("left different right", anchor)).toBeNull();
     expect(locateReplyAnnotation("other same right", anchor)).toBeNull();
     expect(locateReplyAnnotation("left same right / left same right", anchor)).toBeNull();
+  });
+});
+
+describe("annotations on a run's changed lines", () => {
+  const diff = {
+    taskId: "3f2a9c10-1111-4111-8111-111111111111", collectionId: "col", fileId: "f1",
+    path: "src/api/client.ts", start: { side: "after" as const, line: 12 },
+    end: { side: "after" as const, line: 14 }, after: [12, 14] as [number, number], bodySha256: "abc",
+  };
+  const onLines: ReplyAnnotation = {
+    id: "d", sourceCommentId: "result-comment", sourceActorName: "Fixture Worker",
+    quote: "  return fetch(url);\n\tretry();", start: 12, prefix: "", suffix: "", note: "Add a timeout.", diff,
+  };
+
+  it("puts one location line before the quote", () => {
+    expect(composeAnnotatedReply("", [onLines])).toBe(
+      "**src/api/client&#46;ts** · lines 12–14 (after) · run 3f2a9c10\n\n" +
+      "> &nbsp;&nbsp;return fetch&#40;url&#41;;\n> &nbsp;&nbsp;&nbsp;&nbsp;retry&#40;&#41;;\n\nAdd a timeout.",
+    );
+  });
+
+  it("names both sides of a range that spans removed and added lines, and the root when there are several", () => {
+    const content = composeAnnotatedReply("", [{
+      ...onLines, quote: "old", diff: { ...diff, rootLabel: "acme-web", start: { side: "before", line: 3 }, before: [3, 3], after: [3, 4] },
+    }]);
+    expect(content.split("\n")[0]).toBe("**acme&#45;web/src/api/client&#46;ts** · line 3 (before) → lines 3–4 (after) · run 3f2a9c10");
+  });
+
+  it("keeps a mention in quoted code or in a path inert", () => {
+    const mention = "[@x](mention://agent/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa)";
+    const content = composeAnnotatedReply("", [{ ...onLines, quote: `// ${mention}`, diff: { ...diff, path: `docs/${mention}.md` } }]);
+    expect(parseMentions(content)).toHaveLength(0);
+    expect(content).not.toContain("mention://");
+  });
+
+  it("numbers diff and text annotations as one draft, in order", () => {
+    const content = composeAnnotatedReply("Overall", [annotation, onLines]);
+    expect(content).toBe(
+      "> first\n> second\n\nPlease revise.\n\n&nbsp;\n\n" +
+      "**src/api/client&#46;ts** · lines 12–14 (after) · run 3f2a9c10\n\n" +
+      "> &nbsp;&nbsp;return fetch&#40;url&#41;;\n> &nbsp;&nbsp;&nbsp;&nbsp;retry&#40;&#41;;\n\nAdd a timeout.\n\n---\n\nOverall",
+    );
+  });
+
+  it("keeps a stored diff annotation and drops one with a malformed anchor", () => {
+    expect(normalizeReplyAnnotations([onLines])).toEqual([onLines]);
+    expect(normalizeReplyAnnotations([{ ...onLines, diff: { ...diff, start: { side: "middle", line: 1 } } }])).toEqual([]);
+    expect(normalizeReplyAnnotations([{ ...onLines, diff: { ...diff, after: [5, 2] } }])).toEqual([]);
+    expect(normalizeReplyAnnotations([{ ...onLines, diff: { ...diff, after: undefined } }])).toEqual([]);
+  });
+
+  it("treats the same file range as one source and comment text as another", () => {
+    expect(sameAnnotationSource(onLines, { ...onLines, id: "e", note: "other" })).toBe(true);
+    expect(sameAnnotationSource(onLines, { ...onLines, diff: { ...diff, end: { side: "after", line: 15 } } })).toBe(false);
+    expect(sameAnnotationSource(onLines, { ...onLines, diff: undefined })).toBe(false);
+    expect(diffLinesLabel({ after: [7, 7] })).toBe("line 7 (after)");
   });
 });
