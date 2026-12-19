@@ -230,7 +230,7 @@ func TestAntigravityToolMessages(t *testing.T) {
 		{
 			name:  "error with output and no details",
 			steps: []string{`{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"output":{"reason":"failed"}}}`},
-			want:  []Message{{Type: MessageToolUse, CallID: "agy-step-2", Tool: "run_command"}, {Type: MessageToolResult, CallID: "agy-step-2", Tool: "run_command", Output: `{"reason":"failed"}`}},
+			want:  []Message{{Type: MessageToolUse, CallID: "agy-step-2", Tool: "run_command"}, {Type: MessageToolResult, CallID: "agy-step-2", Tool: "run_command", Output: "Tool error: tool failed\n" + `{"reason":"failed"}`}},
 		},
 		{
 			name:  "failure detail survives prefix truncation of verbose output",

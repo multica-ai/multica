@@ -153,7 +153,8 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 		messages = append(messages, Message{Type: MessageToolUse, Tool: name, CallID: callID, Input: input})
 	}
 	if done {
-		var output string
+		var output, detail string
+		failed := strings.EqualFold(step.State, "error")
 		if info := step.ToolInfo; info != nil {
 			if len(info.Output) > 0 && string(info.Output) != "null" {
 				if err := json.Unmarshal(info.Output, &output); err != nil {
@@ -161,7 +162,8 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 				}
 			}
 			if info.Error != nil {
-				detail := info.Error.Message
+				failed = true
+				detail = info.Error.Message
 				if info.Error.Type != "" {
 					if detail != "" {
 						detail = info.Error.Type + ": " + detail
@@ -169,16 +171,18 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 						detail = info.Error.Type
 					}
 				}
-				// The daemon uploads a bounded prefix of tool output. Put the
-				// error first so verbose stdout cannot hide the failure detail.
-				if output != "" {
-					output = "\n" + output
-				}
-				output = "Tool error: " + detail + output
 			}
 		}
-		if output == "" && strings.EqualFold(step.State, "error") {
-			output = "Tool error: tool failed"
+		if failed {
+			if detail == "" {
+				detail = "tool failed"
+			}
+			// The daemon uploads a bounded prefix of tool output. Put the
+			// error first so verbose stdout cannot hide the failure detail.
+			if output != "" {
+				output = "\n" + output
+			}
+			output = "Tool error: " + detail + output
 		}
 		messages = append(messages, Message{Type: MessageToolResult, Tool: state.name, CallID: callID, Output: output})
 		state.done = true
