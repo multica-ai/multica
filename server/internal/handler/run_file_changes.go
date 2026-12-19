@@ -326,11 +326,12 @@ func (h *Handler) serveStoredFileChangeBody(w http.ResponseWriter, r *http.Reque
 	// Stored directory bodies are checked against the capture-time anchor
 	// exactly like relayed git bodies: a stale or rewritten row degrades to
 	// digest_mismatch instead of rendering content nothing vouches for.
-	if !f.VerifyBody(stringOf(f.Before), stringOf(f.After)) {
+	if !file.VerifyBody(stringOf(f.Before), stringOf(f.After)) {
 		h.logFileChangeRelay(r, task.ID, file.ID, fileChangeCodeDigestMismatch, start)
 		writeFileChangeError(w, http.StatusGone, fileChangeCodeDigestMismatch, "stored content does not match the captured digest")
 		return
 	}
+	f.BodySHA256 = file.BodySHA256
 	h.logFileChangeRelay(r, task.ID, file.ID, "ok", start)
 	writeJSON(w, 200, f)
 }

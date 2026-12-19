@@ -223,6 +223,9 @@ func TestCollectorBudgetsRedactionAndIgnoredSecrets(t *testing.T) {
 			if f.BodyStatus != "redacted" || f.After != nil {
 				t.Fatalf("secret not flagged redacted: %+v", f)
 			}
+			if !f.VerifyBody("", SafeText("TOKEN=do-not-expose\n")) {
+				t.Fatal("capture digest must match the sanitized relay content")
+			}
 		case "huge.txt":
 			if f.BodyStatus != "omitted" || f.After != nil {
 				t.Fatal("huge body not omitted")

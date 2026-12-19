@@ -455,7 +455,7 @@ func (c *Collector) classifyRow(ctx context.Context, r *rootState, e *diffEntry,
 		}
 	}
 	if redactsText(before) || redactsText(after) {
-		return "redacted", "", before, after
+		return "redacted", "", SafeText(before), SafeText(after)
 	}
 	return "available", "", before, after
 }
