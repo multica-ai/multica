@@ -73,7 +73,7 @@ spec:
       automountServiceAccountToken: {{ dig "automountServiceAccountToken" false (default dict .Values.backend) }}
       containers:
         - name: backend
-          image: "{{ .Values.images.backend.repository }}:{{ $backendImageTag }}"
+          image: {{ include "multica.imageRef" (dict "repository" .Values.images.backend.repository "tag" $backendImageTag "digest" .Values.images.backend.digest) | quote }}
           imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
           {{- with .Values.backend.securityContext }}
           securityContext:

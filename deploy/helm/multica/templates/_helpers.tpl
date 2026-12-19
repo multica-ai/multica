@@ -60,3 +60,12 @@ on the same container (see envFrom on the backend Deployment).
 {{- define "multica.databaseUrl" -}}
 postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@{{ include "multica.postgres.fullname" . }}:5432/$(POSTGRES_DB)?sslmode=disable
 {{- end -}}
+
+{{/* Use the registry digest when provided, otherwise retain the configured tag. */}}
+{{- define "multica.imageRef" -}}
+{{- if .digest -}}
+{{ .repository }}@{{ .digest }}
+{{- else -}}
+{{ .repository }}:{{ .tag }}
+{{- end -}}
+{{- end -}}
