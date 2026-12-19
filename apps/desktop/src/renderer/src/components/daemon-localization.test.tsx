@@ -21,8 +21,8 @@ function installDaemonAPI(status: DaemonStatus) {
   Object.defineProperty(window, "daemonAPI", {
     configurable: true,
     value: {
-      getPrefs: vi.fn().mockResolvedValue({ autoStart: true, autoStop: false }),
-      setPrefs: vi.fn().mockResolvedValue({ autoStart: true, autoStop: false }),
+      getPrefs: vi.fn().mockResolvedValue({ autoStart: true, autoStop: false, preventSleep: "off" }),
+      setPrefs: vi.fn().mockResolvedValue({ autoStart: true, autoStop: false, preventSleep: "off" }),
       isCliInstalled: vi.fn().mockResolvedValue(true),
       codexHooks: vi.fn(async (_profile: string, enabled = false) => ({ enabled, managed: false })),
       restart: vi.fn().mockResolvedValue({ success: true }),
