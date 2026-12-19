@@ -68,4 +68,23 @@ export interface NavigationAdapter {
    * it via `forward?.()`.
    */
   forward?: () => void;
+  /** Push a same-page URL with a return path tied to the new history entry. */
+  pushWithReturnPath?: (path: string) => void;
+  /** Consume the previous entry only if the current entry was pushed from this path. */
+  backToReturnPath?: (path: string) => boolean;
+  /**
+   * Path and query of the current entry when it was pushed from `from`, else
+   * null. Tells a list from a same-URL draft pushed over it.
+   */
+  returnEntryPath?: (from: string) => string | null;
+  /** Replace the current URL keeping its return path; false when it has none. */
+  replaceReturnEntry?: (path: string) => boolean;
+  /**
+   * Put `from` in history under the current entry and mark the entry as
+   * pushed from it, so a detail opened directly steps back to its list. No-op
+   * on an entry that already has a return path or was reached by Back/Forward.
+   */
+  seedReturnPath?: (from: string) => void;
+  /** Mark the current entry as pushed from `from` (same no-op rules as seeding). */
+  markReturnPath?: (from: string) => void;
 }
