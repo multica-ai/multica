@@ -10,15 +10,15 @@ La page **Statistiques** de la barre latérale regroupe la consommation des agen
 
 ## Organisation de la page
 
-La page a deux onglets, **Consommation** et **Erreurs**, qui partagent les filtres en haut à droite :
+La page a trois onglets, **Consommation**, **Erreurs** et **Contexte**, qui partagent les filtres en haut à droite :
 
 - **Période** : `1d`, `7d`, `30d` (par défaut), `90d`, `180d`, `365d`. `1d` signifie aujourd'hui, à partir de minuit dans votre fuseau horaire, et non les dernières 24 heures. Sur Multica Cloud, les périodes proposées dépendent du forfait ; voir [Forfaits et facturation](/billing#analytics-history).
 - **Projet** : **Tous les projets** par défaut. Avec un projet sélectionné, seules les exécutions des tâches de ce projet comptent ; celles qui n'appartiennent à aucune tâche, comme les exécutions de chat, sont exclues.
-- **Attribution** (affiché dès que l'espace de travail contient des squads) : **Toute attribution** par défaut. Choisissez **Agents autonomes uniquement** pour voir les exécutions qui ne passent par aucun squad, ou sélectionnez un squad précis pour limiter tous les graphiques, indicateurs et listes des deux onglets à ce squad — y compris les exécutions de son leader, les exécutions déléguées à ses membres et celles des sous-tâches créées par le squad.
+- **Attribution** (affiché dès que l'espace de travail contient des squads) : **Toute attribution** par défaut. Choisissez **Agents autonomes uniquement** pour voir les exécutions qui ne passent par aucun squad, ou sélectionnez un squad précis pour limiter tous les graphiques, indicateurs et listes de chaque onglet à ce squad — y compris les exécutions de son leader, les exécutions déléguées à ses membres et celles des sous-tâches créées par le squad.
 
 Les jours sont découpés selon votre fuseau horaire : celui choisi dans **Paramètres → Préférences → Fuseau horaire**, ou celui du navigateur si vous n'en avez pas choisi. L'en-tête affiche ce fuseau et l'heure de la dernière mise à jour. Le serveur agrège les chiffres toutes les 5 minutes et une page ouverte se rafraîchit au même rythme ; une exécution qui vient de se terminer peut donc mettre quelques minutes à apparaître. Le bouton d'actualisation récupère tout de suite les derniers chiffres.
 
-Passer sur l'onglet Erreurs ajoute `?tab=errors` à l'adresse : le lien que vous envoyez à un collègue s'ouvre directement sur cet onglet.
+L'onglet **Contexte** (`?tab=context`) montre où vont les octets et jetons du contexte : sources fixes (brief, compétences, invite, schéma MCP), lectures CLI/MCP par commande, taux de lectures répétées, appels LLM auxiliaires (titres de discussion et actions rapides) et alertes de régression par rapport à la fenêtre précédente de même durée. Passer sur l'onglet Erreurs ajoute `?tab=errors` à l'adresse : le lien que vous envoyez à un collègue s'ouvre directement sur cet onglet.
 
 ## Onglet Consommation
 

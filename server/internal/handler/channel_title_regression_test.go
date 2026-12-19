@@ -20,6 +20,9 @@ func TestChannelChatTitle_UsesCurrentSourceForLLMAndPublishesAfterCAS(t *testing
 	fx := testutil.New(testPool, testWorkspaceID, testUserID)
 	const current = "Investigate the login redirect"
 	sessionID := parseUUID(fx.ChatSession(t, uuidToString(chatTitleTestAgentID(t)), testutil.Cols{"title": current}))
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM assist_llm_usage WHERE chat_session_id = $1`, uuidToString(sessionID))
+	})
 	requests := make(chan string, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {

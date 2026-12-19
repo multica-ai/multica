@@ -204,3 +204,25 @@ func TestPluginHookMCPRefusesTheWrongPath(t *testing.T) {
 		t.Fatalf("status = %d, want 404 for an unknown path", recorder.Code)
 	}
 }
+
+// Plugin hook tool calls are attributed the same way as CLI reads: metadata
+// only (label, argument digest, result bytes, duration) with no content.
+func TestPluginHookMCPRecordsToolReadMetadata(t *testing.T) {
+	server, path := startTestHookMCP(t, func(context.Context, string, string, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"summary":"ok"}`), nil
+	})
+	callMCP(t, server, path,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triage_a1b2__summarize","arguments":{"thread":"abc"}}}`)
+
+	reads := server.readsSnapshot()
+	if len(reads) != 1 {
+		t.Fatalf("reads = %+v, want 1", reads)
+	}
+	got := reads[0]
+	if got.Command != "plugin triage_a1b2__summarize" {
+		t.Fatalf("command = %q", got.Command)
+	}
+	if got.ArgsDigest == "" || got.ResultBytes != int64(len(`{"summary":"ok"}`)) {
+		t.Fatalf("record = %+v", got)
+	}
+}

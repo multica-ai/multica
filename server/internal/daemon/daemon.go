@@ -9254,6 +9254,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// on the issue, which is the same rule that makes a failing tool call a
 	// tool error rather than a task error.
 	pluginHookTools := task.PluginHookTools
+	if task.QuickCreatePrompt != "" && len(pluginHookTools) > 0 {
+		// Quick-create is a one-shot issue-create turn; plugin tools are not
+		// usable there and their schemas are pure fixed context cost.
+		taskLog.Info("plugin hook tools skipped for quick-create task")
+		pluginHookTools = nil
+	}
 	if !loadsManagedMcp && len(pluginHookTools) > 0 {
 		taskLog.Info("plugin hook tools skipped: runtime cannot load Multica-managed MCP", "provider", provider)
 		pluginHookTools = nil
@@ -10453,6 +10459,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		preLaunchWG.Wait()
 		toolReadPath := filepath.Join(taskTempDir, toolReadLogFileName)
 		reads, mcpToolCount, mcpSchemaBytes := readTaskToolReadLog(toolReadPath)
+		reads = append(reads, pluginHookServer.readsSnapshot()...)
+		if len(reads) > maxToolReadLogRecords {
+			reads = reads[:maxToolReadLogRecords]
+		}
 		if len(reads) == 0 && mcpToolCount == 0 && mcpSchemaBytes == 0 {
 			return
 		}

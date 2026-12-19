@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -9,8 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/singleflight"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/llm"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -159,13 +165,79 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 //     the CAS write hit a real DB error. Callers treat this as best-effort and
 //     keep the original title.
 func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
-	// DefaultModel() is used implicitly by GenerateText when model == "": a
-	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
-	// gpt-6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	// Collapse concurrent generations for the same session, base title and
+	// source text: a retried trigger or rapid duplicate call shares one LLM
+	// request instead of paying for a second one. The clipped source is part
+	// of the key so two triggers with different opening messages never share a
+	// title generated from the other message.
+	key := chatTitleFlightKey(sessionID, currentTitle, sourceText)
+	v, err, _ := chatTitleFlight.Do(key, func() (any, error) {
+		// Detach from the first caller's cancellation/timeout: a waiting
+		// caller with a live context should not inherit the first caller's
+		// deadline. The flight keeps the same bounded timeout the detached
+		// goroutine uses.
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTitleGenTimeout)
+		defer cancel()
+		session, applied, err := h.generateChatSessionTitleOnce(flightCtx, sessionID, currentTitle, sourceText)
+		return chatTitleResult{session: session, applied: applied}, err
+	})
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}
+	res := v.(chatTitleResult)
+	return res.session, res.applied, nil
+}
+
+// chatTitleResult is the value chatTitleFlight shares between callers.
+type chatTitleResult struct {
+	session db.ChatSession
+	applied bool
+}
+
+// chatTitleFlight deduplicates concurrent title generations per
+// (session, current title, clipped source text).
+var chatTitleFlight singleflight.Group
+
+// chatTitleSourceMaxRunes bounds the opening message sent to the title model.
+// A title summarizes the topic, so the head carries the signal; a pasted log
+// or long body would otherwise spend tokens and latency on text the title
+// never uses.
+const chatTitleSourceMaxRunes = 2000
+
+// chatTitleSourceText clips the title source to chatTitleSourceMaxRunes.
+func chatTitleSourceText(sourceText string) string {
+	runes := []rune(sourceText)
+	if len(runes) <= chatTitleSourceMaxRunes {
+		return sourceText
+	}
+	return string(runes[:chatTitleSourceMaxRunes]) + "…"
+}
+
+// chatTitleFlightKey identifies one title generation flight: same session,
+// same base title and same clipped source text collapse; a different message
+// never shares a title generated from another message.
+func chatTitleFlightKey(sessionID pgtype.UUID, currentTitle, sourceText string) string {
+	sourceSum := sha256.Sum256([]byte(chatTitleSourceText(sourceText)))
+	return util.UUIDToString(sessionID) + "\x00" + currentTitle + "\x00" + hex.EncodeToString(sourceSum[:8])
+}
+
+func (h *Handler) generateChatSessionTitleOnce(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
+	// Resolve the workspace before the call so metering also captures spend for
+	// responses that are later discarded (empty title / CAS miss).
+	var workspaceID pgtype.UUID
+	if h.Queries != nil {
+		if session, err := h.Queries.GetChatSession(ctx, sessionID); err == nil {
+			workspaceID = session.WorkspaceID
+		}
+	}
+	// DefaultModel() is used implicitly by GenerateText when model == "": a
+	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
+	// gpt-6-luna fallback) — no model is threaded through from the frontend.
+	raw, usage, err := h.LLM.GenerateTextWithUsage(ctx, "", chatTitleSystemPrompt, chatTitleSourceText(sourceText))
+	if err != nil {
+		return db.ChatSession{}, false, err
+	}
+	h.recordAssistLLMUsage(ctx, workspaceID, sessionID, pgtype.UUID{}, "chat_title", usage)
 
 	title := sanitizeChatTitle(raw)
 	if title == "" {
@@ -188,6 +260,34 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 	return updated, true, nil
+}
+
+// recordAssistLLMUsage persists auxiliary LLM token accounting best-effort. A
+// failure here must never change the caller's outcome — the title or pills are
+// the user-visible feature, metering is observability.
+func (h *Handler) recordAssistLLMUsage(ctx context.Context, workspaceID, chatSessionID, taskID pgtype.UUID, purpose string, usage llm.Usage) {
+	if h.Queries == nil || !workspaceID.Valid {
+		return
+	}
+	if usage.Provider == "" && usage.Model == "" {
+		return
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := h.Queries.InsertAssistLLMUsage(recordCtx, db.InsertAssistLLMUsageParams{
+		WorkspaceID:      workspaceID,
+		Purpose:          purpose,
+		ChatSessionID:    chatSessionID,
+		TaskID:           taskID,
+		Provider:         usage.Provider,
+		Model:            usage.Model,
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}); err != nil {
+		slog.Warn("assist llm usage record failed", "purpose", purpose, "error", err)
+	}
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite

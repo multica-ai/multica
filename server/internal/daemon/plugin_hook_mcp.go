@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,12 +46,61 @@ type pluginHookMCPServer struct {
 	invoke pluginHookInvoker
 	path   string
 	logger *slog.Logger
+
+	// Tool-call metadata collected in memory for the run's tool-read
+	// attribution receipt (which is reported when the run settles).
+	readsMu sync.Mutex
+	reads   []TaskToolRead
+}
+
+// recordRead appends one tool-call metadata record, bounded defensively.
+func (s *pluginHookMCPServer) recordRead(record TaskToolRead) {
+	if record.Command == "" {
+		return
+	}
+	if len(record.Command) > maxToolReadCommandLen {
+		record.Command = record.Command[:maxToolReadCommandLen]
+	}
+	if len(record.ArgsDigest) > maxToolReadDigestLen {
+		record.ArgsDigest = record.ArgsDigest[:maxToolReadDigestLen]
+	}
+	if record.ResultBytes < 0 {
+		record.ResultBytes = 0
+	}
+	if record.DurationMS < 0 {
+		record.DurationMS = 0
+	}
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	if len(s.reads) < maxToolReadLogRecords {
+		s.reads = append(s.reads, record)
+	}
+}
+
+// readsSnapshot returns a copy of the recorded tool calls.
+func (s *pluginHookMCPServer) readsSnapshot() []TaskToolRead {
+	if s == nil {
+		return nil
+	}
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	return append([]TaskToolRead(nil), s.reads...)
 }
 
 type pluginHookMCPSet struct {
 	server   *http.Server
 	listener net.Listener
 	once     sync.Once
+}
+
+func (set *pluginHookMCPSet) readsSnapshot() []TaskToolRead {
+	if set == nil || set.server == nil {
+		return nil
+	}
+	if srv, ok := set.server.Handler.(*pluginHookMCPServer); ok {
+		return srv.readsSnapshot()
+	}
+	return nil
 }
 
 func (set *pluginHookMCPSet) Close() {
@@ -210,6 +262,7 @@ func (s *pluginHookMCPServer) handleCall(w http.ResponseWriter, r *http.Request,
 
 	ctx, cancel := context.WithTimeout(r.Context(), pluginHookMCPCallTimeout)
 	defer cancel()
+	started := time.Now()
 	output, err := s.invoke(ctx, s.taskID, tool.InstallationID, tool.HookKey, params.Arguments)
 	if err != nil {
 		// A TOOL error, not a protocol error. The agent reads this, decides the
@@ -229,6 +282,13 @@ func (s *pluginHookMCPServer) handleCall(w http.ResponseWriter, r *http.Request,
 	if len(output) == 0 {
 		text = "The hook completed and returned nothing."
 	}
+	sum := sha256.Sum256(append([]byte(tool.Name+"\x00"), params.Arguments...))
+	s.recordRead(TaskToolRead{
+		Command:     "plugin " + strings.TrimSpace(tool.Name),
+		ArgsDigest:  hex.EncodeToString(sum[:6]),
+		ResultBytes: int64(len(text)),
+		DurationMS:  time.Since(started).Milliseconds(),
+	})
 	writePluginHookMCPResult(w, request.ID, map[string]any{
 		"content": []map[string]any{{"type": "text", "text": text}},
 	})

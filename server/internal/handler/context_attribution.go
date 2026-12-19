@@ -37,6 +37,13 @@ type DashboardContextCommand struct {
 	DurationMS     int64  `json:"duration_ms"`
 }
 
+type DashboardAssistUsage struct {
+	Purpose      string `json:"purpose"`
+	Calls        int64  `json:"calls"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+}
+
 type DashboardContextAlert struct {
 	Type     string  `json:"type"`
 	Message  string  `json:"message"`
@@ -65,6 +72,12 @@ type DashboardContextAttributionResponse struct {
 	TotalReads         int64                     `json:"total_reads"`
 	RepeatReads        int64                     `json:"repeat_reads"`
 	RepeatReadRate     float64                   `json:"repeat_read_rate"`
+	AssistCalls        int64                     `json:"assist_calls"`
+	AssistInputTokens  int64                     `json:"assist_input_tokens"`
+	AssistOutputTokens int64                     `json:"assist_output_tokens"`
+	AssistReadTokens   int64                     `json:"assist_cache_read_tokens"`
+	AssistWriteTokens  int64                     `json:"assist_cache_write_tokens"`
+	Assist             []DashboardAssistUsage    `json:"assist"`
 	Sources            []DashboardContextSource  `json:"sources"`
 	Commands           []DashboardContextCommand `json:"commands"`
 	Alerts             []DashboardContextAlert   `json:"alerts"`
@@ -74,6 +87,8 @@ type contextAttributionWindow struct {
 	totals   db.GetDashboardContextTotalsRow
 	tools    db.GetDashboardToolReadBytesTotalsRow
 	repeat   db.GetDashboardToolReadRepeatStatsRow
+	assist   db.GetDashboardAssistUsageTotalsRow
+	assistBy []db.GetDashboardAssistUsageByPurposeRow
 	p99      int64
 	commands []db.GetDashboardToolReadByCommandRow
 }
@@ -101,6 +116,14 @@ func (h *Handler) loadContextAttributionWindow(ctx context.Context, ws pgtype.UU
 		return contextAttributionWindow{}, err
 	}
 	out.commands, err = h.Queries.GetDashboardToolReadByCommand(ctx, db.GetDashboardToolReadByCommandParams{WsID: ws, Since: sinceTS, Until: untilTS})
+	if err != nil {
+		return contextAttributionWindow{}, err
+	}
+	out.assist, err = h.Queries.GetDashboardAssistUsageTotals(ctx, db.GetDashboardAssistUsageTotalsParams{WorkspaceID: ws, Since: sinceTS, Until: untilTS})
+	if err != nil {
+		return contextAttributionWindow{}, err
+	}
+	out.assistBy, err = h.Queries.GetDashboardAssistUsageByPurpose(ctx, db.GetDashboardAssistUsageByPurposeParams{WorkspaceID: ws, Since: sinceTS, Until: untilTS})
 	if err != nil {
 		return contextAttributionWindow{}, err
 	}
@@ -151,6 +174,12 @@ func buildContextAttributionResponse(days int, since time.Time, cur, prev contex
 		TotalReads:         cur.repeat.TotalReads,
 		RepeatReads:        cur.repeat.RepeatReads,
 		RepeatReadRate:     repeatReadRate(cur.repeat.TotalReads, cur.repeat.RepeatReads),
+		AssistCalls:        cur.assist.Calls,
+		AssistInputTokens:  cur.assist.InputTokens,
+		AssistOutputTokens: cur.assist.OutputTokens,
+		AssistReadTokens:   cur.assist.CacheReadTokens,
+		AssistWriteTokens:  cur.assist.CacheWriteTokens,
+		Assist:             make([]DashboardAssistUsage, 0, len(cur.assistBy)),
 		Commands:           make([]DashboardContextCommand, 0, len(cur.commands)),
 		Alerts:             []DashboardContextAlert{},
 	}
@@ -170,6 +199,15 @@ func buildContextAttributionResponse(days int, since time.Time, cur, prev contex
 		source("tool_reads", resp.ToolReadBytes),
 		{Source: "assistant_output", Tokens: resp.OutputTokens},
 		{Source: "cache_read", Tokens: resp.CacheReadTokens},
+		{Source: "assist_llm", Tokens: resp.AssistInputTokens + resp.AssistOutputTokens},
+	}
+	for _, a := range cur.assistBy {
+		resp.Assist = append(resp.Assist, DashboardAssistUsage{
+			Purpose:      a.Purpose,
+			Calls:        a.Calls,
+			InputTokens:  a.InputTokens,
+			OutputTokens: a.OutputTokens,
+		})
 	}
 	for _, c := range cur.commands {
 		resp.Commands = append(resp.Commands, DashboardContextCommand{

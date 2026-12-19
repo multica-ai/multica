@@ -20,7 +20,11 @@ func TestBuildContextAttributionResponse(t *testing.T) {
 		},
 		tools:  db.GetDashboardToolReadBytesTotalsRow{Calls: 3, ResultBytes: 1000, TruncatedCalls: 1, DurationMs: 25},
 		repeat: db.GetDashboardToolReadRepeatStatsRow{TotalReads: 3, RepeatReads: 1},
-		p99:    800,
+		assist: db.GetDashboardAssistUsageTotalsRow{Calls: 2, InputTokens: 90, OutputTokens: 20, CacheReadTokens: 10, CacheWriteTokens: 5},
+		assistBy: []db.GetDashboardAssistUsageByPurposeRow{
+			{Purpose: "chat_title", Calls: 2, InputTokens: 90, OutputTokens: 20},
+		},
+		p99: 800,
 		commands: []db.GetDashboardToolReadByCommandRow{
 			{Command: "issue get", Calls: 2, ResultBytes: 600, DurationMs: 20},
 		},
@@ -41,6 +45,12 @@ func TestBuildContextAttributionResponse(t *testing.T) {
 	if resp.RepeatReadRate != 1.0/3.0 {
 		t.Fatalf("repeat read rate = %v", resp.RepeatReadRate)
 	}
+	if resp.AssistCalls != 2 || resp.AssistInputTokens != 90 || resp.AssistOutputTokens != 20 {
+		t.Fatalf("assist totals = %+v", resp)
+	}
+	if len(resp.Assist) != 1 || resp.Assist[0].Purpose != "chat_title" {
+		t.Fatalf("assist purpose rows = %+v", resp.Assist)
+	}
 	if len(resp.Commands) != 1 || resp.Commands[0].Command != "issue get" || resp.Commands[0].Calls != 2 {
 		t.Fatalf("commands = %+v", resp.Commands)
 	}
@@ -53,6 +63,9 @@ func TestBuildContextAttributionResponse(t *testing.T) {
 	}
 	if sources["assistant_output"].Tokens != 200 || sources["cache_read"].Tokens != 300 {
 		t.Fatalf("token sources = %+v", sources)
+	}
+	if sources["assist_llm"].Tokens != 110 {
+		t.Fatalf("assist token source = %+v", sources["assist_llm"])
 	}
 	alerts := map[string]bool{}
 	for _, a := range resp.Alerts {
@@ -86,6 +99,16 @@ func TestGetDashboardContextAttribution(t *testing.T) {
 	}
 	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM task_usage WHERE task_id = $1`, taskID) })
 
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO assist_llm_usage (workspace_id, purpose, provider, model, input_tokens, output_tokens)
+		VALUES ($1, 'attr-test chat_title', 'openai-compatible', 'assist-test', 40, 10)
+	`, testWorkspaceID); err != nil {
+		t.Fatalf("insert assist usage: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM assist_llm_usage WHERE workspace_id = $1 AND purpose = 'attr-test chat_title'`, testWorkspaceID)
+	})
+
 	const cmdGet = "attr-test issue get"
 	const cmdList = "attr-test comment list"
 	receipt := sampleContextReceipt()
@@ -108,6 +131,9 @@ func TestGetDashboardContextAttribution(t *testing.T) {
 	}
 	if resp.BriefBytes < 19022 || resp.PromptBytes < 2640 || resp.SkillBytes < 19412 || resp.MCPSchemaBytes < 6592 {
 		t.Fatalf("byte totals = %+v", resp)
+	}
+	if resp.AssistCalls < 1 || resp.AssistInputTokens < 40 || resp.AssistOutputTokens < 10 {
+		t.Fatalf("assist totals = %+v", resp)
 	}
 	foundGet, foundList := false, false
 	for _, c := range resp.Commands {

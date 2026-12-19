@@ -557,3 +557,45 @@ func TestChatStream(t *testing.T) {
 		t.Fatalf("expected assembled content %q, got %q", "Hello", content.String())
 	}
 }
+
+// Assist callers reserve tokens against their own budget, so the wrapper must
+// surface the upstream's token accounting (including cached prompt tokens)
+// rather than discarding it with the raw completion.
+func TestGenerateTextWithUsage(t *testing.T) {
+	srv := stubUpstream(t, func(w http.ResponseWriter, body map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"cmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"a title"},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":30,"cache_write_tokens":10}}}`)
+	})
+	c := New(Config{APIKey: "k", BaseURL: srv.URL, DefaultModel: "assist-model"})
+
+	out, usage, err := c.GenerateTextWithUsage(context.Background(), "", "system", "make a title")
+	if err != nil {
+		t.Fatalf("GenerateTextWithUsage failed: %v", err)
+	}
+	if out != "a title" {
+		t.Fatalf("out = %q, want a title", out)
+	}
+	if usage.Model != "assist-model" || usage.Provider == "" {
+		t.Fatalf("usage identity = %+v, want model/provider", usage)
+	}
+	if usage.InputTokens != 120 || usage.OutputTokens != 8 || usage.TotalTokens != 128 {
+		t.Fatalf("usage tokens = %+v", usage)
+	}
+	if usage.CacheReadTokens != 30 || usage.CacheWriteTokens != 10 {
+		t.Fatalf("usage cache tokens = %+v", usage)
+	}
+}
+
+func TestAssistProviderName(t *testing.T) {
+	cases := map[string]string{
+		"":                            "openai",
+		"https://api.openai.com/v1":   "openai",
+		"https://api.deepseek.com/v1": "deepseek",
+		"http://localhost:1234/v1":    "openai-compatible",
+	}
+	for base, want := range cases {
+		if got := assistProviderName(base); got != want {
+			t.Errorf("assistProviderName(%q) = %q, want %q", base, got, want)
+		}
+	}
+}
