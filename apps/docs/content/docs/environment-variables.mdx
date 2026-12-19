@@ -258,6 +258,24 @@ Without `GITHUB_APP_ID` and the private key, PRs still link, mirror, and move is
 
 For setup steps, see [GitHub integration](/github-integration#self-hosting-setup), [Lark bot](/lark-bot-integration#self-hosting-setup), [Slack bot](/slack-bot-integration#self-hosting-setup), and [Telegram bot](/telegram-bot-integration#self-hosting-setup).
 
+## Content screening [#content-screening]
+
+Content screening replaces credentials in issue descriptions and chat messages before the server stores them, so the database never holds a token or password someone pasted. It uses the detector and placeholders of Secret scanning (for example `[REDACTED GITHUB TOKEN]`). It is off by default.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_CONTENT_SCREEN_ENABLED` | `false` | Turns on the built-in screen, which replaces the credentials Secret scanning recognizes. A replacement never makes a text longer than it was |
+| `MULTICA_CONTENT_SCREEN_URL` | empty | An external screen, called after the built-in one; setting it also turns screening on |
+| `MULTICA_CONTENT_SCREEN_TOKEN` | empty | Sent to the external screen as a bearer token |
+| `MULTICA_CONTENT_SCREEN_TIMEOUT` | `5s` | Longest wait for the external screen on each write |
+| `MULTICA_CONTENT_SCREEN_FAIL_OPEN` | `false` | Store the built-in result when the external screen fails, instead of refusing the write |
+
+The external screen receives a `POST` with `{"texts": [...], "kind": ..., "workspace_id": ..., "author_type": ..., "author_id": ...}`, where `kind` is `issue_description`, `comment` or `chat_message`, and answers `200` with `{"texts": [...]}`: one text per request text, in the same order. An optional `"redactions"` count goes to the server log. When the external screen errors, times out or answers anything else, the write is refused with `503` and the code `content_screen_unavailable`, and nothing is stored. A configuration that does not parse refuses these writes too, and the server logs why at startup.
+
+Comments belong to Secret scanning (Settings → Security), whose workspace setting decides whether a credential is reported or redacted, so the built-in screen leaves them as written. A configured external screen still receives comments, with `kind` `comment`, before Secret scanning does.
+
+Screening covers new writes and edits. Text stored before it was turned on stays as it is until someone edits it. Messages that arrive through chat app integrations, and workspace docs, are not screened.
+
 ## Server-side LLM
 
 This group configures server-side assist generation, such as conversation titles; it is not the AI coding tool credentials agents use to execute runs.

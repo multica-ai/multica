@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -464,6 +465,10 @@ func (h *Handler) PatchPluginIssue(w http.ResponseWriter, r *http.Request) {
 			publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", tooLong.Error())
 			return
 		}
+		if errors.Is(err, contentscreen.ErrUnavailable) {
+			publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "content_screen_unavailable", contentScreenUnavailableMessage)
+			return
+		}
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to update the issue")
 		return
 	}
@@ -765,6 +770,13 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 	if !actor.isMember() {
 		authorType = "plugin"
 		authorID = caller.Installation.ID
+	}
+	if err := contentscreen.Apply(r.Context(), h.ContentScreen, contentscreen.Request{
+		Kind: contentscreen.KindComment, WorkspaceID: uuidToString(caller.WorkspaceID),
+		AuthorType: authorType, AuthorID: uuidToString(authorID),
+	}, &content); err != nil {
+		publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "content_screen_unavailable", contentScreenUnavailableMessage)
+		return
 	}
 
 	scannedPlugin, commentSaved := h.scanCommentWrite(r.Context(), caller.WorkspaceID, CommentWrite{

@@ -258,6 +258,24 @@ Sem `GITHUB_APP_ID` e a chave privada, PRs continuam vinculando, espelhando e mo
 
 Para etapas de configuração, veja [Integração com GitHub](/github-integration#self-hosting-setup), [Bot do Lark](/lark-bot-integration#self-hosting-setup), [Bot do Slack](/slack-bot-integration#self-hosting-setup) e [Bot do Telegram](/telegram-bot-integration#self-hosting-setup).
 
+## Triagem de conteúdo [#content-screening]
+
+A triagem de conteúdo substitui credenciais em descrições de issues e mensagens de chat antes que o servidor as armazene, para que o banco de dados nunca guarde um token ou senha que alguém colou. Ela usa o detector e os textos de substituição da Detecção de segredos (por exemplo `[REDACTED GITHUB TOKEN]`). Ela vem desativada por padrão.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_CONTENT_SCREEN_ENABLED` | `false` | Ativa a triagem embutida, que substitui as credenciais que a Detecção de segredos reconhece. Uma substituição nunca deixa o texto mais longo |
+| `MULTICA_CONTENT_SCREEN_URL` | vazio | Uma triagem externa, chamada depois da embutida; defini-la também ativa a triagem |
+| `MULTICA_CONTENT_SCREEN_TOKEN` | vazio | Enviado à triagem externa como token bearer |
+| `MULTICA_CONTENT_SCREEN_TIMEOUT` | `5s` | Espera máxima pela triagem externa em cada gravação |
+| `MULTICA_CONTENT_SCREEN_FAIL_OPEN` | `false` | Armazena o resultado da triagem embutida quando a externa falha, em vez de recusar a gravação |
+
+A triagem externa recebe um `POST` com `{"texts": [...], "kind": ..., "workspace_id": ..., "author_type": ..., "author_id": ...}`, em que `kind` é `issue_description`, `comment` ou `chat_message`, e responde `200` com `{"texts": [...]}`: um texto para cada texto recebido, na mesma ordem. Uma contagem opcional `"redactions"` vai para o log do servidor. Quando a triagem externa falha, excede o tempo ou responde outra coisa, a gravação é recusada com `503` e o código `content_screen_unavailable`, e nada é armazenado. Uma configuração que não pode ser lida também recusa essas gravações, e o servidor registra o motivo na inicialização.
+
+Comentários ficam com a Detecção de segredos (Configurações → Segurança), cuja configuração do workspace decide se uma credencial é avisada ou ocultada; por isso a triagem embutida não os altera. Uma triagem externa configurada ainda recebe os comentários, com `kind` igual a `comment`, antes da Detecção de segredos.
+
+A triagem vale para novas gravações e edições. O texto armazenado antes de ativá-la fica como está até alguém editá-lo. Mensagens que chegam pelas integrações de apps de chat e os docs do workspace não passam pela triagem.
+
 ## LLM no servidor
 
 Este grupo configura geração assistiva no servidor, como títulos de conversa; não são as credenciais da ferramenta de código com IA que os agentes usam para executar tarefas.
