@@ -12,6 +12,7 @@
  *
  * Theme picker stays inline (3 fixed options, fits in one section).
  */
+import { useEffect } from "react";
 import { Alert, ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
@@ -21,7 +22,9 @@ import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useMobileHandoffExpandStore } from "@/data/stores/handoff-expand-store";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
@@ -67,6 +70,12 @@ export default function SettingsPage() {
   } = useLocalePreference();
   const { t } = useT("settings");
   const { t: tCommon } = useT();
+  const autoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.autoFoldAgentHandoffs);
+  const setAutoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.setAutoFoldAgentHandoffs);
+  const hydrateHandoffPref = useMobileHandoffExpandStore((s) => s.hydratePreference);
+  useEffect(() => {
+    hydrateHandoffPref();
+  }, [hydrateHandoffPref]);
   const mutedFg = THEME[colorScheme].mutedForeground;
   const avatarUrl = resolveAttachmentUrl(user?.avatar_url);
   const localeLabels = {
@@ -199,6 +208,27 @@ export default function SettingsPage() {
             );
           })}
         </RadioGroup>
+      </SectionGroup>
+
+      <SectionGroup title={t("preferences.title")}>
+        <Pressable
+          onPress={() => setAutoFoldAgentHandoffs(!autoFoldAgentHandoffs)}
+          className="flex-row items-center px-4 py-3.5 active:bg-secondary gap-3"
+        >
+          <View className="flex-1">
+            <Text className="text-base font-medium text-foreground">
+              {t("preferences.auto_fold_agent_handoffs.title")}
+            </Text>
+            <Text className="text-sm text-muted-foreground mt-0.5">
+              {t("preferences.auto_fold_agent_handoffs.hint")}
+            </Text>
+          </View>
+          <Switch
+            checked={autoFoldAgentHandoffs}
+            onCheckedChange={setAutoFoldAgentHandoffs}
+            accessibilityLabel={t("preferences.auto_fold_agent_handoffs.title")}
+          />
+        </Pressable>
       </SectionGroup>
 
       <SectionGroup title={t("language.title")}>

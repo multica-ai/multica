@@ -962,6 +962,26 @@
       "tooltip_title": "Publicado via MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver log MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 repasse interno · {{from}} atribuiu a {{to}}",
+      "single_leader": "1 repasse interno · {{from}} devolveu a {{to}}",
+      "single_to": "1 repasse interno · {{from}} passou para {{to}}",
+      "single_generic": "1 repasse interno · {{from}}",
+      "group_rounds_one": "{{count}} repasse interno · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_rounds_other": "{{count}} repasses internos · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_pair_one": "{{count}} repasse interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} repasses internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} repasse interno",
+      "group_generic_other": "{{count}} repasses internos",
+      "collapse_bar": "Recolher · {{summary}}",
+      "show_all_one": "Mostrar processo ({{count}})",
+      "show_all_other": "Mostrar processo ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Recolher processo",
+      "minimap_folded_one": "{{count}} repasse interno (recolhido)",
+      "minimap_folded_other": "{{count}} repasses internos (recolhidos)"
     }
   },
   "reply": {
