@@ -190,3 +190,54 @@ func TestRuntimeProfile_LegacyDoesNotSpread(t *testing.T) {
 		t.Fatalf("legacy placeholder spread: %d", n)
 	}
 }
+
+func TestDesktopFirstRuntimeRegistration(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	id := "desktop-" + uuid.NewString()
+	body := map[string]any{"workspace_id": testWorkspaceID, "daemon_id": id, "launched_by": "desktop", "awaiting_setup": true}
+	register := func(user string, status int) {
+		testutil.Call(t, testHandler.DaemonRegister, newRequestAs(user, "POST", "/", body)).Want(status)
+	}
+	dbfx.Cleanup(t, "DELETE FROM desktop_runtime_setup WHERE daemon_id=$1", id)
+	body["launched_by"] = "cli"
+	register(testUserID, http.StatusBadRequest)
+	body["launched_by"] = "desktop"
+	register(testUserID, http.StatusOK)
+	register(testUserID, http.StatusOK)
+	other := dbfx.User(t, "Second user", uuid.NewString()+"@example.com")
+	dbfx.Member(t, testWorkspaceID, other, "admin")
+	register(other, http.StatusForbidden)
+	create := func(user string, status int) {
+		req := withURLParam(newRequestAs(user, "POST", "/", map[string]any{"display_name": uuid.NewString(), "runtime_type": "codex", "command_name": "fixture-cli", "daemon_id": id}), "id", testWorkspaceID)
+		testutil.Call(t, testHandler.CreateRuntimeProfile, req).Want(status)
+	}
+	create(other, http.StatusBadRequest)
+	if dbfx.Count(t, "SELECT count(*) FROM agent_runtime WHERE daemon_id=$1", id) != 0 {
+		t.Fatal("setup registered a phantom runtime")
+	}
+	dbfx.Exec(t, "UPDATE desktop_runtime_setup SET seen_at=now()-interval '3 minutes' WHERE daemon_id=$1", id)
+	create(testUserID, http.StatusBadRequest)
+	register(testUserID, http.StatusOK)
+	create(testUserID, http.StatusCreated)
+	var profileID string
+	if err := testPool.QueryRow(t.Context(), "SELECT id FROM runtime_profile WHERE workspace_id=$1 AND daemon_id=$2", testWorkspaceID, id).Scan(&profileID); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM runtime_profile WHERE id=$1", profileID)
+	dbfx.Cleanup(t, "DELETE FROM agent_runtime WHERE daemon_id=$1", id)
+	testutil.Call(t, testHandler.DaemonRegister, registerAs(other, id)).Want(http.StatusForbidden)
+	for user, want := range map[string]int{other: http.StatusNotFound, testUserID: http.StatusOK} {
+		req := withURLParam(newRequestAs(user, "GET", "/?daemon_id="+id, nil), "workspaceId", testWorkspaceID)
+		testutil.Call(t, testHandler.DaemonListRuntimeProfiles, req).Want(want)
+	}
+	delete(body, "awaiting_setup")
+	body["runtimes"] = []map[string]any{{"name": "Company Codex", "type": "codex", "profile_id": profileID, "status": "online"}}
+	register(testUserID, http.StatusOK)
+	register(testUserID, http.StatusOK)
+	if dbfx.Count(t, "SELECT count(*) FROM desktop_runtime_setup WHERE daemon_id=$1", id) != 0 ||
+		dbfx.Count(t, "SELECT count(*) FROM agent_runtime WHERE daemon_id=$1 AND profile_id=$2", id, profileID) != 1 {
+		t.Fatal("expected the first profile to replace setup exactly once")
+	}
+}
