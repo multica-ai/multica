@@ -90,13 +90,15 @@ describe("PanelDisclosure", () => {
       </PanelDisclosure>,
     );
     const body = () => document.getElementById("sec-3")!;
-    expect(body().style.overflow).toBe("visible");
+    expect(body()).not.toHaveClass("overflow-hidden");
+    expect(body().style.overflow).toBe("");
 
     rerender(
       <PanelDisclosure open={false} id="sec-3">
         <span>clip body</span>
       </PanelDisclosure>,
     );
+    expect(body()).toHaveClass("overflow-hidden");
     await waitFor(() => expect(document.getElementById("sec-3")).toBeNull());
 
     rerender(
@@ -104,9 +106,35 @@ describe("PanelDisclosure", () => {
         <span>clip body</span>
       </PanelDisclosure>,
     );
-    // jsdom never applies Motion's discrete `transitionEnd`, so the return
-    // to `visible` after the enter animation is only observable in a browser.
-    expect(body().style.overflow).toBe("hidden");
+    expect(body()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(body()).not.toHaveClass("overflow-hidden"));
+    expect(body().style.overflow).toBe("");
+  });
+
+  it("drops overflow-hidden once settled when reopened mid-exit", async () => {
+    const { rerender } = render(
+      <PanelDisclosure open id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    const body = () => document.getElementById("sec-4")!;
+    expect(body()).not.toHaveClass("overflow-hidden");
+
+    rerender(
+      <PanelDisclosure open={false} id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    expect(body()).toHaveClass("overflow-hidden");
+
+    rerender(
+      <PanelDisclosure open id="sec-4">
+        <span>reopen body</span>
+      </PanelDisclosure>,
+    );
+    expect(body()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(body()).not.toHaveClass("overflow-hidden"));
+    expect(body().style.overflow).toBe("");
   });
 
   it("unmounts immediately in the same frame when reduced motion is enabled", () => {
