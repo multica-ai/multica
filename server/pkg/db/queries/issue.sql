@@ -805,3 +805,65 @@ SET assignee_type = 'agent',
 WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 RETURNING *;
+
+-- name: ListIssueAncestors :many
+-- Walks upward from an issue along parent_issue_id to find the highest visible
+-- ancestor within the same workspace. Stops at hidden private projects,
+-- cycles, or max_depth so callers can detect upward depth truncation.
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = sqlc.arg(issue_id)::uuid
+      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND a.depth < sqlc.arg(max_depth)::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC;
+
+-- name: ListIssueSubtree :many
+-- BFS-ordered downward traversal from a visible root issue within the same
+-- workspace, excluding issues in hidden projects and guarding against cycles.
+-- Ordering by (depth ASC, number ASC) matches ListChildIssues sibling order
+-- and guarantees parents precede children when capped by row_limit.
+WITH RECURSIVE subtree AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = sqlc.arg(root_id)::uuid
+      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+
+    UNION ALL
+
+    SELECT c.id, c.workspace_id, c.number, c.title, c.status, c.priority,
+           c.assignee_type, c.assignee_id, c.parent_issue_id, c.project_id,
+           c.stage, s.depth + 1, s.visited_ids || c.id
+    FROM issue c
+    JOIN subtree s ON c.parent_issue_id = s.id
+    WHERE c.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND s.depth < sqlc.arg(max_depth)::int
+      AND NOT (c.id = ANY(s.visited_ids))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(c.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM subtree
+ORDER BY depth ASC, number ASC
+LIMIT sqlc.arg(row_limit)::int;
