@@ -7317,6 +7317,7 @@ type delegatedFailureRecoveryTarget struct {
 	// leader instead of the member that handed the work over; agent is then
 	// that leader and the recovery run carries its leader role.
 	leaderSquad *db.Squad
+	stopReason  delegatedStopReason
 }
 
 // IsDelegatedFailureRecoveryComment identifies the durable platform signal
@@ -7381,7 +7382,13 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || agent.WorkspaceID != issue.WorkspaceID || agent.ID == failed.AgentID {
 		return nil, nil
 	}
-	return &delegatedFailureRecoveryTarget{failed: failed, source: source, issue: issue, agent: agent, leaderSquad: leaderSquad}, nil
+	target := &delegatedFailureRecoveryTarget{failed: failed, source: source, issue: issue, agent: agent, leaderSquad: leaderSquad}
+	stopped, err := delegatedRecoveryStopReason(ctx, q, target)
+	if err != nil {
+		return nil, fmt.Errorf("check delegated failure history: %w", err)
+	}
+	target.stopReason = stopped
+	return target, nil
 }
 
 // canDispatchDelegatedFailureRecovery matches the lifecycle predicate in
@@ -7446,6 +7453,12 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		}
 		target.comment = createdComment.Comment()
 		created = true
+		// A pending notice suppresses the failure alert in the inbox. Commit
+		// stopped notices as settled so even a crash cannot hide the alert.
+		if target.stopReason != "" {
+			_, err = qtx.SettleDelegatedFailureRecoveryComment(ctx, target.comment.ID)
+			return err
+		}
 		if target.leaderSquad != nil {
 			handoff, err = createSquadFailureHandoff(ctx, qtx, target)
 			if err != nil {
@@ -7634,6 +7647,13 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 // reconciliation schedule the follow-up. The three-pass loop closes state
 // changes around those writes.
 func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, target *delegatedFailureRecoveryTarget, excludeTaskID pgtype.UUID) (delegatedFailureRecoveryDispatchOutcome, error) {
+	if target.stopReason != "" {
+		if _, err := s.Queries.SettleDelegatedFailureRecoveryComment(ctx, target.comment.ID); err != nil {
+			return delegatedFailureRecoveryCovered, fmt.Errorf("settle blocked recovery notice: %w", err)
+		}
+		return delegatedFailureRecoveryCovered, nil
+	}
+
 	// Signal creation has committed before reaching this shared dispatch path.
 	// Refresh the issue because its status may have changed since creation or
 	// sweep selection; a paused/unreadable lifecycle never settles the signal.
@@ -7795,9 +7815,12 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 // delegated terminal; the production terminal paths deliberately retain their
 // legacy raw-error notice alongside the richer coordinator recovery signal.
 func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db.AgentTaskQueue) (handled bool, err error) {
-	target, _, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
+	target, created, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
 	if err != nil || target == nil {
 		return false, err
+	}
+	if created && target.stopReason != "" {
+		return true, nil
 	}
 	_, err = s.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
 	return true, err

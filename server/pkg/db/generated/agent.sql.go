@@ -5374,6 +5374,43 @@ func (q *Queries) HasPendingTaskForIssueAndAgentInThread(ctx context.Context, ar
 	return has_pending, err
 }
 
+const hasRepeatedDelegatedFailures = `-- name: HasRepeatedDelegatedFailures :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue AS previous
+    JOIN agent_task_queue AS recovery ON recovery.id = previous.delegated_from_task_id
+    JOIN agent_task_queue AS first_failure ON first_failure.id = recovery.delegated_from_task_id
+    WHERE previous.id = $1
+      AND previous.status = 'failed' AND first_failure.status = 'failed'
+      AND previous.agent_id = $2 AND first_failure.agent_id = previous.agent_id
+      AND previous.issue_id = $3 AND first_failure.issue_id = previous.issue_id
+      AND recovery.agent_id = $4 AND recovery.issue_id = $5
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+      AND recovery.trigger_evidence_ref_id = first_failure.id
+)
+`
+
+type HasRepeatedDelegatedFailuresParams struct {
+	PreviousID         pgtype.UUID `json:"previous_id"`
+	WorkerID           pgtype.UUID `json:"worker_id"`
+	WorkerIssueID      pgtype.UUID `json:"worker_issue_id"`
+	CoordinatorID      pgtype.UUID `json:"coordinator_id"`
+	CoordinatorIssueID pgtype.UUID `json:"coordinator_issue_id"`
+}
+
+// Only follow dedicated recovery tasks. A human request starts a fresh chain.
+func (q *Queries) HasRepeatedDelegatedFailures(ctx context.Context, arg HasRepeatedDelegatedFailuresParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRepeatedDelegatedFailures,
+		arg.PreviousID,
+		arg.WorkerID,
+		arg.WorkerIssueID,
+		arg.CoordinatorID,
+		arg.CoordinatorIssueID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasRetryTaskForParent = `-- name: HasRetryTaskForParent :one
 SELECT count(*) > 0
 FROM agent_task_queue

@@ -71,10 +71,12 @@ Avec **Les membres se passent la main**, la tâche revient au chef lorsque :
 
 - les deux mêmes membres se la sont déjà renvoyée 3 tours ;
 - la tâche a déjà connu 20 passations entre membres sur les dernières 24 heures ;
-- l'exécution d'un membre échoue ;
+- l'exécution d'un membre échoue et la reprise automatique est possible ;
 - la réponse d'un membre ne désigne pas le responsable suivant, ou aucun des agents et squads qu'elle mentionne ne peut démarrer (par exemple, une mention mal saisie).
 
 Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison.
+
+Multica suspend la reprise automatique si le fournisseur refuse l’accès, manque de capacité ou signale un dépassement de quota ou de débit. La reprise s’arrête aussi après trois échecs consécutifs du même membre sur la même tâche au cours d’une même séquence de reprise automatique. Consultez l’avis dans la tâche, puis réessayez manuellement après avoir résolu le problème ou choisissez un autre membre.
 
 ## Règles de redéclenchement du chef
 

@@ -71,10 +71,12 @@ Em **Membros passam diretamente**, a tarefa volta para o líder quando:
 
 - os mesmos dois membros já passaram a tarefa entre si por 3 rodadas;
 - a tarefa já acumulou 20 passagens entre membros nas últimas 24 horas;
-- a execução de um membro falha;
+- a execução de um membro falha e a recuperação automática está disponível;
 - a resposta de um membro não indica um próximo responsável, ou nenhum dos agentes e squads que ela menciona pode ser iniciado (por exemplo, uma menção digitada errado).
 
 Esses limites são fixos. Cada passagem aparece na linha do tempo da tarefa, com o número da rodada e, quando a tarefa volta para o líder, o motivo.
+
+O Multica interrompe a recuperação automática quando o provedor nega acesso, fica sem capacidade ou informa que a cota ou o limite de requisições foi atingido. A recuperação também para se o mesmo membro falhar três vezes seguidas na mesma tarefa durante uma sequência de recuperação automática. Confira o aviso na tarefa e tente de novo manualmente após resolver a causa ou escolha outro membro.
 
 ## Regras de novo disparo do líder
 

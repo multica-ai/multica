@@ -2265,6 +2265,21 @@ WHERE issue_id = @issue_id
       )
   );
 
+-- name: HasRepeatedDelegatedFailures :one
+-- Only follow dedicated recovery tasks. A human request starts a fresh chain.
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue AS previous
+    JOIN agent_task_queue AS recovery ON recovery.id = previous.delegated_from_task_id
+    JOIN agent_task_queue AS first_failure ON first_failure.id = recovery.delegated_from_task_id
+    WHERE previous.id = @previous_id
+      AND previous.status = 'failed' AND first_failure.status = 'failed'
+      AND previous.agent_id = @worker_id AND first_failure.agent_id = previous.agent_id
+      AND previous.issue_id = @worker_issue_id AND first_failure.issue_id = previous.issue_id
+      AND recovery.agent_id = @coordinator_id AND recovery.issue_id = @coordinator_issue_id
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+      AND recovery.trigger_evidence_ref_id = first_failure.id
+);
+
 -- name: CountDelegatedFailureRecoveryTasks :one
 -- Counts dedicated coordinator wakeups for one failed delegated task. Merged
 -- recovery signals do not create a new row and therefore do not consume an

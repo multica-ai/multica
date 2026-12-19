@@ -784,3 +784,19 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeSubscriptionWindows(t *testing.T) {
+	for _, message := range []string{"You've hit your 5-hour limit · resets 2pm (UTC)", "You’ve hit your 24-hour limit", "You've hit your weekly limit", "You've hit your session limit"} {
+		if got := Classify(message); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("%q: %s", message, got)
+		}
+		if got := NormalizeDaemonReason(string(ReasonAgentUnknown), message); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("legacy %q: %s", message, got)
+		}
+	}
+	for _, message := range []string{"5-hour limit", "hit your 5-hour limitation", "hit your 5-hour token limit", "hit your 5-minute limit"} {
+		if Classify(message) == ReasonAgentProviderQuotaLimit {
+			t.Errorf("false quota: %q", message)
+		}
+	}
+}

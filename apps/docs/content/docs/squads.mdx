@@ -71,10 +71,12 @@ With **Members hand off directly**, the issue goes back to the leader when:
 
 - the same two members have already passed it back and forth 3 rounds;
 - the issue has taken 20 member handoffs in the past 24 hours;
-- a member's run fails;
+- a member's run fails and automatic recovery is available;
 - a member's reply names no next owner, or none of the agents and squads it mentions can be started (for example, a mistyped mention).
 
 These limits are fixed. Each handoff appears on the issue timeline, with its round and, when the issue went back to the leader, the reason.
+
+Multica stops automatic recovery when the provider denies access, runs out of capacity, or reports a quota or rate limit. It also stops after the same member fails three times in a row on the same issue in one automatic recovery chain. Check the notice on the issue, then retry manually once the cause is resolved or choose another member.
 
 ## Leader re-trigger rules
 
