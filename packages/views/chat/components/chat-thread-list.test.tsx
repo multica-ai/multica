@@ -209,6 +209,21 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
   });
 });
 
+describe("ChatThreadList Telepathy markers", () => {
+  it("drops marker tokens from the preview", () => {
+    const session = makeSession({
+      id: "tp1",
+      last_message: {
+        content: "⟪telepathy:share⟫ Heads up: the bucket is 90% full.\nDone.",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+      },
+    });
+    renderList(null, { renderedSessions: [session] });
+    expect(screen.getByText("Heads up: the bucket is 90% full. Done.")).toBeInTheDocument();
+  });
+});
+
 describe("ChatThreadList agent identity", () => {
   it("shows and bounds the resolved agent name without replacing the preview", () => {
     const longName = "A very long agent name that must not take over the conversation row";

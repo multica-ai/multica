@@ -72,6 +72,8 @@ function formatChatTime(dateStr: string, locale: string): string {
 // Collapse a (possibly markdown / multi-line) message into a one-line preview.
 function toPreview(content: string): string {
   return content
+    // A Telepathy marker's line went out as its own message; the token isn't prose.
+    .replace(/⟪telepathy(?::share)?⟫|<<telepathy(?::share)?>>/g, "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[#*`>~]/g, "")
     .replace(/\s+/g, " ")

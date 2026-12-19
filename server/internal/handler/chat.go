@@ -2315,11 +2315,18 @@ type ChatLastMessage struct {
 // the list payload grow with every long agent answer (#9954).
 const chatLastMessagePreviewMaxRunes = 256
 
+// telepathyPreviewMarkers drops Telepathy marker tokens from a preview: the
+// marked line was sent as its own message, and the token is not prose.
+var telepathyPreviewMarkers = strings.NewReplacer(
+	"⟪telepathy:share⟫", "", "⟪telepathy⟫", "", "<<telepathy:share>>", "", "<<telepathy>>", "",
+)
+
 // chatLastMessagePreview mirrors the list client's cleanup before applying the
 // cap. Complete fences become whitespace, and Markdown markers are dropped before
 // counting runes so they cannot crowd out visible text.
 func chatLastMessagePreview(content string) string {
 	const fence = "```"
+	content = telepathyPreviewMarkers.Replace(content)
 	var preview strings.Builder
 	preview.Grow(min(len(content), chatLastMessagePreviewMaxRunes))
 	remaining := chatLastMessagePreviewMaxRunes
