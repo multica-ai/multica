@@ -104,6 +104,9 @@ type telepathyMarkerReader struct {
 	sent    map[string]bool // message texts already sent this run
 	fired   int
 	send    func(m telepathyMarkerMessage)
+	// readThinking is set only for runtimes verified to stream their
+	// thinking as text; elsewhere thinking is empty, summarized or redacted.
+	readThinking bool
 	wg      sync.WaitGroup
 }
 
@@ -113,14 +116,24 @@ func telepathyAvailable(task Task) bool {
 	return task.TelepathyEnabled && (task.IssueID != "" || task.ChatSessionID != "")
 }
 
+// telepathyThinkingVerbatim lists the runtimes whose streamed thinking was
+// checked to arrive as readable text, so a marker in it can be read. Claude
+// Code sends thinking blocks with an empty text and only a signature (2.1.x,
+// stream-json with partial messages), so it is not here; a marker must be in
+// its written-out text. Oh-My-Pi streams the model's reasoning verbatim as
+// thinking_delta events when its model exposes reasoning.
+var telepathyThinkingVerbatim = map[string]bool{
+	"omp": true,
+}
+
 // newTaskTelepathyMarkers returns the marker reader for one task, or nil when
 // the task cannot use Telepathy.
-func newTaskTelepathyMarkers(task Task, client *Client, logger *slog.Logger) *telepathyMarkerReader {
+func newTaskTelepathyMarkers(task Task, provider string, client *Client, logger *slog.Logger) *telepathyMarkerReader {
 	if !telepathyAvailable(task) || client == nil {
 		return nil
 	}
 	taskID := task.ID
-	return newTelepathyMarkerReader(func(m telepathyMarkerMessage) {
+	r := newTelepathyMarkerReader(func(m telepathyMarkerMessage) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		sent, err := client.SendTelepathy(ctx, taskID, m.Content, m.Kind, false, telepathySourceMarker)
@@ -130,6 +143,8 @@ func newTaskTelepathyMarkers(task Task, client *Client, logger *slog.Logger) *te
 		}
 		logger.Info("telepathy marker sent", "telepathy_id", sent.ID)
 	})
+	r.readThinking = telepathyThinkingVerbatim[provider]
+	return r
 }
 
 type telepathyMarkerCtxKey struct{}
@@ -188,7 +203,7 @@ func newTelepathyMarkerReader(send func(m telepathyMarkerMessage)) *telepathyMar
 
 // Feed adds streamed output of one kind ("text" or "thinking").
 func (r *telepathyMarkerReader) Feed(kind, chunk string) {
-	if r == nil || chunk == "" {
+	if r == nil || chunk == "" || (kind == "thinking" && !r.readThinking) {
 		return
 	}
 	r.mu.Lock()

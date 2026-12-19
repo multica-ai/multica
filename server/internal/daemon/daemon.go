@@ -9095,7 +9095,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Telepathy markers in the run's output are read by every execution of
 	// this task, so a retry never sends the same message twice. Sends still
 	// in flight when the run ends get a short grace before the task settles.
-	if telepathyMarkers := newTaskTelepathyMarkers(task, d.client, taskLog); telepathyMarkers != nil {
+	if telepathyMarkers := newTaskTelepathyMarkers(task, provider, d.client, taskLog); telepathyMarkers != nil {
 		ctx = withTelepathyMarkers(ctx, telepathyMarkers)
 		defer telepathyMarkers.Wait(10 * time.Second)
 	}

@@ -80,6 +80,7 @@ func (s *markerSink) got(r *telepathyMarkerReader) []string {
 func TestTelepathyMarkerReaderJoinsChunksAndFiresOnce(t *testing.T) {
 	sink := &markerSink{}
 	r := newTelepathyMarkerReader(sink.send)
+	r.readThinking = true
 	// A marker split across streamed chunks fires once the line is complete.
 	r.Feed("text", "Working on it.\n⟪tele")
 	r.Feed("text", "pathy⟫ Which region")
@@ -297,7 +298,7 @@ func TestTelepathyMarkersSendThroughTheDaemonRoute(t *testing.T) {
 	fake := &fakeTelepathyServer{}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
-	r := newTaskTelepathyMarkers(Task{ID: "task-1", IssueID: "i", TelepathyEnabled: true}, NewClient(srv.URL), discardLogger())
+	r := newTaskTelepathyMarkers(Task{ID: "task-1", IssueID: "i", TelepathyEnabled: true}, "claude", NewClient(srv.URL), discardLogger())
 	r.Feed("text", "⟪telepathy⟫ Which branch?\n")
 	r.Wait(5 * time.Second)
 	r.Feed("text", "⟪telepathy:share⟫ Tests pass on main.\n")
@@ -308,7 +309,35 @@ func TestTelepathyMarkersSendThroughTheDaemonRoute(t *testing.T) {
 		fake.sends[1]["content"] != "Tests pass on main." || fake.sends[1]["kind"] != "share" {
 		t.Fatalf("server got %v", fake.sends)
 	}
-	if newTaskTelepathyMarkers(Task{ID: "task-2"}, NewClient(srv.URL), discardLogger()) != nil {
+	if newTaskTelepathyMarkers(Task{ID: "task-2"}, "claude", NewClient(srv.URL), discardLogger()) != nil {
 		t.Fatal("a task without Telepathy got a marker reader")
+	}
+}
+
+// Thinking is read only on runtimes verified to stream it as text. Claude
+// Code's thinking arrives empty (signature only), so a marker there must be
+// in the written-out text.
+func TestTelepathyMarkersReadThinkingOnlyWhereVerbatim(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		want     int
+	}{
+		{"claude", 1},
+		{"codex", 1},
+		{"omp", 2},
+	} {
+		fake := &fakeTelepathyServer{}
+		srv := httptest.NewServer(fake)
+		r := newTaskTelepathyMarkers(Task{ID: "task-1", IssueID: "i", TelepathyEnabled: true}, tc.provider, NewClient(srv.URL), discardLogger())
+		r.Feed("thinking", "⟪telepathy⟫ From thinking?\n")
+		r.Feed("text", "⟪telepathy⟫ From text?\n")
+		r.Wait(5 * time.Second)
+		fake.mu.Lock()
+		got := len(fake.sends)
+		fake.mu.Unlock()
+		srv.Close()
+		if got != tc.want {
+			t.Errorf("%s: sent %d, want %d", tc.provider, got, tc.want)
+		}
 	}
 }
