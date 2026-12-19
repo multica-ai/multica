@@ -100,4 +100,3 @@ RETURNING *;
 -- An issue that no longer has an armable assignee (member, squad, unassigned,
 -- archived, excluded, or the reviewer itself) keeps no watcher pair.
 DELETE FROM issue_wakeup WHERE issue_id = @issue_id AND review_watch IS NOT NULL;
-
