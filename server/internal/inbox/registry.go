@@ -69,7 +69,10 @@ var typeGroups = map[string]string{
 	// ended its turn waiting for the answer.
 	"agent_question": "",
 	// A dismissed card's existing row becomes an ordinary personal action.
-	"question_follow_up":    "",
+	"question_follow_up": "",
+	// A live run sent this person a Telepathy message; the run keeps
+	// working and a reply goes back into it.
+	"telepathy":             "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }

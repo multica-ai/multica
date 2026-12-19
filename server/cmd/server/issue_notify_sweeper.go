@@ -68,6 +68,10 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 	if err != nil {
 		return err
 	}
+	_, isTelepathy, err := telepathyCarrierRecipients(ctx, queries, comment)
+	if err != nil {
+		return err
+	}
 	return service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
 		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
 			return err
@@ -76,7 +80,7 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 		if err != nil || dropped == 0 {
 			return err
 		}
-		return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
+		return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isTelepathy || isAgentQuestionPayload(comment.Question)))
 	})
 }
 

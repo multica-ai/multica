@@ -102,7 +102,7 @@ type commentNotice struct {
 	commentID, content               string
 	mentions                         []mention
 	sourceTaskID                     string // The agent run that wrote it, if any.
-	isQuestion                       bool
+	isQuestion                       bool   // Or a Telepathy message: both are for the people named below.
 	questionRecipients               []string
 	notified                         map[string]bool // Has it as a question.
 }
@@ -434,7 +434,11 @@ func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, ru
 	if comment.ID == service.FinalReplyID(run) {
 		return finalReplyIsResult(ctx, q, comment)
 	}
-	return canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)), nil
+	_, isTelepathy, err := telepathyCarrierRecipients(ctx, q, comment)
+	if err != nil {
+		return false, err
+	}
+	return canBeReport(parseMentions(comment.Content), isTelepathy || isAgentQuestionPayload(comment.Question)), nil
 }
 
 // isRequestWaiting reports whether an agent of the request stopped to wait for
