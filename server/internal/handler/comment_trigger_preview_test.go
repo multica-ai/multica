@@ -1143,3 +1143,47 @@ func TestPreviewCommentTriggers_MentionedSquadLeaderAndSuppress(t *testing.T) {
 		t.Fatalf("suppressed mentioned squad leader queued tasks = %d, want 0", got)
 	}
 }
+
+func TestPreviewCommentTriggers_StruckMention(t *testing.T) {
+	requireDB(t)
+	a := createHandlerTestAgent(t, "Edited target", nil)
+	b := createHandlerTestAgent(t, "Current target", nil)
+	m := "[@A](mention://agent/" + a + ")"
+	other := "[@B](mention://agent/" + b + ")"
+	for _, tc := range []struct{ name, body, assignee, want string }{
+		{"unassigned", "~~" + m + "~~", "", ""},
+		{"same assignee", "~~" + m + "~~", a, ""},
+		{"other assignee", "~~" + m + "~~", b, ""},
+		{"replacement", "~~" + m + "~~ " + other, a, b},
+		{"repeated", "~~" + m + "~~ " + m, b, a},
+		{"single tilde", "~" + m + "~", b, a},
+		{"plain fallback", "please check", b, b},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typ := ""
+			if tc.assignee != "" {
+				typ = "agent"
+			}
+			issue := createCommentTriggerPreviewIssue(t, tc.name, typ, tc.assignee)
+			body := map[string]any{"content": tc.body + " please review"}
+			preview := previewCommentTriggersForTest(t, issue, body)
+			postCommentForTriggerPreviewTest(t, issue, body)
+			for _, id := range []string{a, b} {
+				want := 0
+				if id == tc.want {
+					want = 1
+				}
+				if got := countQueuedCommentTriggerTasks(t, issue, id); got != want {
+					t.Errorf("agent %s queued %d tasks, want %d", id, got, want)
+				}
+			}
+			if tc.want == "" {
+				if len(preview.Agents) != 0 {
+					t.Errorf("preview returned %d agents", len(preview.Agents))
+				}
+			} else {
+				requirePreviewAgents(t, preview, tc.want)
+			}
+		})
+	}
+}
