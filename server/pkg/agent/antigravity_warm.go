@@ -53,9 +53,11 @@ import (
 //     the model changes the fingerprint and gets its own process.
 //   - The prompt response's usage frame is per-turn on the versions this
 //     transport accepts, so it is billed directly — no cumulative settle.
-//   - The steering hook relay (supplements) and skill invocations are
-//     per-task machinery the pooled process must not inherit; claims that
-//     need them stay on the one-shot transport, as do custom launch args.
+//   - Steering supplements work on the warm transport via a process-scoped
+//     loopback hook relay (whose URL and bearer token stay fixed in the child's
+//     static environment) paired with a per-turn .agents/hooks.json and
+//     in-band ACP user_message_chunk receipt verification. Skill invocations
+//     and custom launch args stay on the one-shot transport.
 //   - The runtime brief is not prepended to any prompt: agy loads cwd-scoped
 //     context files itself, the same rule the one-shot path runs on.
 
@@ -124,8 +126,6 @@ const (
 //     gate was verified against
 //   - agy 1.5.5 is the earliest release with the per-turn ACP usage frame
 //   - skill invocations build a one-shot prompt shape
-//   - steering supplements inject a per-task hook environment the pooled
-//     process must not inherit (and cannot refresh per turn)
 //   - custom args are only validated against the print transport's flag set
 func antigravityWarmEligible(cfg Config, opts ExecOptions) bool {
 	if !cfg.BuiltinRuntime || len(cfg.LaunchPrefix) != 0 {
@@ -136,9 +136,51 @@ func antigravityWarmEligible(cfg Config, opts ExecOptions) bool {
 		return false
 	}
 	return opts.SkillInvocation == nil &&
-		!opts.EnableTaskSupplement &&
 		len(opts.CustomArgs) == 0 &&
 		len(opts.ExtraArgs) == 0
+}
+
+// antigravityACPSelectModel puts the Antigravity ACP session on model via
+// session/set_config_option and verifies the echoed configuration options.
+//
+// `agy models` advertises combined `<base>-<effort>` IDs (such as
+// `gemini-4-hydrogen-low`), whereas agy's ACP configOptions splits them into
+// `model=<base>` plus `thought_level=<effort>` (while models without a
+// thinking tier, such as `gemini-pro-orchestrator*`, keep an exact `model`
+// value and omit `thought_level`). Accepting both exact matches and exact
+// `<model>-<thought_level>` pairs keeps all catalog models usable while still
+// failing closed if agy silently falls back to a different model or tier.
+func antigravityACPSelectModel(ctx context.Context, request acpRequestFn, sessionID, model string, sessionResult json.RawMessage) (json.RawMessage, error) {
+	if model == "" {
+		return sessionResult, nil
+	}
+	result, err := request(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID,
+		"configId":  "model",
+		"value":     model,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("select model %q: %w", model, err)
+	}
+	currentModel, hasModel := acpConfigOptionCurrentValue(result, "model")
+	if !hasModel {
+		return result, nil
+	}
+	currentThought, hasThought := acpConfigOptionCurrentValue(result, "thought_level")
+	if antigravityACPModelMatches(model, currentModel, currentThought, hasThought) {
+		return result, nil
+	}
+	if hasThought {
+		return nil, fmt.Errorf("select model %q: antigravity kept the session on %q (thought_level %q)", model, currentModel, currentThought)
+	}
+	return nil, fmt.Errorf("select model %q: antigravity kept the session on %q", model, currentModel)
+}
+
+func antigravityACPModelMatches(requested, currentModel, currentThought string, hasThought bool) bool {
+	if currentModel == requested {
+		return true
+	}
+	return hasThought && currentModel+"-"+currentThought == requested
 }
 
 // antigravityACPNotify writes a JSON-RPC notification without an id (ACP
@@ -163,6 +205,14 @@ func antigravityWarmArgs(cwd string) []string {
 	return args
 }
 
+func antigravityWarmExtraFlags(opts ExecOptions) []string {
+	flags := []string{fmt.Sprintf("supplement=%t", opts.EnableTaskSupplement)}
+	if opts.EnableTaskSupplement {
+		flags = append(flags, opts.SupplementHookCommand...)
+	}
+	return flags
+}
+
 // antigravityWarmFingerprint hashes every session-immutable input of a pooled
 // ACP process. ResumeSessionID is deliberately omitted (claude
 // warmFingerprint's rule): it selects which conversation a process serves,
@@ -180,8 +230,13 @@ func antigravityWarmFingerprint(execPath string, opts ExecOptions, envMap map[st
 		McpConfig:  opts.McpConfig,
 		BriefHash:  opts.WarmPoolBriefHash,
 		Env:        envMap,
+		ExtraFlags: antigravityWarmExtraFlags(opts),
 	})
 }
+
+// newAntigravityWarmHookRelay lets unit tests inject a transient loopback
+// listener failure without exhausting host file descriptors.
+var newAntigravityWarmHookRelay = startAntigravityWarmHookRelay
 
 // executeWarmAntigravity runs the turn through the warm pool: acquire a
 // parked process or spawn a fresh pooled one, run the turn on it, then park
@@ -213,10 +268,19 @@ func (b *antigravityBackend) executeWarmAntigravity(ctx context.Context, execPat
 	}
 
 	resCh := make(chan Result, 1)
-	out := &Session{Messages: turn.Messages, Result: resCh}
+	out := &Session{
+		Messages:        turn.Messages,
+		Result:          resCh,
+		Supplement:      turn.Supplement,
+		SupplementReady: turn.SupplementReady,
+	}
 	go func() {
 		res := <-turn.Result
-		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
+		// Never park a steering-enabled process whose hook relay failed to
+		// bind: its fingerprint claims supplement=true, so parking it would
+		// starve every follow-up turn of steering until the idle TTL expires.
+		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive() &&
+			(!opts.EnableTaskSupplement || proc.hookRelay != nil)
 		if parked {
 			proc.clearTaskEnv()
 			parked = b.cfg.WarmPool.Park("antigravity", res.SessionID, proc)
@@ -295,10 +359,14 @@ type antigravityWarmProcess struct {
 
 	// Pooled-process plumbing. launchEnv is the overlay-repointed child
 	// environment; envMap is the pre-overlay launch environment and the
-	// fingerprint input.
-	sessionDir  string
-	taskEnvFile string
-	launchEnv   map[string]string
+	// fingerprint input. hookRelay stays alive across turns so the child's
+	// static MULTICA_ANTIGRAVITY_HOOK_URL/TOKEN keep pointing to it while each
+	// turn attaches its own supplement session.
+	sessionDir   string
+	taskEnvFile  string
+	launchEnv    map[string]string
+	hookRelay    *antigravityWarmHookRelay
+	hookRelayErr error
 
 	fingerprint string
 
@@ -311,14 +379,16 @@ type antigravityWarmProcess struct {
 	// deliverable is the text since the latest tool call — the selection the
 	// resident transport delivered (joining every text chunk leaks interim
 	// narration into the persisted chat reply).
-	bridgeMu          sync.Mutex
-	bridgeMsgs        chan<- Message
-	bridgeDeliverable *acpDeliverableTracker
-	bridgeUsage       *TokenUsage
-	bridgeStopReason  string
-	bridgeSawText     bool
-	bridgeSawTool     bool
-	streaming         atomic.Bool
+	bridgeMu            sync.Mutex
+	bridgeMsgs          chan<- Message
+	bridgeDeliverable   *acpDeliverableTracker
+	bridgeUsage         *TokenUsage
+	bridgeStopReason    string
+	bridgeSawText       bool
+	bridgeSawTool       bool
+	bridgeSupplements   *antigravitySupplementSession
+	bridgeUserChunkTail string
+	streaming           atomic.Bool
 
 	activity   chan struct{}
 	readerDone chan struct{}
@@ -393,6 +463,7 @@ func (p *antigravityWarmProcess) clearTaskEnv() {
 func (p *antigravityWarmProcess) Close() bool {
 	p.closeOnce.Do(func() {
 		p.stop(false)
+		p.hookRelay.close()
 		pid := 0
 		if p.cmd.Process != nil {
 			pid = p.cmd.Process.Pid
@@ -469,16 +540,30 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 	// parked process.
 	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
+	var hookRelay *antigravityWarmHookRelay
+	var hookRelayErr error
+	if opts.EnableTaskSupplement {
+		hookRelay, hookRelayErr = newAntigravityWarmHookRelay(b.cfg.Logger)
+		if hookRelayErr != nil {
+			b.cfg.Logger.Warn("warm antigravity: hook relay unavailable; steering disabled for this process", "error", hookRelayErr)
+		} else {
+			launchEnv[antigravityHookURLEnv] = hookRelay.url
+			launchEnv[antigravityHookTokenEnv] = hookRelay.token
+		}
+	}
+
 	args := antigravityWarmArgs(opts.Cwd)
 	p := &antigravityWarmProcess{
-		cfg:         b.cfg,
-		executable:  execPath,
-		protocolCwd: protocolCwd,
-		sessionDir:  sessionDir,
-		taskEnvFile: taskEnvFile,
-		launchEnv:   launchEnv,
-		fingerprint: fingerprint,
-		activity:    make(chan struct{}, 1),
+		cfg:          b.cfg,
+		executable:   execPath,
+		protocolCwd:  protocolCwd,
+		sessionDir:   sessionDir,
+		taskEnvFile:  taskEnvFile,
+		launchEnv:    launchEnv,
+		hookRelay:    hookRelay,
+		hookRelayErr: hookRelayErr,
+		fingerprint:  fingerprint,
+		activity:     make(chan struct{}, 1),
 	}
 
 	procCtx, procCancel := context.WithCancel(context.Background())
@@ -491,6 +576,7 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 
 	fail := func(err error) (*antigravityWarmProcess, error) {
 		procCancel()
+		hookRelay.close()
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
 	}
@@ -524,6 +610,15 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 		cfg:     b.cfg,
 		stdin:   stdin,
 		pending: make(map[int]*pendingRPC),
+		// Observe in-band user_message_chunk notifications during live
+		// streaming to settle steering delivery receipts without polling disk
+		// transcripts or emitting them into the agent's MessageText stream.
+		onNotification: func(method string, params json.RawMessage) {
+			if (method != "session/update" && method != "session/notification") || !p.streaming.Load() {
+				return
+			}
+			p.observeSupplementReceipt(params)
+		},
 		// session/load replays the conversation as session/update; only the
 		// turn this process is prompting is that turn's transcript.
 		acceptNotification: func(string) bool { return p.streaming.Load() },
@@ -723,7 +818,7 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 				p.Close()
 				return result("failed", "antigravity ACP did not advertise the requested model option", keep, false), nil
 			}
-			if _, err := opencodeACPSelectModel(setupCtx, p.client.request, sessionID, model, sessionResult); err != nil {
+			if _, err := antigravityACPSelectModel(setupCtx, p.client.request, sessionID, model, sessionResult); err != nil {
 				p.cfg.Logger.Warn("antigravity model selection failed", "error", err, "requested_model", model)
 				status, errText, _ := classifyACPResumeFailure(setupCtx, "antigravity", "model selection", err, opts.Timeout, p.cfg.Logger)
 				p.Close()
@@ -739,6 +834,30 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 		p.cfg.Logger.Info("warm antigravity session ready", "session_id", sessionID, "resumed", opts.ResumeSessionID != "")
 	}
 
+	// Set up per-turn steering after setup settles sessionID (and before
+	// wiring the bridge/sending session/prompt). agy reloads .agents/hooks.json
+	// on every turn, so writing it here and removing it on turn end leaves no
+	// managed hooks file behind while the process is parked.
+	var turnSupplements *antigravitySupplementSession
+	var supplementErr error
+	if opts.EnableTaskSupplement {
+		if p.hookRelay == nil {
+			supplementErr = p.hookRelayErr
+			if supplementErr == nil {
+				supplementErr = errors.New("antigravity hook relay unavailable")
+			}
+		} else {
+			turnSupplements, supplementErr = newAntigravityTurnSupplementSession(turnCtx, opts.Cwd, opts.SupplementHookCommand, p.cfg.Logger)
+		}
+		if supplementErr != nil {
+			p.cfg.Logger.Warn("agy additional messages unavailable for this run", "error", supplementErr)
+			turnSupplements = nil
+		} else {
+			turnSupplements.activate(sessionID)
+			p.hookRelay.setActive(turnSupplements)
+		}
+	}
+
 	// The history replay (if session/load sent one) has been answered; from
 	// here the stream belongs to the prompted turn. The bridge is wired
 	// before the goroutine so the first stream frames cannot slip past it.
@@ -749,6 +868,8 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 	p.bridgeStopReason = ""
 	p.bridgeSawText = false
 	p.bridgeSawTool = false
+	p.bridgeSupplements = turnSupplements
+	p.bridgeUserChunkTail = ""
 	p.bridgeMu.Unlock()
 
 	trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
@@ -916,8 +1037,14 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 			p.bridgeStopReason = ""
 			p.bridgeSawText = false
 			p.bridgeSawTool = false
+			p.bridgeSupplements = nil
+			p.bridgeUserChunkTail = ""
 		}
 		p.bridgeMu.Unlock()
+		if turnSupplements != nil {
+			p.hookRelay.clearActive(turnSupplements)
+			turnSupplements.close()
+		}
 		close(msgCh)
 
 		resCh <- Result{
@@ -931,5 +1058,105 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	session := &Session{Messages: msgCh, Result: resCh}
+	switch {
+	case turnSupplements != nil:
+		session.Supplement = turnSupplements.supplement
+		session.SupplementReady = turnSupplements.ready
+	case supplementErr != nil:
+		// The daemon already offered steering for this run and there is no way
+		// to withdraw it, so settle each message as failed right away instead of
+		// leaving it pending until the turn ends.
+		session.Supplement = func(context.Context, string) error {
+			return fmt.Errorf("agy hooks unavailable: %w", supplementErr)
+		}
+		session.SupplementReady = func() bool { return turnCtx.Err() == nil }
+	}
+	return session, nil
+}
+
+// observeSupplementReceipt settles in-flight steering guidance when agy echoes
+// the injected userMessage over ACP as a live `user_message_chunk` update.
+// Notifications for a different session id are ignored so subagent updates
+// cannot settle the parent turn's guidance.
+func (p *antigravityWarmProcess) observeSupplementReceipt(params json.RawMessage) {
+	sessionID, text, ok := extractACPUserMessageChunk(params)
+	if !ok || text == "" {
+		return
+	}
+	if sessionID != "" {
+		if current := p.currentSessionID(); current != "" && sessionID != current {
+			return
+		}
+	}
+	p.bridgeMu.Lock()
+	supplements := p.bridgeSupplements
+	if supplements == nil {
+		p.bridgeMu.Unlock()
+		return
+	}
+	combined := p.bridgeUserChunkTail + text
+	const tailKeep = 64
+	if len(combined) > tailKeep {
+		p.bridgeUserChunkTail = combined[len(combined)-tailKeep:]
+	} else {
+		p.bridgeUserChunkTail = combined
+	}
+	p.bridgeMu.Unlock()
+
+	for _, marker := range supplements.inflightMarkers() {
+		if strings.Contains(combined, marker) {
+			supplements.receipt(marker)
+		}
+	}
+}
+
+func extractACPUserMessageChunk(params json.RawMessage) (sessionID, text string, ok bool) {
+	var envelope struct {
+		SessionID string          `json:"sessionId"`
+		Update    json.RawMessage `json:"update"`
+	}
+	if json.Unmarshal(params, &envelope) != nil || len(envelope.Update) == 0 {
+		return "", "", false
+	}
+	var flat struct {
+		SessionUpdate string `json:"sessionUpdate"`
+		Type          string `json:"type"`
+		Content       struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(envelope.Update, &flat) == nil {
+		kind := flat.SessionUpdate
+		if kind == "" {
+			kind = flat.Type
+		}
+		if isACPUserMessageChunkKind(kind) {
+			return envelope.SessionID, flat.Content.Text, true
+		}
+	}
+	var tagged map[string]json.RawMessage
+	if json.Unmarshal(envelope.Update, &tagged) == nil && len(tagged) == 1 {
+		for k, v := range tagged {
+			if !isACPUserMessageChunkKind(k) {
+				continue
+			}
+			var inner struct {
+				Content struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if json.Unmarshal(v, &inner) == nil {
+				return envelope.SessionID, inner.Content.Text, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func isACPUserMessageChunkKind(kind string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(kind), "_", ""), "-", ""))
+	return normalized == "usermessagechunk"
 }
