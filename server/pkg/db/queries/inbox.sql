@@ -133,6 +133,8 @@ WHERE id = $1 AND workspace_id = $2;
 -- wakes it. A joining row is the issue's newest, so it carries the issue's
 -- return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 -- row that held it (HandInboxReturnToRow).
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title, body,
@@ -150,9 +152,10 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 -- A role this build does not know is no membership (see
 -- GetMemberByUserAndWorkspace), so it is sent nothing.
-WHERE (($2::text = 'member' AND EXISTS (
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
@@ -527,6 +530,8 @@ RETURNING item.*;
 -- concurrent snooze requests cannot insert duplicates; a caller receiving
 -- pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 -- keeps the initial updates-while-snoozed count at 0.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title,
@@ -537,7 +542,8 @@ SELECT sqlc.arg('workspace_id'), 'member', sqlc.arg('recipient_id'),
        'issue_snoozed', 'info', sqlc.arg('issue_id'), sqlc.arg('title'),
        'system', false, false,
        now(), sqlc.arg('snoozed_until')::timestamptz, now(), sqlc.arg('snoozed_until')::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg('workspace_id') FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = sqlc.arg('workspace_id')
       AND active.recipient_type = 'member'

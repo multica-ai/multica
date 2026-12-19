@@ -24,11 +24,13 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: CreateProjectResource :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO project_resource (
     project_id, workspace_id, resource_type, resource_ref, label, position, created_by
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
-) RETURNING *;
+)
+SELECT $1, $2, $3, $4, $5, $6, $7
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+RETURNING *;
 
 -- name: UpdateProjectResource :one
 UPDATE project_resource

@@ -26,8 +26,10 @@ SELECT * FROM skill
 WHERE workspace_id = $1 AND name = $2;
 
 -- name: CreateSkill :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, visibility, visible_to)
-VALUES ($1, $2, $3, $4, $5, $6, @visibility, @visible_to::uuid[])
+SELECT $1, $2, $3, $4, $5, $6, @visibility, @visible_to::uuid[]
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateSkillAccess :one

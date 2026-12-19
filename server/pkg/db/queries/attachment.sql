@@ -1,15 +1,16 @@
 -- name: CreateAttachment :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 WITH inserted AS (
   INSERT INTO attachment (
     id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
-  VALUES (
+  SELECT
     $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id),
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
-  )
+  WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
   RETURNING *
 ), bumped_issue AS (
   UPDATE issue
@@ -342,14 +343,16 @@ WHERE id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND workspace_id = sqlc.arg(wor
 ORDER BY created_at ASC;
 
 -- name: CreateSourceContextAttachment :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO attachment (
   id, workspace_id, source_context_id, uploader_type, uploader_id,
   filename, url, content_type, size_bytes
-) VALUES (
+)
+SELECT
   sqlc.arg(id), sqlc.arg(workspace_id), sqlc.arg(source_context_id),
   sqlc.arg(uploader_type), sqlc.arg(uploader_id), sqlc.arg(filename),
   sqlc.arg(url), sqlc.arg(content_type), sqlc.arg(size_bytes)
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id) FOR KEY SHARE)
 RETURNING *;
 
 -- name: ListAttachmentsBySourceContext :many

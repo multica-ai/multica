@@ -529,7 +529,8 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
-WHERE (($2::text = 'member' AND EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
@@ -572,6 +573,8 @@ type CreateInboxItemParams struct {
 // wakes it. A joining row is the issue's newest, so it carries the issue's
 // return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 // row that held it (HandInboxReturnToRow).
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 // A role this build does not know is no membership (see
 // GetMemberByUserAndWorkspace), so it is sent nothing.
 // MUL-8472: a member outside a private project gets no notification about its
@@ -627,7 +630,8 @@ SELECT $1, 'member', $2,
        'issue_snoozed', 'info', $3, $4,
        'system', false, false,
        now(), $5::timestamptz, now(), $5::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = $1
       AND active.recipient_type = 'member'
@@ -651,6 +655,8 @@ type CreateSnoozedInboxItemParams struct {
 // concurrent snooze requests cannot insert duplicates; a caller receiving
 // pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 // keeps the initial updates-while-snoozed count at 0.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createSnoozedInboxItem,
 		arg.WorkspaceID,

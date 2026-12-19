@@ -315,6 +315,13 @@ type CreateCommentRow struct {
 // Centralizing this here means every comment entrypoint inherits both
 // guarantees regardless of what a caller passes. The "Updated date" sort and
 // the daemon GC TTL both read updated_at, so this consistency is load-bearing.
+//
+// The issue row lock is also this statement's workspace write fence (see
+// LockWorkspaceForDelete): teardown locks every issue of the workspace
+// FOR UPDATE before it deletes comments, and no issue can be created while it
+// runs, so a comment either commits before that lock or finds its issue gone.
+// Taking the workspace row here as well would lock issue then workspace, the
+// opposite of teardown's order.
 func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (CreateCommentRow, error) {
 	row := q.db.QueryRow(ctx, createComment,
 		arg.IssueID,

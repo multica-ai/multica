@@ -29,7 +29,8 @@ func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) er
 
 const createSkill = `-- name: CreateSkill :one
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, visibility, visible_to)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+SELECT $1, $2, $3, $4, $5, $6, $7, $8::uuid[]
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to
 `
 
@@ -44,6 +45,7 @@ type CreateSkillParams struct {
 	VisibleTo   []pgtype.UUID `json:"visible_to"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error) {
 	row := q.db.QueryRow(ctx, createSkill,
 		arg.WorkspaceID,

@@ -6,18 +6,22 @@
 -- Inserts a delivery row. On dedupe-key collision the unique partial index
 -- (trigger_id, dedupe_key) raises 23505 and the handler treats it as
 -- "duplicate" rather than an error.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO webhook_delivery (
     workspace_id, autopilot_id, trigger_id, provider, event,
     dedupe_key, dedupe_source, signature_status, status,
     selected_headers, content_type, raw_body,
     replayed_from_delivery_id, replay_idempotency_key, reason_code, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     sqlc.narg('dedupe_key'), sqlc.narg('dedupe_source'), $6, $7,
     $8, sqlc.narg('content_type'), sqlc.narg('raw_body'),
     sqlc.narg('replayed_from_delivery_id'), sqlc.narg('replay_idempotency_key'),
     sqlc.narg('reason_code'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: GetWebhookReplayByIdempotencyKey :one
 SELECT * FROM webhook_delivery

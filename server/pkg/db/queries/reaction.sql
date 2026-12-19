@@ -1,7 +1,9 @@
 -- name: AddReaction :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 WITH inserted AS (
     INSERT INTO comment_reaction (comment_id, workspace_id, actor_type, actor_id, emoji)
-    VALUES ($1, $2, $3, $4, $5)
+    SELECT $1, $2, $3, $4, $5
+    WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
     ON CONFLICT (comment_id, actor_type, actor_id, emoji) DO NOTHING
     RETURNING *
 ), bumped AS (
