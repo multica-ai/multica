@@ -150,6 +150,8 @@ DM이나 Bot을 @멘션한 채널 메시지에 파일을 그대로 첨부하세�
 
 이 기능에는 `files:read` scope가 필요합니다. 첨부 파일 지원 이전에 설치한 app이라면 1단계의 안내를 참고하세요. 파일 하나는 20 MiB 이하여야 하고 메시지 하나에 최대 10개까지 담깁니다. 용량을 초과했거나 아직 업로드 중이거나 Slack 외부에 있는 파일(예: Google Drive, Dropbox 링크)은 건너뛰며, 메시지 본문은 그대로 에이전트에 전달됩니다.
 
+`multica chat history`와 `multica chat thread`는 파일이 하나면 `[file]`을, 여러 개면 `[2 files]`처럼 개수를 표시합니다. 설명이 있으면 그 뒤에 표시합니다. 두 명령 모두 파일을 다운로드하지 않습니다.
+
 ### `@Multica /help`로 명령 확인하기
 
 DM, 채널 또는 thread에서 `@Multica /help`를 보내면 `@Multica /help`, `@Multica /new [메시지]`, `@Multica /clear [메시지]`, `@Multica /issue <제목>`(다음 줄부터는 설명)이 표시됩니다. Multica는 Chat이나 실행을 만들거나 현재 Chat을 변경하지 않고 직접 답합니다.

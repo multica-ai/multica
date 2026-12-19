@@ -150,6 +150,8 @@ Bot 只会响应明确 @ 它的频道消息。执行时，它会在权限允许�
 
 这需要 `files:read` 权限；应用如果是在附件支持之前安装的，见第 1 步的提示。单个文件不超过 20 MiB，一条消息最多带 10 个。超出大小、仍在上传，或者存放在 Slack 之外（比如 Google Drive、Dropbox 链接）的文件会被跳过，消息文本仍然会交给智能体。
 
+`multica chat history` 和 `multica chat thread` 会显示 `[file]` 或文件数量（例如 `[2 files]`），不会下载文件。如果消息有说明文字，标记会显示在文字后面。
+
 ### 用 `@Multica /help` 查看命令
 
 在私聊、频道或 thread 中发送 `@Multica /help`，即可查看 `@Multica /help`、`@Multica /new [消息]`、`@Multica /clear [消息]` 和 `@Multica /issue <标题>`（后续行作为描述）。Multica 会直接回复，不创建 Chat 或运行，也不改变当前 Chat。
