@@ -14,6 +14,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useDiffTextSelection } from "./use-diff-text-selection";
+import { DiffSelectionEntry } from "./diff-selection-entry";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, Plus, UnfoldVertical } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -57,6 +59,8 @@ export interface DiffLineDecoration {
  * range and what a committed range opens.
  */
 export interface DiffLineSelection {
+  /** Offer a comment action for native code selections. */
+  textSelection?: boolean;
   range: DiffLineRange | null;
   onRangeChange: (range: DiffLineRange | null) => void;
   onCommit: (range: DiffLineRange) => void;
@@ -126,7 +130,9 @@ function cellHasWordHighlight(cell: SplitDiffCell): boolean {
 
 /** lowlight output only: the hast serializer escapes text; sole elements are `hljs-*` spans. */
 function HighlightedHtml({ html }: { html: string }) {
-  return <span className="hljs" dangerouslySetInnerHTML={{ __html: decorateTabsHtml(html) }} />;
+  // Stable payload avoids replacing selection endpoints on unrelated renders.
+  const markup = useMemo(() => ({ __html: decorateTabsHtml(html) }), [html]);
+  return <span className="hljs" dangerouslySetInnerHTML={markup} />;
 }
 
 function highlightedPart(text: string, language: string | undefined) {
@@ -585,11 +591,13 @@ export function GitHubSplitDiff({
   const staticRef = useRef<HTMLDivElement>(null);
   const enableVirtual = virtualize === true || (virtualize !== false && items.length >= VIRTUALIZE_MIN_ITEMS);
   const highlights = useMemo(() => buildItemHighlights(items, language), [items, language]);
+  const textSelection = useDiffTextSelection(enableVirtual ? parentRef : staticRef, items, mode, lineSelection);
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
     estimateSize: (index) => (items[index]?.type === "row" ? 24 : 40),
     overscan: 12,
+    rangeExtractor: textSelection.rangeExtractor,
     enabled: enableVirtual,
   });
 
@@ -619,15 +627,18 @@ export function GitHubSplitDiff({
   if (!enableVirtual) {
     return (
       <LineSelectionContext.Provider value={selectionContext}>
-        <div
-          ref={staticRef}
-          data-github-split-diff=""
-          data-github-split-mode={mode}
-          className={cn("transcript-code overflow-x-auto", className)}
-        >
-          {items.map((item, index) => (
-            <div key={itemKey(item, index)}>{renderItem(item, index)}</div>
-          ))}
+        <div className="relative">
+          <div
+            ref={staticRef}
+            data-github-split-diff=""
+            data-github-split-mode={mode}
+            className={cn("transcript-code overflow-x-auto", className)}
+          >
+            {items.map((item, index) => (
+              <div key={itemKey(item, index)} data-diff-item-index={index}>{renderItem(item, index)}</div>
+            ))}
+          </div>
+          <DiffSelectionEntry entry={textSelection.entry} onCommit={textSelection.commit} />
         </div>
       </LineSelectionContext.Provider>
     );
@@ -635,30 +646,34 @@ export function GitHubSplitDiff({
 
   return (
     <LineSelectionContext.Provider value={selectionContext}>
-    <div
-      ref={parentRef}
-      data-github-split-diff=""
-      data-github-split-mode={mode}
-      className={cn("transcript-code max-h-[min(32rem,50vh)] overflow-auto", className)}
-    >
-      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map((virtualRow) => {
-          const item = items[virtualRow.index];
-          if (!item) return null;
-          return (
-            <div
-              key={virtualRow.key}
-              data-index={virtualRow.index}
-              ref={virtualizer.measureElement}
-              className="absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${virtualRow.start}px)` }}
-            >
-              {renderItem(item, virtualRow.index)}
-            </div>
-          );
-        })}
+      <div className="relative">
+        <div
+          ref={parentRef}
+          data-github-split-diff=""
+          data-github-split-mode={mode}
+          className={cn("transcript-code max-h-[min(32rem,50vh)] overflow-auto", className)}
+        >
+          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const item = items[virtualRow.index];
+              if (!item) return null;
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-diff-item-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  className="absolute top-0 left-0 w-full"
+                  style={{ transform: `translateY(${virtualRow.start}px)` }}
+                >
+                  {renderItem(item, virtualRow.index)}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <DiffSelectionEntry entry={textSelection.entry} onCommit={textSelection.commit} />
       </div>
-    </div>
     </LineSelectionContext.Provider>
   );
 }
