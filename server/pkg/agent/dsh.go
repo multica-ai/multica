@@ -427,6 +427,14 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			Status: frame.Status, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: frame.ResumeRejected,
 		}
+		if frame.Status == "completed" && frame.StopReason == "max-tokens" {
+			if strings.TrimSpace(frame.Output) == "" {
+				state.result.Status = "failed"
+				state.result.Error = "DeepSeek Harness reached the output limit before producing a reply."
+			} else {
+				state.result.OutputTruncated = true
+			}
+		}
 		if state.result.SessionID == "" {
 			state.result.SessionID = state.sessionID
 		}
