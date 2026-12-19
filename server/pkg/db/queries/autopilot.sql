@@ -768,7 +768,7 @@ LIMIT 1;
 
 -- name: FailAutopilotRunsByIssue :many
 -- Fails active autopilot runs linked to a given issue.
--- Must be called BEFORE issue deletion (ON DELETE SET NULL clears issue_id).
+-- Must be called BEFORE issue deletion (DeleteIssueDependents clears issue_id).
 -- Only still-reserved run_only slots are released. A create_issue slot was
 -- consumed when the issue was created and remains counted after deletion.
 WITH updated_runs AS (
