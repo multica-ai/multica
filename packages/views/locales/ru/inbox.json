@@ -148,7 +148,10 @@
     "created_with_agent": "Создано с помощью агента: {{identifier}}",
     "autopilot_quota_blocked": "Запуск заблокирован, так как достигнут лимит",
     "app_tool_calls_quota_blocked": "В этом месяце агенты больше не могут использовать инструменты приложений",
-    "children_done_stage": "Подзадачи этапа {{stage}} завершены"
+    "children_done_stage": "Подзадачи этапа {{stage}} завершены",
+    "telepathy_ask": "Telepathy · Вопрос",
+    "telepathy_share": "Telepathy · К сведению",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Повтор запущен с исходным контекстом",

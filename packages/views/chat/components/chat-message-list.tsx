@@ -85,7 +85,10 @@ import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annot
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
 import { ChatTelepathyMessage } from "./chat-telepathy";
 import { TelepathySensitiveReply } from "../../common/telepathy-card";
-import { telepathyLivenessFromPendingChatTask } from "@multica/core/telepathy";
+import { detectTelepathyToolCall, telepathyLivenessFromPendingChatTask } from "@multica/core/telepathy";
+import { TelepathyRichContent } from "../../common/telepathy-marked-content";
+import { TelepathyStepContent } from "../../common/telepathy-step";
+import { TelepathyIcon, telepathyTone } from "../../common/telepathy-tone";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -858,7 +861,7 @@ function AssistantMessage({
         <NoResponseNotice />
       ) : message && timeline.length === 0 ? (
         <div data-comment-content={sourceId}>
-          <RichContent
+          <TelepathyRichContent
             content={settledContent ?? message.content}
             attachments={message.attachments}
             density="compact"
@@ -1422,7 +1425,7 @@ function TimelineView({
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
-          <RichContent
+          <TelepathyRichContent
             content={settledContent}
             attachments={attachments}
             density="compact"
@@ -1451,7 +1454,7 @@ function TimelineView({
   return (
     <>
       {preface.length > 0 && (
-        <RichContent
+        <TelepathyRichContent
           key="preface"
           content={preface.map((t) => t.content ?? "").join("")}
           attachments={attachments}
@@ -1470,7 +1473,7 @@ function TimelineView({
         />
       )}
       {narration.length > 0 && (
-        <RichContent
+        <TelepathyRichContent
           key={`narration:${narration[0]!.seq}`}
           content={narration.map((t) => t.content ?? "").join("")}
           attachments={attachments}
@@ -1482,7 +1485,7 @@ function TimelineView({
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
         <div key="answer">
-          <RichContent
+          <TelepathyRichContent
             content={final.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"
@@ -1495,11 +1498,12 @@ function TimelineView({
   );
 }
 
-type ProcessBadgeKind = "thinking" | "terminal" | "search" | "file" | "tool";
+type ProcessBadgeKind = "telepathy" | "thinking" | "terminal" | "search" | "file" | "tool";
 
 function classifyProcessKind(item: ChatTimelineItem): ProcessBadgeKind | null {
   if (item.type === "thinking") return "thinking";
   if (item.type !== "tool_use") return null;
+  if (detectTelepathyToolCall(item.tool, item.input)) return "telepathy";
   const name = (item.tool ?? "").toLowerCase();
   if (/bash|shell|exec|terminal|cmd|run_command/.test(name)) return "terminal";
   if (/search|grep|find|glob|web|fetch|browse/.test(name)) return "search";
@@ -1508,6 +1512,7 @@ function classifyProcessKind(item: ChatTimelineItem): ProcessBadgeKind | null {
 }
 
 const PROCESS_BADGE_ICONS: Record<ProcessBadgeKind, typeof Brain> = {
+  telepathy: TelepathyIcon,
   thinking: Brain,
   terminal: Terminal,
   search: Search,
@@ -1584,14 +1589,30 @@ function OuterProcessFold({
       }
     }
   }
-  const latestLabel = latestItem?.type === "tool_use" ? latestItem.tool ?? "" : "";
-  const latestSummary = latestItem
+  const latestTelepathy =
+    latestItem?.type === "tool_use" ? detectTelepathyToolCall(latestItem.tool, latestItem.input) : null;
+  const latestLabel = latestTelepathy
+    ? t(($) => $.status_pill.tools[latestTelepathy.waits ? "telepathy_wait" : "telepathy_send"])
+    : latestItem?.type === "tool_use" ? latestItem.tool ?? "" : "";
+  const latestSummary = latestTelepathy
+    ? latestTelepathy.message
+    : latestItem
     ? traceEventSummary(latestItem, {
         morePaths: (path, extraCount) =>
           tAgents(($) => $.transcript.patch_summary_more, { path, extra: extraCount }),
       })
     : "";
   const tooltip = [latestLabel, latestSummary].filter(Boolean).join(" · ");
+  // The last tool call or result: a Telepathy wait (or `send --wait`) there is
+  // still holding for the person's reply while the turn streams.
+  let lastCallIndex = -1;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const type = items[index]!.type;
+    if (type === "tool_use" || type === "tool_result") {
+      lastCallIndex = index;
+      break;
+    }
+  }
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -1614,7 +1635,10 @@ function OuterProcessFold({
                 return (
                   <span
                     key={kind}
-                    className="inline-flex size-4 items-center justify-center rounded-full bg-surface text-muted-foreground ring-1 ring-surface-border animate-in fade-in-0 zoom-in-75 duration-150 ease-ui-out motion-reduce:animate-none"
+                    className={cn(
+                      "inline-flex size-4 items-center justify-center rounded-full bg-surface ring-1 ring-surface-border animate-in fade-in-0 zoom-in-75 duration-150 ease-ui-out motion-reduce:animate-none",
+                      kind === "telepathy" ? telepathyTone.icon : "text-muted-foreground",
+                    )}
                   >
                     <Icon className="size-2.5" />
                   </span>
@@ -1632,7 +1656,12 @@ function OuterProcessFold({
             </span>
           )}
           {latestLabel && (
-            <span className="max-w-[60%] shrink-0 truncate">{latestLabel}</span>
+            <span className={cn("max-w-[60%] shrink-0 truncate", latestTelepathy && cn("font-medium", telepathyTone.text))}>
+              {latestTelepathy && (
+                <TelepathyIcon aria-hidden className={cn("mr-1 inline-block size-3 align-[-0.125em]", telepathyTone.icon)} />
+              )}
+              {latestLabel}
+            </span>
           )}
           {latestSummary && (
             <span className="min-w-0 truncate">{latestSummary}</span>
@@ -1641,7 +1670,7 @@ function OuterProcessFold({
       </TruncatedTooltip>
       <CollapsibleContent>
         <div className="mt-1 rounded-lg border bg-muted/20 p-2 space-y-0.5">
-          {items.map((item) => (
+          {items.map((item, index) => (
             <div
               key={item.seq}
               className={cn(
@@ -1655,7 +1684,11 @@ function OuterProcessFold({
                   phase={phase}
                 />
               ) : (
-                <ItemRow item={item} />
+                <ItemRow
+                  item={item}
+                  live={!!isStreaming}
+                  latestCall={!!isStreaming && index === lastCallIndex}
+                />
               )}
             </div>
           ))}
@@ -1680,7 +1713,7 @@ function MiddleTextRow({
 }) {
   return (
     <div className="py-0.5 text-caption text-muted-foreground">
-      <RichContent
+      <TelepathyRichContent
         content={item.content ?? ""}
         attachments={attachments}
         density="compact"
@@ -1692,10 +1725,25 @@ function MiddleTextRow({
 
 // ─── Individual item rows ────────────────────────────────────────────────
 
-function ItemRow({ item }: { item: ChatTimelineItem }) {
+function ItemRow({
+  item,
+  live = false,
+  latestCall = false,
+}: {
+  item: ChatTimelineItem;
+  /** The turn is still streaming. */
+  live?: boolean;
+  /** This is the turn's latest tool call: nothing has come back after it yet. */
+  latestCall?: boolean;
+}) {
   switch (item.type) {
-    case "tool_use":
+    case "tool_use": {
+      const telepathy = detectTelepathyToolCall(item.tool, item.input);
+      if (telepathy) {
+        return <TelepathyStepRow item={item} step={telepathy} live={live} waiting={latestCall} />;
+      }
       return <ToolCallRow item={item} />;
+    }
     case "tool_result":
       return <ToolResultRow item={item} />;
     case "thinking":
@@ -1750,6 +1798,55 @@ function ToolCallRow({ item }: { item: ChatTimelineItem }) {
               {JSON.stringify(item.input, null, 2)}
             </pre>
           )}
+        </CollapsibleContent>
+      )}
+    </Collapsible>
+  );
+}
+
+/**
+ * A Telepathy send or wait among the turn's steps: the Telepathy accent, its
+ * own icon, the kind and the message, never the raw tool call. The call's
+ * input stays one click away, like any other step.
+ */
+function TelepathyStepRow({
+  item,
+  step,
+  live,
+  waiting,
+}: {
+  item: ChatTimelineItem;
+  step: NonNullable<ReturnType<typeof detectTelepathyToolCall>>;
+  live: boolean;
+  waiting: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const hasInput = !!item.input && Object.keys(item.input).length > 0;
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <TruncatedTooltip content={step.message}>
+        <CollapsibleTrigger
+          className={cn(
+            "relative flex w-full items-center gap-1.5 rounded-xs border-l-2 py-0.5 pr-1 pl-1.5 -ml-0.5 text-caption transition-colors hover:bg-accent/30",
+            telepathyTone.surface,
+            telepathyTone.edge,
+          )}
+        >
+          <ChevronRight
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              open && "rotate-90",
+              !hasInput && "invisible",
+            )}
+          />
+          <TelepathyStepContent step={step} live={live} waiting={waiting} />
+        </CollapsibleTrigger>
+      </TruncatedTooltip>
+      {hasInput && (
+        <CollapsibleContent>
+          <pre className="ml-[18px] mt-0.5 max-h-32 overflow-auto rounded-xs bg-muted/50 p-2 text-caption text-muted-foreground whitespace-pre-wrap wrap-anywhere">
+            {step.message || JSON.stringify(item.input, null, 2)}
+          </pre>
         </CollapsibleContent>
       )}
     </Collapsible>

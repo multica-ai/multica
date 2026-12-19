@@ -2264,6 +2264,15 @@
     "reply": "답장",
     "send_failed": "답장을 보내지 못했습니다. 다시 시도하세요.",
     "not_allowed": "{{name}}의 실행에는 답장할 수 없습니다.",
-    "sensitive_reply_sent": "민감한 답장을 실행에 보냈습니다"
+    "sensitive_reply_sent": "민감한 답장을 실행에 보냈습니다",
+    "header_live": "Telepathy · 진행 중인 실행",
+    "header_ended": "Telepathy · 실행 종료",
+    "group_ask_live": "{{name}}의 Telepathy 질문, 진행 중인 실행",
+    "group_ask_ended": "{{name}}의 Telepathy 질문, 실행 종료",
+    "group_share_live": "{{name}}의 Telepathy 참고, 진행 중인 실행",
+    "group_share_ended": "{{name}}의 Telepathy 참고, 실행 종료",
+    "step_waiting": "답장을 기다리는 중",
+    "marker_ask": "Telepathy 질문",
+    "marker_share": "Telepathy 참고"
   }
 }

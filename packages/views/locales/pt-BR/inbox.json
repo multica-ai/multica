@@ -144,7 +144,10 @@
     "created_with_agent": "Criada com agente: {{identifier}}",
     "autopilot_quota_blocked": "Execução bloqueada porque o limite foi atingido",
     "app_tool_calls_quota_blocked": "Os agentes não podem mais executar ferramentas de apps neste mês",
-    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas"
+    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
+    "telepathy_ask": "Telepathy · Pergunta",
+    "telepathy_share": "Telepathy · Aviso",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Nova tentativa iniciada com o contexto original",

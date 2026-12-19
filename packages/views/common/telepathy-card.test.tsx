@@ -182,7 +182,7 @@ describe("TelepathyCard", () => {
   it("gives an open ask the warning accent and leaves an answered ask calm", () => {
     const { unmount } = renderCard();
     expect(screen.getByTestId("telepathy-card").className).toContain("border-warning/40");
-    expect(screen.getByTestId("telepathy-kind").className).toContain("text-warning");
+    expect(screen.getByTestId("telepathy-kind").className).toContain("bg-warning/15");
     unmount();
     renderCard({ telepathy: answered("run"), answeredByName: "Sam" });
     expect(screen.getByTestId("telepathy-card").className).not.toContain("warning");
@@ -196,8 +196,52 @@ describe("TelepathyCard", () => {
     expect(card.className).toContain("bg-warning/5");
     const waiting = screen.getByTestId("telepathy-waiting");
     expect(waiting.textContent).toBe("The agent is waiting for your reply");
-    expect(waiting.className).toContain("text-warning");
+    // Warning on the icon, foreground text: amber text on a light tint fails contrast.
+    expect(waiting.querySelector("svg")?.getAttribute("class")).toContain("text-warning");
+    expect(waiting.className).toContain("text-foreground");
     expect(waiting.className).toContain("font-semibold");
+  });
+
+  it("heads the card with Telepathy's accent and whether the run is live", () => {
+    const { unmount } = renderCard();
+    const header = screen.getByTestId("telepathy-card-header");
+    expect(header.textContent).toContain("Telepathy · live run");
+    expect(header.className).toContain("bg-pr-merged/8");
+    expect(header.querySelector("svg")?.getAttribute("class")).toContain("text-pr-merged");
+    unmount();
+    renderCard({ liveness: { live: false, waiting: false } });
+    expect(screen.getByTestId("telepathy-card-header").textContent).toContain("Telepathy · run ended");
+    expect(screen.getByTestId("telepathy-card-header").textContent).not.toContain("live run");
+  });
+
+  it("takes Telepathy's accent on the border once nothing is asked of the person", () => {
+    renderCard({ telepathy: answered("run") });
+    expect(screen.getByTestId("telepathy-card").className).toContain("border-pr-merged/30");
+    expect(screen.getByTestId("telepathy-kind").className).toContain("bg-pr-merged/10");
+  });
+
+  it("is a labelled group that announces its state politely", () => {
+    const { unmount } = renderCard();
+    expect(screen.getByRole("group", { name: "Telepathy question from Lambda, live run" })).toBe(
+      screen.getByTestId("telepathy-card"),
+    );
+    expect(screen.getByTestId("telepathy-state").getAttribute("aria-live")).toBe("polite");
+    unmount();
+    renderCard({ telepathy: { ...base, kind: "share" }, liveness: { live: false, waiting: false } });
+    expect(screen.getByRole("group", { name: "Telepathy FYI from Lambda, run ended" })).toBeTruthy();
+  });
+
+  it("keeps every control keyboard reachable with a visible focus ring", () => {
+    renderCard();
+    const toggle = screen.getByTestId("telepathy-sensitive-toggle");
+    const box = input();
+    const send = screen.getByTestId("telepathy-send");
+    for (const control of [toggle, box, send]) {
+      expect(control.getAttribute("tabindex")).not.toBe("-1");
+      expect(control.className).toMatch(/focus-visible:(ring|border)/);
+    }
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("keeps a share calm, with the reply box behind Reply and no Sensitive toggle", async () => {

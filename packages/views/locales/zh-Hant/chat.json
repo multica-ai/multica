@@ -231,7 +231,9 @@
       "searching_code": "搜尋程式碼",
       "making_edits": "修改檔案",
       "searching_web": "搜尋網頁",
-      "fallback": "處理中"
+      "fallback": "處理中",
+      "telepathy_send": "正在傳送 Telepathy 訊息",
+      "telepathy_wait": "正在等你回覆"
     }
   },
   "list": {

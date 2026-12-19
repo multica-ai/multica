@@ -76,6 +76,26 @@ describe("InlineCommentRun", () => {
     expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · release checklist`);
   });
 
+  it("shows a Telepathy send as a Telepathy step and says so in the run's activity line", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "exec_command", input: { command: "pnpm test" } },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "exec_command", output: "ok" },
+      {
+        task_id: id, issue_id: "issue", seq: 3, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_send",
+        input: { message: "Which staging account?" },
+      },
+    ]);
+    setup(task());
+    const summary = await screen.findByText("Telepathy · Which staging account?");
+    expect(summary.closest("[data-run-summary]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    const step = await screen.findByTestId("telepathy-step");
+    expect(step).toHaveTextContent("Telepathy · live run");
+    expect(step).toHaveTextContent("Question");
+    expect(step).toHaveTextContent("Which staging account?");
+    expect(step.closest("summary")).not.toHaveTextContent("mcp__multica-telepathy__telepathy_send");
+  });
+
   it("places a delivered steer between the steps it arrived between", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "exec_command", input: { command: "cat login.tsx" }, created_at: "2026-09-07T00:00:05Z" },

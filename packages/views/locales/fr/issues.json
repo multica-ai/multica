@@ -2359,6 +2359,15 @@
     "reply": "Répondre",
     "send_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
     "not_allowed": "Vous ne pouvez pas répondre à l'exécution de {{name}}.",
-    "sensitive_reply_sent": "Réponse confidentielle envoyée à l'exécution"
+    "sensitive_reply_sent": "Réponse confidentielle envoyée à l'exécution",
+    "header_live": "Telepathy · exécution en cours",
+    "header_ended": "Telepathy · exécution terminée",
+    "group_ask_live": "Question Telepathy de {{name}}, exécution en cours",
+    "group_ask_ended": "Question Telepathy de {{name}}, exécution terminée",
+    "group_share_live": "Message pour info Telepathy de {{name}}, exécution en cours",
+    "group_share_ended": "Message pour info Telepathy de {{name}}, exécution terminée",
+    "step_waiting": "En attente de la réponse",
+    "marker_ask": "Question Telepathy",
+    "marker_share": "Pour info Telepathy"
   }
 }

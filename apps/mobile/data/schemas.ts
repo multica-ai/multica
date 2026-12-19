@@ -71,6 +71,42 @@ export const AttachmentSchema: z.ZodType<Attachment> = z.object({
 export const AttachmentListSchema = z.array(AttachmentSchema).default([]);
 export const EMPTY_ATTACHMENT_LIST: Attachment[] = [];
 
+// Telepathy (a live run's message to its person, and the person's reply).
+// Mirrors packages/core/api/schemas.ts: an unreadable `telepathy` parses to
+// undefined so the message renders as plain Markdown, an unknown enum value
+// degrades to a safe default (or to "absent" for delivery, which the card
+// then leaves unsaid), and a malformed nested reply never hides its message.
+const TelepathyDeliverySchema = z.enum(["wait", "run", "follow_up"]).optional().catch(undefined);
+
+const TelepathyReplyRecordSchema = z.object({
+  author_id: z.string().catch(""),
+  comment_id: z.string().nullish().catch(undefined).transform((v) => v ?? undefined),
+  chat_message_id: z.string().nullish().catch(undefined).transform((v) => v ?? undefined),
+  sensitive: z.boolean().catch(false),
+  delivery: TelepathyDeliverySchema,
+  replied_at: z.string().catch(""),
+}).loose();
+
+export const TelepathySchema = z.object({
+  id: z.string().min(1),
+  task_id: z.string().catch(""),
+  agent_id: z.string().catch(""),
+  source: z.enum(["tool", "marker"]).catch("tool"),
+  // An older server sends no kind; it and any unknown kind read as an ask.
+  kind: z.enum(["ask", "share"]).catch("ask"),
+  sensitive_reply: z.boolean().catch(false),
+  run_live: z.boolean().catch(false),
+  waiting: z.boolean().catch(false),
+  status: z.enum(["open", "answered"]).catch("open"),
+  reply: TelepathyReplyRecordSchema.nullish().catch(undefined).transform((v) => v ?? undefined),
+}).loose().nullable().optional().catch(undefined);
+
+export const TelepathyReplySchema = z.object({
+  telepathy_id: z.string().min(1),
+  sensitive: z.boolean().catch(false),
+  delivery: TelepathyDeliverySchema,
+}).loose().nullable().optional().catch(undefined);
+
 /** Comment write endpoints all return a full Comment. Used by createComment /
  *  updateComment / resolveComment / unresolveComment via fetchValidatedWith.
  *  Empty fallback yields `id: ""` so downstream code (the mutations'
@@ -93,6 +129,8 @@ export const CommentSchema = z.object({
   source_task_id: z.string().nullable().optional(),
   // Tombstone marker (#8296); a malformed value reads as a live comment.
   deleted_at: z.string().nullable().optional().catch(undefined),
+  telepathy: TelepathySchema,
+  telepathy_reply: TelepathyReplySchema,
 }).loose() as unknown as z.ZodType<Comment>;
 
 export const EMPTY_COMMENT: Comment = {
@@ -271,7 +309,9 @@ export const ChatMessageSchema: z.ZodType<ChatMessage> = z.object({
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
-  message_kind: z.enum(["message", "no_response", "wakeup"]).catch("message").optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "telepathy"]).catch("message").optional(),
+  telepathy: TelepathySchema,
+  telepathy_reply: TelepathyReplySchema,
   // One malformed optional suggestion must not erase an otherwise valid
   // conversation. The server validates these too; this is mixed-version and
   // corrupted-cache defense at the mobile boundary.

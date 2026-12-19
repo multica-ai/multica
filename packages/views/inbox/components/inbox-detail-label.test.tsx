@@ -164,3 +164,35 @@ describe("InboxDetailLabel in a truncated row", () => {
     expect(label.textContent).toMatch(/\S\s+\S/);
   });
 });
+
+describe("InboxDetailLabel Telepathy", () => {
+  it("leads with Telepathy's icon, accent and the kind, then the message", () => {
+    const { container, getByTestId } = render(
+      <InboxDetailLabel
+        item={item({ type: "telepathy", severity: "action_required", body: "Which region?" })}
+      />,
+    );
+    const label = getByTestId("telepathy-inbox-label");
+    expect(label.getAttribute("data-telepathy-kind")).toBe("ask");
+    expect(container.textContent).toBe(`${en.labels.telepathy_ask} · Which region?`);
+    expect(label.querySelector("svg")?.getAttribute("class")).toContain("text-pr-merged");
+    expect(label.querySelector("span")?.className).toContain("text-pr-merged-text");
+  });
+
+  it("reads a share from the kind detail or the info severity", () => {
+    const { container, unmount } = render(
+      <InboxDetailLabel item={item({ type: "telepathy", severity: "action_required", details: { kind: "share" } })} />,
+    );
+    expect(container.textContent).toBe(en.labels.telepathy_share);
+    unmount();
+    const second = render(<InboxDetailLabel item={item({ type: "telepathy", severity: "info" })} />);
+    expect(second.container.textContent).toBe(en.labels.telepathy_share);
+  });
+
+  it("says plain Telepathy when nothing names the kind", () => {
+    const { container } = render(
+      <InboxDetailLabel item={item({ type: "telepathy", severity: "attention" })} />,
+    );
+    expect(container.textContent).toBe(en.labels.telepathy);
+  });
+});

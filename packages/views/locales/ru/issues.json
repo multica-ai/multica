@@ -2555,6 +2555,15 @@
     "reply": "Ответить",
     "send_failed": "Не удалось отправить ответ. Попробуйте ещё раз.",
     "not_allowed": "Вы не можете отвечать в запуск {{name}}.",
-    "sensitive_reply_sent": "Конфиденциальный ответ отправлен в запуск"
+    "sensitive_reply_sent": "Конфиденциальный ответ отправлен в запуск",
+    "header_live": "Telepathy · текущий запуск",
+    "header_ended": "Telepathy · запуск завершён",
+    "group_ask_live": "Вопрос Telepathy от {{name}}, текущий запуск",
+    "group_ask_ended": "Вопрос Telepathy от {{name}}, запуск завершён",
+    "group_share_live": "Сообщение Telepathy к сведению от {{name}}, текущий запуск",
+    "group_share_ended": "Сообщение Telepathy к сведению от {{name}}, запуск завершён",
+    "step_waiting": "Ждёт ответа",
+    "marker_ask": "Вопрос Telepathy",
+    "marker_share": "Telepathy к сведению"
   }
 }

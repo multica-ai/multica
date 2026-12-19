@@ -1,3 +1,4 @@
+import { detectTelepathyToolCall, type TelepathyToolStep } from "@multica/core/telepathy";
 import type { TimelineItem } from "./build-timeline";
 
 /**
@@ -74,6 +75,15 @@ export const MIN_GROUP_SIZE = 3;
  */
 function isShellCall(step: TraceCallStep): boolean {
   return typeof step.call?.input?.command === "string";
+}
+
+/**
+ * The Telepathy send or wait a call made, or null for any other call. A
+ * Telepathy step is a message to the person, so it never folds into a group
+ * either: each one is something the reader came to find.
+ */
+export function telepathyCallStep(step: TraceCallStep): TelepathyToolStep | null {
+  return step.call ? detectTelepathyToolCall(step.call.tool ?? step.tool, step.call.input) : null;
 }
 
 function timeMs(iso: string | undefined): number | undefined {
@@ -183,6 +193,7 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
     if (
       step.kind === "call" &&
       !isShellCall(step) &&
+      !telepathyCallStep(step) &&
       (run.length === 0 || run[0]!.tool === step.tool)
     ) {
       run.push(step);
@@ -216,7 +227,7 @@ export function rowCalls(row: TraceRow): TraceCallStep[] {
 
 // ─── Lanes ──────────────────────────────────────────────────────────────────
 
-export type LaneSegmentKind = "tool" | "think" | "report" | "error";
+export type LaneSegmentKind = "tool" | "telepathy" | "think" | "report" | "error";
 
 export interface LaneSegment {
   /** ms from the run's start. */
@@ -237,6 +248,8 @@ export interface TraceLanes {
 interface Interval {
   start: number;
   end: number;
+  /** A Telepathy send or wait made up this span. */
+  telepathy?: boolean;
 }
 
 function mergeIntervals(intervals: Interval[]): Interval[] {
@@ -246,6 +259,7 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
     const prev = out[out.length - 1];
     if (prev && interval.start <= prev.end) {
       prev.end = Math.max(prev.end, interval.end);
+      prev.telepathy = prev.telepathy || interval.telepathy;
       continue;
     }
     out.push({ ...interval });
@@ -289,14 +303,17 @@ export function buildLanes(
     calls.push({
       start: Math.max(startMs, start),
       end: Math.min(endMs, end),
+      telepathy: telepathyCallStep(step) !== null,
     });
   }
 
   const merged = mergeIntervals(calls.filter((c) => c.end > c.start));
+  // A span holding a Telepathy call (a wait can run for minutes) takes
+  // Telepathy's accent, so time spent on the person's reply is visible.
   const tool: LaneSegment[] = merged.map((c) => ({
     startMs: c.start - startMs,
     durationMs: c.end - c.start,
-    kind: "tool",
+    kind: c.telepathy ? "telepathy" : "tool",
   }));
 
   // Model segments fill every gap the tools left, including the head and tail.

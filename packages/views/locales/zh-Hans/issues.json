@@ -2264,6 +2264,15 @@
     "reply": "回复",
     "send_failed": "回复没有发出，请重试。",
     "not_allowed": "你不能回复 {{name}} 的运行。",
-    "sensitive_reply_sent": "敏感回复已发送给运行"
+    "sensitive_reply_sent": "敏感回复已发送给运行",
+    "header_live": "Telepathy · 运行中",
+    "header_ended": "Telepathy · 运行已结束",
+    "group_ask_live": "来自 {{name}} 的 Telepathy 提问，运行中",
+    "group_ask_ended": "来自 {{name}} 的 Telepathy 提问，运行已结束",
+    "group_share_live": "来自 {{name}} 的 Telepathy 消息（供参考），运行中",
+    "group_share_ended": "来自 {{name}} 的 Telepathy 消息（供参考），运行已结束",
+    "step_waiting": "正在等待回复",
+    "marker_ask": "Telepathy 提问",
+    "marker_share": "Telepathy 供参考"
   }
 }
