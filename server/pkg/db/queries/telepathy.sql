@@ -1,4 +1,4 @@
--- Telepathy: a live run messages its person mid-turn (see migration 862).
+-- Telepathy: a live run messages its person mid-turn (see migration 904).
 
 -- name: CreateTelepathyMessage :one
 INSERT INTO telepathy_message (

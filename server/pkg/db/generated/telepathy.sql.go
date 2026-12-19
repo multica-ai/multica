@@ -38,7 +38,7 @@ type CreateTelepathyMessageParams struct {
 	SensitiveReply bool        `json:"sensitive_reply"`
 }
 
-// Telepathy: a live run messages its person mid-turn (see migration 862).
+// Telepathy: a live run messages its person mid-turn (see migration 904).
 func (q *Queries) CreateTelepathyMessage(ctx context.Context, arg CreateTelepathyMessageParams) (TelepathyMessage, error) {
 	row := q.db.QueryRow(ctx, createTelepathyMessage,
 		arg.ID,
