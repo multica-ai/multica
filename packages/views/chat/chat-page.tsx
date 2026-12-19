@@ -37,6 +37,7 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useFocusRequestAck } from "./components/use-chat-input-focus";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
@@ -87,6 +88,9 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isSurfaceActive,
   });
+  // The composer remounts under this page (narrow list ↔ conversation, the
+  // breakpoint); remember which focus request it already handled.
+  const inputFocus = useFocusRequestAck(c.focusInputRequest);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -156,6 +160,20 @@ export function ChatPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+
+  // An in-app pick that brought the person here (the command palette, the
+  // sidebar's Chat peek) left a composer focus intent. It is taken once the URL shows that chat, so the
+  // composer focuses for those picks but not for a page load, a reload,
+  // Back/Forward or a link from outside the app. Watching the intent too
+  // covers a pick of the chat that is already open.
+  const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (useChatStore.getState().takeComposerFocusIntent(urlSession, "page")) {
+      c.focusComposerAfterSwitch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the URL or the intent changes
+  }, [isCurrentChatRoute, workspaceSlug, urlSession, composerFocusIntent]);
 
   const listCollapsed = useListColumnCollapsed();
 
@@ -524,7 +542,8 @@ export function ChatPage() {
           projectContextUnsupported={c.projectContextUnsupported}
           onProjectChange={changeProjectContext}
           isProjectUpdating={c.isProjectUpdating}
-          focusRequest={c.focusInputRequest}
+          focusRequest={inputFocus.focusRequest}
+          onFocusRequestApplied={inputFocus.onFocusRequestApplied}
           annotations={annotations}
         />
       </ReplyComposer>

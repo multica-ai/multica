@@ -21,6 +21,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
@@ -777,6 +778,69 @@ describe("SearchCommand", () => {
       await waitFor(() => expect(renderedValues()).toEqual(["issue-settings"]), { timeout: 2000 });
       expect(api("searchProjects")).not.toHaveBeenCalled();
     });
+  });
+
+  describe("opening a chat", () => {
+    // The palette asks the Chat page to focus the picked chat's compose box.
+    // Other tests here run without a chat store, so register one only here.
+    const withChatStore = (run: () => Promise<void> | void) => async () => {
+      const memory = new Map<string, string>();
+      registerChatStore(
+        createChatStore({
+          storage: {
+            getItem: (k) => memory.get(k) ?? null,
+            setItem: (k, v) => void memory.set(k, v),
+            removeItem: (k) => void memory.delete(k),
+          },
+        }),
+      );
+      try {
+        await run();
+      } finally {
+        registerChatStore(null as unknown as Parameters<typeof registerChatStore>[0]);
+      }
+    };
+    const chats = [
+      { id: "chat-1", workspace_id: "ws-test", title: "Release triage", status: "active" },
+    ];
+
+    it(
+      "from a search result asks the Chat page to focus its compose box",
+      withChatStore(async () => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "triage");
+
+        const group = await screen.findByRole("group", { name: "Chats" });
+        fireEvent.click(within(group).getAllByRole("option")[0]!);
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusIntent).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
+
+    it(
+      "from Recent asks the Chat page to focus its compose box",
+      withChatStore(() => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        act(() => {
+          useRecentVisitsStore.getState().recordVisit("ws-test", { type: "chat", id: "chat-1" });
+        });
+        renderSearch();
+
+        fireEvent.click(screen.getByText("Release triage"));
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusIntent).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
   });
 
   describe("search results", () => {

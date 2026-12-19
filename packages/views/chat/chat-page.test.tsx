@@ -169,9 +169,24 @@ vi.mock("@multica/core/platform", async (importOriginal) => ({
 // committing the post-effect re-render (no React state changed), leaving the
 // DOM frozen on the first commit — which silently hides exactly the class of
 // bug the StrictMode regression below exists to catch.
+type FocusIntent = { sessionId: string; surface: "page" | "window"; at: number };
 const storeRef = vi.hoisted(() => ({
-  current: { activeSessionId: null as string | null },
+  current: {
+    activeSessionId: null as string | null,
+    composerFocusIntent: null as null | FocusIntent,
+  } as { activeSessionId: string | null; composerFocusIntent?: null | FocusIntent },
 }));
+const mockFocusAfterSwitch = vi.hoisted(() => vi.fn());
+// Same contract as the real store: taken by the named surface once it shows
+// the intent's chat; a mismatch leaves it pending.
+const mockTakeComposerFocusIntent = vi.hoisted(() =>
+  vi.fn((sessionId: string | null, surface: "page" | "window") => {
+    const intent = storeRef.current.composerFocusIntent;
+    if (!intent || intent.surface !== surface || intent.sessionId !== sessionId) return false;
+    storeRef.current = { ...storeRef.current, composerFocusIntent: null };
+    return true;
+  }),
+);
 const storeListeners = vi.hoisted(() => new Set<() => void>());
 const availableAgentsRef = vi.hoisted(() => ({ current: [] as Agent[] }));
 const agentsSettledRef = vi.hoisted(() => ({ current: true }));
@@ -196,7 +211,12 @@ vi.mock("@multica/core/chat", () => ({
   useChatStore: Object.assign(
     (selector?: (s: { activeSessionId: string | null }) => unknown) =>
       selector ? selector(storeRef.current) : storeRef.current,
-    { getState: () => storeRef.current },
+    {
+      getState: () => ({
+        ...storeRef.current,
+        takeComposerFocusIntent: mockTakeComposerFocusIntent,
+      }),
+    },
   ),
 }));
 
@@ -234,6 +254,7 @@ vi.mock("./components/use-chat-controller", async () => {
       restoreDraftRequest: null,
       handleRestoreDraftConsumed: vi.fn(),
       focusInputRequest: 0,
+      focusComposerAfterSwitch: mockFocusAfterSwitch,
       handleSend: vi.fn(),
       handleStop: vi.fn(),
       handleUploadFile: vi.fn(),
@@ -691,5 +712,78 @@ describe("ChatPage archive and session transitions", () => {
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
     expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage composer focus on in-app picks", () => {
+  const pick = (sessionId: string): FocusIntent => ({ sessionId, surface: "page", at: Date.now() });
+
+  it("focuses the compose box when an in-app pick lands on its chat", () => {
+    storeRef.current = { activeSessionId: null, composerFocusIntent: pick("session-5") };
+
+    renderPage("session=session-5");
+
+    expect(storeRef.current.activeSessionId).toBe("session-5");
+    expect(mockFocusAfterSwitch).toHaveBeenCalledTimes(1);
+    expect(storeRef.current.composerFocusIntent).toBeNull();
+  });
+
+  it("leaves focus alone for a page load, a reload or an outside link", () => {
+    renderPage("session=session-5");
+
+    expect(storeRef.current.activeSessionId).toBe("session-5");
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+  });
+
+  it("waits until the URL shows the picked chat", () => {
+    const { rerender } = renderPage("session=session-1");
+    storeRef.current = { ...storeRef.current, composerFocusIntent: pick("session-5") };
+    rerender();
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+
+    rerender({ search: "session=session-5" });
+
+    expect(mockFocusAfterSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it("focuses when the pick is the chat already open", () => {
+    const { rerender } = renderPage("session=session-5");
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+
+    storeRef.current = { ...storeRef.current, composerFocusIntent: pick("session-5") };
+    rerender();
+
+    expect(mockFocusAfterSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Back and Forward between chats alone", () => {
+    const { rerender } = renderPage("session=session-1");
+
+    rerender({ search: "session=session-2" });
+    rerender({ search: "session=session-1" });
+
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+  });
+
+  it("leaves an intent for the floating window to the window", () => {
+    storeRef.current = {
+      activeSessionId: null,
+      composerFocusIntent: { ...pick("session-5"), surface: "window" },
+    };
+
+    renderPage("session=session-5");
+
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+    expect(storeRef.current.composerFocusIntent).not.toBeNull();
+  });
+
+  it("takes no intent while another route is current", () => {
+    const { rerender } = renderPage("session=session-1");
+    rerender({ pathname: "/acme/issues", search: "" });
+    storeRef.current = { ...storeRef.current, composerFocusIntent: pick("session-1") };
+    rerender();
+
+    expect(mockFocusAfterSwitch).not.toHaveBeenCalled();
+    expect(storeRef.current.composerFocusIntent).not.toBeNull();
   });
 });

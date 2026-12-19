@@ -49,7 +49,7 @@ import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
-import { useChatInputFocus } from "./use-chat-input-focus";
+import { useChatInputFocus, useFocusRequestAck } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { ChatInput } from "./chat-input";
@@ -104,7 +104,17 @@ export function ChatWindow() {
   const windowRef = useRef<HTMLDivElement>(null);
   const newChatRequest = useChatStore((s) => s.newChatRequest);
   const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
-  const focusRequest = c.focusInputRequest + openFocusRequest;
+  const inputFocus = useFocusRequestAck(c.focusInputRequest + openFocusRequest);
+  // A bottom-bar chip that switches the open window to another chat leaves a
+  // composer focus intent for the window; take it once that chat is shown.
+  const composerFocusIntent = useChatStore((s) => s.composerFocusIntent);
+  useEffect(() => {
+    if (!isOpen) return;
+    if (useChatStore.getState().takeComposerFocusIntent(activeSessionId, "window")) {
+      c.focusComposerAfterSwitch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- take the intent when the open chat or the intent changes
+  }, [isOpen, activeSessionId, composerFocusIntent]);
 
   const annotations = useChatAnnotations({
     sessionId: activeSessionId,
@@ -479,7 +489,8 @@ export function ChatWindow() {
         }
         contextItems={contextItems}
         pageContext={pageContext}
-        focusRequest={focusRequest}
+        focusRequest={inputFocus.focusRequest}
+        onFocusRequestApplied={inputFocus.onFocusRequestApplied}
         annotations={annotations}
       />
     </motion.div>
