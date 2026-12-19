@@ -121,6 +121,9 @@ import {
   saveChatScroll,
   sentRowId,
 } from "./chat-view-memory";
+import { ChatTelepathyMessage } from "./chat-telepathy";
+import { TelepathySensitiveReply } from "../../common/telepathy-card";
+import { telepathyLivenessFromPendingChatTask } from "@multica/core/telepathy";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -824,6 +827,9 @@ export function ChatMessageList({
                     ? wakeupById.get(item.message.wakeup_id)
                     : undefined}
                   createdWakeups={createdWakeups}
+                  telepathyLive={item.kind === "message" && item.message.telepathy
+                    ? telepathyLivenessFromPendingChatTask(item.message.telepathy, pendingTask).live
+                    : undefined}
                   hideActiveWakeupTiming={hideActiveWakeupCards}
                   onResendMessage={onResendMessage}
                   agentId={agentId}
@@ -959,6 +965,7 @@ const MessageBubble = memo(function MessageBubble({
   onRetryWakeup,
   onRetryProjectCheckin,
   retryTarget,
+  telepathyLive,
 }: {
   item: ChatRenderItem;
   sessionId?: string | null;
@@ -994,6 +1001,8 @@ const MessageBubble = memo(function MessageBubble({
   onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   retryTarget?: FailureRetryTarget;
+  /** For a Telepathy message: whether the run that sent it is still live. */
+  telepathyLive?: boolean;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
@@ -1024,6 +1033,29 @@ const MessageBubble = memo(function MessageBubble({
   // A wakeup or project check-in turn's input is the runtime's, not something the person wrote.
   if (message.message_kind === "wakeup" || message.message_kind === "project_checkin") {
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
+  }
+
+  // A running turn's message to the person, with its own reply box.
+  if (message.role === "assistant" && message.telepathy) {
+    const live = telepathyLive ?? message.telepathy.run_live;
+    return (
+      <ChatTelepathyMessage
+        message={message}
+        telepathy={message.telepathy}
+        liveness={{ live, waiting: live && message.telepathy.waiting }}
+      />
+    );
+  }
+
+  // The stored text of a sensitive reply is a placeholder; say what it was.
+  if (message.role === "user" && message.telepathy_reply?.sensitive) {
+    return (
+      <div className="flex justify-end">
+        <div data-mc="chat-bubble" className="rounded-2xl bg-muted px-3.5 py-2 text-body max-w-[80%] break-words">
+          <TelepathySensitiveReply />
+        </div>
+      </div>
+    );
   }
 
   // System notices written into a Project main chat (e.g. Lead Agent swap,

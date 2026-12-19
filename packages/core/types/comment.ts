@@ -1,3 +1,5 @@
+import type { TelepathyFields } from "./telepathy";
+
 export type CommentType = "comment" | "status_change" | "progress_update" | "system";
 
 // `system` is used by platform-generated rows (e.g. the parent-issue
@@ -96,7 +98,7 @@ export interface CommentReplyActionFields {
   reply_actions_text?: string | null;
 }
 
-export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
+export interface Comment extends AgentQuestionFields, CommentReplyActionFields, TelepathyFields {
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;

@@ -102,6 +102,7 @@ import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
+import { isTelepathyCarrier } from "./issue-telepathy";
 import { getSecretScanningExtension } from "../../extensions";
 
 function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
@@ -1163,8 +1164,10 @@ function CommentRowImpl({
   // A message that steered a run is part of that run's input: it cannot be
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
-  // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
+  // A question and its answer, like a Telepathy message and its reply, are a
+  // recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && !entry.telepathy && !entry.telepathy_reply && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Right-click on the comment opens its ⋯ menu at the cursor; links, images
@@ -1352,7 +1355,7 @@ function CommentRowImpl({
             commentId={entry.id}
             content={commentVisibleText(entry)}
             hasDraftAnnotations={hasDraftAnnotations}
-            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
+            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry) || isTelepathyCarrier(entry)}
             onOverflowChange={setIsFoldableBody}
             className={REPLY_BODY_INSET}
           >
@@ -1666,8 +1669,10 @@ function CommentCardImpl({
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
-  // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
+  // A question and its answer, like a Telepathy message and its reply, are a
+  // recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && !entry.telepathy && !entry.telepathy_reply && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rowMenu = useRowMenu();
@@ -2210,7 +2215,7 @@ function CommentCardImpl({
                   commentId={entry.id}
                   content={commentVisibleText(entry)}
                   hasDraftAnnotations={rootHasDraftAnnotations}
-                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
+                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry) || isTelepathyCarrier(entry)}
                   onOverflowChange={setIsRootFoldableBody}
                   className={ROOT_BODY_INDENT}
                 >

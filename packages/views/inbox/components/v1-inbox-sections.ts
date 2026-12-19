@@ -103,6 +103,9 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
+  // A running agent asks the viewer something. One that only informs them has
+  // the severity "info" and is news (`isV1NeedsMeInboxItem`).
+  telepathy: "ask",
   // Someone called the viewer by name.
   mentioned: "ask",
   doc_mentioned: "ask",
@@ -159,9 +162,15 @@ type ClassifiedItem = Pick<
 export function isV1NeedsMeInboxItem(item: ClassifiedItem, now = Date.now()): boolean {
   if (item.details?.squad_handoff === "true") return false;
   if (inboxSnoozeReturnedAt(item, now) !== null) return true;
+  if (item.type === "telepathy") return isTelepathyAsk(item);
   // A newer server can send a type this client does not know.
   const kind: "ask" | "news" | undefined = V1_INBOX_ITEM_KIND[item.type];
   return kind ? kind === "ask" : item.severity === "action_required";
+}
+
+/** Whether a running agent asked the viewer something, instead of telling them. */
+function isTelepathyAsk(item: Pick<InboxItem, "type" | "severity">): boolean {
+  return item.type === "telepathy" && item.severity === "action_required";
 }
 
 /**
@@ -238,7 +247,9 @@ export function buildV1InboxPlacement({
     // question aside by commenting to put an agent to work, which only the server
     // can tell apart. A dismissed card is an ordinary personal follow-up.
     const isQuestion = item.type === "agent_question";
-    const isRequest = isAppRequest || isQuestion;
+    // A Telepathy ask comes from a run that is still going and waiting for the
+    // reply, so putting another agent to work leaves it where it is.
+    const isRequest = isAppRequest || isQuestion || isTelepathyAsk(item);
     if (isQuestion) {
       if (item.details?.squad_handoff !== "true") {
         questionCounts.set(item.issue_id, (questionCounts.get(item.issue_id) ?? 0) + 1);
@@ -259,7 +270,9 @@ export function buildV1InboxPlacement({
       }
       needsMeIssueIds.add(item.issue_id);
       asks.set(item.id, isRequest ? "request" : "follow_up");
-    } else if (isV1ResultInboxItem(item)) {
+    } else if (isV1ResultInboxItem(item) || item.type === "telepathy") {
+      // Telepathy always comes from a run that is still going, so its news would
+      // otherwise stay out of sight in Working.
       const stillOpen = openRow?.section === "updates" && openRow.key === item.issue_id;
       if (item.read !== true || stillOpen) heldUpdates.add(item.issue_id);
     }

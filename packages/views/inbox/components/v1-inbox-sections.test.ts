@@ -72,6 +72,17 @@ function place(
 const issuesOf = (items: readonly InboxItem[]) => items.map((item) => item.issue_id);
 
 describe("v1-inbox-sections", () => {
+  it("keeps a Telepathy message in sight while the run that sent it goes on", () => {
+    const ask = makeItem({ id: "ask", issue_id: "asked", type: "telepathy", severity: "action_required" });
+    const share = makeItem({ id: "share", issue_id: "told", type: "telepathy", severity: "info" });
+    const readShare = makeItem({ id: "read", issue_id: "read", type: "telepathy", severity: "info", read: true });
+    const items = [ask, share, readShare];
+    const placement = place(items, { active: ["asked", "told", "read"] });
+    const { needsMe, updates, working } = partitionV1InboxItems(items, placement);
+    expect([issuesOf(needsMe), issuesOf(updates), issuesOf(working)]).toEqual([["asked"], ["told"], ["read"]]);
+    expect(placement.asks.get("ask")).toBe("request");
+  });
+
   it("moves issue-backed active items into working and keeps idle + non-issue news in updates", () => {
     const items = [
       makeItem({ id: "i1", issue_id: "issue-running", read: false }),

@@ -1236,6 +1236,45 @@ const AttachmentSchema = z.object({
   ...AttachmentImageFields,
 }).loose();
 
+// Telepathy (a live run's message to its person, and the person's reply).
+// Lenient on purpose: an unreadable `telepathy` parses to undefined so the
+// message renders as plain Markdown, an unknown enum value degrades to a safe
+// default (or to "absent" for delivery, which the UI then leaves unsaid), and
+// a malformed nested reply never hides the message that carries it.
+const TelepathyDeliverySchema = z.enum(["wait", "run", "follow_up"]).optional().catch(undefined);
+
+const TelepathyReplyRecordSchema = z.object({
+  author_id: z.string().catch(""),
+  comment_id: z.string().nullish().catch(undefined).transform((v) => v ?? undefined),
+  chat_message_id: z.string().nullish().catch(undefined).transform((v) => v ?? undefined),
+  sensitive: z.boolean().catch(false),
+  delivery: TelepathyDeliverySchema,
+  replied_at: z.string().catch(""),
+}).loose();
+
+const TelepathySchema = z.object({
+  id: z.string().min(1),
+  task_id: z.string().catch(""),
+  agent_id: z.string().catch(""),
+  source: z.enum(["tool", "marker"]).catch("tool"),
+  sensitive_reply: z.boolean().catch(false),
+  run_live: z.boolean().catch(false),
+  waiting: z.boolean().catch(false),
+  status: z.enum(["open", "answered"]).catch("open"),
+  reply: TelepathyReplyRecordSchema.nullish().catch(undefined).transform((v) => v ?? undefined),
+}).loose().nullable().optional().catch(undefined);
+
+const TelepathyReplySchema = z.object({
+  telepathy_id: z.string().min(1),
+  sensitive: z.boolean().catch(false),
+  delivery: TelepathyDeliverySchema,
+}).loose().nullable().optional().catch(undefined);
+
+const telepathyFields = {
+  telepathy: TelepathySchema,
+  telepathy_reply: TelepathyReplySchema,
+};
+
 const ChatQuickActionSchema = z.object({
   label: z.string(),
   prompt: z.string(),
@@ -1263,7 +1302,7 @@ export const ChatMessageSchema = z.object({
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "project_notice", "project_kickoff", "project_checkin"])
+    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "project_notice", "project_kickoff", "project_checkin", "telepathy"])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion
@@ -1271,6 +1310,7 @@ export const ChatMessageSchema = z.object({
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
   quoted_message: ChatQuotedMessageSchema,
+  ...telepathyFields,
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -1483,6 +1523,7 @@ const TimelineEntrySchema = z.object({
   // comment instead of failing the whole timeline.
   deleted_at: z.string().nullable().optional().catch(undefined),
   ...agentQuestionFields,
+  ...telepathyFields,
   coalesced_count: z.number().optional(),
 }).loose();
 
@@ -1738,6 +1779,7 @@ export const CommentSchema = z.object({
   quick_action_id: z.string().nullable().optional(),
   deleted_at: z.string().nullable().optional().catch(undefined),
   ...agentQuestionFields,
+  ...telepathyFields,
 }).loose();
 
 export const CommentsListSchema = z.array(CommentSchema);
@@ -3066,6 +3108,7 @@ const ChatLastMessageSchema = z.object({
     "project_notice",
     "project_kickoff",
     "project_checkin",
+    "telepathy",
   ]).optional().catch(undefined),
 }).loose();
 
@@ -3248,6 +3291,17 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
   queued: z.boolean().optional().catch(undefined),
   created_at: z.string().min(1),
   attachment_ids: z.array(z.string()).nullish().transform((ids) => ids ?? undefined),
+}).loose();
+
+// Response of a Telepathy reply in chat (POST /api/chat/sessions/{id}/messages
+// with `telepathy_reply`). Only the new message id is required: a reply the
+// agent was waiting for, or one added to the live run, starts no task, so
+// `task_id` is optional here unlike an ordinary send.
+export const TelepathyChatReplyResponseSchema = z.object({
+  message_id: z.string().min(1),
+  task_id: z.string().nullish().catch(undefined).transform((v) => v || undefined),
+  created_at: z.string().nullish().catch(undefined).transform((v) => v || undefined),
+  telepathy_reply: TelepathyReplySchema.transform((v) => v ?? undefined),
 }).loose();
 
 // `started` is the only field the flow branches on, and a malformed response
