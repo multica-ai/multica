@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -734,12 +735,21 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	dbfx.Member(t, ws, owner, "owner")
 	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"workspace_id": ws, "owner_id": owner})
 	chat := dbfx.ChatSession(t, agent, testutil.Cols{"workspace_id": ws, "creator_id": userID})
-	attID := uuid.Must(uuid.NewV7()).String()
-	fileKey := "workspaces/" + ws + "/" + attID + ".pdf"
-	dbfx.Insert(t, "attachment", testutil.Cols{
-		"id": attID, "workspace_id": ws, "uploader_type": "member", "uploader_id": userID, "chat_session_id": chat,
-		"filename": "notes.pdf", "url": "https://cdn.example.com/" + fileKey, "content_type": "application/pdf", "size_bytes": 10,
-	})
+	// A file still in the composer, and one sent with a message: the
+	// message's foreign key still cascades to its files, so this also checks
+	// they are read before the message goes.
+	message := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": "see attached"})
+	var fileKeys []string
+	for _, messageID := range []any{nil, message} {
+		attID := uuid.Must(uuid.NewV7()).String()
+		fileKey := "workspaces/" + ws + "/" + attID + ".pdf"
+		dbfx.Insert(t, "attachment", testutil.Cols{
+			"id": attID, "workspace_id": ws, "uploader_type": "member", "uploader_id": userID, "chat_session_id": chat, "chat_message_id": messageID,
+			"filename": "notes.pdf", "url": "https://cdn.example.com/" + fileKey, "content_type": "application/pdf", "size_bytes": 10,
+		})
+		fileKeys = append(fileKeys, fileKey)
+	}
+	slices.Sort(fileKeys)
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 
 	h.RunAccountDeletionCleanup(ctx, deletion.ID)
@@ -751,8 +761,8 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0] != fileKey {
-		t.Fatalf("pending objects = %v, want the chat file", pending)
+	if !slices.Equal(slices.Sorted(slices.Values(pending)), fileKeys) {
+		t.Fatalf("pending objects = %v, want the chat files %v", pending, fileKeys)
 	}
 
 	// A run that saw an error from a commit that did land rewrites the report
@@ -772,8 +782,8 @@ func TestAccountDeletionRetriesChatFilesUntilStorageConfirms(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if strings.Join(store.deleted, ",") != fileKey {
-		t.Fatalf("deleted objects = %v, want the chat file", store.deleted)
+	if !slices.Equal(slices.Sorted(slices.Values(store.deleted)), fileKeys) {
+		t.Fatalf("deleted objects = %v, want the chat files %v", store.deleted, fileKeys)
 	}
 	if pending, _ := h.Queries.GetAccountDeletionPendingObjects(ctx, deletion.ID); len(pending) != 0 {
 		t.Fatalf("pending objects after a confirmed delete = %v", pending)

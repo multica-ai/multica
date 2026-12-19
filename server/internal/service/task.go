@@ -3704,15 +3704,25 @@ func deleteUserChatInput(ctx context.Context, qtx *db.Queries, inputOwnerID pgty
 	if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, inputOwnerID); err != nil {
 		return db.ChatMessage{}, nil, fmt.Errorf("release onboarding kickoff: %w", err)
 	}
-	deleted, err := qtx.DeleteUserChatMessageByTask(ctx, inputOwnerID)
+	input, err := qtx.LockUserChatInputByTask(ctx, inputOwnerID)
 	if err != nil {
 		return db.ChatMessage{}, nil, err
 	}
-	urls, err := qtx.DeleteChatMessageAttachments(ctx, []pgtype.UUID{deleted.ID})
+	if len(input) == 0 {
+		return db.ChatMessage{}, nil, pgx.ErrNoRows
+	}
+	ids := make([]pgtype.UUID, len(input))
+	for i, message := range input {
+		ids[i] = message.ID
+	}
+	urls, err := qtx.DeleteChatMessageAttachments(ctx, ids)
 	if err != nil {
 		return db.ChatMessage{}, nil, fmt.Errorf("delete chat input attachments: %w", err)
 	}
-	return deleted, urls, nil
+	if err := qtx.DeleteChatMessagesByID(ctx, ids); err != nil {
+		return db.ChatMessage{}, nil, err
+	}
+	return input[0], urls, nil
 }
 
 func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.AgentTaskQueue, opts CancelTaskOptions) *CancelledChatMessageResult {

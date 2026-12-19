@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -52,7 +53,8 @@ func smallAggregateRefs() []testutil.Reference {
 }
 
 // fkFreeEnv is a handler on a migrated database of the test's own, with the
-// small-aggregate foreign keys dropped and one workspace in it.
+// small-aggregate foreign keys dropped (unless kept on purpose) and one
+// workspace in it.
 type fkFreeEnv struct {
 	h         *Handler
 	pool      *pgxpool.Pool
@@ -66,6 +68,11 @@ type fkFreeEnv struct {
 }
 
 func newFKFreeEnv(t *testing.T) *fkFreeEnv {
+	t.Helper()
+	return newSmallAggregateEnv(t, true)
+}
+
+func newSmallAggregateEnv(t *testing.T, dropForeignKeys bool) *fkFreeEnv {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("database not available")
@@ -89,10 +96,12 @@ func newFKFreeEnv(t *testing.T) *fkFreeEnv {
 		"installer_user_id":    e.userID,
 	})
 
-	e.fx.DropForeignKeys(t, smallAggregateRefs()...)
+	if dropForeignKeys {
+		e.fx.DropForeignKeys(t, smallAggregateRefs()...)
+	}
 	for _, ref := range smallAggregateRefs() {
-		if fk := e.fx.ForeignKey(t, ref); fk != "" {
-			t.Fatalf("%s is still enforced by %s", ref, fk)
+		if fk := e.fx.ForeignKey(t, ref); (fk != "") == dropForeignKeys {
+			t.Fatalf("%s: foreign key %q, want dropped=%v", ref, fk, dropForeignKeys)
 		}
 	}
 
@@ -108,7 +117,11 @@ func newFKFreeEnv(t *testing.T) *fkFreeEnv {
 }
 
 func (e *fkFreeEnv) request(method, path string, params ...string) *http.Request {
-	req := httptest.NewRequest(method, path, nil)
+	return e.requestWithBody(method, path, nil, params...)
+}
+
+func (e *fkFreeEnv) requestWithBody(method, path string, body io.Reader, params ...string) *http.Request {
+	req := httptest.NewRequest(method, path, body)
 	req.Header.Set("X-User-ID", e.userID)
 	req.Header.Set("X-Workspace-ID", e.wsID)
 	req = withURLParams(req, params...)
@@ -174,6 +187,8 @@ func TestSmallAggregateDeletes_CleanUpWithoutForeignKeys(t *testing.T) {
 			})
 			e.attachment(t, testutil.Cols{"chat_session_id": session})
 			e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": message})
+			// An agent's file is bound to its message only.
+			e.attachment(t, testutil.Cols{"chat_message_id": message, "task_id": task})
 			e.fx.Insert(t, "lark_chat_session_binding", testutil.Cols{
 				"chat_session_id": session, "installation_id": e.larkAppID, "lark_chat_id": "oc_" + session, "lark_chat_type": "p2p",
 			})
@@ -200,7 +215,7 @@ func TestSmallAggregateDeletes_CleanUpWithoutForeignKeys(t *testing.T) {
 		} {
 			e.requireReferences(t, ref, want, kept.session)
 		}
-		e.requireReferences(t, attachmentMessageRef, 1, kept.message)
+		e.requireReferences(t, attachmentMessageRef, 2, kept.message)
 	})
 
 	t.Run("chat message", func(t *testing.T) {
@@ -399,4 +414,102 @@ func TestSmallAggregateDeletes_CleanUpWithoutForeignKeys(t *testing.T) {
 			t.Errorf("the remaining member's Lark binding: %d rows, want 1", n)
 		}
 	})
+}
+
+// Every delete path that removes files reads their URLs before their rows go,
+// both while the foreign keys still cascade (until MUL-11576 drops them) and
+// once they no longer do. A URL missed here is a stored object nobody deletes.
+func TestSmallAggregateDeletes_ReturnEveryFileURL(t *testing.T) {
+	for _, keys := range []struct {
+		name string
+		drop bool
+	}{{"with foreign keys", false}, {"without foreign keys", true}} {
+		t.Run(keys.name, func(t *testing.T) {
+			e := newSmallAggregateEnv(t, keys.drop)
+			ctx := context.Background()
+
+			t.Run("chat session", func(t *testing.T) {
+				session := e.fx.ChatSession(t, e.agentID)
+				task := e.task(t, testutil.Cols{"chat_session_id": session})
+				message := func(role string) string {
+					return e.fx.Insert(t, "chat_message", testutil.Cols{
+						"chat_session_id": session, "role": role, "content": role, "task_id": task,
+					})
+				}
+				input, reply := message("user"), message("assistant")
+				_, draft := e.attachment(t, testutil.Cols{"chat_session_id": session})
+				_, sent := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": input})
+				_, replied := e.attachment(t, testutil.Cols{"chat_message_id": reply, "task_id": task})
+
+				var urls []string
+				if err := e.inTx(t, ctx, func(q *db.Queries) error {
+					s, err := q.GetChatSession(ctx, parseUUID(session))
+					if err != nil {
+						return err
+					}
+					out, err := deleteChatSessionRows(ctx, q, s)
+					urls = out.AttachmentURLs
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				requireSameURLs(t, urls, draft, sent, replied)
+			})
+
+			t.Run("chat input", func(t *testing.T) {
+				session := e.fx.ChatSession(t, e.agentID)
+				head := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil,
+					"created_at": testutil.Raw("now() - interval '1 minute'")})
+				followUp := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil})
+				for _, task := range []string{head, followUp} {
+					e.fx.Insert(t, "chat_message", testutil.Cols{
+						"chat_session_id": session, "role": "user", "content": "queued", "task_id": task,
+					})
+				}
+				removed := e.fx.Insert(t, "chat_message", testutil.Cols{
+					"chat_session_id": session, "role": "user", "content": "queued too", "task_id": followUp,
+				})
+				_, first := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
+				_, second := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
+
+				urls, err := e.h.TaskService.CancelQueuedChatTasks(ctx, parseUUID(session), parseUUID(e.agentID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireSameURLs(t, urls, first, second)
+			})
+
+			t.Run("comment", func(t *testing.T) {
+				issue := e.fx.Issue(t, "Comment files")
+				parent := e.fx.Comment(t, issue, "parent")
+				leaf := e.fx.Comment(t, issue, "leaf", testutil.Cols{"parent_id": parent})
+				_, parentURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": parent})
+				_, leafURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": leaf})
+
+				// With a reply, the parent becomes a tombstone.
+				out, err := e.h.deleteComment(ctx, parseUUID(parent), parseUUID(e.wsID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireSameURLs(t, out.AttachmentURLs, parentURL)
+				// The leaf is removed, and its parent's tombstone with it.
+				out, err = e.h.deleteComment(ctx, parseUUID(leaf), parseUUID(e.wsID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(out.RemovedIDs) != 2 {
+					t.Fatalf("removed %d comments, want the leaf and its parent's tombstone", len(out.RemovedIDs))
+				}
+				requireSameURLs(t, out.AttachmentURLs, leafURL)
+			})
+		})
+	}
+}
+
+func requireSameURLs(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+	if !slices.Equal(got, want) {
+		t.Errorf("file URLs = %v, want %v", got, want)
+	}
 }

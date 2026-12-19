@@ -486,19 +486,24 @@ FOR UPDATE;
 -- LockChatSessionForDelete, that has already cancelled any in-flight tasks
 -- (see CancelAgentTasksByChatSession) so the daemon does not keep running work
 -- whose result has nowhere to land, and that has removed everything keyed by
--- the session: DeleteChatMessagesBySession, DeleteChatSessionAttachments,
+-- the session: DeleteChatSessionAttachments, DeleteChatMessagesBySession,
 -- DetachTasksFromChatSession and DeleteLegacyLarkChatSessionRows replace the
 -- legacy foreign keys' delete actions (MUL-11572). workspace_id in the WHERE
 -- clause is a SQL-layer tenant guard; see DeleteIssue.
 DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 
--- name: DeleteChatMessagesBySession :many
--- Replaces the ON DELETE CASCADE of chat_message.chat_session_id. Returns the
--- deleted ids for DeleteChatSessionAttachments: deleting a message waits for
--- any writer that locked it to bind an attachment, so the attachment delete
--- that follows sees what that writer committed.
-DELETE FROM chat_message WHERE chat_session_id = $1
-RETURNING id;
+-- name: LockChatMessagesBySession :many
+-- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
+-- a writer that locked a message to bind a file, so the attachment delete
+-- that follows sees what that writer committed. The files go before the
+-- messages: while attachment.chat_message_id still cascades, deleting the
+-- messages first would take the files with them before their URLs are read.
+SELECT id FROM chat_message WHERE chat_session_id = $1
+FOR UPDATE;
+
+-- name: DeleteChatMessagesBySession :exec
+-- Replaces the ON DELETE CASCADE of chat_message.chat_session_id.
+DELETE FROM chat_message WHERE chat_session_id = $1;
 
 -- name: DeleteChatSessionAttachments :many
 -- Replaces the ON DELETE CASCADE of attachment.chat_session_id and, for the
@@ -819,19 +824,24 @@ WHERE task.id = @task_id
   AND (task.fire_at IS NULL OR task.fire_at < pending.max_until)
 RETURNING task.*;
 
--- name: DeleteUserChatMessageByTask :one
--- Deletes the MEMBER-TYPED input of a cancelled/edited turn.
+-- name: LockUserChatInputByTask :many
+-- Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
+-- delete with DeleteChatMessagesByID. Locking first lets the caller delete the
+-- input's files before the rows (MUL-11572): while attachment.chat_message_id
+-- still cascades, deleting a row first would take its files with it before
+-- their URLs are read, and once it no longer does, the lock waits for a
+-- writer binding a file to it.
 --
 -- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 -- first real turn owns two user rows — the member's message and the adopted
 -- kickoff — so an unqualified delete would take the kickoff with it. That row
 -- is the only copy of the onboarding context and of "you have already greeted
 -- them", so losing it makes Mika introduce herself a second time, and the
--- RETURNING row would be an arbitrary one of the two: cancel could hand the
+-- restored row would be an arbitrary one of the two: cancel could hand the
 -- member the product's internal prompt as their restored draft, and silently
 -- drop what they actually typed. Callers release the kickoff separately
 -- (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
-DELETE FROM chat_message AS message
+SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
   AND message.message_kind <> 'onboarding_kickoff'
@@ -843,7 +853,10 @@ WHERE message.task_id = $1
       SELECT 1 FROM chat_task_supplement s
       WHERE s.message_id = message.id AND s.status <> 'requeued'
   )
-RETURNING message.*;
+FOR UPDATE OF message;
+
+-- name: DeleteChatMessagesByID :exec
+DELETE FROM chat_message WHERE id = ANY(@ids::uuid[]);
 
 -- name: ReleaseOnboardingKickoffFromTask :exec
 -- Hands an adopted kickoff on to the session's next un-started turn when its

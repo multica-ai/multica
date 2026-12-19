@@ -2208,8 +2208,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// or the comment replied to was (CreateComment then writes nothing).
 		if parentID.Valid {
 			if _, getErr := h.Queries.GetComment(r.Context(), parentID); errors.Is(getErr, pgx.ErrNoRows) {
-				writeError(w, http.StatusBadRequest, "invalid parent comment")
-				return
+				if _, issueErr := h.Queries.GetIssue(r.Context(), issue.ID); issueErr == nil {
+					writeError(w, http.StatusBadRequest, "invalid parent comment")
+					return
+				}
 			}
 		}
 		writeError(w, http.StatusNotFound, "issue not found")
@@ -4543,6 +4545,16 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 
+	// The target's files and reactions go whether it is removed or
+	// tombstoned (no foreign key cascades them any more, MUL-11572). Delete
+	// them before the row: while the keys remain, deleting the row first would
+	// cascade the files away before their URLs are read. The target is locked,
+	// so nothing can add one.
+	out.AttachmentURLs, err = deleteCommentChildren(ctx, qtx, target.WorkspaceID, []pgtype.UUID{target.ID})
+	if err != nil {
+		return out, err
+	}
+
 	if hasReplies {
 		tombstone, err := qtx.TombstoneComment(ctx, db.TombstoneCommentParams{
 			ID:          target.ID,
@@ -4585,23 +4597,15 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		}
 	}
 
-	// The target's children go whether it was removed or tombstoned. A pruned
-	// tombstone has none left (its own delete cleared them, and
-	// withLiveCommentLock keeps new ones off it), but it costs nothing to say
-	// so in the same statements. Every comment involved is locked by now.
-	cleared := append([]pgtype.UUID{target.ID}, out.RemovedIDs...)
-	out.AttachmentURLs, err = qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
-		CommentIds:  cleared,
-		WorkspaceID: target.WorkspaceID,
-	})
-	if err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
-		CommentIds:  cleared,
-		WorkspaceID: target.WorkspaceID,
-	}); err != nil {
-		return out, err
+	// A pruned tombstone has no files or reactions left: its own delete
+	// cleared them, and withLiveCommentLock keeps new ones off it. Clear them
+	// anyway, as its foreign keys did.
+	if len(out.RemovedIDs) > 1 {
+		urls, err := deleteCommentChildren(ctx, qtx, target.WorkspaceID, out.RemovedIDs[1:])
+		if err != nil {
+			return out, err
+		}
+		out.AttachmentURLs = append(out.AttachmentURLs, urls...)
 	}
 	// Runs that named a removed comment as their trigger stay as history.
 	if len(out.RemovedIDs) > 0 {
@@ -4646,6 +4650,25 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 	return out, nil
+}
+
+// deleteCommentChildren deletes the files and reactions of comments the caller
+// has locked, returning the files' storage URLs for cleanup after commit.
+func deleteCommentChildren(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID, commentIDs []pgtype.UUID) ([]string, error) {
+	urls, err := qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	}); err != nil {
+		return nil, err
+	}
+	return urls, nil
 }
 
 // retriggerCancelledTaskSurvivors repairs the surviving inputs from a

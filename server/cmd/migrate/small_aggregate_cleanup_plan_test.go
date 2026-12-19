@@ -69,7 +69,13 @@ func TestSmallAggregateCleanupUsesIndexes(t *testing.T) {
 		want []string
 	}{
 		{
-			file: "chat.sql", header: "DeleteChatMessagesBySession :many",
+			file: "chat.sql", header: "LockChatMessagesBySession :many",
+			args:    func(p string) *strings.Replacer { return strings.NewReplacer("$1", "md5('session-"+p+"')::uuid") },
+			generic: strings.NewReplacer(),
+			want:    []string{"(chat_session_id = "},
+		},
+		{
+			file: "chat.sql", header: "DeleteChatMessagesBySession :exec",
 			args:    func(p string) *strings.Replacer { return strings.NewReplacer("$1", "md5('session-"+p+"')::uuid") },
 			generic: strings.NewReplacer(),
 			want:    []string{"(chat_session_id = "},

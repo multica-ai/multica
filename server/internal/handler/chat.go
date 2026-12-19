@@ -936,12 +936,14 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	}
 	out.CancelledAppRequests = cancelledAppRequests
 
-	// No foreign key cleans up after the session (MUL-11572). The messages go
-	// first: deleting one waits for a writer that locked it to bind a file, so
-	// the attachment delete after it sees that file.
-	messageIDs, err := qtx.DeleteChatMessagesBySession(ctx, session.ID)
+	// No foreign key cleans up after the session (MUL-11572). Lock the
+	// messages, delete the files, then the messages: the lock waits for a
+	// writer binding a file to a message, and while the keys remain, deleting
+	// the messages first would cascade their files away before the URLs are
+	// read.
+	messageIDs, err := qtx.LockChatMessagesBySession(ctx, session.ID)
 	if err != nil {
-		return out, chatDeleteStepError{"failed to delete chat messages", err}
+		return out, chatDeleteStepError{"failed to lock chat messages", err}
 	}
 	out.AttachmentURLs, err = qtx.DeleteChatSessionAttachments(ctx, db.DeleteChatSessionAttachmentsParams{
 		ChatSessionID:  session.ID,
@@ -949,6 +951,9 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	})
 	if err != nil {
 		return out, chatDeleteStepError{"failed to delete chat attachments", err}
+	}
+	if err := qtx.DeleteChatMessagesBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat messages", err}
 	}
 	if err := qtx.DetachTasksFromChatSession(ctx, session.ID); err != nil {
 		return out, chatDeleteStepError{"failed to detach chat session tasks", err}

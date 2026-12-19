@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -52,6 +53,21 @@ func smallAggregateWriteRaces(e *fkFreeEnv) []parentWriteRace {
 		return err
 	}
 
+	// An agent's reply in a chat, which the agent binds its files to.
+	reply := func(t *testing.T) string {
+		session := chatSession(t)
+		return e.fx.Insert(t, "chat_message", testutil.Cols{
+			"chat_session_id": session, "role": "assistant", "content": "reply", "task_id": e.task(t, testutil.Cols{"chat_session_id": session}),
+		})
+	}
+	deleteReplyChat := func(ctx context.Context, qtx *db.Queries, id string) error {
+		message, err := qtx.GetChatMessage(ctx, parseUUID(id))
+		if err != nil {
+			return err
+		}
+		return deleteChatSession(ctx, qtx, uuidToString(message.ChatSessionID))
+	}
+
 	// A comment with nothing hanging off it, so the delete removes the row.
 	comment := func(t *testing.T) string { return e.fx.Comment(t, issueFor(t), "race target") }
 	deleteComment := func(ctx context.Context, qtx *db.Queries, id string) error {
@@ -62,14 +78,11 @@ func smallAggregateWriteRaces(e *fkFreeEnv) []parentWriteRace {
 		if _, err := qtx.CancelAgentTasksByTriggerComment(ctx, target.ID); err != nil {
 			return err
 		}
-		if _, err := qtx.DeleteLeafComment(ctx, db.DeleteLeafCommentParams{ID: target.ID, WorkspaceID: target.WorkspaceID}); err != nil {
-			return err
-		}
 		ids := []pgtype.UUID{target.ID}
-		if _, err := qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{CommentIds: ids, WorkspaceID: target.WorkspaceID}); err != nil {
+		if _, err := deleteCommentChildren(ctx, qtx, target.WorkspaceID, ids); err != nil {
 			return err
 		}
-		if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{CommentIds: ids, WorkspaceID: target.WorkspaceID}); err != nil {
+		if _, err := qtx.DeleteLeafComment(ctx, db.DeleteLeafCommentParams{ID: target.ID, WorkspaceID: target.WorkspaceID}); err != nil {
 			return err
 		}
 		return qtx.DetachTasksFromComments(ctx, ids)
@@ -114,6 +127,31 @@ func smallAggregateWriteRaces(e *fkFreeEnv) []parentWriteRace {
 					Filename: "late.txt", Url: "https://files.example.test/late.txt", ContentType: "text/plain", SizeBytes: 1,
 					ChatSessionID: parseUUID(id),
 				})
+				return err
+			},
+		},
+		{
+			// The agent binds its files to its reply without the session's lock,
+			// so this is the reply's own lock against the delete's.
+			name: "reply attachment", ref: attachmentMessageRef, parent: reply, deleteInTx: deleteReplyChat, gone: pgx.ErrNoRows,
+			write: func(ctx context.Context, q *db.Queries, id string) error {
+				message, err := q.GetChatMessage(ctx, parseUUID(id))
+				if err != nil {
+					return err
+				}
+				if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
+					ID: parseUUID(uuid.NewString()), WorkspaceID: parseUUID(e.wsID), UploaderType: "agent", UploaderID: parseUUID(e.agentID),
+					Filename: "reply.txt", Url: "https://files.example.test/" + uuid.NewString() + ".txt", ContentType: "text/plain", SizeBytes: 1,
+					TaskID: message.TaskID,
+				}); err != nil {
+					return err
+				}
+				bound, err := q.BindChatAttachmentsToMessage(ctx, db.BindChatAttachmentsToMessageParams{
+					ChatMessageID: message.ID, WorkspaceID: parseUUID(e.wsID), TaskID: message.TaskID,
+				})
+				if err == nil && len(bound) == 0 {
+					return pgx.ErrNoRows
+				}
 				return err
 			},
 		},
@@ -294,6 +332,60 @@ func TestSmallAggregateDeletes_WaitForChildWriteAndCleanItUp(t *testing.T) {
 				t.Errorf("%d rows of %s name the deleted parent", n, race.ref)
 			}
 		})
+	}
+}
+
+// An edit that leaves project_id alone loaded it before the project was
+// deleted, so it must not write it back: deleting the project clears the
+// autopilot's project_id without touching updated_at, and no foreign key
+// refuses the stale id any more (MUL-11572).
+func TestUpdateAutopilot_ProjectDeletedDuringEditKeepsItCleared(t *testing.T) {
+	e := newFKFreeEnv(t)
+	ctx := context.Background()
+	projectID := e.fx.Project(t, "Deleted mid-edit")
+	autopilotID := e.fx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": e.wsID, "title": "Nightly", "assignee_id": e.agentID,
+		"created_by_type": "member", "created_by_id": e.userID, "project_id": projectID,
+	})
+
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	deletePID := backendPID(t, ctx, tx)
+	qtx := e.h.Queries.WithTx(tx)
+	project := db.LockProjectForDeleteParams{ID: parseUUID(projectID), WorkspaceID: parseUUID(e.wsID)}
+	if _, err := qtx.LockProjectForDelete(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	if err := qtx.DetachProjectReferences(ctx, db.DetachProjectReferencesParams{ProjectID: project.ID, WorkspaceID: project.WorkspaceID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := qtx.DeleteProject(ctx, db.DeleteProjectParams{ID: project.ID, WorkspaceID: project.WorkspaceID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The edit reads the autopilot, project included, before the delete
+	// commits, then waits for the row the delete holds.
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		e.h.UpdateAutopilot(w, e.requestWithBody(http.MethodPatch, "/api/autopilots/"+autopilotID,
+			strings.NewReader(`{"title":"Nightly, renamed"}`), "id", autopilotID))
+		done <- w
+	}()
+	waitForBackendBlockedBy(t, ctx, deletePID)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := <-done
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("UpdateAutopilot = %d %s, want 409 asking for a reload", w.Code, w.Body.String())
+	}
+	if n := e.fx.References(t, autopilotProjectRef, projectID); n != 0 {
+		t.Error("the edit wrote the deleted project back onto the autopilot")
 	}
 }
 
