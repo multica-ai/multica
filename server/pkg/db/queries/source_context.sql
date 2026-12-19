@@ -177,3 +177,11 @@ SELECT object_url
 FROM issue_source_context_object_intent
 WHERE workspace_id = sqlc.arg(workspace_id)
 ORDER BY storage_key;
+
+-- name: ListPendingIssueSourceContextOriginTasks :many
+SELECT id, origin_task_id
+FROM issue_source_context
+WHERE workspace_id = sqlc.arg(workspace_id)
+  AND state = 'pending'
+  AND origin_task_id IS NOT NULL
+  AND origin_task_id = ANY(sqlc.arg(origin_task_ids)::uuid[]);

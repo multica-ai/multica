@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -531,5 +534,185 @@ func TestInboxItemsCarryIssueIdentifier(t *testing.T) {
 		if !found {
 			t.Errorf("%s did not list the issue's row: %+v", name, items)
 		}
+	}
+}
+
+func TestListInboxAndArchivedProjectSourceContextRetryAvailability(t *testing.T) {
+	ctx := context.Background()
+	workspaceID := dbfx.Workspace(t, "Inbox source context availability", "inbox-sc-avail-"+uuid.NewString())
+	dbfx.Member(t, workspaceID, testUserID, "owner")
+	runtimeID := dbfx.Runtime(t, "Retry runtime", testutil.Cols{"workspace_id": workspaceID})
+	agentID := dbfx.Agent(t, "Retry agent", runtimeID, testutil.Cols{"workspace_id": workspaceID})
+	sourceIssueID := dbfx.Issue(t, "Source issue", testutil.Cols{"workspace_id": workspaceID})
+
+	newTaskWithContext := func(capturedAtOffset string) (taskID, contextID, inboxID string) {
+		taskID = dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":          runtimeID,
+			"status":              "cancelled",
+			"originator_user_id":  testUserID,
+			"accountable_user_id": testUserID,
+		})
+		contextID = dbfx.Insert(t, "issue_source_context", testutil.Cols{
+			"id":                  uuid.NewString(),
+			"workspace_id":        workspaceID,
+			"origin_task_id":      taskID,
+			"source_issue_id":     sourceIssueID,
+			"anchor_comment_id":   uuid.NewString(),
+			"captured_by_user_id": testUserID,
+			"snapshot_version":    1,
+			"snapshot":            testutil.Raw("'{}'::jsonb"),
+			"capture_digest":      "digest-" + uuid.NewString(),
+			"state":               "pending",
+			"captured_at":         testutil.Raw("now() " + capturedAtOffset),
+		})
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE rerun_of_task_id = $1 OR id = $1`, taskID)
+		})
+		qcPayload, err := json.Marshal(service.QuickCreateContext{
+			Type:            service.QuickCreateContextType,
+			Prompt:          "make a child",
+			RequesterID:     testUserID,
+			WorkspaceID:     workspaceID,
+			SourceContextID: contextID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET context = $1 WHERE id = $2`, qcPayload, taskID)
+		detailsJSON, err := json.Marshal(map[string]any{
+			"task_id":           taskID,
+			"source_context_id": contextID,
+			"original_prompt":   "make a child",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inboxID = dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id":   workspaceID,
+			"recipient_type": "member",
+			"recipient_id":   testUserID,
+			"type":           "quick_create_cancelled",
+			"severity":       "info",
+			"title":          "Quick create cancelled",
+			"details":        string(detailsJSON),
+		})
+		return taskID, contextID, inboxID
+	}
+
+	retryableTaskID, _, retryableInboxID := newTaskWithContext("")
+	expiredTaskID, _, expiredInboxID := newTaskWithContext("- interval '35 days'")
+	plainInboxID := dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id":   workspaceID,
+		"recipient_type": "member",
+		"recipient_id":   testUserID,
+		"type":           "quick_create_cancelled",
+		"severity":       "info",
+		"title":          "Plain cancelled",
+		"details":        `{"task_id":"` + uuid.NewString() + `","original_prompt":"plain request"}`,
+	})
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM inbox_item WHERE workspace_id = $1`, workspaceID)
+	})
+
+	// Run expired pending context cleanup (35 days old -> abandoned + deleted) under lock.
+	lockConn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire cleanup lock connection: %v", err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1)`, int64(0x53434f4e54455854)); err != nil {
+		lockConn.Release()
+		t.Fatalf("acquire cleanup advisory lock: %v", err)
+	}
+	cleanupSvc := &service.TaskService{
+		Queries:              testHandler.Queries,
+		TxStarter:            testPool,
+		SourceContextStorage: &mockStorage{},
+	}
+	if _, err := cleanupSvc.CleanupAbandonedSourceContexts(ctx, 20); err != nil {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, int64(0x53434f4e54455854))
+		lockConn.Release()
+		t.Fatalf("CleanupAbandonedSourceContexts: %v", err)
+	}
+	_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, int64(0x53434f4e54455854))
+	lockConn.Release()
+
+	findByID := func(items []InboxItemResponse, id string) InboxItemResponse {
+		t.Helper()
+		for _, item := range items {
+			if item.ID == id {
+				return item
+			}
+		}
+		t.Fatalf("inbox item %s not found in %+v", id, items)
+		return InboxItemResponse{}
+	}
+
+	var active []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox),
+		inboxRequest(http.MethodGet, "/api/inbox", workspaceID)).
+		Want(http.StatusOK).JSON(&active)
+
+	if got := findByID(active, retryableInboxID).SourceContextRetryAvailable; got == nil || !*got {
+		t.Fatalf("retryable source_context_retry_available = %v, want true", got)
+	}
+	if got := findByID(active, expiredInboxID).SourceContextRetryAvailable; got == nil || *got {
+		t.Fatalf("expired source_context_retry_available = %v, want false", got)
+	}
+	if got := findByID(active, plainInboxID).SourceContextRetryAvailable; got != nil {
+		t.Fatalf("plain source_context_retry_available = %v, want nil", got)
+	}
+
+	// Consuming the pending context via retry makes subsequent retry return 409
+	// AND flips GET /api/inbox projection to false immediately.
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.RetrySourceContextQuickCreate),
+		withURLParam(inboxRequest(http.MethodPost, "/api/tasks/"+retryableTaskID+"/retry-source-context", workspaceID), "taskId", retryableTaskID)).
+		Want(http.StatusAccepted)
+
+	var conflict struct {
+		Code string `json:"code"`
+	}
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.RetrySourceContextQuickCreate),
+		withURLParam(inboxRequest(http.MethodPost, "/api/tasks/"+retryableTaskID+"/retry-source-context", workspaceID), "taskId", retryableTaskID)).
+		Want(http.StatusConflict).JSON(&conflict)
+	if conflict.Code != "source_context_retry_unavailable" {
+		t.Fatalf("second retry conflict code = %q, want source_context_retry_unavailable", conflict.Code)
+	}
+
+	// Expired context retry must also return 409 source_context_retry_unavailable.
+	var expiredConflict struct {
+		Code string `json:"code"`
+	}
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.RetrySourceContextQuickCreate),
+		withURLParam(inboxRequest(http.MethodPost, "/api/tasks/"+expiredTaskID+"/retry-source-context", workspaceID), "taskId", expiredTaskID)).
+		Want(http.StatusConflict).JSON(&expiredConflict)
+	if expiredConflict.Code != "source_context_retry_unavailable" {
+		t.Fatalf("expired retry conflict code = %q, want source_context_retry_unavailable", expiredConflict.Code)
+	}
+
+	var refreshed []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox),
+		inboxRequest(http.MethodGet, "/api/inbox", workspaceID)).
+		Want(http.StatusOK).JSON(&refreshed)
+	if got := findByID(refreshed, retryableInboxID).SourceContextRetryAvailable; got == nil || *got {
+		t.Fatalf("post-retry source_context_retry_available = %v, want false", got)
+	}
+
+	// Archived list and archived paginated endpoints also project unavailability.
+	dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE id = $1`, retryableInboxID)
+	var archived []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInbox),
+		inboxRequest(http.MethodGet, "/api/inbox/archived", workspaceID)).
+		Want(http.StatusOK).JSON(&archived)
+	if got := findByID(archived, retryableInboxID).SourceContextRetryAvailable; got == nil || *got {
+		t.Fatalf("archived source_context_retry_available = %v, want false", got)
+	}
+
+	var page archivedInboxPageResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage),
+		inboxRequest(http.MethodGet, "/api/inbox/archived/page", workspaceID)).
+		Want(http.StatusOK).JSON(&page)
+	if got := findByID(page.Items, retryableInboxID).SourceContextRetryAvailable; got == nil || *got {
+		t.Fatalf("archived page source_context_retry_available = %v, want false", got)
 	}
 }

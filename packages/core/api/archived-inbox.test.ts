@@ -59,4 +59,38 @@ describe("archived inbox API", () => {
       await expect(api.getArchivedInboxFacets(EMPTY_INBOX_FILTERS)).rejects.toThrow("Invalid archived inbox facets response");
     }
   });
+
+  it("preserves source_context_retry_available across active and archived inbox responses", async () => {
+    const api = new ApiClient("https://api.example.test");
+    const baseRow = {
+      id: "inbox-1",
+      workspace_id: "ws-1",
+      recipient_type: "member",
+      recipient_id: "user-1",
+      type: "quick_create_cancelled",
+      severity: "info",
+      issue_id: null,
+      title: "Quick create cancelled",
+      body: null,
+      issue_status: null,
+      read: false,
+      archived: false,
+      created_at: "2026-12-18T00:00:00Z",
+      details: { task_id: "task-1", source_context_id: "ctx-1" },
+    };
+    respond([
+      { ...baseRow, source_context_retry_available: true },
+      { ...baseRow, id: "inbox-2", source_context_retry_available: false },
+    ]);
+    const list = await api.listInbox();
+    expect(list.map((row) => row.source_context_retry_available)).toEqual([true, false]);
+
+    respond({
+      items: [{ ...baseRow, id: "inbox-3", archived: true, source_context_retry_available: false }],
+      next_cursor: null,
+      has_more: false,
+    });
+    const page = await api.listArchivedInboxPage(EMPTY_INBOX_FILTERS);
+    expect(page.items[0]?.source_context_retry_available).toBe(false);
+  });
 });

@@ -144,6 +144,7 @@ import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
 import { useT } from "../../i18n";
 import { useLimitRecoveryPrompt } from "../../modals/use-limit-recovery-prompt";
+import { RichContent } from "../../rich-content";
 
 
 /** The phone's Inbox list, apart from the Work panel section's. */
@@ -505,6 +506,17 @@ export function InboxPage() {
   const archiveAllReadMutation = useArchiveAllReadInbox();
   const archiveCompletedMutation = useArchiveCompletedInbox();
   const retrySourceContextMutation = useRetrySourceContextQuickCreate();
+  const [unavailableRetryTaskIds, setUnavailableRetryTaskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const markRetrySourceContextUnavailable = useCallback((taskId: string) => {
+    setUnavailableRetryTaskIds((prev) => {
+      if (prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+  }, []);
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
 
@@ -1225,6 +1237,15 @@ export function InboxPage() {
     return null;
   };
 
+  const canRetrySourceContext = Boolean(
+    detailItem &&
+      isQuickCreateRetryableOutcome(detailItem.type) &&
+      detailItem.details?.source_context_id &&
+      detailItem.details?.task_id &&
+      detailItem.source_context_retry_available !== false &&
+      !unavailableRetryTaskIds.has(detailItem.details.task_id),
+  );
+
   const detailContent = detailIssueId ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
@@ -1306,11 +1327,18 @@ export function InboxPage() {
         />
       )}
       {isQuickCreateOutcome(detailItem.type) && detailItem.details?.original_prompt && (
-        <div className="mt-4 rounded-md border bg-muted/40 p-3">
+        <div
+          className="mt-4 rounded-md border bg-muted/40 p-3"
+          data-testid="quick-create-original-input"
+        >
           <p className="text-caption font-medium text-muted-foreground">
             {t(($) => $.detail.original_input)}
           </p>
-          <p className="mt-1 whitespace-pre-wrap text-body">{detailItem.details.original_prompt}</p>
+          <RichContent
+            content={detailItem.details.original_prompt}
+            density="compact"
+            className="mt-1"
+          />
         </div>
       )}
       <div className="mt-4 flex gap-2">
@@ -1343,21 +1371,26 @@ export function InboxPage() {
             {t(($) => $.detail.open_project)}
           </Button>
         )}
-        {isQuickCreateRetryableOutcome(detailItem.type) &&
-          detailItem.details?.source_context_id &&
-          detailItem.details?.task_id && (
+        {canRetrySourceContext && (
             <Button
               size="sm"
               data-testid="retry-source-context"
               disabled={retrySourceContextMutation.isPending}
               onClick={async () => {
+                const taskId = detailItem.details!.task_id!;
                 try {
-                  await retrySourceContextMutation.mutateAsync(detailItem.details!.task_id!);
+                  await retrySourceContextMutation.mutateAsync(taskId);
+                  markRetrySourceContextUnavailable(taskId);
                   toast.success(t(($) => $.toasts.source_context_retry_started));
                 } catch (error) {
-                  toast.error(
+                  const isUnavailable =
                     error instanceof ApiError &&
-                      errorCode(error) === "source_context_retry_unavailable"
+                    errorCode(error) === "source_context_retry_unavailable";
+                  if (isUnavailable) {
+                    markRetrySourceContextUnavailable(taskId);
+                  }
+                  toast.error(
+                    isUnavailable
                       ? t(($) => $.errors.source_context_retry_unavailable)
                       : t(($) => $.errors.source_context_retry_failed),
                   );
@@ -1367,10 +1400,10 @@ export function InboxPage() {
               {t(($) => $.detail.retry_with_context)}
             </Button>
           )}
-        {/* A failure or cancellation carrying a source context retries in
-            place above; every other one is resubmitted through the dialog. */}
-        {isQuickCreateRetryableOutcome(detailItem.type) &&
-          !(detailItem.details?.source_context_id && detailItem.details?.task_id) && (
+        {/* A failure or cancellation with an active source context retries in
+            place above; once unavailable (retried, expired, or without context),
+            degrade to isolated draft resubmission while keeping 409 guards. */}
+        {isQuickCreateRetryableOutcome(detailItem.type) && !canRetrySourceContext && (
           <QuickCreateResubmitButton item={detailItem} />
         )}
         {isQuickCreateOutcome(detailItem.type) && (
