@@ -126,11 +126,11 @@ WITH inserted AS (
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
-  VALUES (
+  SELECT
     $1, $2, $9, $10, $11, $12, $13,
     $3, $4, $5, $6, $7, $8,
     $14, $15
-  )
+  WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
   RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 ), bumped_issue AS (
   UPDATE issue
@@ -189,6 +189,7 @@ type CreateAttachmentRow struct {
 	CommentRevision int64              `json:"comment_revision"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (CreateAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, createAttachment,
 		arg.ID,
@@ -236,11 +237,12 @@ const createSourceContextAttachment = `-- name: CreateSourceContextAttachment :o
 INSERT INTO attachment (
   id, workspace_id, source_context_id, uploader_type, uploader_id,
   filename, url, content_type, size_bytes
-) VALUES (
+)
+SELECT
   $1, $2, $3,
   $4, $5, $6,
   $7, $8, $9
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
 RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 `
 
@@ -256,6 +258,7 @@ type CreateSourceContextAttachmentParams struct {
 	SizeBytes       int64       `json:"size_bytes"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSourceContextAttachment(ctx context.Context, arg CreateSourceContextAttachmentParams) (Attachment, error) {
 	row := q.db.QueryRow(ctx, createSourceContextAttachment,
 		arg.ID,

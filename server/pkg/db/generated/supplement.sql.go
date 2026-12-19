@@ -391,6 +391,7 @@ type CreateTaskSupplementRow struct {
 // Locking the exact task serializes against terminal transitions.
 // Comment creation, explicit task binding and run coverage then
 // commit as one statement: a terminal-race loser creates nothing.
+// The comment is fenced through its issue row, as in CreateComment.
 func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupplementParams) (CreateTaskSupplementRow, error) {
 	row := q.db.QueryRow(ctx, createTaskSupplement,
 		arg.TaskID,

@@ -66,6 +66,7 @@ WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
 FOR SHARE;
 
 -- name: CreateAgent :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
     runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id,
@@ -73,15 +74,16 @@ INSERT INTO agent (
     service_tier, conversation_starters,
     composio_toolkit_allowlist, permission_mode,
     custom_env_sealed, custom_args_sealed, mcp_config_sealed
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
     $17, COALESCE(sqlc.narg('conversation_starters')::jsonb, '[]'::jsonb),
     sqlc.narg('composio_toolkit_allowlist')::text[],
-    COALESCE(sqlc.narg('permission_mode'), 'private'),
+    COALESCE(sqlc.narg('permission_mode')::text, 'private'),
     sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: CreateAgentBuilder :one
@@ -89,15 +91,18 @@ RETURNING *;
 -- session-scoped freezes its model/runtime configuration when multiple builder
 -- flows are open concurrently, while `kind = 'system'` keeps it out of normal
 -- agent lists and assignment surfaces.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, runtime_mode, runtime_config, runtime_id,
     visibility, permission_mode, max_concurrent_tasks, owner_id, instructions,
     custom_env, custom_args, model, kind, system_key
-) VALUES (
+)
+SELECT
     @workspace_id, @name, '', @runtime_mode, '{}'::jsonb, @runtime_id,
     'private', 'private', 1, @owner_id, @instructions,
     '{}'::jsonb, '[]'::jsonb, sqlc.narg('model'), 'system', @system_key
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: DeleteSystemAgentByID :exec
@@ -3118,15 +3123,18 @@ LIMIT 1;
 -- unique index — migration 172's index keys on (workspace_id, owner_id,
 -- runtime_id, system_key), so two different owners or runtimes are distinct
 -- tuples and would both insert.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode, runtime_config,
     runtime_id, model, visibility, permission_mode, max_concurrent_tasks,
     owner_id, instructions, custom_env, custom_args, kind, system_key
-) VALUES (
+)
+SELECT
     @workspace_id, @name, @description, @avatar_url, @runtime_mode, '{}'::jsonb,
     @runtime_id, @model, @visibility, @permission_mode, @max_concurrent_tasks,
     @owner_id, '', '{}'::jsonb, '[]'::jsonb, 'user', @system_key
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetCommentThreadRootID :one

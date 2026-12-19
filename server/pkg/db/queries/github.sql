@@ -29,11 +29,13 @@ SELECT * FROM github_installation
 WHERE id = $1;
 
 -- name: CreateGitHubInstallation :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_installation (
     workspace_id, installation_id, account_login, account_type, account_avatar_url, connected_by_id
-) VALUES (
-    $1, $2, $3, $4, sqlc.narg('account_avatar_url'), sqlc.narg('connected_by_id')
 )
+SELECT
+    $1, $2, $3, $4, sqlc.narg('account_avatar_url'), sqlc.narg('connected_by_id')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, installation_id) DO UPDATE SET
     account_login = EXCLUDED.account_login,
     account_type = EXCLUDED.account_type,
@@ -102,19 +104,22 @@ SELECT * FROM github_pending_installation WHERE installation_id = $1
 -- GitHub may deliver events out of order. An event older than the stored row
 -- (pr_updated_at) updates nothing and returns no row, so a late "opened" can't
 -- roll a merged PR back to open — the same guard UpsertVCSPullRequest has.
+-- It also returns no row once the workspace is gone: the insert takes the
+-- workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
     title, state, html_url, branch, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $9, $10,
     $11, sqlc.narg('mergeable_state'),
     $12, $13, $14
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     installation_id = EXCLUDED.installation_id,
     title = EXCLUDED.title,

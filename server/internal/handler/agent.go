@@ -1890,7 +1890,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		RuntimeConfig:            rc,
 		RuntimeID:                runtime.ID,
 		Visibility:               perm.legacyVisibility(),
-		PermissionMode:           perm.mode,
+		PermissionMode:           pgtype.Text{String: perm.mode, Valid: true},
 		MaxConcurrentTasks:       req.MaxConcurrentTasks,
 		OwnerID:                  parseUUID(ownerID),
 		CustomEnv:                ce,

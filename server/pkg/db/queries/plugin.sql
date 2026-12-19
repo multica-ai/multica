@@ -312,8 +312,11 @@ DELETE FROM plugin_invocation WHERE created_at < $1;
 -- important half: it refuses to overwrite a skill a PERSON created, or one
 -- another installation owns. A plugin claiming a name someone already used must
 -- fail the install loudly, not silently replace their work.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, plugin_installation_id)
-VALUES ($1, $2, $3, $4, '{}'::jsonb, sqlc.narg(created_by), $5)
+SELECT $1, $2, $3, $4, '{}'::jsonb, sqlc.narg(created_by), $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, name) DO UPDATE SET
     description = EXCLUDED.description,
     content = EXCLUDED.content,
