@@ -1,6 +1,6 @@
 -- Intents (feature flag intents_v1). An intent is an outcome the workspace is
 -- working toward; issues hang under it through issue_intent. See migrations
--- 860 to 865.
+-- 885 to 890.
 
 -- name: ListIntents :many
 SELECT * FROM intent

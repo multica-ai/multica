@@ -323,7 +323,7 @@ ORDER BY position ASC, created_at ASC, id ASC
 
 // Intents (feature flag intents_v1). An intent is an outcome the workspace is
 // working toward; issues hang under it through issue_intent. See migrations
-// 860 to 865.
+// 885 to 890.
 func (q *Queries) ListIntents(ctx context.Context, workspaceID pgtype.UUID) ([]Intent, error) {
 	rows, err := q.db.Query(ctx, listIntents, workspaceID)
 	if err != nil {
