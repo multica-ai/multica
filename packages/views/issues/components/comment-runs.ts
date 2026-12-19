@@ -151,13 +151,12 @@ export function buildCommentRunView(
           ...(supplementalByTask.get(source.id) ?? []),
         ], comments, reply, source.id),
       ];
-      const ids = [...new Set(
-        rawIds.flatMap((id) => {
-          if (!id) return [];
-          const resolved = resolveRedirectedAnchorId(id, anchorRedirects);
-          return resolved ? [resolved] : [];
-        }),
+      // Hidden delegated-failure signals stand in for the visible comment
+      // they redirect to; every id compared against the timeline is resolved.
+      const resolveIds = (list: readonly (string | null | undefined)[]) => [...new Set(
+        list.flatMap((id) => resolveRedirectedAnchorId(id ?? undefined, anchorRedirects) ?? []),
       )];
+      const ids = resolveIds(rawIds);
       const candidates = ids.flatMap((id) => id && comments.has(id) ? [comments.get(id)!] : []);
       const latestCandidateId = (entries = candidates) => [...entries].sort((a, b) => b.created_at.localeCompare(a.created_at)
         || (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1))[0]?.id;
@@ -172,8 +171,8 @@ export function buildCommentRunView(
       // to the trigger. Without a base batch, retain supplement-only placement.
       // Wait for missing base comments; historical cross-thread batches keep
       // their trigger rather than acquiring a new owner.
-      const baseAnchorIds = [...new Set(baseIds.filter((id): id is string => !!id))];
-      const anchorIds = baseAnchorIds.length > 0 ? baseAnchorIds : ids.filter((id): id is string => !!id);
+      const baseAnchorIds = resolveIds(baseIds);
+      const anchorIds = baseAnchorIds.length > 0 ? baseAnchorIds : ids;
       const root = anchorIds[0] && threadRoot(anchorIds[0]);
       if (root && anchorIds.every((id) => threadRoot(id) === root)) {
         anchorId = latestCandidateId(candidates.filter((entry) => threadRoot(entry.id) === root));
