@@ -962,6 +962,26 @@
       "tooltip_title": "Posted via external MCP",
       "tooltip_client": "Client: {{client}}",
       "tooltip_view_log": "View MCP log"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 internal handoff · {{from}} dispatched to {{to}}",
+      "single_leader": "1 internal handoff · {{from}} handed back to {{to}}",
+      "single_to": "1 internal handoff · {{from}} handed off to {{to}}",
+      "single_generic": "1 internal handoff · {{from}}",
+      "group_rounds_one": "{{count}} internal handoff · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_rounds_other": "{{count}} internal handoffs · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_pair_one": "{{count}} internal handoff · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} internal handoffs · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} internal handoff",
+      "group_generic_other": "{{count}} internal handoffs",
+      "collapse_bar": "Collapse · {{summary}}",
+      "show_all_one": "Show process ({{count}})",
+      "show_all_other": "Show process ({{count}})",
+      "show_remaining_one": "Show remaining ({{count}})",
+      "show_remaining_other": "Show remaining ({{count}})",
+      "hide_all": "Fold process",
+      "minimap_folded_one": "{{count}} internal handoff (folded)",
+      "minimap_folded_other": "{{count}} internal handoffs (folded)"
     }
   },
   "reply": {

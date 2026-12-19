@@ -934,6 +934,20 @@
       "tooltip_title": "外部 MCP 経由で投稿",
       "tooltip_client": "クライアント: {{client}}",
       "tooltip_view_log": "MCP ログを表示"
+    },
+    "handoff_fold": {
+      "single_dispatch": "内部引き継ぎ 1 件 · {{from}} が {{to}} に割り当て",
+      "single_leader": "内部引き継ぎ 1 件 · {{from}} が {{to}} に返却",
+      "single_to": "内部引き継ぎ 1 件 · {{from}} が {{to}} に引き継ぎ",
+      "single_generic": "内部引き継ぎ 1 件 · {{from}}",
+      "group_rounds_other": "内部引き継ぎ {{count}} 件 · {{first}} ⇄ {{second}}（{{rounds}} ラウンド）",
+      "group_pair_other": "内部引き継ぎ {{count}} 件 · {{first}}、{{second}}",
+      "group_generic_other": "内部引き継ぎ {{count}} 件",
+      "collapse_bar": "折りたたむ · {{summary}}",
+      "show_all_other": "経過を表示 ({{count}})",
+      "show_remaining_other": "残りの経過を表示 ({{count}})",
+      "hide_all": "経過を折りたたむ",
+      "minimap_folded_other": "内部引き継ぎ {{count}} 件（折りたたみ中）"
     }
   },
   "reply": {

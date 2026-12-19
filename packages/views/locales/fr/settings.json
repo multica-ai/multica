@@ -199,6 +199,10 @@
       "quick": "Création avec un agent",
       "manual": "Création manuelle",
       "unsupported": "Indisponible lors de la création avec un agent"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Replier les relais internes de l'équipe",
+      "hint": "Replie les relais intermédiaires entre agents dans la chronologie. Le premier commentaire, les mentions de membres, questions, exécutions actives ou échouées et la réponse finale restent affichés."
     }
   },
   "appearance": {

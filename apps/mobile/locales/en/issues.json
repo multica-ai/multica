@@ -377,5 +377,21 @@
     "handoff_alert_title": "Hand off on {{status}}?",
     "handoff_alert_message": "Moving to {{status}} hands this issue off to {{name}} under the project workflow.",
     "handoff_alert_confirm": "Move & hand off"
+  },
+  "handoff_fold": {
+    "single_dispatch": "1 internal handoff · {{from}} dispatched to {{to}}",
+    "single_leader": "1 internal handoff · {{from}} handed back to {{to}}",
+    "single_to": "1 internal handoff · {{from}} handed off to {{to}}",
+    "single_generic": "1 internal handoff · {{from}}",
+    "group_rounds_one": "{{count}} internal handoff · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+    "group_rounds_other": "{{count}} internal handoffs · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+    "group_pair_one": "{{count}} internal handoff · {{first}}, {{second}}",
+    "group_pair_other": "{{count}} internal handoffs · {{first}}, {{second}}",
+    "group_generic_one": "{{count}} internal handoff",
+    "group_generic_other": "{{count}} internal handoffs",
+    "collapse_bar": "Collapse · {{summary}}",
+    "show_all": "Show process ({{count}})",
+    "show_remaining": "Show remaining ({{count}})",
+    "hide_all": "Fold process"
   }
 }

@@ -199,6 +199,10 @@
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Recolher repasses internos da equipe",
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos."
     }
   },
   "appearance": {

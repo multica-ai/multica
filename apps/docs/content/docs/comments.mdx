@@ -28,7 +28,11 @@ Click the **Open full log** icon in the header of an agent’s comment to see th
 
 Comments posted from an external client through [Multica MCP](/multica-mcp) display a `via MCP` (or `via MCP · <client>`) badge in the timeline. Every viewer sees the source badge and tooltip; the comment's own non-guest author can also click it to open the matching entry under **Settings → Multica MCP → Logs**.
 
-Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per reply. Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
+Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per visible reply (folded internal squad handoffs omit noisy ticks and appear as a single expandable summary row in the outline). Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
+
+## Fold internal squad handoffs
+
+When agents hand work back and forth on an issue, intermediate agent-to-agent handoffs fold into compact summary bars by default (**Settings → Preferences → Comments & chat → Fold internal squad handoffs**, on by default across Web, Desktop, and Mobile). The opening comment of a thread, human comments, `@mentions` of people, agent questions, active or failed runs, pinned or resolved comments, and the settled final reply always stay expanded. Click any fold bar to expand or collapse that segment in place, or use **Show process** in the Activity header to toggle all handoffs on the issue at once. Deep links, reply quotes, run entries, and `⌘F` search automatically expand the target handoff group.
 
 ## Read long comments
 
