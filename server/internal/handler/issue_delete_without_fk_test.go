@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,17 +29,17 @@ import (
 // it. MUL-11577 drops them; until then these tests drop them in a database of
 // their own, so no cascade can do the work the delete path must do itself.
 var (
-	noFKActivityRef    = fkRef{Table: "activity_log", Column: "issue_id", Parent: "issue"}
-	noFKTaskRef        = fkRef{Table: "agent_task_queue", Column: "issue_id", Parent: "issue"}
-	noFKAttachmentRef  = fkRef{Table: "attachment", Column: "issue_id", Parent: "issue"}
-	noFKCommentRef     = fkRef{Table: "comment", Column: "issue_id", Parent: "issue"}
-	noFKInboxRef       = fkRef{Table: "inbox_item", Column: "issue_id", Parent: "issue"}
-	noFKParentRef      = fkRef{Table: "issue", Column: "parent_issue_id", Parent: "issue"}
-	noFKPullRequestRef = fkRef{Table: "issue_pull_request", Column: "issue_id", Parent: "issue"}
-	noFKReactionRef    = fkRef{Table: "issue_reaction", Column: "issue_id", Parent: "issue"}
-	noFKSubscriberRef  = fkRef{Table: "issue_subscriber", Column: "issue_id", Parent: "issue"}
-	noFKLabelRef       = fkRef{Table: "issue_to_label", Column: "issue_id", Parent: "issue"}
-	issueForeignRefs   = []fkRef{
+	noFKActivityRef    = testutil.Reference{Table: "activity_log", Column: "issue_id", Parent: "issue"}
+	noFKTaskRef        = testutil.Reference{Table: "agent_task_queue", Column: "issue_id", Parent: "issue"}
+	noFKAttachmentRef  = testutil.Reference{Table: "attachment", Column: "issue_id", Parent: "issue"}
+	noFKCommentRef     = testutil.Reference{Table: "comment", Column: "issue_id", Parent: "issue"}
+	noFKInboxRef       = testutil.Reference{Table: "inbox_item", Column: "issue_id", Parent: "issue"}
+	noFKParentRef      = testutil.Reference{Table: "issue", Column: "parent_issue_id", Parent: "issue"}
+	noFKPullRequestRef = testutil.Reference{Table: "issue_pull_request", Column: "issue_id", Parent: "issue"}
+	noFKReactionRef    = testutil.Reference{Table: "issue_reaction", Column: "issue_id", Parent: "issue"}
+	noFKSubscriberRef  = testutil.Reference{Table: "issue_subscriber", Column: "issue_id", Parent: "issue"}
+	noFKLabelRef       = testutil.Reference{Table: "issue_to_label", Column: "issue_id", Parent: "issue"}
+	issueForeignRefs   = []testutil.Reference{
 		noFKActivityRef,
 		noFKTaskRef,
 		noFKAttachmentRef,
@@ -55,13 +54,13 @@ var (
 		noFKSubscriberRef,
 		noFKLabelRef,
 	}
-	commentForeignRefs = []fkRef{
+	commentForeignRefs = []testutil.Reference{
 		{Table: "agent_task_queue", Column: "trigger_comment_id", Parent: "comment"},
 		{Table: "attachment", Column: "comment_id", Parent: "comment"},
 		{Table: "comment", Column: "parent_id", Parent: "comment"},
 		{Table: "comment_reaction", Column: "comment_id", Parent: "comment"},
 	}
-	taskForeignRefs = []fkRef{
+	taskForeignRefs = []testutil.Reference{
 		{Table: "agent_task_queue", Column: "parent_task_id", Parent: "agent_task_queue"},
 		{Table: "autopilot_run", Column: "task_id", Parent: "agent_task_queue"},
 		{Table: "lark_outbound_card_message", Column: "task_id", Parent: "agent_task_queue"},
@@ -70,62 +69,6 @@ var (
 		{Table: "task_usage", Column: "task_id", Parent: "agent_task_queue"},
 	}
 )
-
-// fkRef is a child column that holds the id of a parent row, which a legacy
-// foreign key used to clean up when the parent was deleted.
-type fkRef struct {
-	Table  string // child table
-	Column string // child column that holds the parent id
-	Parent string // parent table, keyed by id
-}
-
-func (r fkRef) String() string {
-	return r.Table + "." + r.Column + " -> " + r.Parent
-}
-
-// foreignKey returns the name of a foreign key that still enforces r, or ""
-// when the database leaves the relationship to the application.
-func (r fkRef) foreignKey(t *testing.T, fx *testutil.Fixture) string {
-	t.Helper()
-	var name string
-	fx.QueryRow(t, `
-SELECT COALESCE(min(c.conname), '')
-FROM pg_constraint c
-JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-WHERE c.contype = 'f'
-  AND c.conrelid = $1::regclass
-  AND c.confrelid = $2::regclass
-  AND a.attname = $3
-`, pgx.Identifier{r.Table}.Sanitize(), pgx.Identifier{r.Parent}.Sanitize(), r.Column).Scan(&name)
-	return name
-}
-
-// count counts the rows of r.Table whose r.Column holds one of ids.
-func (r fkRef) count(t *testing.T, fx *testutil.Fixture, ids ...string) int {
-	t.Helper()
-	return fx.Count(t, "SELECT count(*) FROM "+pgx.Identifier{r.Table}.Sanitize()+
-		" WHERE "+pgx.Identifier{r.Column}.Sanitize()+" = ANY($1::uuid[])", ids)
-}
-
-// waitForAnyBackendBlockedBy waits until some backend waits on a lock that
-// blocker holds.
-func waitForAnyBackendBlockedBy(t *testing.T, ctx context.Context, blocker int32) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var blocked bool
-		if err := testPool.QueryRow(ctx, `
-SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY (pg_blocking_pids(pid)))
-`, blocker).Scan(&blocked); err != nil {
-			t.Fatalf("poll pg_blocking_pids: %v", err)
-		}
-		if blocked {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("nothing ever waited on backend %d; the race was not set up", blocker)
-}
 
 // noFKIssueDB is a migrated database of its own with every foreign key into
 // issue, comment and agent_task_queue dropped, and a handler, workspace,
@@ -147,15 +90,15 @@ func newNoFKIssueDB(t *testing.T) *noFKIssueDB {
 	}
 	pool := testutil.IsolatedDB(t, testPool.Config().ConnString())
 	fx := testutil.New(pool, "", "")
-	for _, refs := range [][]fkRef{issueForeignRefs, commentForeignRefs, taskForeignRefs} {
+	for _, refs := range [][]testutil.Reference{issueForeignRefs, commentForeignRefs, taskForeignRefs} {
 		for _, ref := range refs {
-			if name := ref.foreignKey(t, fx); name != "" {
+			if name := fx.ForeignKey(t, ref); name != "" {
 				if err := testutil.ExecDDL(t.Context(), pool, fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT %s`,
 					pgx.Identifier{ref.Table}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if name := ref.foreignKey(t, fx); name != "" {
+			if name := fx.ForeignKey(t, ref); name != "" {
 				t.Fatalf("%s is still enforced by %s", ref, name)
 			}
 		}
@@ -299,15 +242,15 @@ func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 	})
 
 	allRefs := slices.Concat(issueForeignRefs, commentForeignRefs, taskForeignRefs)
-	survivorCounts := map[fkRef]int{}
+	survivorCounts := map[testutil.Reference]int{}
 	for _, ref := range issueForeignRefs {
-		survivorCounts[ref] = ref.count(t, fx, uuidToString(survivor.ID))
+		survivorCounts[ref] = fx.References(t, ref, uuidToString(survivor.ID))
 	}
 	for _, ref := range commentForeignRefs {
-		survivorCounts[ref] = ref.count(t, fx, survivorRows.comments...)
+		survivorCounts[ref] = fx.References(t, ref, survivorRows.comments...)
 	}
 	for _, ref := range taskForeignRefs {
-		survivorCounts[ref] = ref.count(t, fx, survivorRows.tasks...)
+		survivorCounts[ref] = fx.References(t, ref, survivorRows.tasks...)
 	}
 
 	result, err := d.h.deleteIssuesAndCollectAttachmentURLs(ctx, []db.Issue{second, first}, []pgtype.UUID{first.ID, second.ID})
@@ -325,7 +268,7 @@ func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 		default:
 			ids = victimTasks
 		}
-		if n := ref.count(t, fx, ids...); n != 0 {
+		if n := fx.References(t, ref, ids...); n != 0 {
 			t.Errorf("%d rows of %s still point at a deleted row", n, ref)
 		}
 	}
@@ -365,7 +308,7 @@ func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 		default:
 			ids = survivorRows.tasks
 		}
-		if after := ref.count(t, fx, ids...); after != before {
+		if after := fx.References(t, ref, ids...); after != before {
 			t.Errorf("the survivor's %s rows: %d, want %d", ref, after, before)
 		}
 	}
@@ -384,7 +327,7 @@ func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 // writer may use as the row it writes.
 type issueChildWriter struct {
 	name  string
-	ref   fkRef
+	ref   testutil.Reference
 	write func(ctx context.Context, d *noFKIssueDB, q *db.Queries, issue, spare db.Issue) (bool, error)
 }
 
@@ -544,7 +487,7 @@ func testChildWriteWaitsForIssueDelete(t *testing.T, d *noFKIssueDB, writers []i
 			if wroteRow {
 				t.Error("the write went through after the issue was deleted")
 			}
-			if n := writer.ref.count(t, d.fx, uuidToString(issue.ID)); n != 0 {
+			if n := d.fx.References(t, writer.ref, uuidToString(issue.ID)); n != 0 {
 				t.Errorf("%d rows of %s name the deleted issue", n, writer.ref)
 			}
 		})
@@ -581,7 +524,7 @@ func testIssueDeleteWaitsForChildWrite(t *testing.T, d *noFKIssueDB, writers []i
 				defer wg.Done()
 				_, deleteErr = d.h.deleteIssuesAndCollectAttachmentURLs(ctx, []db.Issue{issue}, nil)
 			}()
-			waitForAnyBackendBlockedBy(t, ctx, writerPID)
+			waitForBackendBlockedBy(t, ctx, writerPID)
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -594,7 +537,7 @@ func testIssueDeleteWaitsForChildWrite(t *testing.T, d *noFKIssueDB, writers []i
 				}
 				t.Fatalf("delete issue: %v", deleteErr)
 			}
-			if n := writer.ref.count(t, d.fx, uuidToString(issue.ID)); n != 0 {
+			if n := d.fx.References(t, writer.ref, uuidToString(issue.ID)); n != 0 {
 				t.Errorf("%d rows of %s name the deleted issue", n, writer.ref)
 			}
 		})
@@ -653,7 +596,7 @@ func TestDeleteIssues_PurgesTasksBeforeTakingTheGraphLock(t *testing.T) {
 		defer wg.Done()
 		_, deleteErr = testHandler.deleteIssuesAndCollectAttachmentURLs(ctx, issues, []pgtype.UUID{issues[0].ID, issues[1].ID})
 	}()
-	waitForAnyBackendBlockedBy(t, ctx, holderPID)
+	waitForBackendBlockedBy(t, ctx, holderPID)
 
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = ANY($1::uuid[])`, tasks); n != 0 {
 		t.Errorf("%d tasks still there while the delete waits for the graph lock; they must go before it", n)
@@ -782,7 +725,7 @@ func TestUpdateIssue_ParentDeletedWhileTheUpdateWaits(t *testing.T) {
 				defer close(done)
 				testHandler.UpdateIssue(w, withURLParam(newRequest(http.MethodPut, "/api/issues/"+childID, body), "id", childID))
 			}()
-			waitForAnyBackendBlockedBy(t, ctx, holderPID)
+			waitForBackendBlockedBy(t, ctx, holderPID)
 			if err := deleteIssueRows(ctx, testHandler.Queries.WithTx(holder), parent); err != nil {
 				t.Fatal(err)
 			}
@@ -855,7 +798,7 @@ func TestBatchDeleteIssues_SkipsAnIssueDeletedWhileItWaited(t *testing.T) {
 			"issue_ids": []string{goneID, keptID},
 		}))
 	}()
-	waitForAnyBackendBlockedBy(t, ctx, otherPID)
+	waitForBackendBlockedBy(t, ctx, otherPID)
 	if err := other.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
