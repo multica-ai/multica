@@ -25,6 +25,10 @@ interface ConfigState {
   // must be hidden. Defaults to false so unknown / older servers behave like
   // the managed-cloud case.
   workspaceCreationDisabled: boolean;
+  // Email gate: when true, the server has SMTP/Resend configured and can
+  // deliver email notifications. Defaults to false; older servers that omit
+  // the field are treated as "email not configured".
+  emailConfigured: boolean;
   // Self-host-only gate for the Git provider integration (Forgejo / Gitea /
   // GitLab). When false the whole Settings → Integrations "Git providers"
   // section is hidden. Defaults to false so unknown / older servers and the
@@ -66,6 +70,7 @@ interface ConfigState {
     googleClientId?: string;
     allowPrivateCliCallback?: boolean;
     workspaceCreationDisabled?: boolean;
+    emailConfigured?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
   setDaemonConfig: (config: {
@@ -97,6 +102,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   daemonConfigStatus: "loading",
   daemonSetupTarget: "unknown",
   workspaceCreationDisabled: false,
+  emailConfigured: false,
   vcsIntegrationAvailable: false,
   featureFlags: {},
   serverVersion: "",
@@ -114,6 +120,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     googleClientId = "",
     allowPrivateCliCallback = false,
     workspaceCreationDisabled = false,
+    emailConfigured = false,
     vcsIntegrationAvailable = false,
   }) =>
     set({
@@ -121,6 +128,7 @@ export const configStore = createStore<ConfigState>((set) => ({
       googleClientId,
       allowPrivateCliCallback,
       workspaceCreationDisabled,
+      emailConfigured,
       vcsIntegrationAvailable,
     }),
   setDaemonConfig: ({

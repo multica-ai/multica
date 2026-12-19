@@ -50,6 +50,7 @@ var validNotifGroups = map[string]bool{
 	"auto_archive_on_labels":        true,
 	"after_auto_archive":            true,
 	"others_issues":                 true,
+	"email_notifications":           true, // delivery-channel toggle: missing/all → send, muted → suppress
 }
 
 // validNotifValues is the set of allowed preference values for a group not
