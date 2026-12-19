@@ -156,9 +156,8 @@ export function deriveAgentActivity(
     cancelled: 0,
   }));
 
-  // Newest slot is the start of "today" in local time; we walk back DAYS
-  // slots so index 0 = oldest, index DAYS-1 = today.
-  const today = startOfDay(now);
+  // Match buckets by local calendar day, with the newest slot for today.
+  const today = localCalendarDay(now);
 
   let durationMs = 0;
   let durationCount = 0;
@@ -170,7 +169,7 @@ export function deriveAgentActivity(
     durationCount += b.duration_count ?? 0;
     const ts = new Date(b.bucket_at).getTime();
     if (Number.isNaN(ts)) continue;
-    const daysAgo = Math.floor((today - startOfDay(ts)) / DAY_MS);
+    const daysAgo = today - localCalendarDay(ts);
     if (daysAgo < 0 || daysAgo >= DAYS) continue;
     const slot = DAYS - 1 - daysAgo;
     const target = series[slot]!;
@@ -240,14 +239,11 @@ export function summarizeActivityWindow(
   };
 }
 
-function startOfDay(ts: number): number {
-  // Local-time day boundary. The back-end truncates to UTC midnight, but
-  // the user's mental model is "today/yesterday in the timezone they're
-  // looking at"; using local matches that and keeps "today" stable across
-  // a working session even when buckets cross UTC midnight.
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+function localCalendarDay(ts: number): number {
+  // Adjacent local midnights can be 23 or 25 hours apart. Compare the
+  // local date fields on a fixed-length scale to keep each date distinct.
+  const date = new Date(ts);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 }
 
 export const __EMPTY_ACTIVITY = EMPTY;
