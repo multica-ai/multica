@@ -61,6 +61,7 @@ func init() {
 	projectCmd.GroupID = groupCore
 	workflowCmd.GroupID = groupCore
 	labelCmd.GroupID = groupCore
+	intentCmd.GroupID = groupCore
 	propertyCmd.GroupID = groupCore
 	quickActionCmd.GroupID = groupCore
 	viewCmd.GroupID = groupCore
@@ -95,6 +96,7 @@ func init() {
 	rootCmd.AddCommand(projectCmd)
 	rootCmd.AddCommand(workflowCmd)
 	rootCmd.AddCommand(labelCmd)
+	rootCmd.AddCommand(intentCmd)
 	rootCmd.AddCommand(propertyCmd)
 	rootCmd.AddCommand(quickActionCmd)
 	rootCmd.AddCommand(viewCmd)

@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "作战台",
+    "create": "新建意图",
+    "error": "无法加载作战台。",
+    "retry": "重试",
+    "empty_title": "还没有意图",
+    "empty_body": "意图是一组工作所服务的成果。创建一个意图并设置到议题上，这个页面就会显示每个意图的进展。",
+    "updated": "更新于 {{time}}",
+    "unavailable": "此工作区未开启意图。"
+  },
+  "summary": {
+    "label": "概览",
+    "waiting_on_you": "等你处理",
+    "stuck": "停滞的意图",
+    "live_runs": "运行中"
+  },
+  "status": {
+    "on_track": "进展顺利",
+    "at_risk": "有风险",
+    "stuck": "停滞",
+    "met": "已达成",
+    "paused": "已暂停",
+    "unknown": "未知",
+    "for": "已持续 {{duration}}",
+    "change": "更改状态",
+    "error": "无法更改状态。"
+  },
+  "duration": {
+    "minutes": "{{n}} 分钟",
+    "hours": "{{n}} 小时",
+    "days": "{{n}} 天"
+  },
+  "bar": {
+    "label": "按状态划分的议题",
+    "aria": "{{label}}：{{n}}",
+    "segments": {
+      "done_7d": "已完成（近 7 天）",
+      "in_review": "评审中",
+      "in_progress": "进行中",
+      "todo": "待办",
+      "blocked": "已阻塞"
+    }
+  },
+  "card": {
+    "open_detail": "打开 {{title}}",
+    "working_now": "正在处理",
+    "stalled": "已停滞",
+    "last_movement": "最近进展",
+    "waiting": "等待人工处理",
+    "you": "你",
+    "stuck": "停滞信号",
+    "blocked": "已阻塞：{{n}}",
+    "stalled_runs": "停滞的运行：{{n}}",
+    "stale_reviews": "超过 3 天的评审：{{n}}",
+    "tokens_7d": "Token（近 7 天）：{{n}}",
+    "open_issues": "未完成议题：{{n}}",
+    "more": "还有 {{n}} 项",
+    "sub_intents": "{{title}} 的子意图"
+  },
+  "movement": {
+    "handback": "已交回",
+    "landed": "已落地",
+    "pr_opened": "已开 PR",
+    "pr_merged": "PR 已合并",
+    "done": "已完成",
+    "in_review": "已提交评审",
+    "intent_created": "意图已创建",
+    "intent_status": "状态已更改",
+    "intent_updated": "意图已编辑",
+    "other": "更新"
+  },
+  "waiting_kind": {
+    "review": "需要评审",
+    "decision": "需要决策",
+    "action": "需要操作",
+    "blocked": "已阻塞"
+  },
+  "unassigned": {
+    "title": "无意图",
+    "measure": "尚未归入任何意图的未完成议题。"
+  },
+  "detail": {
+    "issues": "议题",
+    "timeline": "时间线",
+    "decisions": "决策",
+    "decision_open": "未决",
+    "decision_resolved": "已解决",
+    "owner": "负责人",
+    "target_date": "目标日期",
+    "parent": "上级意图",
+    "measure": "衡量标准",
+    "inherited": "继承",
+    "edit": "编辑",
+    "delete": "删除",
+    "more": "更多操作",
+    "delete_title": "删除这个意图？",
+    "delete_body": "其议题会回到父议题的意图，或变为无意图。子意图将失去上级意图。",
+    "delete_confirm": "删除",
+    "delete_error": "无法删除意图。",
+    "cancel": "取消",
+    "not_found": "这个意图不存在或已被删除。",
+    "status_change": "{{from}} → {{to}}",
+    "buckets": {
+      "todo": "待办",
+      "in_progress": "进行中",
+      "in_review": "评审中",
+      "blocked": "已阻塞",
+      "done": "已完成（近 7 天）"
+    }
+  },
+  "form": {
+    "create_title": "新建意图",
+    "edit_title": "编辑意图",
+    "title": "成果",
+    "title_placeholder": "达成时成立的事实",
+    "measure": "衡量标准",
+    "measure_placeholder": "如何判断已经达成",
+    "status": "状态",
+    "owner": "负责人",
+    "target_date": "目标日期",
+    "parent": "上级意图",
+    "none": "无",
+    "save": "保存",
+    "create": "创建",
+    "cancel": "取消",
+    "title_required": "请描述成果。",
+    "save_error": "无法保存意图。"
+  }
+}

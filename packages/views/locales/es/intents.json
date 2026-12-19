@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "Mesa de mando",
+    "create": "Nueva intención",
+    "error": "No se pudo cargar la mesa de mando.",
+    "retry": "Reintentar",
+    "empty_title": "Aún no hay intenciones",
+    "empty_body": "Una intención es el resultado al que sirve un conjunto de trabajo. Crea una, asígnala a incidencias y esta página mostrará en qué punto está cada una.",
+    "updated": "Actualizado {{time}}",
+    "unavailable": "Las intenciones no están activadas en este espacio de trabajo."
+  },
+  "summary": {
+    "label": "De un vistazo",
+    "waiting_on_you": "Te esperan a ti",
+    "stuck": "Intenciones atascadas",
+    "live_runs": "Ejecuciones en curso"
+  },
+  "status": {
+    "on_track": "En camino",
+    "at_risk": "En riesgo",
+    "stuck": "Atascada",
+    "met": "Cumplida",
+    "paused": "En pausa",
+    "unknown": "Desconocido",
+    "for": "desde hace {{duration}}",
+    "change": "Cambiar estado",
+    "error": "No se pudo cambiar el estado."
+  },
+  "duration": {
+    "minutes": "{{n}} min",
+    "hours": "{{n}} h",
+    "days": "{{n}} d"
+  },
+  "bar": {
+    "label": "Incidencias por estado",
+    "aria": "{{label}}: {{n}}",
+    "segments": {
+      "done_7d": "Hechas, últimos 7 días",
+      "in_review": "En revisión",
+      "in_progress": "En curso",
+      "todo": "Por hacer",
+      "blocked": "Bloqueadas"
+    }
+  },
+  "card": {
+    "open_detail": "Abrir {{title}}",
+    "working_now": "Trabajando ahora",
+    "stalled": "detenida",
+    "last_movement": "Último movimiento",
+    "waiting": "Esperando a una persona",
+    "you": "Tú",
+    "stuck": "Señales de bloqueo",
+    "blocked": "Bloqueadas: {{n}}",
+    "stalled_runs": "Ejecuciones detenidas: {{n}}",
+    "stale_reviews": "Revisiones de más de 3 días: {{n}}",
+    "tokens_7d": "Tokens, últimos 7 días: {{n}}",
+    "open_issues": "Incidencias abiertas: {{n}}",
+    "more": "+{{n}} más",
+    "sub_intents": "Subintenciones de {{title}}"
+  },
+  "movement": {
+    "handback": "Devuelta",
+    "landed": "Integrada",
+    "pr_opened": "PR abierta",
+    "pr_merged": "PR fusionada",
+    "done": "Hecha",
+    "in_review": "Enviada a revisión",
+    "intent_created": "Intención creada",
+    "intent_status": "Estado cambiado",
+    "intent_updated": "Intención editada",
+    "other": "Actualización"
+  },
+  "waiting_kind": {
+    "review": "Revisión necesaria",
+    "decision": "Decisión necesaria",
+    "action": "Acción necesaria",
+    "blocked": "Bloqueada"
+  },
+  "unassigned": {
+    "title": "Sin intención",
+    "measure": "Incidencias abiertas que aún no están bajo ninguna intención."
+  },
+  "detail": {
+    "issues": "Incidencias",
+    "timeline": "Cronología",
+    "decisions": "Decisiones",
+    "decision_open": "Abierta",
+    "decision_resolved": "Resuelta",
+    "owner": "Responsable",
+    "target_date": "Fecha objetivo",
+    "parent": "Intención superior",
+    "measure": "Medida",
+    "inherited": "Heredada",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "more": "Más acciones",
+    "delete_title": "¿Eliminar esta intención?",
+    "delete_body": "Sus incidencias pasan a la intención de su incidencia superior, o a ninguna. Las subintenciones pierden su intención superior.",
+    "delete_confirm": "Eliminar",
+    "delete_error": "No se pudo eliminar la intención.",
+    "cancel": "Cancelar",
+    "not_found": "Esta intención no existe o se eliminó.",
+    "status_change": "{{from}} a {{to}}",
+    "buckets": {
+      "todo": "Por hacer",
+      "in_progress": "En curso",
+      "in_review": "En revisión",
+      "blocked": "Bloqueadas",
+      "done": "Hechas, últimos 7 días"
+    }
+  },
+  "form": {
+    "create_title": "Nueva intención",
+    "edit_title": "Editar intención",
+    "title": "Resultado",
+    "title_placeholder": "Qué es cierto cuando se cumple",
+    "measure": "Medida",
+    "measure_placeholder": "Cómo sabrás que se cumplió",
+    "status": "Estado",
+    "owner": "Responsable",
+    "target_date": "Fecha objetivo",
+    "parent": "Intención superior",
+    "none": "Ninguna",
+    "save": "Guardar",
+    "create": "Crear",
+    "cancel": "Cancelar",
+    "title_required": "Describe el resultado.",
+    "save_error": "No se pudo guardar la intención."
+  }
+}

@@ -2573,6 +2573,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/labels", h.ListLabelsForIssue)
 					r.Post("/labels", h.AttachLabel)
 					r.Delete("/labels/{labelId}", h.DetachLabel)
+					r.Get("/intent", h.GetIssueIntent)
+					r.Put("/intent", h.SetIssueIntent)
 					r.Get("/metadata", h.ListIssueMetadata)
 					r.Put("/metadata/{key}", h.SetIssueMetadataKey)
 					r.Delete("/metadata/{key}", h.DeleteIssueMetadataKey)
@@ -2616,6 +2618,20 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetProperty)
 					r.Patch("/", h.UpdateProperty)
+				})
+			})
+
+			// Intents and the war table (intents_v1; every handler answers 404
+			// while the flag is off).
+			r.Route("/api/intents", func(r chi.Router) {
+				r.Get("/", h.ListIntents)
+				r.Post("/", h.CreateIntent)
+				r.Get("/war-table", h.GetIntentWarTable)
+				r.Route("/{id}", func(r chi.Router) {
+					r.Get("/", h.GetIntent)
+					r.Patch("/", h.UpdateIntent)
+					r.Delete("/", h.DeleteIntent)
+					r.Get("/detail", h.GetIntentDetail)
 				})
 			})
 

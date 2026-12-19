@@ -131,6 +131,14 @@ const (
 	EventLabelDeleted       = "label:deleted"
 	EventIssueLabelsChanged = "issue_labels:changed"
 
+	// Intent events (intents_v1). intent:* carry {intent} or {intent_id};
+	// issue_intent:changed carries {issue_id, intent_id} where intent_id is the
+	// issue's explicit intent after the change, or null when cleared.
+	EventIntentCreated      = "intent:created"
+	EventIntentUpdated      = "intent:updated"
+	EventIntentDeleted      = "intent:deleted"
+	EventIssueIntentChanged = "issue_intent:changed"
+
 	// Custom property events. Definitions are archived, never deleted, so
 	// there is no property:deleted — archive arrives as property:updated.
 	EventPropertyCreated        = "property:created"

@@ -34,6 +34,7 @@ import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys } from "../runtimes/queries";
 import { labelKeys } from "../labels/queries";
+import { affectsIntentBoards, invalidateIntentCatalog, markIntentBoardsForRefresh } from "../intents/realtime";
 import { propertyKeys } from "../properties/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
@@ -1352,6 +1353,18 @@ export function useRealtimeSync(
     ]);
 
     const unsubAny = ws.onAny((msg) => {
+      // Intent boards are server-computed from issues, hand-back comments and
+      // live runs, so every such event marks them, including the ones the
+      // specific handlers below patch granularly.
+      if (affectsIntentBoards(msg.type)) {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          markIntentBoardsForRefresh(qc, wsId);
+          if (msg.type.startsWith("intent:") || msg.type.startsWith("issue_intent:")) {
+            invalidateIntentCatalog(qc, wsId);
+          }
+        }
+      }
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task") {

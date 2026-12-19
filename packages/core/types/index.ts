@@ -497,3 +497,27 @@ export type { WorkspaceWakeup, WorkspaceWakeupPage, WorkspaceWakeupFilters, Wake
 export type { WeixinInstallation, ListWeixinInstallationsResponse, WeixinLogin } from "./weixin";
 
 export * from "./doc";
+
+export type {
+  Intent,
+  IntentStatus,
+  ListIntentsResponse,
+  CreateIntentRequest,
+  UpdateIntentRequest,
+  IntentBucket,
+  IntentCounts,
+  IntentActiveRun,
+  IntentMovementKind,
+  IntentMovement,
+  IntentWaitingKind,
+  IntentWaitingItem,
+  IntentStuckSignals,
+  IntentCard,
+  IntentWarTable,
+  IntentDetailIssue,
+  IntentTimelineEntry,
+  IntentDecision,
+  IntentDetail,
+  IssueIntentAssignment,
+} from "./intent";
+export { INTENT_STATUSES } from "./intent";

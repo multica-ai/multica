@@ -465,6 +465,9 @@ cleared_description_collab_state AS (
 ),
 cleared_description_revisions AS (
     DELETE FROM issue_description_revision WHERE issue_id IN (SELECT target.id FROM target)
+),
+cleared_issue_intent AS (
+    DELETE FROM issue_intent WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target)
 `
@@ -496,6 +499,8 @@ type DeleteIssueParams struct {
 // either index and scans the whole table.
 // task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
 // so their receipts are swept here by the issue_id copied onto each row.
+// issue_intent has no FK; the issue's explicit intent goes with it. Its
+// sub-issues then inherit from the next ancestor up, as if it had none.
 func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error {
 	_, err := q.db.Exec(ctx, deleteIssue, arg.ID, arg.WorkspaceID)
 	return err

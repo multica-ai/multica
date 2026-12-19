@@ -12,6 +12,8 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
+import { useFeatureEnabled } from "@multica/core/config";
+import { INTENTS_V1_FLAG } from "@multica/core/feature-flags";
 import { useIsGuest } from "@multica/core/permissions";
 import { partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
 import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
@@ -54,6 +56,7 @@ const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   autopilots: ["autopilot", "autopilots", "automation", "schedule", "cron", "webhook", "自动化", "定时"],
   agents: ["agents", "bots", "ai", "智能体"],
   squads: ["squads", "teams", "小队", "团队"],
+  intents: ["intents", "war table", "outcomes", "goals", "目标"],
   usage: ["usage", "analytics", "stats", "metrics", "统计", "分析", "用量"],
   runtimes: ["runtimes", "environments", "machines", "运行时"],
   docs: ["docs", "knowledge", "知识库"],
@@ -225,14 +228,17 @@ export function useRootModel(
   const frecency = useCommandFrecencyStore(selectCommandFrecencyEntries);
 
   const appsAvailable = useComposioAvailable();
+  const intentsEnabled = useFeatureEnabled(INTENTS_V1_FLAG, false);
   const navPages = useMemo<NavPage[]>(
     () =>
-      NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({
+      NAV_PAGE_KEYS.filter(
+        (key) => (key !== "apps" || appsAvailable) && (key !== "intents" || intentsEnabled),
+      ).map((key) => ({
         key,
         label: tNav(($) => $.nav[WORKSPACE_PAGES[key].navKey]),
         keywords: PAGE_KEYWORDS[key],
       })),
-    [tNav, appsAvailable],
+    [tNav, appsAvailable, intentsEnabled],
   );
 
   return useMemo<RootModel>(() => {
