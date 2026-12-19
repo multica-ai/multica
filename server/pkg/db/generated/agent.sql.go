@@ -9552,6 +9552,14 @@ WHERE id = (
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $22
       AND t.agent_id = $23
       AND ($1::uuid IS NULL OR lock_task_owner_rows(t.agent_id, t.issue_id, $1::uuid))
+      AND (
+          $24::uuid IS NULL
+          OR (
+              t.runtime_id = $24::uuid
+              AND t.runtime_config_source IS NOT NULL
+              AND t.runtime_config_source <> 'shared'
+          )
+      )
       -- An unclaimed generic turn can become a leader turn. Never overwrite
       -- a worker obligation or a different squad's leader context.
       AND (
@@ -9570,8 +9578,8 @@ WHERE id = (
       -- into it would give a new-HEAD comment old-HEAD review coverage. Empty/
       -- absent head_sha (no linked PR) matches any task, preserving coalescing.
       AND (
-          COALESCE($24::text, '') = ''
-          OR t.context->>'head_sha' = $24::text
+          COALESCE($25::text, '') = ''
+          OR t.context->>'head_sha' = $25::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -9604,6 +9612,7 @@ type MergeCommentIntoPendingTaskParams struct {
 	NewRuntimeConnectedApps     []byte      `json:"new_runtime_connected_apps"`
 	IssueID                     pgtype.UUID `json:"issue_id"`
 	AgentID                     pgtype.UUID `json:"agent_id"`
+	RequiredRuntimeID           pgtype.UUID `json:"required_runtime_id"`
 	HeadSha                     pgtype.Text `json:"head_sha"`
 }
 
@@ -9674,6 +9683,7 @@ func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeComm
 		arg.NewRuntimeConnectedApps,
 		arg.IssueID,
 		arg.AgentID,
+		arg.RequiredRuntimeID,
 		arg.HeadSha,
 	)
 	var i AgentTaskQueue
