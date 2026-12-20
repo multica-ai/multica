@@ -459,6 +459,79 @@ func TestZcodeHardTimeout(t *testing.T) {
 	}
 }
 
+func TestZcodeAwaitTurnPreservesTerminalBeforeEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame, status, output, errText string
+		outputTokens                         int64
+	}{
+		{
+			name:   "completed",
+			frame:  `{"method":"session/event","params":{"type":"turn.completed","seq":6,"sessionId":"s","payload":{"resultType":"success","response":"done","usage":{"outputTokens":12}}}}`,
+			status: "completed", output: "done", outputTokens: 12,
+		},
+		{
+			name:   "failed",
+			frame:  `{"method":"session/event","params":{"type":"turn.failed","seq":6,"sessionId":"s","payload":{"error":{"message":"provider failed"}}}}`,
+			status: "failed", errText: "provider failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The reader can finish before the session/send caller resumes.
+			// Repeat with both channels ready to exercise either select arm.
+			for range 64 {
+				terminal := make(chan zcodeTurnOutcome, 1)
+				c := &zcodeClient{processDone: make(chan struct{})}
+				c.onEvent = func(ev zcodeSessionEvent) {
+					trySendTerminal(terminal, zcodeParseTurnOutcome(ev))
+				}
+				c.handleLine(tc.frame)
+				c.closeAllPending(io.EOF)
+				out, stopped := c.awaitTurn(t.Context(), terminal, "s", 0)
+				if stopped || !out.terminal || out.status() != tc.status || out.output != tc.output || out.errorText != tc.errText {
+					t.Fatalf("lost terminal event at EOF: outcome=%+v stopped=%v", out, stopped)
+				}
+				if usage, _ := zcodeUsageFromSummary(out.usageRaw); usage.OutputTokens != tc.outputTokens {
+					t.Fatalf("output tokens = %d, want %d", usage.OutputTokens, tc.outputTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestZcodeExitImmediatelyAfterSend(t *testing.T) {
+	for _, tc := range []struct {
+		name, postSend, status, output, errText string
+		outputTokens                            int64
+	}{
+		{
+			name: "completed", status: "completed", output: "answer", outputTokens: 12,
+			postSend: zcodeEventFrame(6, "turn.completed", `{"resultType":"success","response":"answer","usage":{"outputTokens":12}}`),
+		},
+		{
+			name: "failed", status: "failed", errText: "provider failed",
+			postSend: zcodeEventFrame(6, "turn.failed", `{"error":{"message":"provider failed"}}`),
+		},
+		{name: "no terminal", status: "failed", errText: "zcode process exited before the turn completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bin := writeFakeZcodeScript(t, fakeZcodeHappyScript(tc.postSend+"      exit 0\n"))
+			opts := ExecOptions{Cwd: t.TempDir(), Model: "zai/glm-5.3"}
+			session, err := newZcodeTestBackend(t, bin).Execute(t.Context(), "prompt", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := collectZcodeSession(t, session)
+			if res.Status != tc.status || res.Output != tc.output || res.Error != tc.errText {
+				t.Fatalf("unexpected result at EOF: %+v", res)
+			}
+			if got := res.Usage[opts.Model].OutputTokens; got != tc.outputTokens {
+				t.Fatalf("output tokens at EOF = %d, want %d", got, tc.outputTokens)
+			}
+		})
+	}
+}
+
 // TestZcodeTurnFailed covers T8.
 func TestZcodeTurnFailed(t *testing.T) {
 	t.Parallel()

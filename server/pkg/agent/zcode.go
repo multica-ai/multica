@@ -666,7 +666,14 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 	case out := <-terminalCh:
 		return out, false
 	case <-c.processDone:
-		return zcodeTurnOutcome{}, false
+		// The stdout reader queues terminal events before signalling EOF.
+		// Both cases can be ready by the time session/send returns.
+		select {
+		case out := <-terminalCh:
+			return out, false
+		default:
+			return zcodeTurnOutcome{}, false
+		}
 	case <-runCtx.Done():
 		if !errors.Is(runCtx.Err(), context.Canceled) {
 			return zcodeTurnOutcome{}, false
