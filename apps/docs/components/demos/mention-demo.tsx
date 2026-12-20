@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Saisir @mention", "Aperçu", "Réponse"],
     caption: "L'aperçu sous la zone de saisie indique quel agent démarre sans modifier le responsable de la tâche.",
   },
+  "pt-BR": {
+    title: "@mencionar um agente em um comentário",
+    chapters: ["Digitar @menção", "Prévia do disparo", "Agente responde"],
+    caption: "A prévia do disparo abaixo do campo de texto mostra quem começa ao enviar; o responsável da tarefa permanece inalterado.",
+  },
 };
 
 export function MentionDemo() {

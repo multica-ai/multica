@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/daemon"
 )
 
 type daemonShutdownResult struct {
-	PID              int  `json:"pid"`
-	CleanupConfirmed bool `json:"cleanup_confirmed"`
+	Restart          *daemon.RestartHandoff `json:"restart,omitempty"`
+	PID              int                    `json:"pid"`
+	CleanupConfirmed bool                   `json:"cleanup_confirmed"`
 }
 
 func daemonShutdownResultPath(profile string) string {

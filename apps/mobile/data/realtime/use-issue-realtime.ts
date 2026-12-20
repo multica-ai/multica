@@ -82,9 +82,8 @@ export function useIssueRealtime(
       // Task-query invalidation — separate from detail/timeline so the
       // AgentActivityRow + RunsSheet can refresh without forcing a full
       // timeline rebuild. WS task payloads only carry { task_id, agent_id,
-      // issue_id, status } — not the full AgentTask object — so per
-      // apps/mobile/CLAUDE.md "Patch over invalidate" rule #1 (payload is
-      // just an id), invalidate is the correct primitive.
+      // issue_id, status } — not the full AgentTask object — so invalidate
+      // rather than patching.
       const invalidateTaskQueries = () => {
         qc.invalidateQueries({ queryKey: issueKeys.activeTasks(wsId, issueId) });
         qc.invalidateQueries({ queryKey: issueKeys.tasks(wsId, issueId) });

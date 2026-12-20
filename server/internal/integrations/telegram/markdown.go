@@ -20,21 +20,29 @@ import (
 var (
 	reHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
 	reBullet  = regexp.MustCompile(`^(\s*)[-*]\s+`)
+	// The marker needs a space after it, so "> 3" quotes but ">= 3" does not.
+	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
 // formatHTML renders markdown text as Telegram HTML. Code blocks are handled
-// first (their content must stay verbatim, only entity-escaped); the rest is
-// converted line by line.
+// first (their content must stay verbatim, only entity-escaped), then block
+// quotes; the rest is converted line by line.
 func formatHTML(md string) string {
 	md = strings.ReplaceAll(md, "\r\n", "\n")
+	return formatLines(strings.Split(md, "\n"), true)
+}
+
+// formatLines renders lines. allowQuote is false inside a quote: Telegram does
+// not nest them, so an inner marker stays as text.
+func formatLines(lines []string, allowQuote bool) string {
 	var out strings.Builder
-	lines := strings.Split(md, "\n")
 	inCode := false
 	var fenceChar byte
 	var fenceLen int
 	var codeLang string
 	var codeBuf []string
-	for _, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 		if inCode {
 			if isFenceClose(trimmed, fenceChar, fenceLen) {
@@ -53,6 +61,17 @@ func formatHTML(md string) string {
 			codeLang = lang
 			continue
 		}
+		if allowQuote {
+			if quoted := quotedLines(lines[i:]); len(quoted) > 0 {
+				if inner := formatLines(quoted, false); hasVisibleText(inner) {
+					out.WriteString("<blockquote>" + inner + "</blockquote>\n")
+				} else {
+					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
+				}
+				i += len(quoted) - 1
+				continue
+			}
+		}
 		out.WriteString(formatLine(line))
 		out.WriteString("\n")
 	}
@@ -63,6 +82,39 @@ func formatHTML(md string) string {
 		out.WriteString("\n")
 	}
 	return strings.TrimRight(out.String(), "\n")
+}
+
+// quotedLines returns the block quote lines starts with, without the markers.
+func quotedLines(lines []string) []string {
+	var quoted []string
+	for _, line := range lines {
+		marker := reQuote.FindString(line)
+		if marker == "" {
+			break
+		}
+		quoted = append(quoted, line[len(marker):])
+	}
+	return quoted
+}
+
+// hasVisibleText reports whether rendered HTML shows any text outside its
+// tags. A quote that renders to nothing visible (blank lines, an empty code
+// block, an empty heading) would leave Telegram an empty message, which it
+// refuses with an error the plain text fallback does not cover. Text "<" and
+// ">" are already escaped, so every "<" opens a tag.
+func hasVisibleText(rendered string) bool {
+	inTag := false
+	for _, r := range rendered {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag && !unicode.IsSpace(r):
+			return true
+		}
+	}
+	return false
 }
 
 func parseFenceOpen(trimmed string) (byte, int, string, bool) {
@@ -122,14 +174,14 @@ func formatLine(line string) string {
 }
 
 func formatInline(s string) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	return renderInline(s, true)
 }
 
 func renderInline(s string, allowLink bool) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	idx := newInlineIndex(s, allowLink)
@@ -338,6 +390,10 @@ func (sl *starLookup) query(stars []starRun, startIdx, endIdx, from, end, initSt
 	return 0, 0, 0, false
 }
 
+// snippetNameUnescaper undoes the escaping `multica attachment upload` applies
+// to the file name in the snippet it prints.
+var snippetNameUnescaper = strings.NewReplacer(`\\`, `\`, `\[`, `[`, `\]`, `]`, `\(`, `(`, `\)`, `)`)
+
 // inlineIndex precomputes delimiter matches for a single line in O(N) time so
 // unclosed markers never trigger repeated scans across the rest of the line.
 type inlineIndex struct {
@@ -349,6 +405,7 @@ type inlineIndex struct {
 	nextGT           []int
 	parenClose       map[int]int
 	strikeCloses     []int
+	underscoreClose  map[int]int
 	stars            []starRun
 	hasClose1        bool
 	hasClose2        bool
@@ -436,11 +493,33 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 		}
 	}
 
-	// 3. Collect emphasis star runs and closing strikethrough runs outside code
-	// spans (and outside valid links when allowLink is true).
-	if strings.IndexByte(s, '*') >= 0 || strings.IndexByte(s, '~') >= 0 {
+	// 3. Collect emphasis star runs, closing strikethrough runs and underscore
+	// pairs outside code spans (and outside valid links when allowLink is true).
+	if strings.ContainsAny(s, "*~_") {
+		// Single underscores are paired after the scan, once it is known
+		// which words have a slash: those are URLs or paths, and their
+		// underscores stay as typed wherever the slash sits in the word.
+		type underscore struct{ pos, word int }
+		var singles []underscore
+		word := 0
+		var pathWords map[int]bool
 		for i := 0; i < len(s); {
+			if s[i] >= utf8.RuneSelf {
+				r, size := utf8.DecodeRuneInString(s[i:])
+				if unicode.IsSpace(r) || isWidePunct(r) {
+					word++
+				}
+				i += size
+				continue
+			}
 			switch s[i] {
+			case ' ', '\t', '\n', '\v', '\f', '\r':
+				word++
+			case '/':
+				if pathWords == nil {
+					pathWords = make(map[int]bool)
+				}
+				pathWords[word] = true
 			case '`':
 				_, next, _ := idx.parseCodeSpan(i, len(s))
 				i = next
@@ -489,8 +568,35 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 				}
 				i = runEnd
 				continue
+			case '_':
+				runEnd := i + 1
+				for runEnd < len(s) && s[runEnd] == '_' {
+					runEnd++
+				}
+				// A longer run stays as text: `__x__` may be a name such as
+				// __init__, and agents write bold with stars.
+				if runEnd-i == 1 {
+					singles = append(singles, underscore{i, word})
+				}
+				i = runEnd
+				continue
 			}
 			i++
+		}
+		var opens []int
+		for _, u := range singles {
+			if pathWords[u.word] {
+				continue
+			}
+			if n := len(opens); n > 0 && underscoreCanClose(s, u.pos) {
+				if idx.underscoreClose == nil {
+					idx.underscoreClose = make(map[int]int)
+				}
+				idx.underscoreClose[opens[n-1]] = u.pos
+				opens = opens[:n-1]
+			} else if underscoreCanOpen(s, u.pos) {
+				opens = append(opens, u.pos)
+			}
 		}
 	}
 
@@ -513,6 +619,22 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			i = next
 			continue
+		case '!':
+			// Telegram cannot show an image or a file card inside text, so
+			// `![name](url)` and `!file[name](url)` become a link to it.
+			open := i + 1
+			if strings.HasPrefix(s[open:end], "file[") {
+				open += len("file")
+			}
+			if name, dest, next, ok := idx.parseLink(open, end); ok {
+				out.WriteString(`<a href="`)
+				out.WriteString(html.EscapeString(dest))
+				out.WriteString(`">`)
+				out.WriteString(html.EscapeString(snippetNameUnescaper.Replace(name)))
+				out.WriteString("</a>")
+				i = next
+				continue
+			}
 		case '[':
 			if idx.allowLink {
 				if label, dest, next, ok := idx.parseLink(i, end); ok {
@@ -591,33 +713,26 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			if runEnd-i == 2 && !startsWithSpace(s[runEnd:end]) {
 				if closeIdx, ok := idx.findStrikeClose(runEnd, end); ok {
-					for starCur < endStarIdx && int(idx.stars[starCur].pos) < runEnd {
-						starCur++
-					}
-					subEndStarIdx := starCur
-					if starCur < endStarIdx {
-						subEndStarIdx = starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
-							r := idx.stars[starCur+k]
-							return int(r.pos)+int(r.k) > closeIdx
-						})
-					}
-					out.WriteString("<s>")
-					idx.render(out, runEnd, closeIdx, starCur, subEndStarIdx)
-					out.WriteString("</s>")
+					starCur = idx.renderTag(out, "s", runEnd, closeIdx, starCur, endStarIdx)
 					i = closeIdx + 2
-					starCur = subEndStarIdx
 					continue
 				}
 			}
 			out.WriteString(s[i:runEnd])
 			i = runEnd
 			continue
+		case '_':
+			if closeIdx, ok := idx.underscoreClose[i]; ok && closeIdx < end {
+				starCur = idx.renderTag(out, "i", i+1, closeIdx, starCur, endStarIdx)
+				i = closeIdx + 1
+				continue
+			}
 		}
 		plainStart := i
 		needsEscape := false
 		for i < end {
 			c := s[i]
-			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~') {
+			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '_' || c == '!') {
 				break
 			}
 			if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {
@@ -631,6 +746,22 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			out.WriteString(s[plainStart:i])
 		}
 	}
+}
+
+// renderTag renders s[start:end] inside tag and returns the index of the first
+// star run after it.
+func (idx *inlineIndex) renderTag(out *strings.Builder, tag string, start, end, starCur, endStarIdx int) int {
+	for starCur < endStarIdx && int(idx.stars[starCur].pos) < start {
+		starCur++
+	}
+	subEndStarIdx := starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
+		r := idx.stars[starCur+k]
+		return int(r.pos)+int(r.k) > end
+	})
+	out.WriteString("<" + tag + ">")
+	idx.render(out, start, end, starCur, subEndStarIdx)
+	out.WriteString("</" + tag + ">")
+	return subEndStarIdx
 }
 
 func (idx *inlineIndex) parseCodeSpan(start, end int) (string, int, bool) {
@@ -776,6 +907,47 @@ func (idx *inlineIndex) findStrikeClose(from, end int) (int, bool) {
 		return idx.strikeCloses[pos], true
 	}
 	return 0, false
+}
+
+// underscoreCanOpen reports whether the underscore at i can start italics. It
+// must follow a space, an opening mark or the start of the line, so names and
+// paths such as snake_case and /_next/ keep theirs.
+func underscoreCanOpen(s string, i int) bool {
+	if startsWithSpace(s[i+1:]) {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return endsWithSpace(s[:i]) || strings.ContainsRune("([{\"'*~", r) || isWidePunct(r)
+}
+
+// underscoreCanClose reports whether the underscore at i can end italics: the
+// text after it, past any closing marks, must not continue a name or a path,
+// as in _x_.py, _x_/y or (_x_)/y.
+func underscoreCanClose(s string, i int) bool {
+	if endsWithSpace(s[:i]) || s[i-1] == '\\' {
+		return false
+	}
+	rest := s[i+1:]
+	j := 0
+	for j < len(rest) && strings.IndexByte(")]}\"'*~.,:;!?", rest[j]) >= 0 {
+		j++
+	}
+	if startsWithSpace(rest[j:]) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest[j:])
+	if isWidePunct(r) {
+		return true
+	}
+	if j == 0 {
+		return false
+	}
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '/' && r != '\\'
+}
+
+// isWidePunct reports punctuation outside ASCII, such as the Chinese comma.
+func isWidePunct(r rune) bool {
+	return r > unicode.MaxASCII && unicode.IsPunct(r)
 }
 
 func startsWithSpace(s string) bool {

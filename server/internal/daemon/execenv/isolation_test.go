@@ -41,10 +41,15 @@ const preparationHelperTestMode = "execenv-preparation-helper"
 // and keeps working for parallel tests, which cannot call t.Setenv. A test
 // that wants the task-local branch sets the variable itself.
 //
+// It also stops the Cursor project-root search at the temp dir, so a .git
+// somewhere above it on the machine running the suite does not become the
+// project of every fixture.
+//
 // It also removes the template repository newTestRepo copies from.
 func TestMain(m *testing.M) {
 	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	os.Unsetenv(cli.TaskConfigRootEnv)
+	SetCursorProjectRootCeilingForTest(os.TempDir())
 	code := m.Run()
 	if testRepoTemplate.dir != "" {
 		os.RemoveAll(testRepoTemplate.dir)

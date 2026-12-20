@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -1116,7 +1117,6 @@ func TestDeleteBuilderSessionLocksAgentBeforeTasks(t *testing.T) {
 		AgentID:          agent.ID,
 		RuntimeID:        agent.RuntimeID,
 		PrepareLeaseSecs: 30,
-		RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
 	})
 	if err != nil {
 		t.Fatalf("claim while delete waits for agent lock: %v", err)
@@ -1234,7 +1234,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create plain member user: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, plainMemberID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, plainMemberID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')

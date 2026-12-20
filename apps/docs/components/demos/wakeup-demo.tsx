@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Ouvrir Réveils", "Choisir condition", "Règle enregistrée"],
     caption: "Ajoutez un réveil temporel ou événementiel pour que l'agent reprenne la même tâche automatiquement.",
   },
+  "pt-BR": {
+    title: "Agende um despertar de acompanhamento em uma tarefa",
+    chapters: ["Abrir Despertar", "Escolher horário ou evento", "Regra agendada"],
+    caption: "Adicione um despertar por horário ou evento na barra lateral da tarefa para que o agente retorne automaticamente à mesma tarefa quando a condição for atendida.",
+  },
 };
 
 export function WakeupDemo() {

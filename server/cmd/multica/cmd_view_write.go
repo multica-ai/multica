@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -45,6 +46,7 @@ var (
 	viewSortFields        = []string{"position", "status", "priority", "start_date", "due_date", "created_at", "updated_at", "title"}
 	viewRelations         = []string{"assigned", "created", "my_agents", "subscribed"}
 	viewDueDates          = []string{"overdue", "today", "this_week", "next_7_days", "none"}
+	viewDatePresets       = []string{"today", "last_3_days", "last_7_days"}
 	// viewNegatableDimensions maps each --negate value to its query key, in
 	// the client's canonical order.
 	viewNegatableDimensions = []struct{ flag, dimension string }{
@@ -69,7 +71,7 @@ var viewFlatFilterFlags = []string{
 	"relation", "due", "property", "negate",
 }
 
-var viewFilterFlags = append(slices.Clone(viewFlatFilterFlags), "agent-running", "agent-idle", "unread")
+var viewFilterFlags = append(slices.Clone(viewFlatFilterFlags), "agent-running", "agent-idle", "unread", "created", "updated")
 
 var viewDisplayFlags = []string{
 	"view-mode", "grouping", "table-grouping", "swimlane-grouping", "gantt-zoom",
@@ -94,7 +96,8 @@ what the view lists with ` + "`multica view issues <view>`" + `.
 Inside an agent run the view is created for, and owned by, the runtime owner.`,
 	Example: `  multica view create --name "Open bugs" --label Bug --status done --status cancelled --negate status
   multica view create --name "My review queue" --scope my --scope-variant assigned --status in_review --view-mode list
-  multica view create --name "Launch" --project "Website" --view-mode table --sort due_date --visibility workspace`,
+  multica view create --name "Launch" --project "Website" --view-mode table --sort due_date --visibility workspace
+  multica view create --name "Created today" --created today --sort created_at`,
 	Args: exactArgs(0),
 	RunE: runViewCreate,
 }
@@ -190,6 +193,8 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.Bool("agent-running", false, "Only issues an agent is working on right now")
 	f.Bool("agent-idle", false, "Only issues without running or queued agent work")
 	f.Bool("unread", false, "Only issues with an agent result the viewer has not seen")
+	f.String("created", "", "Created date to match: "+strings.Join(viewDatePresets, ", ")+" (relative to the viewer's day), a day YYYY-MM-DD, or a range FROM..TO")
+	f.String("updated", "", "Updated date to match, in the same forms as --created; a view keeps one date condition")
 
 	f.String("view-mode", "", "Layout: "+strings.Join(viewModes, ", "))
 	f.String("grouping", "", "Board columns: status, assignee, project, or property:<name> for a select property")
@@ -628,6 +633,23 @@ func (b *viewDefinitionBuilder) applyFilters(query map[string]any, scopeType str
 			query[flag.key] = value
 		}
 	}
+	if b.changed("created") && b.changed("updated") {
+		return fmt.Errorf("--created and --updated cannot both be set; a view keeps one date condition")
+	}
+	for _, flag := range []struct{ name, field string }{
+		{"created", "created_at"},
+		{"updated", "updated_at"},
+	} {
+		if !b.changed(flag.name) {
+			continue
+		}
+		value, _ := cmd.Flags().GetString(flag.name)
+		condition, err := viewDateCondition(flag.name, flag.field, value)
+		if err != nil {
+			return err
+		}
+		query["dateFilter"] = condition
+	}
 	running, _ := cmd.Flags().GetBool("agent-running")
 	idle, _ := cmd.Flags().GetBool("agent-idle")
 	if running && idle {
@@ -646,6 +668,37 @@ func (b *viewDefinitionBuilder) applyFilters(query map[string]any, scopeType str
 		}
 	}
 	return nil
+}
+
+// viewDateCondition is the query.dateFilter a --created or --updated value
+// writes: a preset, which the app resolves against the viewer's day; one day;
+// or an inclusive FROM..TO range of days. An empty value clears the
+// condition.
+func viewDateCondition(flag, field, value string) (any, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if slices.Contains(viewDatePresets, value) {
+		return map[string]any{"field": field, "preset": value}, nil
+	}
+	from, to, isRange := strings.Cut(value, "..")
+	if !isRange {
+		to = from
+	}
+	fromDay, fromErr := time.Parse(time.DateOnly, strings.TrimSpace(from))
+	toDay, toErr := time.Parse(time.DateOnly, strings.TrimSpace(to))
+	if fromErr != nil || toErr != nil {
+		return nil, fmt.Errorf("invalid --%s %q; use %s, a day YYYY-MM-DD, or a range YYYY-MM-DD..YYYY-MM-DD", flag, value, strings.Join(viewDatePresets, ", "))
+	}
+	if toDay.Before(fromDay) {
+		fromDay, toDay = toDay, fromDay
+	}
+	return map[string]any{
+		"field": field,
+		"from":  fromDay.Format(time.DateOnly),
+		"to":    toDay.Format(time.DateOnly),
+	}, nil
 }
 
 func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {

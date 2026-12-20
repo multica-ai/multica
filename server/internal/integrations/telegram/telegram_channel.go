@@ -10,7 +10,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 )
 
 // telegramChannel is ONE installation's getUpdates long-polling loop. Telegram
@@ -26,6 +29,7 @@ type telegramChannel struct {
 	api         *botAPI
 	handler     channel.InboundHandler
 	logger      *slog.Logger
+	moveChat    ChatMover
 	// recent buffers the group messages this loop has seen so an @-mention can
 	// carry the surrounding conversation (see recent_context.go). Nil disables.
 	recent *recentContextBuffer
@@ -33,6 +37,10 @@ type telegramChannel struct {
 	// stored (see ChannelDeps.AcceptsMedia). Without it media keeps getting
 	// the unsupported notice instead of a placeholder nothing stands behind.
 	acceptsMedia bool
+	// installationID and albums record which album items reached the engine
+	// (see album.go). A nil ledger keeps the record in memory for one loop.
+	installationID pgtype.UUID
+	albums         AlbumLedger
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -67,13 +75,24 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 	if c.handler == nil {
 		return errors.New("telegram: inbound handler not configured")
 	}
-	// offset starts at 0: Telegram then delivers all pending updates, and the
-	// engine's (installation, message_id) dedup absorbs any the previous run
-	// already processed — the same replay tolerance the Feishu WS reconnect
-	// relies on.
-	var offset int64
+	// Polling starts at offset 0: Telegram then delivers all pending updates,
+	// and the engine's (installation, message_id) dedup absorbs any the
+	// previous run already processed — the same replay tolerance the Feishu WS
+	// reconnect relies on. next is the update after the newest one read.
+	var next int64
+	albums := newAlbumBuffer(c.albums)
 	for {
-		updates, err := c.api.GetUpdates(ctx, offset)
+		offset, timeout := next, longPollTimeoutSecs
+		if oldest, ok := albums.oldestUpdateID(); ok {
+			// Telegram confirms an update once getUpdates asks past it. Asking
+			// from the oldest held update keeps it unconfirmed (see album.go);
+			// the answer comes at once, so space the calls.
+			offset, timeout = oldest, 0
+			if !sleepCtx(ctx, min(albumPollInterval, time.Until(albums.nextDue()))) {
+				return nil
+			}
+		}
+		updates, err := c.api.GetUpdates(ctx, offset, timeout)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -100,53 +119,192 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 			return fmt.Errorf("telegram: getUpdates: %w", err)
 		}
 		for _, u := range updates {
-			if u.UpdateID >= offset {
-				offset = u.UpdateID + 1
+			if u.UpdateID < next {
+				// A held update, delivered again because it is kept
+				// unconfirmed.
+				continue
 			}
-			if err := c.dispatch(ctx, u); err != nil {
+			next = u.UpdateID + 1
+			if !albums.hold(u, time.Now()) {
+				if err := c.dispatch(ctx, u); err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return err
+				}
+			}
+			// u may have ended its sender's album.
+			if err := c.dispatchReady(ctx, albums); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
 				return err
 			}
 		}
+		if err := c.dispatchReady(ctx, albums); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
 	}
 }
 
-// dispatch translates one update and hands it to the engine. A non-nil
+// dispatchReady hands on, in order, the held albums and messages now free to
+// go.
+func (c *telegramChannel) dispatchReady(ctx context.Context, albums *albumBuffer) error {
+	for _, h := range albums.ready(time.Now()) {
+		var err error
+		if h.album != nil {
+			err = c.handOffAlbum(ctx, albums.ledger, h.album)
+		} else {
+			err = c.dispatch(ctx, h.update)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handOffAlbum hands a collected album to the engine as one message: the
+// items the ledger has not seen handed on, following whatever the album
+// became the first time (see album.go).
+func (c *telegramChannel) handOffAlbum(ctx context.Context, ledger AlbumLedger, a *pendingAlbum) error {
+	items := itemKeys(a.items)
+	keys := append([]string(nil), items...)
+	for _, kind := range albumKinds {
+		keys = append(keys, a.key.marker(kind))
+	}
+	handed, err := ledger.Handed(ctx, c.installationID, keys)
+	if err != nil {
+		return err
+	}
+	kind := albumUnseen
+	for _, k := range albumKinds {
+		if handed[a.key.marker(k)] {
+			kind = k
+		}
+	}
+	var fresh []Update
+	var freshKeys []string
+	for i, u := range a.items {
+		if !handed[items[i]] {
+			fresh = append(fresh, u)
+			freshKeys = append(freshKeys, items[i])
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	markerMissing := kind == albumUnseen
+	if markerMissing && len(fresh) < len(a.items) {
+		// Part of the album reached the engine and the record of what it
+		// became did not: read that off the whole album again.
+		kind = albumTurn
+		if msg, ok := inboundFromUpdates(a.items, c.botID, c.botUsername, nil, false); ok {
+			kind = albumKindOf(msg)
+		}
+	}
+	switch kind {
+	case albumIssue:
+		c.notifyAfterIssue(ctx, fresh[0])
+	case albumHelp:
+	default:
+		msg, handled, err := c.deliver(ctx, fresh, kind == albumTurn)
+		if err != nil || !handled {
+			return err
+		}
+		if kind == albumUnseen {
+			kind = albumKindOf(msg)
+		}
+	}
+	if markerMissing {
+		freshKeys = append(freshKeys, a.key.marker(kind))
+	}
+	return ledger.Record(ctx, c.installationID, freshKeys)
+}
+
+// albumKindOf is what an album's message became in the engine.
+func albumKindOf(msg channel.InboundMessage) albumKind {
+	if cmd, ok := engine.ParseIssueCommand(msg.CommandText); ok {
+		if cmd.Title == "" {
+			// A bare /issue only gets the usage reply; no issue to miss files.
+			return albumHelp
+		}
+		return albumIssue
+	}
+	if engine.IsHelpCommand(msg.CommandText) {
+		return albumHelp
+	}
+	return albumTurn
+}
+
+// dispatch translates one update and hands it to the engine. See deliver.
+func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
+	if from, to, ok := chatMigration(u.Message); ok {
+		if c.moveChat == nil {
+			return nil
+		}
+		return c.moveChat(ctx, strconv.FormatInt(c.botID, 10), from, to)
+	}
+	_, _, err := c.deliver(ctx, []Update{u}, false)
+	return err
+}
+
+// deliver translates one message, or the items of one album, and hands it to
+// the engine; handled reports that the engine took it. A non-nil
 // handler error is an infrastructure failure and propagates (Supervisor
-// reconnects; the un-advanced updates re-deliver and dedup absorbs
+// reconnects; the unconfirmed updates re-deliver and dedup absorbs
 // duplicates). Product drops return nil. Photos, files, video and audio go
 // through with a placeholder body the media resolver fills in — where there
 // is storage to fill it from; otherwise, like an unsupported kind (sticker,
 // location, …), they get a courteous notice in a private chat or when
 // explicitly addressed to the bot in a group.
-func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
-	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
+func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp bool) (msg channel.InboundMessage, handled bool, err error) {
+	msg, ok := inboundFromUpdates(items, c.botID, c.botUsername, c.recent, followUp)
 	if !ok {
-		return nil
+		return msg, false, nil
 	}
-	c.recordRecent(u.Message, msg)
+	for _, u := range items {
+		c.recordRecent(u.Message, msg)
+	}
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
 			// Unaddressed group media is buffered above and never a turn — the
 			// same silence unaddressed text gets from the Router, decided here
 			// so a photo nobody asked about costs no pipeline run.
-			return nil
+			return msg, false, nil
 		}
 		if msg.Type == channel.MsgTypeUnknown || !c.acceptsMedia {
-			c.notifyUnsupported(ctx, u)
-			return nil
+			c.notifyUnsupported(ctx, items[albumLead(items, c.botUsername)])
+			return msg, false, nil
 		}
 	}
-	if msg.Text == "" {
-		return nil
+	// Bare control commands (/new, /clear) strip their directive into
+	// CommandText and leave Text empty for Router to handle.
+	if msg.Text == "" && msg.CommandText == "" {
+		return msg, false, nil
 	}
 	if err := c.handler(ctx, msg); err != nil {
 		c.notifyIssueDispatchError(msg)
-		return err
+		return msg, false, err
 	}
-	return nil
+	return msg, true, nil
+}
+
+// chatMigration reads the service message Telegram sends when a group becomes a
+// supergroup and its chat id changes.
+func chatMigration(m *Message) (from, to string, ok bool) {
+	switch {
+	case m == nil:
+		return "", "", false
+	case m.MigrateToChatID != 0:
+		return strconv.FormatInt(m.Chat.ID, 10), strconv.FormatInt(m.MigrateToChatID, 10), true
+	case m.MigrateFromChatID != 0:
+		return strconv.FormatInt(m.MigrateFromChatID, 10), strconv.FormatInt(m.Chat.ID, 10), true
+	}
+	return "", "", false
 }
 
 // recordRecent buffers a human group message after it has been translated,
@@ -222,6 +380,23 @@ func (c *telegramChannel) notifyUnsupported(ctx context.Context, u Update) {
 	}
 }
 
+// notifyAfterIssue tells the sender an album item that arrived after its
+// album created an issue is not on the issue. Best-effort, like
+// notifyUnsupported.
+func (c *telegramChannel) notifyAfterIssue(ctx context.Context, u Update) {
+	if _, err := c.api.SendMessage(ctx, sendMessageParams{
+		ChatID:          u.Message.Chat.ID,
+		Text:            msgFileAfterIssue,
+		MessageThreadID: u.Message.MessageThreadID,
+		ReplyParameters: &replyParameters{
+			MessageID:                u.Message.MessageID,
+			AllowSendingWithoutReply: true,
+		},
+	}); err != nil {
+		c.logger.WarnContext(ctx, "telegram: late album file notice failed", "error", err)
+	}
+}
+
 // sleepCtx sleeps for d or until ctx is done; false means ctx ended first.
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -255,6 +430,13 @@ type ChannelDeps struct {
 	// sets it from the same condition, so the loop never accepts a photo the
 	// pipeline cannot keep.
 	AcceptsMedia bool
+	// MoveChat carries a group's conversation to the new chat id it gets on
+	// becoming a supergroup. The production wiring sets NewChatMover.
+	MoveChat ChatMover
+	// AlbumLedger records which album items reached the engine, so a restart
+	// replays only what is new. The production wiring sets NewAlbumLedger;
+	// nil keeps the record in memory for each polling loop.
+	AlbumLedger AlbumLedger
 }
 
 // RegisterTelegram registers the per-installation Telegram Factory so the
@@ -287,13 +469,16 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			return nil, fmt.Errorf("telegram: installation app_id is not a bot id: %w", err)
 		}
 		return &telegramChannel{
-			botID:        botID,
-			botUsername:  ic.BotUsername,
-			api:          newBotAPI(deps.APIBase, token, deps.HTTPClient),
-			handler:      cfg.Handler,
-			logger:       logger,
-			recent:       newRecentContextBuffer(deps.RecentContextSize),
-			acceptsMedia: deps.AcceptsMedia,
+			installationID: cfg.ID,
+			albums:         deps.AlbumLedger,
+			botID:          botID,
+			botUsername:    ic.BotUsername,
+			api:            newBotAPI(deps.APIBase, token, deps.HTTPClient),
+			handler:        cfg.Handler,
+			logger:         logger,
+			recent:         newRecentContextBuffer(deps.RecentContextSize),
+			acceptsMedia:   deps.AcceptsMedia,
+			moveChat:       deps.MoveChat,
 		}, nil
 	}
 }

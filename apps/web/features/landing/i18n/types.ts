@@ -14,11 +14,12 @@ export const localeLabels: Record<Locale, string> = {
   "zh-Hant": "\u7e41\u9ad4\u4e2d\u6587",
   ko: "\ud55c\uad6d\uc5b4",
   ja: "\u65e5\u672c\u8a9e",
-  // The landing dictionary has no French, Spanish or Russian variant yet.
+  // The landing dictionary has no French, Spanish, Russian or Brazilian Portuguese variant yet.
   // `locales` above still offers four languages; these labels satisfy the Record type.
   fr: "FR",
   es: "ES",
   ru: "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
+  "pt-BR": "Português (Brasil)",
 };
 
 export function toLandingDictionaryLocale(
@@ -34,11 +35,17 @@ export function isZhLocale(locale: Locale): boolean {
 }
 
 // Long-form page copy. Paragraphs and bullets may embed `[label](href)`
-// links, rendered by InlineLinks.
-export type DocumentSection = {
-  heading: string;
+// links, rendered by InlineLinks. `closing` paragraphs follow the bullets.
+export type DocumentBlocks = {
   paragraphs?: string[];
   bullets?: string[];
+  closing?: string[];
+};
+
+export type DocumentSection = DocumentBlocks & {
+  heading: string;
+  /** Rendered after this section's own text, one heading level down. */
+  subsections?: DocumentSection[];
 };
 
 export type ContactSalesOption = { value: string; label: string };
@@ -68,9 +75,14 @@ export type SiteDict = {
     security: string;
     licensing: string;
     privacy: string;
+    terms: string;
   };
   header: {
     home: string;
+    navigation: string;
+    docs: string;
+    /** Accessible name of the narrow-screen menu holding the navigation links. */
+    menu: string;
     /** `{count}` is the formatted star count. */
     githubStars: string;
     logIn: string;
@@ -142,10 +154,12 @@ export type DemoDict = {
       tested: string;
       approved: string;
     };
-    launch: DemoWorkflow<"brief" | "research" | "draft" | "edit" | "published"> & {
-      research: { comment: string; title: string; aside: string; bars: string[] };
-      draft: { comment: string; meta: string };
-      edited: string;
+    checks: DemoWorkflow<"scheduled" | "investigate" | "fix" | "review" | "merged"> & {
+      /** The autopilot that files the nightly check issue. */
+      autopilot: string;
+      scan: { comment: string; title: string; aside: string; bars: string[] };
+      fixed: { comment: string; pr: string };
+      approved: string;
     };
     triage: DemoWorkflow<"inbox" | "repro" | "fix" | "reply" | "resolved"> & {
       /** The autopilot that files the issue. */
@@ -205,14 +219,12 @@ export type DemoDict = {
 /** A page's title, search description, and the card shown when its link is shared. */
 export type PageMeta = { title: string; description: string; ogTitle: string; ogDescription: string };
 
-export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "licensing" | "privacy";
+export type MetaPage = "home" | "about" | "changelog" | "contactSales" | "download" | "licensing" | "pricing" | "privacy" | "terms";
 
 /** Copy for the home page. */
 export type HomeDict = {
   hero: {
-    /** The headline reads `{headlinePrefix}{agent}{headlineSuffix}`. */
-    headlinePrefix: string;
-    headlineSuffix: string;
+    headline: string;
     lead: string;
     download: string;
     /** `{os}` is macOS, Windows or Linux. */
@@ -221,7 +233,7 @@ export type HomeDict = {
     alsoFor: string;
     bookDemo: string;
     workflowGroup: string;
-    workflows: { ship: HeroWorkflow; launch: HeroWorkflow; triage: HeroWorkflow };
+    workflows: { ship: HeroWorkflow; triage: HeroWorkflow; checks: HeroWorkflow };
   };
   logoWall: { title: string };
   features: {
@@ -239,10 +251,59 @@ export type HomeDict = {
   };
 };
 
+export type PaidPricingPlanId = "pro" | "business" | "enterprise";
+export type PricingPlanId = "free" | PaidPricingPlanId;
+
+/** A comparison-table cell: included, not included, or a value. */
+export type PricingCell = boolean | string;
+
+/**
+ * Copy for the pricing page. Prices stay in USD and are filled in by the page:
+ * `{price}` is a formatted amount and `{date}` the launch offer's last day.
+ */
+export type PricingDict = {
+  eyebrow: string;
+  title: string;
+  launchOffer: { badge: string; text: string };
+  billing: { label: string; yearly: string; monthly: string; save: string };
+  recommended: string;
+  included: string;
+  notIncluded: string;
+  yearlyNote: string;
+  monthlyNote: string;
+  firstYear: string;
+  free: { name: string; title: string; badge: string; body: string; cta: string };
+  plans: Record<
+    PaidPricingPlanId,
+    {
+      name: string;
+      audience: string;
+      cadence: string;
+      cta: string;
+      ctaNote: string;
+      ctaNoteLink?: string;
+      includes: string;
+      features: { label: string }[];
+    }
+  >;
+  customPrice: string;
+  selfHost: { title: string; body: string; contactSales: string; licensing: string };
+  compare: {
+    title: string;
+    lead: string;
+    groups: {
+      title: string;
+      rows: { label: string; hint?: string; cells: [PricingCell, PricingCell, PricingCell, PricingCell] }[];
+    }[];
+  };
+  faq: { title: string; items: { question: string; answer: string }[] };
+};
+
 export type LandingDict = {
   site: SiteDict;
   home: HomeDict;
   demo: DemoDict;
+  pricing: PricingDict;
   meta: Record<MetaPage, PageMeta>;
   faq: {
     label: string;

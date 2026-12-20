@@ -951,6 +951,15 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete project subscribers")
 		return
 	}
+	// No foreign key detaches issues and autopilots or deletes resources any
+	// more (MUL-11572).
+	if err := qtx.DetachProjectReferences(r.Context(), db.DetachProjectReferencesParams{
+		ProjectID:   project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to detach project references")
+		return
+	}
 	if err := qtx.DeleteProject(r.Context(), db.DeleteProjectParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,

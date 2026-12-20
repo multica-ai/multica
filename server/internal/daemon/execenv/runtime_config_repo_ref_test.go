@@ -200,3 +200,69 @@ func TestResumeWarningAbsentWithoutRepos(t *testing.T) {
 		t.Errorf("no repositories, so no checkout guidance; got:\n%s", out)
 	}
 }
+
+func TestRepositoriesSectionCarriesSparsePathsAndExpandHint(t *testing.T) {
+	t.Parallel()
+	ctx := TaskContextForEnv{
+		IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+		ProjectID: "p-1", ProjectTitle: "Billing",
+		Repos: []RepoContextForEnv{
+			{
+				URL:         "https://github.com/multica-ai/monorepo",
+				SparsePaths: []string{"services/billing", "packages/shared"},
+			},
+		},
+		ProjectResources: []ProjectResourceForEnv{{
+			ResourceType: "github_repo",
+			ResourceRef:  []byte(`{"url":"https://github.com/multica-ai/monorepo","sparse_paths":["services/billing","packages/shared"]}`),
+		}},
+	}
+	out := buildMetaSkillContent("claude", ctx)
+
+	if !strings.Contains(out, "https://github.com/multica-ai/monorepo (sparse paths: `services/billing`, `packages/shared`)") {
+		t.Errorf("Repositories section should render sparse paths; got:\n%s", out)
+	}
+	if !strings.Contains(out, "git sparse-checkout add <dir>") || !strings.Contains(out, "git sparse-checkout disable") {
+		t.Errorf("brief should explain how to expand sparse checkout on demand; got:\n%s", out)
+	}
+	// Re-running checkout may keep the existing checkout, so --no-sparse
+	// must not be offered as a way to expand one (MUL-10933). It applies
+	// whenever a checkout is created or recreated, not only the first one
+	// (MUL-11234). A kept checkout retains whatever sparse or full state it
+	// currently has—for example staying full after `git sparse-checkout
+	// disable`—rather than always staying sparse (MUL-11394).
+	if strings.Contains(out, "pass `--no-sparse` to `multica repo checkout` for a full checkout") {
+		t.Errorf("brief should not offer --no-sparse as an on-demand expansion; got:\n%s", out)
+	}
+	if !strings.Contains(out, "`--no-sparse` applies only when `multica repo checkout` creates or recreates a checkout. A kept checkout retains its current sparse or full state.") {
+		t.Errorf("brief should scope --no-sparse to created or recreated checkouts and say kept checkouts retain their sparse or full state; got:\n%s", out)
+	}
+	if strings.Contains(out, "stays sparse") {
+		t.Errorf("brief should not claim a kept checkout always stays sparse; got:\n%s", out)
+	}
+	if strings.Contains(out, "first checkout") {
+		t.Errorf("brief should not tie --no-sparse to the first checkout; got:\n%s", out)
+	}
+	if !strings.Contains(out, "**GitHub repo**: https://github.com/multica-ai/monorepo (sparse paths: `services/billing`, `packages/shared`)") {
+		t.Errorf("Project Context should render sparse paths on github_repo resource; got:\n%s", out)
+	}
+}
+
+func TestRepositoriesSectionOmitsSparseHintWhenNoSparsePathsConfigured(t *testing.T) {
+	t.Parallel()
+	ctx := TaskContextForEnv{
+		IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+		Repos: []RepoContextForEnv{
+			{URL: "https://github.com/multica-ai/multica"},
+		},
+	}
+	out := buildMetaSkillContent("claude", ctx)
+
+	// The flags are checked too: they live in `multica repo checkout --help`,
+	// not in the Available Commands line every workspace renders.
+	for _, s := range []string{"sparse-checkout", "(sparse paths:", "--sparse-paths", "--no-sparse"} {
+		if strings.Contains(out, s) {
+			t.Errorf("non-sparse repo should omit sparse-checkout guidance, found %q; got:\n%s", s, out)
+		}
+	}
+}

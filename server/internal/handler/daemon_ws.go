@@ -45,6 +45,13 @@ func (h *Handler) buildDaemonWebSocketIdentity(w http.ResponseWriter, r *http.Re
 		ClientVersion:      r.Header.Get("X-Client-Version"),
 		Capabilities:       r.Header.Get("X-Client-Capabilities"),
 	}
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok {
+		identity.PersonalAccessToken = &daemonws.PersonalAccessToken{
+			TokenPrefix: pat.TokenPrefix,
+			Scopes:      pat.Scopes,
+			WorkspaceID: pat.WorkspaceID,
+		}
+	}
 	if len(runtimeIDs) == 0 {
 		return identity, true
 	}
@@ -93,6 +100,7 @@ func (h *Handler) buildDaemonWebSocketIdentity(w http.ResponseWriter, r *http.Re
 			rt.LastSeenAt.Time,
 			rt.LastSeenAt.Valid,
 		)
+		identity.RuntimeLeases[runtimeID].MachineKey = restartMachineKey(workspaceID, uuidToString(rt.OwnerID), rt.DaemonID.String)
 	}
 
 	primaryWorkspaceID := ""

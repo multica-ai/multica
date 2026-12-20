@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Liste", "Horaire et runbook", "Exécuter maintenant"],
     caption: "Les automatisations se déclenchent par cron ou webhook et se testent à tout moment avec Exécuter maintenant.",
   },
+  "pt-BR": {
+    title: "Executar trabalhos recorrentes com Automações",
+    chapters: ["Lista de automações", "Agendamento e runbook", "Executar agora"],
+    caption: "As automações são disparadas por agendamento cron ou webhook e também podem ser testadas imediatamente com Executar agora.",
+  },
 };
 
 export function AutopilotDemo() {
