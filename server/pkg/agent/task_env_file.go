@@ -181,7 +181,7 @@ func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDi
 	managedGH := isManagedGHEnv(baseEnv)
 	out := make(map[string]string, len(baseEnv)+2)
 	for k, v := range baseEnv {
-		if IsTaskEnvVolatileKey(k) || (managedGH && k == "GH_TOKEN") {
+		if IsTaskEnvVolatileKey(k) || (managedGH && isManagedGHBlockedHostKey(strings.ToUpper(k))) {
 			continue
 		}
 		out[k] = v
@@ -221,6 +221,9 @@ func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, 
 		return "", "", nil, fmt.Errorf("write warm %s task env overlay: %w", provider, err)
 	}
 	childEnv = PreparePooledChildEnv(env, taskEnvFile, sessionTempDir)
-	prepareWarmGHShim(sessionDir, env, childEnv)
+	if err := prepareWarmGHShim(sessionDir, env, childEnv); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, err
+	}
 	return sessionDir, taskEnvFile, childEnv, nil
 }

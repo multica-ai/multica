@@ -241,6 +241,38 @@ func (p *daemonSessionMCPProxy) maybeStopEphemeralLocked() {
 	}()
 }
 
+// PeekParkedSlot returns the proxy address and existing idle slot token
+// attached to a parked warm process for (provider, priorSessionID), WITHOUT
+// activating or binding credentials on it and WITHOUT allocating a fresh slot.
+// Backends use this to build the tentative fingerprint-matching MCP config,
+// then activate the slot via BindTurn ONLY after WarmSessionPool.Acquire
+// confirms that exact process was checked out.
+func (p *daemonSessionMCPProxy) PeekParkedSlot(provider, priorSessionID string) (addr, slotToken string, ok bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	addr, err = p.ensureStartedLocked()
+	if err != nil {
+		return "", "", false, err
+	}
+	if provider == "" || priorSessionID == "" {
+		return addr, "", false, nil
+	}
+	procKey := sessionProcKey{Provider: provider, SessionID: priorSessionID}
+	existing, exists := p.sessionSlots[procKey]
+	if !exists {
+		return addr, "", false, nil
+	}
+	existing.mu.RLock()
+	usable := !existing.released && existing.active == nil
+	tok := existing.token
+	existing.mu.RUnlock()
+	if !usable {
+		return addr, "", false, nil
+	}
+	return addr, tok, true, nil
+}
+
 // AcquireSlotForRun returns a local proxy address and slot token for one task
 // run. When warmEligible is true and priorSessionID matches an idle slot
 // already attached to a parked warm process, that exact slot is reused so

@@ -79,21 +79,32 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
+	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
 	var prior *sessionContextSnapshot
-	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
+	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
 		prior = opts.priorContext
 	}
+
+	const (
+		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+	)
 
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
 	onBehalfOfHash := hashNonEmptyContext(onBehalfOf)
 	switch {
 	case prior == nil:
-		b.WriteString(onBehalfOf)
+		if onBehalfOf != "" {
+			b.WriteString(onBehalfOf)
+		} else if resuming {
+			b.WriteString(clearOnBehalfOfBlock)
+		}
 	case onBehalfOfHash != prior.OnBehalfOfHash:
 		if onBehalfOf != "" {
 			b.WriteString(onBehalfOf)
 		} else {
-			b.WriteString("## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n")
+			b.WriteString(clearOnBehalfOfBlock)
 		}
 	}
 
@@ -112,19 +123,27 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	gitIdentityHash := hashNonEmptyContext(gitIdentity)
 	switch {
 	case prior == nil:
-		b.WriteString(gitIdentity)
+		if gitIdentity != "" {
+			b.WriteString(gitIdentity)
+		} else if resuming {
+			b.WriteString(clearGitIdentityBlock)
+		}
 	case gitIdentityHash != prior.GitIdentityHash:
 		if gitIdentity != "" {
 			b.WriteString(gitIdentity)
 		} else {
-			b.WriteString("## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n")
+			b.WriteString(clearGitIdentityBlock)
 		}
 	}
 
 	connectedAppsHash := canonicalConnectedAppsHash(task.ConnectedApps)
 	switch {
 	case prior == nil:
-		b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
+		if block := execenv.BuildConnectedAppsBlock(task.ConnectedApps); block != "" {
+			b.WriteString(block)
+		} else if resuming {
+			b.WriteString(clearConnectedApps)
+		}
 	case connectedAppsHash != prior.ConnectedAppsHash:
 		b.WriteString(execenv.BuildConnectedAppsDeltaBlock(prior.ConnectedApps, task.ConnectedApps))
 	}
@@ -216,6 +235,7 @@ type promptOpts struct {
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
+	forFreshFallback            bool
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -277,6 +297,14 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 // (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
+}
+
+// WithFreshFallbackContext marks a prompt built specifically as
+// ExecOptions.FreshFallbackPrompt for a brand-new thread created after a live
+// resume RPC fails. It emits non-empty Turn-1 baselines without emitting
+// resumed-session "no longer active" clear notices for empty fields.
+func WithFreshFallbackContext() PromptOption {
+	return func(o *promptOpts) { o.forFreshFallback = true }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.

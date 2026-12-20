@@ -95,18 +95,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}
 	warmHit := proc != nil
 	var usageSnapshot *claudeUsageSnapshot
-	if !warmHit {
-		spawnCtx := runCtx
-		if pooled {
-			spawnCtx = context.Background()
-		}
-		var err error
-		proc, usageSnapshot, err = b.spawnClaudeProcess(spawnCtx, execPath, opts, pooled, fingerprint)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
+	var mcpBinding *SessionMCPBinding
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
@@ -120,24 +109,14 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		initializer = newClaudeSupplementSession(runCtx)
 	}
 
-	// A reused process reports cumulative session totals, so its result usage
-	// is measured against what the previous turn already reported.
-	var baselineUsage map[string]TokenUsage
-	if warmHit && len(proc.lastCumulativeModelUsage) > 0 {
-		baselineUsage = maps.Clone(proc.lastCumulativeModelUsage)
-	}
-
 	turn := &claudeTurn{
 		backend:       b,
-		proc:          proc,
 		cancel:        cancel,
 		opts:          opts,
 		msgCh:         msgCh,
 		coalescer:     newClaudeStreamCoalescer(msgCh, nil),
 		supplements:   supplements,
 		initializer:   initializer,
-		usageSnapshot: usageSnapshot,
-		baselineUsage: baselineUsage,
 		rateLimits:    newRateLimitTracker(opts.OnRateLimits),
 		commandUUID:   uuid.NewString(),
 		controlErrors: make(chan error, 1),
@@ -148,9 +127,13 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// The daemon detects the CLI version, so the turn knows before any event
 	// arrives whether its prompt will report starting.
 	turn.ownLifecycleReported = claudeReportsCommandLifecycle(b.cfg.CLIVersion)
-	turn.coldStart = !warmHit
+
 	if warmHit {
+		turn.proc = proc
 		turn.sessionID = proc.sessionID
+		if len(proc.lastCumulativeModelUsage) > 0 {
+			turn.baselineUsage = maps.Clone(proc.lastCumulativeModelUsage)
+		}
 		if !proc.attach(turn) {
 			// The parked process started work on its own after the pool handed
 			// it out, so handleDetached is stopping it. Resume on a fresh one.
@@ -158,20 +141,68 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				"session_id", proc.sessionID,
 			)
 			warmHit = false
-			var err error
-			proc, usageSnapshot, err = b.spawnClaudeProcess(context.Background(), execPath, opts, pooled, fingerprint)
-			if err != nil {
-				cancel()
-				return nil, err
-			}
-			turn.proc = proc
-			turn.usageSnapshot = usageSnapshot
+			proc = nil
+			turn.proc = nil
 			turn.baselineUsage = nil
-			turn.coldStart = true
 			turn.sessionID = ""
+		} else if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(true)
+			if bindErr != nil {
+				// Parked slot expired or unavailable: close this warm process
+				// and fall through to a fresh spawn with an isolated slot.
+				b.cfg.Logger.Info("claude warm MCP slot unavailable; spawning a fresh process",
+					"session_id", proc.sessionID,
+					"error", bindErr,
+				)
+				proc.clearTaskEnv()
+				proc.Close()
+				warmHit = false
+				proc = nil
+				turn.proc = nil
+				turn.baselineUsage = nil
+				turn.sessionID = ""
+			} else {
+				mcpBinding = binding
+			}
 		}
 	}
+
 	if !warmHit {
+		spawnOpts := opts
+		if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(false)
+			if bindErr != nil {
+				cancel()
+				return nil, bindErr
+			}
+			mcpBinding = binding
+			spawnOpts.McpConfig = binding.McpConfig
+			turn.opts = spawnOpts
+			if pooled {
+				fingerprint = b.warmFingerprint(execPath, spawnOpts)
+			}
+		}
+		spawnCtx := runCtx
+		if pooled {
+			spawnCtx = context.Background()
+		}
+		var err error
+		proc, usageSnapshot, err = b.spawnClaudeProcess(spawnCtx, execPath, spawnOpts, pooled, fingerprint)
+		if err != nil {
+			if mcpBinding != nil {
+				if mcpBinding.Unbind != nil {
+					mcpBinding.Unbind()
+				}
+				if mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+			cancel()
+			return nil, err
+		}
+		turn.proc = proc
+		turn.usageSnapshot = usageSnapshot
+		turn.coldStart = true
 		proc.setActiveTurn(turn)
 	}
 	if warmHit {
@@ -335,8 +366,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		proc.clearTaskEnv()
-		if opts.OnBeforePark != nil {
-			opts.OnBeforePark()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
 		}
 
 		scanErr, exitErr := proc.getErrors()
@@ -357,12 +388,23 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
-			b.cfg.WarmPool.Park("claude", sessionID, proc)
+			// Attach the already-unbound slot before publishing proc to WarmPool
+			// so an immediate follow-up turn sees the slot ready without racing.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, sessionID)
+			}
+			parked = b.cfg.WarmPool.Park("claude", sessionID, proc)
+			if !parked && mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		} else {
 			// A pooled CLI still waiting for its next user frame exits on this
 			// stdin EOF instead of blocking for the error result grace window.
 			// A one-shot process has already exited; this releases its temp files.
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 			scanErr, exitErr = proc.getErrors()
 		}
 		if endedAtDone {
@@ -2043,13 +2085,14 @@ func mergeEnv(base []string, extra map[string]string) []string {
 		// demand by `multica app feishu` only onto the child lark-cli process).
 		// Drop the inherited namespaces for every backend and append only the
 		// values daemon.go explicitly assembled for this task below.
-		// When Managed Bot GH auth is active, drop any inherited host GH_TOKEN
-		// so warm pooled processes never inherit host GitHub credentials while
-		// per-turn Bot tokens travel through MULTICA_TASK_ENV_FILE + gh relay.
+		// When Managed Bot GH auth is active, drop ALL inherited host GitHub
+		// credential/config env vars (GH_TOKEN, GITHUB_TOKEN,
+		// GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GH_CONFIG_DIR) so even
+		// a shell that reorders PATH cannot fall back to host GitHub accounts.
 		upper := strings.ToUpper(key)
 		if isFilteredChildEnvKey(key) || strings.HasPrefix(upper, "MULTICA_") ||
 			strings.HasPrefix(upper, "LARKSUITE_CLI_") || upper == "LARK_CLI_PATH" ||
-			(managedGH && upper == "GH_TOKEN") ||
+			(managedGH && isManagedGHBlockedHostKey(upper)) ||
 			(extraHasPath && upper == "PATH") {
 			continue
 		}

@@ -187,22 +187,61 @@ func TestPolicyDigestsDetectPermissionAndLarkScopeChanges(t *testing.T) {
 	t.Parallel()
 
 	// 1. Remote / gateway actionPolicyDigest must change on level, connection,
-	// or action-rule changes so warm proxies refresh tools/list and ledgers emit deltas.
+	// action-rule, tool-classification override, or in-place re-auth changes so
+	// warm proxies refresh tools/list and ledgers emit deltas.
 	ownerA := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 
-	dRead := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", pgtype.UUID{}, nil)
-	dWrite := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-1", "", pgtype.UUID{}, nil)
+	rowV1 := db.RemoteAppConnection{
+		ID:            pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+		OauthClientID: pgtype.UUID{Bytes: [16]byte{10}, Valid: true},
+		ConnectedBy:   pgtype.UUID{Bytes: [16]byte{20}, Valid: true},
+		ConnectedAt:   pgtype.Timestamptz{Time: t0, Valid: true},
+		UpdatedAt:     pgtype.Timestamptz{Time: t0, Valid: true},
+	}
+	revV1 := remoteConnectionRevision(rowV1)
+
+	dRead := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
+	dWrite := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
 	if dRead == dWrite {
 		t.Fatalf("expected actionPolicyDigest to change on read -> write, both %q", dRead)
 	}
-	dConn2 := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-2", "", pgtype.UUID{}, nil)
+	dConn2 := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-2", "", revV1, pgtype.UUID{}, nil, nil)
 	if dWrite == dConn2 {
 		t.Fatalf("expected actionPolicyDigest to change on account swap, both %q", dWrite)
 	}
-	dRuleBlocked := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyBlock}})
-	dRuleAllowed := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyAllow}})
+	dRuleBlocked := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", revV1, ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyBlock}}, nil)
+	dRuleAllowed := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", revV1, ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyAllow}}, nil)
 	if dRuleBlocked == dRuleAllowed {
 		t.Fatalf("expected actionPolicyDigest to change when action rule policy changes, both %q", dRuleBlocked)
+	}
+
+	// Tool classification override change on a read-only remote app (e.g.
+	// reclassifying a tool from write -> read changes visible tools from 0 -> 1).
+	dNoOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
+	dWithReadOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, map[string]string{"SEARCH_SCREENS": ClassRead})
+	dWithWriteOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, map[string]string{"SEARCH_SCREENS": ClassWrite})
+	if dNoOverride == dWithReadOverride || dWithReadOverride == dWithWriteOverride {
+		t.Fatalf("expected tool class override changes to alter PolicyDigest: none=%q read=%q write=%q", dNoOverride, dWithReadOverride, dWithWriteOverride)
+	}
+
+	// In-place re-authorization on the SAME remote_app_connection row ID
+	// advances ConnectedAt (and/or ConnectedBy) -> MUST change PolicyDigest.
+	rowReauth := rowV1
+	rowReauth.ConnectedAt = pgtype.Timestamptz{Time: t0.Add(time.Minute), Valid: true}
+	rowReauth.UpdatedAt = pgtype.Timestamptz{Time: t0.Add(time.Minute), Valid: true}
+	dReauth := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", remoteConnectionRevision(rowReauth), pgtype.UUID{}, nil, nil)
+	if dNoOverride == dReauth {
+		t.Fatalf("expected in-place remote re-authorization (same ID, new ConnectedAt) to change PolicyDigest, both %q", dNoOverride)
+	}
+
+	// Routine background OAuth token refresh only updates UpdatedAt/tokens (not
+	// ConnectedAt/ConnectedBy/OauthClientID) -> PolicyDigest MUST remain stable.
+	rowTokenRefresh := rowV1
+	rowTokenRefresh.UpdatedAt = pgtype.Timestamptz{Time: t0.Add(30 * time.Minute), Valid: true}
+	dTokenRefresh := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", remoteConnectionRevision(rowTokenRefresh), pgtype.UUID{}, nil, nil)
+	if dNoOverride != dTokenRefresh {
+		t.Fatalf("expected routine token refresh to keep PolicyDigest stable: before=%q after=%q", dNoOverride, dTokenRefresh)
 	}
 
 	// 2. Feishu / Lark policy digest must change when GrantedScopes or
@@ -213,6 +252,7 @@ func TestPolicyDigestsDetectPermissionAndLarkScopeChanges(t *testing.T) {
 		AppID:         "cli_123",
 		OpenID:        "ou_abc",
 		AuthVersion:   1,
+		ConnectedAt:   pgtype.Timestamptz{Time: t0, Valid: true},
 		GrantedScopes: "im:message im:chat:readonly",
 	}
 	conn2 := conn1

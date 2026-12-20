@@ -183,7 +183,7 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. For GitHub CLI commands, invoke `\"$MULTICA_GH_PATH\"` (or `\"$MULTICA_CLI_PATH\" gh`) so shell PATH changes cannot bypass the managed bot token.\n\n", strings.Join(parts, " · "))
 	return b.String()
 }
 

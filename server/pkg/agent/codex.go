@@ -1195,6 +1195,22 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		proc = b.acquireWarmProcess(opts.ResumeSessionID, fingerprint)
 	}
 	warmHit := proc != nil
+	var mcpBinding *SessionMCPBinding
+	if warmHit && opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(true)
+		if bindErr != nil {
+			b.cfg.Logger.Info("codex warm MCP slot unavailable; spawning a fresh process",
+				"thread_id", proc.threadID,
+				"error", bindErr,
+			)
+			proc.endTurn()
+			proc.Close()
+			proc = nil
+			warmHit = false
+		} else {
+			mcpBinding = binding
+		}
+	}
 	var activeLaunches int64
 	if warmHit {
 		activeLaunches = activeCodexLaunches.Load()
@@ -1203,9 +1219,42 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		proc.client.attempt = attempt
 		proc.client.activeLaunches = activeLaunches
 	} else {
+		if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(false)
+			if bindErr != nil {
+				cancel()
+				return nil, bindErr
+			}
+			mcpBinding = binding
+			opts.McpConfig = binding.McpConfig
+			if codexHome != "" {
+				if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger); err != nil {
+					if mcpBinding.Unbind != nil {
+						mcpBinding.Unbind()
+					}
+					if mcpBinding.Finish != nil {
+						mcpBinding.Finish(false, "")
+					}
+					cancel()
+					return nil, fmt.Errorf("apply fresh codex mcp_config: %w", err)
+				}
+			}
+			codexArgs = buildCodexArgs(opts, b.cfg.Logger)
+			if pooled {
+				fingerprint = b.warmFingerprint(execPath, runtimeCmd, codexArgs, opts)
+			}
+		}
 		var err error
 		proc, err = b.spawnCodexProcess(runtimeCmd, codexArgs, opts, pooled, fingerprint, handshakeTimeout, threadHandshakeTimeout, attempt)
 		if err != nil {
+			if mcpBinding != nil {
+				if mcpBinding.Unbind != nil {
+					mcpBinding.Unbind()
+				}
+				if mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
 			cancel()
 			return nil, err
 		}
@@ -1350,10 +1399,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		closeProc := func() bool {
 			proc.endTurn()
-			if opts.OnBeforePark != nil {
-				opts.OnBeforePark()
+			if mcpBinding != nil && mcpBinding.Unbind != nil {
+				mcpBinding.Unbind()
 			}
-			return proc.Close()
+			reaped := proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
+			return reaped
 		}
 
 		if warmHit {
@@ -1745,8 +1798,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		proc.endTurn()
-		if opts.OnBeforePark != nil {
-			opts.OnBeforePark()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
 		}
 		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
@@ -1766,7 +1819,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// resets it.
 			u = c.turnUsage()
 			proc.threadID = threadID
-			b.cfg.WarmPool.Park("codex", threadID, proc)
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, threadID)
+			}
+			parked = b.cfg.WarmPool.Park("codex", threadID, proc)
+			if !parked && mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		} else {
 			// Close handles the graceful-then-cancel pattern in two bounded
 			// phases: wait for the reader, then wait for cmd.Wait(), force-
@@ -1774,6 +1833,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// lets codex flush OTEL telemetry; a stuck process is killed via the
 			// process-group SIGKILL.
 			cleanupConfirmed = proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 			u = c.turnUsage()
 		}
 

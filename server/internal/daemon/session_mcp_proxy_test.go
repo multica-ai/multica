@@ -1057,3 +1057,491 @@ func runCABundleSubprocessCheck(t *testing.T) {
 		t.Fatalf("daemon lark proxy status = %d, want 200", larkResp.StatusCode)
 	}
 }
+
+// Regression for Must-fix #1: resuming the same Claude session with a changed
+// non-volatile env var (BUILD_PROFILE v1 -> v2) forces a process replacement.
+// The old parked process's slot MUST NEVER be bound to the new turn (must stay
+// 404/503), the replacement process MUST get a brand-new MCP proxy URL, and a
+// subsequent Turn 3 with BUILD_PROFILE=v2 MUST hit the warm pool with that new
+// process & new URL.
+func TestRunTaskClaudeFingerprintMismatchGetsNewEndpointAndNeverActivatesOldSlot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	var mu sync.Mutex
+	var seenAuth []string
+	appsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/apps/mcp") {
+			mu.Lock()
+			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+	}))
+	defer appsSrv.Close()
+
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+mcp_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--mcp-config" ]; then
+    mcp_file="$2"
+  fi
+  shift
+done
+apps_url=$(sed -n 's/.*"multica_apps":{"type":"http","url":"\([^"]*\)".*/\1/p' "$mcp_file")
+seq_file="`+captureDir+`/seq.txt"
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  n=0
+  if [ -f "$seq_file" ]; then n=$(cat "$seq_file"); fi
+  n=$((n + 1))
+  echo "$n" > "$seq_file"
+  echo "$$" >> "`+captureDir+`/pids.log"
+  echo "$apps_url" >> "`+captureDir+`/urls.log"
+  if [ "$n" -eq 1 ]; then
+    echo "$apps_url" > "`+captureDir+`/url1.txt"
+  elif [ "$n" -eq 2 ]; then
+    old_url=$(cat "`+captureDir+`/url1.txt")
+    old_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{}' "$old_url" || echo 000)
+    echo "$old_code" > "`+captureDir+`/old_url_status_in_turn2.txt"
+  fi
+  new_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{}' "$apps_url" || echo 000)
+  echo "$new_code" > "`+captureDir+`/turn${n}_status.txt"
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"fp-sess-1","result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+	proxy := newDaemonSessionMCPProxy(true, logger)
+	pool.SetOnEvict(func(provider, sessionID string) { proxy.DetachSession(provider, sessionID) })
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		client:          NewClient(appsSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: proxy,
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  appsSrv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	makeTask := func(taskID, buildProfile, gwTok, priorSession, priorWorkDir string) Task {
+		mcpCfg := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + appsSrv.URL + `/api/apps/mcp","headers":{"Authorization":"Bearer ` + gwTok + `"}}}}`)
+		return Task{
+			ID:             taskID,
+			AuthToken:      "mat_" + taskID,
+			WorkspaceID:    "ws-fp",
+			RuntimeID:      "rt-fp",
+			IssueID:        "issue-fp-1",
+			AgentID:        "agent-fp-1",
+			PriorSessionID: priorSession,
+			PriorWorkDir:   priorWorkDir,
+			ConnectedApps: []ConnectedAppData{{
+				Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord",
+				AccountScope: "personal", Level: "write", AccountStatus: "connected",
+			}},
+			Agent: &AgentData{
+				ID:                "agent-fp-1",
+				Name:              "FPBot",
+				McpConfig:         mcpCfg,
+				AppsOverlayMerged: true,
+				CustomEnv:         map[string]string{"BUILD_PROFILE": buildProfile},
+			},
+		}
+	}
+
+	res1, err := d.runTask(t.Context(), makeTask("fp-1", "v1", "gw-fp-1", "", ""), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("turn 1 failed: %q %v", res1.Status, err)
+	}
+	res2, err := d.runTask(t.Context(), makeTask("fp-2", "v2", "gw-fp-2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("turn 2 failed: %q %v", res2.Status, err)
+	}
+	res3, err := d.runTask(t.Context(), makeTask("fp-3", "v2", "gw-fp-3", res2.SessionID, res2.WorkDir), "claude", 0, logger)
+	if err != nil || res3.Status != "completed" {
+		t.Fatalf("turn 3 failed: %q %v", res3.Status, err)
+	}
+
+	rawPids, _ := os.ReadFile(filepath.Join(captureDir, "pids.log"))
+	rawURLs, _ := os.ReadFile(filepath.Join(captureDir, "urls.log"))
+	pids := strings.Fields(strings.TrimSpace(string(rawPids)))
+	urls := strings.Fields(strings.TrimSpace(string(rawURLs)))
+	if len(pids) != 3 || len(urls) != 3 {
+		t.Fatalf("expected 3 runs, got pids=%v urls=%v", pids, urls)
+	}
+	if pids[0] == pids[1] {
+		t.Fatalf("changing BUILD_PROFILE must replace process, got same PID %s", pids[0])
+	}
+	if urls[0] == urls[1] {
+		t.Fatalf("replacement process after fingerprint mismatch must get a brand-new MCP proxy URL, both %s", urls[0])
+	}
+	if pids[1] != pids[2] || urls[1] != urls[2] {
+		t.Fatalf("turn 3 with matching BUILD_PROFILE=v2 must hit warm pool: pids=%v urls=%v", pids, urls)
+	}
+	oldCodeBytes, _ := os.ReadFile(filepath.Join(captureDir, "old_url_status_in_turn2.txt"))
+	if got := strings.TrimSpace(string(oldCodeBytes)); got != "404" && got != "503" {
+		t.Fatalf("old process URL during replacement turn 2 = %q, want 404 or 503 (never 200)", got)
+	}
+	for _, n := range []string{"1", "2", "3"} {
+		st, _ := os.ReadFile(filepath.Join(captureDir, "turn"+n+"_status.txt"))
+		if got := strings.TrimSpace(string(st)); got != "200" {
+			t.Fatalf("turn %s active MCP URL status = %q, want 200", n, got)
+		}
+	}
+}
+
+// Regression for Must-fix #2: when Codex's internal attempt 1 times out during
+// initialize and automatically retries attempt 2, BOTH warm-pool-on and
+// warm-pool-off runs must rebind a fresh live MCP proxy slot so attempt 2's
+// tool calls return 200 (never 503).
+func TestRunTaskCodexInitializeTimeoutRetryRebindsMCPProxy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+
+	for _, warmEnabled := range []bool{true, false} {
+		name := "warm_pool_off"
+		if warmEnabled {
+			name = "warm_pool_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			redirectTestHome(t, home)
+
+			var mu sync.Mutex
+			var seenAuth []string
+			appsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/api/apps/mcp") {
+					mu.Lock()
+					seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+					mu.Unlock()
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+			}))
+			defer appsSrv.Close()
+
+			captureDir := t.TempDir()
+			fakeCodex := filepath.Join(t.TempDir(), "codex")
+			writeTestExecutable(t, fakeCodex, []byte(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.118.0"
+  exit 0
+fi
+apps_url=$(sed -n 's/^url = "\([^"]*\/apps\/multica_apps\)"$/\1/p' "$CODEX_HOME/config.toml" | head -n 1)
+attempt_file="`+captureDir+`/attempt.txt"
+a=0
+if [ -f "$attempt_file" ]; then a=$(cat "$attempt_file"); fi
+a=$((a + 1))
+echo "$a" > "$attempt_file"
+echo "$apps_url" >> "`+captureDir+`/urls.log"
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      if [ "$a" -eq 1 ]; then
+        sleep 5
+        exit 0
+      fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"userAgent":"codex-retry-test"}}\n' "$id"
+      ;;
+    *'"method":"thread/start"'*)
+      mkdir -p "$CODEX_HOME/sessions/2026/12/20"
+      printf '{}\n' > "$CODEX_HOME/sessions/2026/12/20/rollout-2026-12-20T00-00-00-thr-retry.jsonl"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"thr-retry"}}}\n' "$id"
+      ;;
+    *'"method":"turn/start"'*)
+      code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$apps_url" || echo 000)
+      echo "$code" > "`+captureDir+`/attempt2_mcp_status.txt"
+      old_url=$(head -n 1 "`+captureDir+`/urls.log")
+      old_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$old_url" || true)
+      echo "$old_code" > "`+captureDir+`/attempt1_url_status_during_attempt2.txt"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"t-1"}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-retry","turn":{"id":"t-1"}}}\n'
+      printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-retry","item":{"id":"m-1","type":"agentMessage","text":"done"}}}\n'
+      printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-retry","turn":{"id":"t-1","status":"completed"}}}\n'
+      ;;
+    *)
+      if [ -n "$id" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      fi
+      ;;
+  esac
+done
+`))
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var pool *agent.WarmSessionPool
+			proxy := newDaemonSessionMCPProxy(warmEnabled, logger)
+			if warmEnabled {
+				pool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+				defer pool.Close()
+				pool.SetOnEvict(func(provider, sessionID string) { proxy.DetachSession(provider, sessionID) })
+			}
+
+			workspacesRoot := t.TempDir()
+			if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+				workspacesRoot = resolved
+			}
+			d := &Daemon{
+				client:          NewClient(appsSrv.URL),
+				logger:          logger,
+				warmPool:        pool,
+				sessionMCPProxy: proxy,
+				workspaces:      make(map[string]*workspaceState),
+				activeEnvRoots:  make(map[string]int),
+				activeStores:    make(map[string]int),
+				agentVersions:   map[string]string{"codex": "0.118.0"},
+				cfg: Config{
+					WorkspacesRoot:        workspacesRoot,
+					AgentTimeout:          15 * time.Second,
+					CodexHandshakeTimeout: 1 * time.Second,
+					ServerBaseURL:         appsSrv.URL,
+					Agents:                map[string]AgentEntry{"codex": {Path: fakeCodex}},
+				},
+			}
+			defer d.closeSessionMCPProxy()
+
+			mcpCfg := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + appsSrv.URL + `/api/apps/mcp","headers":{"Authorization":"Bearer gw-codex-retry"}}}}`)
+			task := Task{
+				ID:          "task-codex-retry",
+				AuthToken:   "mat_codex_retry",
+				WorkspaceID: "ws-cdx-retry",
+				RuntimeID:   "rt-cdx-retry",
+				IssueID:     "issue-cdx-retry",
+				AgentID:     "agent-cdx-retry",
+				ConnectedApps: []ConnectedAppData{{
+					Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord",
+					AccountScope: "personal", Level: "write", AccountStatus: "connected",
+				}},
+				Agent: &AgentData{
+					ID:                "agent-cdx-retry",
+					Name:              "CodexRetryBot",
+					McpConfig:         mcpCfg,
+					AppsOverlayMerged: true,
+				},
+			}
+
+			res, err := d.runTask(t.Context(), task, "codex", 0, logger)
+			if err != nil || res.Status != "completed" {
+				t.Fatalf("codex retry run failed: %+v err=%v", res, err)
+			}
+			statusBytes, err := os.ReadFile(filepath.Join(captureDir, "attempt2_mcp_status.txt"))
+			if err != nil {
+				t.Fatalf("read attempt2_mcp_status.txt: %v", err)
+			}
+			if got := strings.TrimSpace(string(statusBytes)); got != "200" {
+				t.Fatalf("attempt 2 MCP proxy status = %q, want 200", got)
+			}
+			oldStatusBytes, err := os.ReadFile(filepath.Join(captureDir, "attempt1_url_status_during_attempt2.txt"))
+			if err != nil {
+				t.Fatalf("read attempt1_url_status_during_attempt2.txt: %v", err)
+			}
+			if got := strings.TrimSpace(string(oldStatusBytes)); got != "404" && got != "503" && got != "000" {
+				t.Fatalf("attempt 1 destroyed MCP slot status during attempt 2 = %q, want 404, 503, or 000 (listener closed)", got)
+			}
+			rawURLs, _ := os.ReadFile(filepath.Join(captureDir, "urls.log"))
+			urls := strings.Fields(strings.TrimSpace(string(rawURLs)))
+			if len(urls) != 2 || urls[0] == urls[1] {
+				t.Fatalf("expected 2 distinct attempt URLs, got %v", urls)
+			}
+			mu.Lock()
+			gotAuth := append([]string(nil), seenAuth...)
+			mu.Unlock()
+			if len(gotAuth) != 1 || gotAuth[0] != "Bearer gw-codex-retry" {
+				t.Fatalf("upstream auths = %v, want [Bearer gw-codex-retry]", gotAuth)
+			}
+		})
+	}
+}
+
+// Regression for Must-fix #3: even when a login shell reorders PATH so the
+// real host `gh` precedes <sessionDir>/bin AND ambient host GITHUB_TOKEN /
+// GH_TOKEN / GH_ENTERPRISE_TOKEN / GH_CONFIG_DIR exist, warm Managed Bot runs:
+//   - expose PATH-independent `"$MULTICA_GH_PATH"` and `"$MULTICA_CLI_PATH" gh`
+//     entrypoints that receive each turn's rotated Bot GH_TOKEN,
+//   - completely isolate raw host `gh` from host credentials (no GITHUB_TOKEN
+//     or host ~/.config/gh fallback),
+//   - preserve warm-pool PID reuse across token rotation, and
+//   - fail closed when idle.
+func TestRunTaskClaudeManagedGHAuthWithReorderedPATHAndHostCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	hostGHConfig := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_config_secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+	t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ghp_host_ent_token")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghp_host_github_ent_token")
+	t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+	fakeBinDir := t.TempDir()
+	fakeGH := filepath.Join(fakeBinDir, "gh")
+	writeTestExecutable(t, fakeGH, []byte(`#!/bin/sh
+has_host_cfg="no"
+if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+  has_host_cfg="yes"
+fi
+printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
+  "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" "$has_host_cfg"
+`))
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var tokenSeq atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "github/repo-token") {
+			n := tokenSeq.Add(1)
+			tok := "ghs_reordered_turn_1"
+			if n >= 2 {
+				tok = "ghs_reordered_turn_2"
+			}
+			_, _ = w.Write([]byte(`{"managed":true,"token":"` + tok + `"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer apiSrv.Close()
+
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+turn=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  turn=$((turn + 1))
+  echo "$$" >> "`+captureDir+`/pids.log"
+  printf '%s' "$MULTICA_GH_PATH" > "`+captureDir+`/managed-gh-path.txt"
+  printf '%s' "$MULTICA_CLI_PATH" > "`+captureDir+`/multica-cli-path.txt"
+  printf '%s' "$MULTICA_TASK_ENV_FILE" > "`+captureDir+`/task-env-file.txt"
+  # Simulate a login shell prepending host bin dir ahead of the warm shim dir.
+  (
+    export PATH="`+fakeBinDir+`:$PATH"
+    "$MULTICA_GH_PATH" auth status > "`+captureDir+`/managed-path-${turn}.txt" 2>&1
+    "$MULTICA_CLI_PATH" gh auth status > "`+captureDir+`/multica-gh-${turn}.txt" 2>&1
+    gh auth status > "`+captureDir+`/raw-gh-${turn}.txt" 2>&1
+  )
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"gh-reorder-1","result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		client:          NewClient(apiSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  apiSrv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	makeTask := func(taskID, priorSession, priorWorkDir string) Task {
+		return Task{
+			ID:                   taskID,
+			AuthToken:            "mat_" + taskID,
+			WorkspaceID:          "ws-gh-r",
+			RuntimeID:            "rt-gh-r",
+			IssueID:              "issue-gh-r",
+			AgentID:              "agent-gh-r",
+			PriorSessionID:       priorSession,
+			PriorWorkDir:         priorWorkDir,
+			AgentGitIdentityMode: "bot",
+			Repos:                []RepoData{{URL: "https://github.com/example/repo"}},
+			Agent:                &AgentData{ID: "agent-gh-r", Name: "BotAgent"},
+		}
+	}
+
+	res1, err := d.runTask(t.Context(), makeTask("ghr-1", "", ""), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("turn 1 failed: %q %v", res1.Status, err)
+	}
+	res2, err := d.runTask(t.Context(), makeTask("ghr-2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("turn 2 failed: %q %v", res2.Status, err)
+	}
+
+	rawPids, _ := os.ReadFile(filepath.Join(captureDir, "pids.log"))
+	pids := strings.Fields(strings.TrimSpace(string(rawPids)))
+	if len(pids) != 2 || pids[0] != pids[1] {
+		t.Fatalf("expected warm PID reuse with rotating GH_TOKEN, got pids=%v", pids)
+	}
+
+	for turnNum, wantTok := range map[string]string{"1": "ghs_reordered_turn_1", "2": "ghs_reordered_turn_2"} {
+		wantLine := "GH_TOKEN=" + wantTok + "|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no"
+		for _, prefix := range []string{"managed-path-", "multica-gh-"} {
+			gotBytes, err := os.ReadFile(filepath.Join(captureDir, prefix+turnNum+".txt"))
+			if err != nil {
+				t.Fatalf("read %s%s.txt: %v", prefix, turnNum, err)
+			}
+			if got := strings.TrimSpace(string(gotBytes)); got != wantLine {
+				t.Fatalf("turn %s %s = %q, want %q", turnNum, prefix, got, wantLine)
+			}
+		}
+		// Raw `gh` bypassing shim after PATH reorder MUST see zero host credentials.
+		rawBytes, err := os.ReadFile(filepath.Join(captureDir, "raw-gh-"+turnNum+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantIsolated := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no"
+		if got := strings.TrimSpace(string(rawBytes)); got != wantIsolated {
+			t.Fatalf("turn %s raw gh after PATH reorder leaked host credentials: got %q, want %q", turnNum, got, wantIsolated)
+		}
+	}
+
+	// While idle (parked), both MULTICA_GH_PATH and `multica gh` MUST fail closed.
+	managedGHPathBytes, _ := os.ReadFile(filepath.Join(captureDir, "managed-gh-path.txt"))
+	multicaCLIBytes, _ := os.ReadFile(filepath.Join(captureDir, "multica-cli-path.txt"))
+	envFileBytes, _ := os.ReadFile(filepath.Join(captureDir, "task-env-file.txt"))
+	envFile := strings.TrimSpace(string(envFileBytes))
+
+	idleShim := exec.Command(strings.TrimSpace(string(managedGHPathBytes)), "auth", "status")
+	idleShim.Env = []string{"PATH=" + os.Getenv("PATH"), agent.TaskEnvFileEnv + "=" + envFile}
+	if out, err := idleShim.CombinedOutput(); err == nil {
+		t.Fatalf("idle MULTICA_GH_PATH must fail closed, got: %s", out)
+	}
+	idleCLI := exec.Command(strings.TrimSpace(string(multicaCLIBytes)), "gh", "auth", "status")
+	idleCLI.Env = []string{"PATH=" + os.Getenv("PATH"), agent.TaskEnvFileEnv + "=" + envFile, agent.ManagedGHAuthEnv + "=1"}
+	if out, err := idleCLI.CombinedOutput(); err == nil {
+		t.Fatalf("idle multica gh must fail closed, got: %s", out)
+	}
+}

@@ -692,6 +692,7 @@ func TestIsolatedFeishuCLI_SkillsReadWriteAndBlockedEndToEnd(t *testing.T) {
 	// Build the real multica CLI binary into a scratch directory.
 	multicaBin := filepath.Join(t.TempDir(), "multica")
 	buildCmd := exec.Command("go", "build", "-o", multicaBin, "../../cmd/multica")
+	buildCmd.Env = append(os.Environ(), testGoBuildCacheEnv...)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build ../../cmd/multica failed: %v\n%s", err, out)
 	}
@@ -860,6 +861,7 @@ func TestIsolatedOfficialLarkCLI_RealBinarySmoke(t *testing.T) {
 
 	multicaBin := filepath.Join(t.TempDir(), "multica")
 	buildCmd := exec.Command("go", "build", "-o", multicaBin, "../../cmd/multica")
+	buildCmd.Env = append(os.Environ(), testGoBuildCacheEnv...)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build ../../cmd/multica failed: %v\n%s", err, out)
 	}

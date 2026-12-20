@@ -404,6 +404,126 @@ done
 	}
 }
 
+// Regression for Must-fix #4: A(ok) -> B(fail, invalidating ledger) ->
+// resumed same session with NO initiator, default Git identity, and NO apps.
+// Because prior session history still holds old identity/app directives while
+// the ledger snapshot is unknown, Turn 3 MUST explicitly emit all three clear
+// notices so stale directives are wiped.
+func TestSessionContextLedger_FailedSwitchThenClearedToEmptyEmitsAllThreeClearNotices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+seq_file="`+captureDir+`/seq.txt"
+n=0
+if [ -f "$seq_file" ]; then n=$(cat "$seq_file"); fi
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  n=$((n + 1))
+  echo "$n" > "$seq_file"
+  printf '%s\n' "$line" > "`+captureDir+`/turn-${n}.json"
+  if [ "$n" -eq 2 ]; then
+    printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"clr-sess-1","result":"boom"}'
+    exit 1
+  fi
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"clr-sess-1","result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		client:          NewClient(srv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  srv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	appsA := []runtimeapps.ConnectedApp{
+		{Provider: connectedapps.CLIProvider, ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark", AccountScope: "personal", Level: "write", AccountStatus: "connected"},
+	}
+	appsB := []runtimeapps.ConnectedApp{
+		{Provider: connectedapps.CLIProvider, ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark", AccountScope: "personal", Level: "write", AccountStatus: "not_connected"},
+	}
+	makeTask := func(taskID, name, email, login, gitMode, priorSession, priorWorkDir string, apps []runtimeapps.ConnectedApp) Task {
+		return Task{
+			ID:                   taskID,
+			AuthToken:            "mat_" + taskID,
+			WorkspaceID:          "ws-clr",
+			RuntimeID:            "rt-clr",
+			IssueID:              "issue-clr-1",
+			IssueIdentifier:      "ISS-505",
+			AgentID:              "agent-clr-1",
+			PriorSessionID:       priorSession,
+			PriorWorkDir:         priorWorkDir,
+			InitiatorName:        name,
+			InitiatorEmail:       email,
+			InitiatorGitHubLogin: login,
+			AgentGitIdentityMode: gitMode,
+			ConnectedApps:        apps,
+			Agent:                &AgentData{ID: "agent-clr-1", Name: "ClearBot"},
+		}
+	}
+
+	// Turn 1: User A succeeds with Managed Bot Git + Feishu.
+	res1, err := d.runTask(t.Context(), makeTask("clr-1", "Alice", "alice@example.com", "alice", "bot", "", "", appsA), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("turn 1 failed: %q %v", res1.Status, err)
+	}
+	// Turn 2: User B resumes, receives handoff notice, and FAILS -> ledger invalidated.
+	res2, _ := d.runTask(t.Context(), makeTask("clr-2", "Bob", "bob@example.com", "bob", "bot", res1.SessionID, res1.WorkDir, appsB), "claude", 0, logger)
+	if res2.Status == "completed" {
+		t.Fatalf("expected turn 2 to fail, got completed")
+	}
+	// Turn 3: Resumes same session with NO initiator, default Git, NO apps ->
+	// MUST explicitly clear all three blocks!
+	res3, err := d.runTask(t.Context(), makeTask("clr-3", "", "", "", "", res1.SessionID, res1.WorkDir, nil), "claude", 0, logger)
+	if err != nil || res3.Status != "completed" {
+		t.Fatalf("turn 3 failed: %q %v", res3.Status, err)
+	}
+
+	raw3, err := os.ReadFile(filepath.Join(captureDir, "turn-3.json"))
+	if err != nil {
+		t.Fatalf("read turn-3.json: %v", err)
+	}
+	p3 := string(raw3)
+	for _, want := range []string{
+		"no specific triggering user",
+		"Managed Bot Git identity is no longer active",
+		"no external apps are attached to this run",
+	} {
+		if !strings.Contains(p3, want) {
+			t.Fatalf("turn 3 after failed turn + cleared fields missing %q:\n%s", want, p3)
+		}
+	}
+}
+
 // Regression for context compaction invalidation (Claude compact_boundary):
 // when Turn 2 compacts context, Turn 3 MUST re-emit all 3 baseline blocks.
 func TestSessionContextLedger_ClaudeCompactionInvalidatesSnapshot(t *testing.T) {

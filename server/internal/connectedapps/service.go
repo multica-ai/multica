@@ -277,6 +277,39 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 	}
 	servers := map[string]gatewayServer{GatewayServerName: {Type: "http", URL: s.gatewayURL}}
 	meta := make([]runtimeapps.ConnectedApp, 0, len(apps))
+
+	// Batch-load all applicable action rules (team + triggering member's
+	// personal rules) for the allowed toolkits in one query instead of N queries.
+	allowedSlugs := make([]string, 0, len(apps))
+	seenSlugs := make(map[string]struct{}, len(apps))
+	for _, app := range apps {
+		if !catalog.Allows(app.ToolkitSlug) {
+			continue
+		}
+		slug := NormalizeSlug(app.ToolkitSlug)
+		if _, dup := seenSlugs[slug]; !dup {
+			seenSlugs[slug] = struct{}{}
+			allowedSlugs = append(allowedSlugs, slug)
+		}
+	}
+	type ruleBucketKey struct {
+		slug  string
+		owner pgtype.UUID
+	}
+	rulesByKey := make(map[ruleBucketKey][]db.AppActionRule)
+	if len(allowedSlugs) > 0 && s.q != nil {
+		if allRules, ruleErr := s.q.ListAppActionRulesForRun(ctx, db.ListAppActionRulesForRunParams{
+			WorkspaceID:  agent.WorkspaceID,
+			ToolkitSlugs: allowedSlugs,
+			OwnerUserID:  originatorUserID,
+		}); ruleErr == nil {
+			for _, r := range allRules {
+				k := ruleBucketKey{slug: NormalizeSlug(r.ToolkitSlug), owner: r.OwnerUserID}
+				rulesByKey[k] = append(rulesByKey[k], r)
+			}
+		}
+	}
+
 	for _, app := range apps {
 		if !catalog.Allows(app.ToolkitSlug) {
 			continue
@@ -297,9 +330,15 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			// config for this run.
 			provider, serverName, name = RemoteProvider, remote.Slug, remote.Name
 			servers[remote.Slug] = gatewayServer{Type: "http", URL: s.remoteGatewayURL(remote.Slug)}
-			if acct, err := s.resolveRemoteAccount(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
+			if acct, row, err := s.resolveRemoteConnection(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
 				status = "connected"
-				policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, acct.scope, level, util.UUIDToString(acct.connectionID), "", acct.owner)
+				overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
+				policyDigest = computeActionPolicyDigest(
+					acct.scope, level, util.UUIDToString(acct.connectionID), "",
+					remoteConnectionRevision(row), acct.owner,
+					rulesByKey[ruleBucketKey{slug: slug, owner: acct.owner}],
+					overrides,
+				)
 			}
 		} else if s.IsCLIApp(slug) {
 			provider, serverName, name = CLIProvider, "lark-cli", LarkAppName
@@ -314,11 +353,23 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 		} else if app.AccountScope == ScopeTeam {
 			if row, ok := team[app.ToolkitSlug]; ok {
 				status = "connected"
-				policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectedAccountID, pgtype.UUID{})
+				overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
+				policyDigest = computeActionPolicyDigest(
+					ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
+					composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), pgtype.UUID{},
+					rulesByKey[ruleBucketKey{slug: slug, owner: pgtype.UUID{}}],
+					overrides,
+				)
 			}
 		} else if row, ok := personal[app.ToolkitSlug]; ok {
 			status = "connected"
-			policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectedAccountID, originatorUserID)
+			overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
+			policyDigest = computeActionPolicyDigest(
+				ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
+				composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), originatorUserID,
+				rulesByKey[ruleBucketKey{slug: slug, owner: originatorUserID}],
+				overrides,
+			)
 		}
 		meta = append(meta, runtimeapps.ConnectedApp{
 			Provider:      provider,
@@ -349,21 +400,33 @@ func (s *Service) remoteGatewayURL(slug string) string {
 	return s.gatewayURL + "/" + slug
 }
 
-func (s *Service) actionPolicyDigest(ctx context.Context, workspaceID pgtype.UUID, slug, scope, level, connectionID, externalAccountID string, owner pgtype.UUID) string {
-	var rules []db.AppActionRule
-	if s.q != nil {
-		if list, err := s.q.ListAppActionRules(ctx, db.ListAppActionRulesParams{
-			WorkspaceID: workspaceID,
-			ToolkitSlug: slug,
-			OwnerUserID: owner,
-		}); err == nil {
-			rules = list
-		}
+func formatPolicyTimestamp(ts pgtype.Timestamptz) string {
+	if !ts.Valid {
+		return ""
 	}
-	return computeActionPolicyDigest(scope, level, connectionID, externalAccountID, owner, rules)
+	return ts.Time.UTC().Format(time.RFC3339Nano)
 }
 
-func computeActionPolicyDigest(scope, level, connectionID, externalAccountID string, owner pgtype.UUID, rules []db.AppActionRule) string {
+// remoteConnectionRevision captures in-place OAuth re-authorization metadata on
+// a remote_app_connection row whose primary key ID stays unchanged across
+// UpsertRemoteAppConnection conflicts. Routine background token refreshes only
+// update access_token/refresh_token/expires_at/updated_at (not connected_at,
+// connected_by, or oauth_client_id), so warm sessions stay hot until an actual
+// re-authorization occurs.
+func remoteConnectionRevision(row db.RemoteAppConnection) string {
+	return util.UUIDToString(row.OauthClientID) + "|" + util.UUIDToString(row.ConnectedBy) + "|" + formatPolicyTimestamp(row.ConnectedAt)
+}
+
+func composioConnectionRevision(authConfigID string, updatedAt pgtype.Timestamptz) string {
+	return strings.TrimSpace(authConfigID) + "|" + formatPolicyTimestamp(updatedAt)
+}
+
+func computeActionPolicyDigest(
+	scope, level, connectionID, externalAccountID, connectionRevision string,
+	owner pgtype.UUID,
+	rules []db.AppActionRule,
+	classOverrides map[string]string,
+) string {
 	h := sha256.New()
 	write := func(v string) {
 		_, _ = h.Write([]byte(v))
@@ -373,6 +436,7 @@ func computeActionPolicyDigest(scope, level, connectionID, externalAccountID str
 	write(level)
 	write(connectionID)
 	write(externalAccountID)
+	write(connectionRevision)
 	if owner.Valid {
 		write(util.UUIDToString(owner))
 	} else {
@@ -385,7 +449,17 @@ func computeActionPolicyDigest(scope, level, connectionID, externalAccountID str
 		}
 		sort.Strings(pairs)
 		for _, pair := range pairs {
-			write(pair)
+			write("rule:" + pair)
+		}
+	}
+	if len(classOverrides) > 0 {
+		pairs := make([]string, 0, len(classOverrides))
+		for toolSlug, actionClass := range classOverrides {
+			pairs = append(pairs, strings.ToUpper(toolSlug)+"="+actionClass)
+		}
+		sort.Strings(pairs)
+		for _, pair := range pairs {
+			write("class:" + pair)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
@@ -401,6 +475,7 @@ func larkPolicyDigest(scope, level string, conn db.LarkAppConnection) string {
 	write(level)
 	write(util.UUIDToString(conn.ID))
 	write(strconv.FormatInt(conn.AuthVersion, 10))
+	write(formatPolicyTimestamp(conn.ConnectedAt))
 	write(strings.TrimSpace(conn.Brand))
 	write(strings.TrimSpace(conn.AppID))
 	write(strings.TrimSpace(conn.OpenID))
