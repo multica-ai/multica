@@ -104,6 +104,10 @@ func TestDiscoveryMetadataEndpoints(t *testing.T) {
 func TestValidateRedirectURIs(t *testing.T) {
 	valid := []string{
 		"https://claude.ai/api/mcp/auth_callback",
+		"https://127.0.0.1:8443/callback",
+		"https://[::1]:8443/callback",
+		"https://93.184.216.34/callback",
+		"https://[2606:2800:220:1:248:1893:25c8:1946]/callback",
 		"http://127.0.0.1:54321/callback",
 		"http://localhost:8976/oauth/cb",
 		"http://[::1]:4321/cb",
@@ -140,6 +144,24 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://10.0.0.1/callback",
 		"https://169.254.169.254/latest/meta-data",
 		"https://claude.ai/callback#frag",
+		"https://claude.ai/callback#",
+		"http://127.0.0.1:54321/callback#",
+		"opencode://callback#",
+		"https://user:pass@claude.ai/callback",
+		"http://evil.example@localhost:8976/oauth/cb",
+		"https://[fe80::1%25eth0]/callback",
+		"https://[fd00::1%25eth0]/callback",
+		"https://[::1%25lo0]/callback",
+		"https://0.0.0.1/callback",
+		"https://100.64.0.1/callback",
+		"https://100.100.100.200/callback",
+		"https://224.0.1.1/callback",
+		"https://[ff0e::1]/callback",
+		"https://[::169.254.169.254]/callback",
+		"https://[64:ff9b::169.254.169.254]/callback",
+		"https://[64:ff9b:1::1]/callback",
+		"https://[2002:a9fe:a9fe::1]/callback",
+		"https://[2001::1]/callback",
 	}
 	for _, u := range invalid {
 		if _, err := validateRedirectURIs([]string{u}); err == nil {

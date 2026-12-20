@@ -18,8 +18,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -1122,13 +1122,49 @@ func validateRedirectURIs(raw []string) ([]string, error) {
 	return out, nil
 }
 
+// nonPublicRedirectPrefixes covers non-global IPv4/IPv6 ranges that Go's
+// netip.Addr predicates do not reject on their own (RFC 1122 "this network",
+// RFC 6598 CGNAT, and IPv6 transition ranges that can embed private/link-local
+// IPv4 destinations).
+var nonPublicRedirectPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+func isForbiddenHTTPSRedirectAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return false
+	}
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || !addr.IsGlobalUnicast() {
+		return true
+	}
+	for _, prefix := range nonPublicRedirectPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateSingleRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid redirect_uri %q", raw)
 	}
-	if u.Fragment != "" {
+	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return errors.New("redirect_uri must not contain a fragment")
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
@@ -1137,7 +1173,7 @@ func validateSingleRedirectURI(raw string) error {
 		if host == "" {
 			return errors.New("https redirect_uri must have a host")
 		}
-		if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
+		if addr, err := netip.ParseAddr(host); err == nil && isForbiddenHTTPSRedirectAddr(addr) {
 			return errors.New("https redirect_uri cannot target private or link-local IP addresses")
 		}
 		return nil
