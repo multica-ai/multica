@@ -215,10 +215,10 @@ func (h *Handler) UpdateSquadMemberEnv(w http.ResponseWriter, r *http.Request) {
 		req.CustomEnv = map[string]string{}
 	}
 
-	// Resolve the runtime provider BEFORE the transaction: the Qoder gate
-	// reads it through the pool, and borrowing a second connection while this
-	// request holds one deadlocks a single-connection pool.
-	qoderProvider, _ := h.resolveAgentProvider(r, agent.WorkspaceID, agent.RuntimeID)
+	// The runtime check below runs inside the transaction, on the agent row
+	// this update serializes against: reading the provider before it let a
+	// concurrent runtime switch land in between and store member variables on
+	// an agent already moved to a runtime that refuses them.
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -268,6 +268,38 @@ func (h *Handler) UpdateSquadMemberEnv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	merged, audit := mergeAgentEnv(existing, req.CustomEnv)
+
+	// Serialize with the runtime switch on the agent row itself, then decide
+	// from what that row says NOW. The switch takes the same lock before it
+	// re-stamps the runtime, so at most one of the two incompatible writes —
+	// member variables on this agent, an agent on a runtime that refuses
+	// them — can commit, whichever arrives first.
+	lockedAgent, err := qtx.GetAgentForUpdate(r.Context(), agent.ID)
+	if err != nil {
+		slog.Error("squad member env update: lock agent failed",
+			append(logger.RequestAttrs(r), "error", err, "squad_id", uuidToString(squad.ID), "agent_id", uuidToString(agent.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to update env")
+		return
+	}
+	qoderProvider := ""
+	if lockedAgent.RuntimeID.Valid {
+		runtime, err := qtx.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
+			ID:          lockedAgent.RuntimeID,
+			WorkspaceID: agent.WorkspaceID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			// The runtime the agent is bound to cannot be read: allowing the
+			// write would store member variables on an agent whose runtime
+			// may or may not refuse them.
+			slog.Error("squad member env update: read runtime failed",
+				append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+			writeError(w, http.StatusInternalServerError, "failed to update env")
+			return
+		}
+		if err == nil {
+			qoderProvider = runtime.Provider
+		}
+	}
 	// The member's env reaches the same process as the agent's own, so a
 	// runtime that refuses agent env overrides refuses these too.
 	if len(merged) > 0 && rejectQoderOverridesForProvider(w, qoderProvider, qoderOverrides{customEnv: len(merged)}) {
@@ -466,7 +498,21 @@ func (h *Handler) squadOfMemberRun(ctx context.Context, issue db.Issue, sourceTa
 	}
 	squadID := task.SquadID
 	if !squadID.Valid {
-		squadID, err = h.squadScopeForClaim(ctx, issue)
+		// The unstamped run's scope comes from the issue IT executed on —
+		// the source task's own issue — not from the issue this comment now
+		// targets. A member run on a child issue keeps that issue's squad
+		// when it hands off on the parent; borrowing the target's assignee
+		// or creating run would swap in another squad's identity. The source
+		// issue is read scoped to the comment's workspace, so a task id from
+		// elsewhere resolves to nothing.
+		sourceIssue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+			ID:          task.IssueID,
+			WorkspaceID: issue.WorkspaceID,
+		})
+		if err != nil {
+			return db.Squad{}, false
+		}
+		squadID, err = h.squadScopeForClaim(ctx, sourceIssue)
 		if err != nil || !squadID.Valid {
 			return db.Squad{}, false
 		}

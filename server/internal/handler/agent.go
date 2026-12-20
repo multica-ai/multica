@@ -2794,6 +2794,26 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			pendingMovedTo = runtime.ID
 		}
+		// The Qoder gate above read the member variables before this row was
+		// taken; a member-env save that committed in between would leave a
+		// Qoder-bound agent carrying them, and every member task would then
+		// fail at the bridge. The save path takes this same lock before it
+		// re-reads the runtime, so exactly one of the two writes wins. A read
+		// failure refuses the switch rather than committing an unverified one.
+		if runtime.Provider == "qoder_cloud" {
+			memberEnvs, err := updateQueries.CountSquadAgentMemberEnvsForAgent(r.Context(), db.CountSquadAgentMemberEnvsForAgentParams{
+				MemberID:    locked.ID,
+				WorkspaceID: locked.WorkspaceID,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to read agent settings")
+				return
+			}
+			if memberEnvs > 0 {
+				writeError(w, http.StatusBadRequest, "Qoder agents take credentials from the Qoder Agent; remove this agent's squad member variables first")
+				return
+			}
+		}
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
 	if err != nil {

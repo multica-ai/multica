@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestSquadMemberEnv_ConcurrentRotationIsNotReverted pins the read-merge-write
@@ -60,5 +63,108 @@ func TestSquadMemberEnv_ConcurrentRotationIsNotReverted(t *testing.T) {
 
 	if got := storedSquadMemberEnv(t, fx.WorkerRowID); got["API_KEY"] != "rotated-value" {
 		t.Fatalf("stored API_KEY = %q, want the rotated value; a stale read restored the old one", got["API_KEY"])
+	}
+}
+
+// A member-env save and a runtime switch onto Qoder both mutate the same
+// agent's execution settings from different handlers. Whichever arrives
+// first, the two incompatible states — member variables stored, agent bound
+// to a runtime that refuses them — must never both commit. The save takes the
+// agent row lock before it decides from the CURRENT runtime; the switch takes
+// the same lock before it re-counts the member variables. Direction one: the
+// switch wins, the save is refused.
+func TestSquadMemberEnv_QoderSwitchRaceRefusesTheSave(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newSquadEnvFixture(t, "qoder race save", testUserID, nil)
+	qoderRuntime := dbfx.Runtime(t, "qoder race save runtime", testutil.Cols{"provider": "qoder_cloud"})
+
+	ctx := context.Background()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin switch tx: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT id FROM agent WHERE id = $1 FOR UPDATE`, fx.WorkerID); err != nil {
+		t.Fatalf("lock agent row: %v", err)
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		testHandler.UpdateSquadMemberEnv(w, squadEnvReq("", http.MethodPut, fx, fx.WorkerID, map[string]any{
+			"custom_env": map[string]string{"API_KEY": "secret-value"},
+		}))
+		done <- w
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := tx.Exec(ctx, `UPDATE agent SET runtime_id = $1 WHERE id = $2`, qoderRuntime, fx.WorkerID); err != nil {
+		t.Fatalf("switch runtime: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit switch: %v", err)
+	}
+
+	select {
+	case w := <-done:
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("UpdateSquadMemberEnv: expected 400 under a Qoder runtime, got %d: %s", w.Code, w.Body.String())
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("UpdateSquadMemberEnv did not finish after the row lock was released")
+	}
+	if got := storedSquadMemberEnv(t, fx.WorkerRowID); len(got) != 0 {
+		t.Fatalf("member variables were stored on a Qoder-bound agent: %v", got)
+	}
+}
+
+// Direction two: the save wins, the switch is refused.
+func TestQoderSwitch_MemberEnvSaveRaceRefusesTheSwitch(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newSquadEnvFixture(t, "qoder race switch", testUserID, nil)
+	localRuntime := handlerTestRuntimeID(t)
+	qoderRuntime := dbfx.Runtime(t, "qoder race switch runtime", testutil.Cols{"provider": "qoder_cloud"})
+	agentID := fx.WorkerID
+
+	ctx := context.Background()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin save tx: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT id FROM agent WHERE id = $1 FOR UPDATE`, agentID); err != nil {
+		t.Fatalf("lock agent row: %v", err)
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		testHandler.UpdateAgent(w, withURLParam(newRequest(http.MethodPut, "/api/agents/"+agentID, map[string]any{
+			"runtime_id":     qoderRuntime,
+			"runtime_config": map[string]any{"qoder_agent_id": "agent_1"},
+		}), "id", agentID))
+		done <- w
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := tx.Exec(ctx, `UPDATE squad_member SET custom_env = '{"API_KEY":"stored"}'::jsonb WHERE id = $1`, fx.WorkerRowID); err != nil {
+		t.Fatalf("store member env: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit save: %v", err)
+	}
+
+	select {
+	case w := <-done:
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "squad member variables") {
+			t.Fatalf("UpdateAgent: expected 400 naming the squad member variables, got %d: %s", w.Code, w.Body.String())
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("UpdateAgent did not finish after the row lock was released")
+	}
+	var runtimeID string
+	dbfx.QueryRow(t, `SELECT runtime_id::text FROM agent WHERE id = $1`, agentID).Scan(&runtimeID)
+	if runtimeID != localRuntime {
+		t.Fatalf("agent runtime = %s, want the original %s: the switch committed beside stored member variables", runtimeID, localRuntime)
 	}
 }

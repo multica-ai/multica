@@ -3320,9 +3320,17 @@ func (h *Handler) squadMemberRoleOfAuthoringTask(ctx context.Context, issue db.I
 	if task.SquadID.Valid {
 		return h.squadOfLiveAgentMember(ctx, issue, task.SquadID, agent.ID)
 	}
-	// An unstamped member run carries the claim handler's scope instead: the
-	// issue's own squad, or the squad of the leader run that created it.
-	squadID, err := h.squadScopeForClaim(ctx, issue)
+	// An unstamped member run carries the claim handler's scope instead,
+	// resolved on the issue IT executed on — not the issue this reply now
+	// targets, whose assignee or creating run would lend a different squad.
+	sourceIssue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+		ID:          task.IssueID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil {
+		return pgtype.UUID{}, false
+	}
+	squadID, err := h.squadScopeForClaim(ctx, sourceIssue)
 	if err != nil || !squadID.Valid {
 		return pgtype.UUID{}, false
 	}

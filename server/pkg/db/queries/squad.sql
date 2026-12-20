@@ -175,6 +175,19 @@ WHERE sm.member_type = 'agent'
   AND s.workspace_id = @workspace_id
   AND s.archived_at IS NULL;
 
+-- name: CountSquadAgentMemberEnvsForAgent :one
+-- "Carries any member variables" for one agent, as a count over the same
+-- scope ListSquadAgentMemberEnvsForAgent reads. Sealed rows count as present
+-- without decoding: the re-check under the agent row lock only needs to know
+-- the map is non-empty, not what is in it.
+SELECT count(*) FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.member_type = 'agent'
+  AND sm.member_id = @member_id
+  AND s.workspace_id = @workspace_id
+  AND s.archived_at IS NULL
+  AND (sm.custom_env_sealed IS NOT NULL OR sm.custom_env <> '{}'::jsonb);
+
 -- name: LockSquadMemberForEnvUpdate :one
 -- Serializes concurrent writes to one member's env. The update reads the
 -- stored map, resolves the **** sentinel against it and writes the whole map

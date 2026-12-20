@@ -82,6 +82,32 @@ func (q *Queries) ArchiveSquad(ctx context.Context, arg ArchiveSquadParams) (Squ
 	return i, err
 }
 
+const countSquadAgentMemberEnvsForAgent = `-- name: CountSquadAgentMemberEnvsForAgent :one
+SELECT count(*) FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.member_type = 'agent'
+  AND sm.member_id = $1
+  AND s.workspace_id = $2
+  AND s.archived_at IS NULL
+  AND (sm.custom_env_sealed IS NOT NULL OR sm.custom_env <> '{}'::jsonb)
+`
+
+type CountSquadAgentMemberEnvsForAgentParams struct {
+	MemberID    pgtype.UUID `json:"member_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// "Carries any member variables" for one agent, as a count over the same
+// scope ListSquadAgentMemberEnvsForAgent reads. Sealed rows count as present
+// without decoding: the re-check under the agent row lock only needs to know
+// the map is non-empty, not what is in it.
+func (q *Queries) CountSquadAgentMemberEnvsForAgent(ctx context.Context, arg CountSquadAgentMemberEnvsForAgentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSquadAgentMemberEnvsForAgent, arg.MemberID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countSquadMembers = `-- name: CountSquadMembers :one
 SELECT count(*) FROM squad_member WHERE squad_id = $1
 `
