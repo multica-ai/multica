@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { composerActions, type ComposerActionInput } from "./composer-actions";
 
 const chatDuringReply: ComposerActionInput = {
   isSending: true,
   allowSubmitWhileSending: true,
+  canSteerWhileSending: true,
   hasStop: true,
   hasQueueAction: true,
   hasContent: true,
@@ -14,7 +16,7 @@ const chatDuringReply: ComposerActionInput = {
 };
 
 describe("composerActions", () => {
-  it("offers Send (steer) and secondary Queue by default during a steerable reply", () => {
+  it("offers Send (steer) and secondary Queue by default during a confirmed steerable reply", () => {
     expect(composerActions(chatDuringReply)).toEqual({
       canSend: true,
       showStop: false,
@@ -36,7 +38,7 @@ describe("composerActions", () => {
     });
   });
 
-  it("locks primary to Queue and hides secondary action when the run cannot be steered", () => {
+  it("locks primary to Queue and hides secondary action when capability is false or unconfirmed", () => {
     expect(
       composerActions({ ...chatDuringReply, canSteerWhileSending: false }),
     ).toEqual({
@@ -45,6 +47,46 @@ describe("composerActions", () => {
       showQueue: false,
       primaryQueues: true,
       alternateQueues: false,
+    });
+
+    expect(
+      composerActions({ ...chatDuringReply, canSteerWhileSending: undefined }),
+    ).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: false,
+      primaryQueues: true,
+      alternateQueues: false,
+    });
+  });
+
+  it("locks to Queue when a pasted explicit skill link is present and unlocks when quoted or removed", () => {
+    const pastedSkill = "[$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000) summary";
+    expect(
+      composerActions({
+        ...chatDuringReply,
+        canSteerWhileSending: !hasActiveSkillRef(pastedSkill),
+      }),
+    ).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: false,
+      primaryQueues: true,
+      alternateQueues: false,
+    });
+
+    const quotedSkill = "> [$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)";
+    expect(
+      composerActions({
+        ...chatDuringReply,
+        canSteerWhileSending: !hasActiveSkillRef(quotedSkill),
+      }),
+    ).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: true,
+      primaryQueues: false,
+      alternateQueues: true,
     });
   });
 

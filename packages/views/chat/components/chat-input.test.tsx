@@ -1020,7 +1020,7 @@ describe("ChatInput project context", () => {
   it("offers a single Send action while replying and restores Stop after sending", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const onStop = vi.fn();
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend, onStop });
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend, onStop });
 
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
@@ -1042,13 +1042,39 @@ describe("ChatInput project context", () => {
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
   });
 
-  it("sends guidance by default during a reply without forcing the queue", async () => {
+  it("sends guidance by default during a confirmed steerable reply without forcing the queue", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend });
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "use the new location" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), []);
+  });
+
+  it("locks to read-only Queue and passes { queue: true } while steering capability is unconfirmed", async () => {
+    useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: undefined, onSend };
+    const { rerender } = renderInput(props);
+
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Queue");
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "second rapid message" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "second rapid message",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true },
+    );
+
+    // Once steering capability is confirmed, unlock the toggle cleanly.
+    rerender(element({ ...props, canSteerWhileRunning: true }));
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "false");
   });
 
   it("shows bottom-left Steer | Queue toggle during a steerable run and read-only Queue when locked", () => {
@@ -1065,7 +1091,43 @@ describe("ChatInput project context", () => {
 
     rerender(element({ ...props, canSteerWhileRunning: undefined }));
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Queue");
+  });
+
+  it("does not clear session B's queue override when session A's delayed send resolves", async () => {
+    let resolveSessionASend!: (accepted: boolean) => void;
+    const onSend = vi.fn<ChatInputOnSend>(
+      () => new Promise<boolean>((resolve) => {
+        resolveSessionASend = resolve;
+      }),
+    );
+
+    const baseProps = {
+      isRunning: true,
+      allowSubmitWhileRunning: true,
+      canSteerWhileRunning: true,
+      onSend,
+    };
+    const { rerender } = renderInput({ ...baseProps, draftKeyOverride: "session-a" });
+
+    fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "message from A" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    // Switch to session B while session A's send is still in flight, then select Queue on B.
+    rerender(element({ ...baseProps, draftKeyOverride: "session-b" }));
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
+
+    // Session A's send now settles: session B's override must remain Queue.
+    await act(async () => {
+      resolveSessionASend(true);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("honors the global runningAgentReply preference and resets per-message overrides after send", async () => {

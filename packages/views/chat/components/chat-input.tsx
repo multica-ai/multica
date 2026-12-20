@@ -241,7 +241,12 @@ export function ChatInput({
   const sendShortcut = useShortcut("send");
   const altSendShortcut = useMemo(() => alternateSubmitShortcut(sendShortcut), [sendShortcut]);
   const defaultRunReply = useCommentComposerStore((s) => s.runningAgentReply);
-  const [runModeOverride, setRunModeOverride] = useState<RunningAgentReply | null>(null);
+  const runModeOverrideSeqRef = useRef(0);
+  const [runModeOverride, setRunModeOverride] = useState<{
+    key: string;
+    mode: RunningAgentReply;
+    token: number;
+  } | null>(null);
   const submitModeOverrideRef = useRef<RunningAgentReply | null>(null);
   const editorRef = useRef<ContentEditorRef>(null);
   const editorAreaRef = useRef<HTMLDivElement>(null);
@@ -305,14 +310,26 @@ export function ChatInput({
   const appliedDraftInsertIdRef = useRef<number | null>(null);
   const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
 
-  // Reset any per-message run-mode override when leaving the active run or
-  // switching sessions so temporary choices never bleed across turns/chats.
+  // Reset any per-message run-mode override for the current session once its
+  // run ends so temporary choices never bleed into a later run, without
+  // clobbering overrides set on another session.
   const runModeScope = isRunning ? draftKey : null;
   const [shownRunModeScope, setShownRunModeScope] = useState<string | null>(runModeScope);
   if (shownRunModeScope !== runModeScope) {
     setShownRunModeScope(runModeScope);
-    setRunModeOverride(null);
+    if (runModeOverride && runModeOverride.key !== runModeScope) {
+      setRunModeOverride(null);
+    }
   }
+  const activeRunModeOverride =
+    isRunning && runModeOverride?.key === draftKey ? runModeOverride : null;
+  const selectRunMode = useCallback(
+    (mode: RunningAgentReply) => {
+      const token = ++runModeOverrideSeqRef.current;
+      setRunModeOverride({ key: draftKey, mode, token });
+    },
+    [draftKey],
+  );
 
   // Leaving the page drops what was attached to it, so coming back later
   // starts without it.
@@ -708,6 +725,8 @@ export function ChatInput({
       const sent = attachedPage
         ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
+      const overrideAtSend =
+        isRunning && runModeOverride?.key === keyAtSend ? runModeOverride : null;
       const sendArgs = [
         sent,
         uniqueActiveIds.length > 0 ? uniqueActiveIds : undefined,
@@ -717,10 +736,9 @@ export function ChatInput({
       const shouldQueue =
         !!isRunning &&
         !!allowSubmitWhileRunning &&
-        canSteerWhileRunning !== undefined &&
-        (!canSteerWhileRunning ||
+        (canSteerWhileRunning !== true ||
           hasActiveSkillRef(content) ||
-          (forcedMode ?? runModeOverride ?? defaultRunReply) === "after_run");
+          (forcedMode ?? overrideAtSend?.mode ?? defaultRunReply) === "after_run");
       const accepted = shouldQueue
         ? await onSend(...sendArgs, { queue: true })
         : await onSend(...sendArgs);
@@ -728,7 +746,13 @@ export function ChatInput({
       // as a rejection): the draft was never committed, so it stays put for
       // retry. Only a commit — here or by the owner — clears it.
       if (accepted === false) return false;
-      setRunModeOverride(null);
+      if (overrideAtSend) {
+        setRunModeOverride((current) =>
+          current && current.key === keyAtSend && current.token === overrideAtSend.token
+            ? null
+            : current,
+        );
+      }
       if (!committed) commitInput();
       return true;
     },
@@ -847,14 +871,15 @@ export function ChatInput({
   const showRunModeControl =
     !!isRunning &&
     !!allowSubmitWhileRunning &&
-    canSteerWhileRunning !== undefined &&
     !disabled &&
     !noAgent;
   // Attachments ride the running turn (the server inlines their references);
   // only an active member skill capsule (outside quotes/code) needs its own turn.
+  // Steering stays locked to Queue until the server explicitly confirms
+  // `canSteerWhileRunning === true` for this turn.
   const canChooseRunMode = showRunModeControl && canSteerWhileRunning === true && !hasSkillRef;
   const effectiveRunMode: RunningAgentReply = canChooseRunMode
-    ? (runModeOverride ?? defaultRunReply)
+    ? (activeRunModeOverride?.mode ?? defaultRunReply)
     : "after_run";
   const willSteer = effectiveRunMode === "steer";
   const submitAlternate = useCallback(() => {
@@ -915,7 +940,7 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-lg border border-surface-border bg-surface pb-9 transition-[border-color,box-shadow] focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/20",
+          "relative flex min-h-16 max-h-96 flex-col rounded-lg border border-surface-border bg-surface transition-[border-color,box-shadow] focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/20",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead
@@ -1054,34 +1079,40 @@ export function ChatInput({
             className="mx-2 mb-1"
           />
         )}
-        <ChatInputVoiceOverlay voice={voice} />
-        {(uploadEnabled || projectSelectionEnabled || leftAdornment || showRunModeControl) && (
+        <div className="relative flex items-center justify-between gap-1 px-1.5 pb-1.5 pt-0.5">
+          <ChatInputVoiceOverlay voice={voice} />
           <div
             aria-hidden={voice.showStrip || undefined}
             inert={voice.showStrip}
             className={cn(
-              "absolute bottom-1.5 left-1.5 flex items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+              "flex min-w-0 flex-1 items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
               voice.showStrip && "pointer-events-none opacity-0",
             )}
           >
             {(uploadEnabled || projectSelectionEnabled) && (
-              <ChatAddMenu
-                onSelectFile={uploadEnabled
-                  ? (file) => editorRef.current?.uploadFile(file)
-                  : undefined}
-                projects={projects}
-                projectId={projectId}
-                onSelectProject={projectSelectionEnabled ? onProjectChange : undefined}
-                projectContextUnsupported={projectContextUnsupported}
-              />
+              <div className="shrink-0">
+                <ChatAddMenu
+                  onSelectFile={uploadEnabled
+                    ? (file) => editorRef.current?.uploadFile(file)
+                    : undefined}
+                  projects={projects}
+                  projectId={projectId}
+                  onSelectProject={projectSelectionEnabled ? onProjectChange : undefined}
+                  projectContextUnsupported={projectContextUnsupported}
+                />
+              </div>
             )}
-            {leftAdornment}
+            {leftAdornment && (
+              <div className="flex min-w-0 shrink items-center overflow-hidden">
+                {leftAdornment}
+              </div>
+            )}
             {showRunModeControl && (
               canChooseRunMode ? (
                 <div
                   role="radiogroup"
                   aria-label={t(($) => $.input.run_mode_aria)}
-                  className="inline-flex items-center rounded-md bg-muted/75 p-0.5"
+                  className="inline-flex shrink-0 items-center rounded-md bg-muted/75 p-0.5"
                 >
                   <Tooltip>
                     <TooltipTrigger
@@ -1091,11 +1122,11 @@ export function ChatInput({
                           role="radio"
                           aria-checked={willSteer}
                           onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => setRunModeOverride("steer")}
+                          onClick={() => selectRunMode("steer")}
                           className={cn(
-                            "inline-flex h-5.5 cursor-pointer items-center rounded-[4px] px-2 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            "inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                             willSteer
-                              ? "bg-background text-brand shadow-xs dark:bg-brand/16 dark:text-brand"
+                              ? "bg-background text-brand shadow-surface dark:bg-brand/16 dark:text-brand"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -1123,11 +1154,11 @@ export function ChatInput({
                           role="radio"
                           aria-checked={!willSteer}
                           onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => setRunModeOverride("after_run")}
+                          onClick={() => selectRunMode("after_run")}
                           className={cn(
-                            "inline-flex h-5.5 cursor-pointer items-center rounded-[4px] px-2 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            "inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                             !willSteer
-                              ? "bg-background text-foreground shadow-xs dark:bg-surface-raised"
+                              ? "bg-background text-foreground shadow-surface dark:bg-surface-raised"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -1154,7 +1185,7 @@ export function ChatInput({
                     render={
                       <span
                         role="status"
-                        className="inline-flex h-6 cursor-default items-center rounded-md px-1.5 text-caption text-muted-foreground"
+                        className="inline-flex h-6 shrink-0 cursor-default items-center whitespace-nowrap rounded-md px-1.5 text-caption text-muted-foreground"
                       >
                         {t(($) => $.input.run_mode_queue)}
                       </span>
@@ -1172,73 +1203,73 @@ export function ChatInput({
               )
             )}
           </div>
-        )}
-        <div
-          aria-hidden={voice.showStrip || undefined}
-          inert={voice.showStrip}
-          className={cn(
-            "absolute bottom-1 right-1.5 flex items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
-            voice.showStrip && "pointer-events-none opacity-0",
-          )}
-        >
-          <VoiceMicButton voice={voice} />
-          {pageContext && (
-            <IconButton
-              type="button"
-              aria-pressed={!!attachedPage}
-              onClick={togglePageContext}
-              label={t(($) => $.input.page_context_add)}
-              shortcut={<ShortcutKeycaps shortcut={PAGE_CONTEXT_SHORTCUT} decorative />}
-              className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-            >
-              <Scan />
-            </IconButton>
-          )}
-          <SubmitButton
-            onClick={submit}
-            disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
-            loading={submitting}
-            busy={gate.uploading}
-            variant={showRunModeControl && willSteer ? "brand" : "default"}
-            sendIcon={showRunModeControl && !willSteer ? <ListEnd /> : undefined}
-            // Queue-capable runs reuse this one action slot: an empty composer
-            // offers Stop, while live content swaps it to Send. Older
-            // servers cannot accept follow-ups, so they remain stop-only. An
-            // upload blocks submit, so it also falls back to Stop rather than
-            // removing chat's only cancellation path; the attachment node
-            // remains the visible upload-progress surface in the editor.
-            running={
-              !!isRunning &&
-              (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
-            }
-            onStop={onStop}
-            // While blocked, the placeholder copy is exactly the reason.
-            disabledReason={gate.uploading
-              ? tEditor(($) => $.upload.in_progress)
-              : disabled || noAgent
-                ? placeholder
-                : undefined}
-            tooltip={(() => {
-              const label = showRunModeControl
-                ? (willSteer
-                    ? tIssues(($) => $.comment.recipient_steer)
-                    : tIssues(($) => $.comment.recipient_after_run))
-                : t(($) => $.input.send_tooltip);
-              return sendShortcut ? (
-                <>
-                  {label}
-                  <ShortcutKeycaps shortcut={sendShortcut} decorative />
-                </>
-              ) : label;
-            })()}
-            ariaLabel={gate.uploading
-              ? tEditor(($) => $.upload.in_progress)
-              : showRunModeControl && !willSteer
-                ? t(($) => $.input.queue_send_tooltip)
-                : t(($) => $.input.send_tooltip)}
-            stopTooltip={t(($) => $.input.stop_tooltip)}
-            stopAriaLabel={t(($) => $.input.stop_tooltip)}
-          />
+          <div
+            aria-hidden={voice.showStrip || undefined}
+            inert={voice.showStrip}
+            className={cn(
+              "flex shrink-0 items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+              voice.showStrip && "pointer-events-none opacity-0",
+            )}
+          >
+            <VoiceMicButton voice={voice} />
+            {pageContext && (
+              <IconButton
+                type="button"
+                aria-pressed={!!attachedPage}
+                onClick={togglePageContext}
+                label={t(($) => $.input.page_context_add)}
+                shortcut={<ShortcutKeycaps shortcut={PAGE_CONTEXT_SHORTCUT} decorative />}
+                className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+              >
+                <Scan />
+              </IconButton>
+            )}
+            <SubmitButton
+              onClick={submit}
+              disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
+              loading={submitting}
+              busy={gate.uploading}
+              variant={showRunModeControl && willSteer ? "brand" : "default"}
+              sendIcon={showRunModeControl && !willSteer ? <ListEnd /> : undefined}
+              // Queue-capable runs reuse this one action slot: an empty composer
+              // offers Stop, while live content swaps it to Send. Older
+              // servers cannot accept follow-ups, so they remain stop-only. An
+              // upload blocks submit, so it also falls back to Stop rather than
+              // removing chat's only cancellation path; the attachment node
+              // remains the visible upload-progress surface in the editor.
+              running={
+                !!isRunning &&
+                (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
+              }
+              onStop={onStop}
+              // While blocked, the placeholder copy is exactly the reason.
+              disabledReason={gate.uploading
+                ? tEditor(($) => $.upload.in_progress)
+                : disabled || noAgent
+                  ? placeholder
+                  : undefined}
+              tooltip={(() => {
+                const label = showRunModeControl
+                  ? (willSteer
+                      ? tIssues(($) => $.comment.recipient_steer)
+                      : tIssues(($) => $.comment.recipient_after_run))
+                  : t(($) => $.input.send_tooltip);
+                return sendShortcut ? (
+                  <>
+                    {label}
+                    <ShortcutKeycaps shortcut={sendShortcut} decorative />
+                  </>
+                ) : label;
+              })()}
+              ariaLabel={gate.uploading
+                ? tEditor(($) => $.upload.in_progress)
+                : showRunModeControl && !willSteer
+                  ? t(($) => $.input.queue_send_tooltip)
+                  : t(($) => $.input.send_tooltip)}
+              stopTooltip={t(($) => $.input.stop_tooltip)}
+              stopAriaLabel={t(($) => $.input.stop_tooltip)}
+            />
+          </div>
         </div>
         {uploadEnabled && isDragOver && <FileDropOverlay />}
       </div>
@@ -1263,7 +1294,7 @@ function ChatInputVoiceOverlay({ voice }: { voice: ComposerVoice }) {
             opacity: 0,
             transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
           }}
-          className="absolute inset-x-1.5 bottom-1 flex items-center"
+          className="absolute inset-x-1.5 inset-y-0 z-10 flex items-center pb-1.5 pt-0.5"
         >
           <VoiceStrip voice={voice} />
         </motion.div>

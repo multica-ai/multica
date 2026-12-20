@@ -34,6 +34,7 @@ import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { MessageComposer } from "@/components/composer/message-composer";
 import type { RunningReplyMode } from "@/lib/composer-actions";
 import { useWorkspaceStore } from "@/data/workspace-store";
@@ -144,7 +145,7 @@ export function ChatComposer({
       isSending={sending}
       renderStop={allowStop ? () => <StopButton onPress={handleStop} /> : undefined}
       allowSubmitWhileSending={allowSendWhileSending}
-      canSteerWhileSending={canSteerWhileSending}
+      canSteerWhileSending={canSteerWhileSending === true && !hasActiveSkillRef(value)}
       defaultReplyMode={defaultReplyMode}
       queueAction={{
         queueAccessibilityLabel: t("composer.queue"),

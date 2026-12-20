@@ -6,11 +6,10 @@ export interface ComposerActionInput {
   /** The owner accepts sends during a run (chat on a queue-capable server). */
   allowSubmitWhileSending: boolean;
   /**
-   * Server-confirmed steering capability for the active turn. `false` means
-   * this turn cannot accept steered guidance (not yet running, unsupported
-   * runtime, channel session) so sends must queue and no alternate steer
-   * control is offered. `undefined` keeps both actions available for older
-   * servers that omit `can_supplement`.
+   * Server-confirmed steering capability for the active turn. Steering stays
+   * locked to Queue until `true` is explicitly confirmed (and no active skill
+   * link is present), so a rapid second send right after the first is accepted
+   * never accidentally steers before capability settles.
    */
   canSteerWhileSending?: boolean;
   /** User preference for default send behavior while a run is active. */
@@ -47,7 +46,7 @@ export interface ComposerActions {
  */
 export function composerActions(input: ComposerActionInput): ComposerActions {
   const submitWhileSending = input.isSending && input.allowSubmitWhileSending;
-  const canSteer = input.canSteerWhileSending !== false;
+  const canSteer = input.canSteerWhileSending === true;
   const defaultQueues = input.defaultReplyMode === "after_run";
   const primaryQueues = submitWhileSending && (!canSteer || defaultQueues);
   const canSend =
