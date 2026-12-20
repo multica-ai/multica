@@ -21,7 +21,8 @@ import { useModalStore } from "@multica/core/modals";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
+import { PROJECT_WORKBENCH_V0_FLAG } from "@multica/core/feature-flags/keys";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
@@ -29,6 +30,8 @@ import { ProjectActivityPage } from "./project-activity";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
+import { ProjectWorkbench } from "./project-workbench";
+import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import {
   defaultProjectTab,
   isProjectTab,
@@ -229,6 +232,7 @@ export function ProjectDetailSkeleton({
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(PROJECT_WORKBENCH_V0_FLAG);
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
@@ -575,22 +579,31 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
 
   const sidebarToggle = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            size="icon-sm"
-            className={sidebarOpen ? "" : "text-muted-foreground"}
-            aria-label={t(($) => $.detail.sidebar_tooltip)}
-            onClick={handleToggleSidebar}
-          >
-            <PanelRight />
-          </Button>
-        }
-      />
-      <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
-    </Tooltip>
+    <div className="flex items-center gap-1.5">
+      {workbenchEnabled && !guest && !archived && (!project.lead_agent_id || !project.chat_session_id) && (
+        <ProjectWorkbenchLeadPicker
+          variant="activate"
+          leadAgentId={project.lead_agent_id}
+          onSelect={(agentId) => handleUpdateField({ lead_agent_id: agentId })}
+        />
+      )}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant={sidebarOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              className={sidebarOpen ? "" : "text-muted-foreground"}
+              aria-label={t(($) => $.detail.sidebar_tooltip)}
+              onClick={handleToggleSidebar}
+            >
+              <PanelRight />
+            </Button>
+          }
+        />
+        <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
+      </Tooltip>
+    </div>
   );
 
   const projectTabs = (
@@ -667,7 +680,17 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Until the breakpoint is known, skip the desktop group so it cannot flash
   // or rewrite the saved split at a narrow width. The first render must also
   // match SSR, so we do not read window here.
-  const projectPage = !breakpointReady ? (
+  const showWorkbench =
+    workbenchEnabled &&
+    !guest &&
+    breakpointReady &&
+    !isMobile &&
+    Boolean(project.lead_agent_id) &&
+    Boolean(project.chat_session_id);
+
+  const projectPage = showWorkbench ? (
+    <ProjectWorkbench project={project} onUpdate={handleUpdateField} menu={projectMenu} />
+  ) : !breakpointReady ? (
     <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
       {detailContent}
     </div>

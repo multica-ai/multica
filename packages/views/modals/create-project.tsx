@@ -31,7 +31,8 @@ import {
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
+import { PROJECT_WORKBENCH_V0_FLAG } from "@multica/core/feature-flags/keys";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { ProjectStatus, ProjectPriority, ProjectVisibility } from "@multica/core/types";
@@ -162,6 +163,7 @@ export function CreateProjectModal({
   const { t: tProjects } = useT("projects");
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(PROJECT_WORKBENCH_V0_FLAG);
   const workspaceName = workspace?.name;
   const wsPaths = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -188,6 +190,7 @@ export function CreateProjectModal({
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
   const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
+  const [leadAgentId, setLeadAgentId] = useState<string | null>(null);
   const [icon, setIcon] = useState<string | undefined>(draft.icon);
   const [startDate, setStartDate] = useState<string>(draft.startDate ?? "");
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
@@ -435,6 +438,7 @@ export function CreateProjectModal({
         start_date: startDate || undefined,
         due_date: dueDate || undefined,
         ...(workflowId ? { workflow_id: workflowId } : {}),
+        ...(workbenchEnabled && leadAgentId ? { lead_agent_id: leadAgentId } : {}),
         // Server attaches these in the same transaction as the project.
         resources,
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
@@ -621,6 +625,39 @@ export function CreateProjectModal({
           <p className="mt-1 text-caption text-muted-foreground">
             {t(($) => $.create_project.description_hint)}
           </p>
+
+          {workbenchEnabled && agents.some((a) => !a.archived_at) && (
+            <div className="mt-4 space-y-1.5" data-testid="create-project-lead-agent-section">
+              <div className="text-caption font-medium text-muted-foreground">
+                Lead Agent (1:1 Project Chat)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {agents
+                  .filter((a) => !a.archived_at)
+                  .slice(0, 6)
+                  .map((agent) => {
+                    const selected = leadAgentId === agent.id;
+                    return (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        data-testid={`create-project-lead-agent-${agent.id}`}
+                        onClick={() => setLeadAgentId((prev) => (prev === agent.id ? null : agent.id))}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-caption transition-colors",
+                          selected
+                            ? "border-foreground/40 bg-surface-selected font-medium text-foreground"
+                            : "border-border bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                        )}
+                      >
+                        <ActorAvatar actorType="agent" actorId={agent.id} size="xs" showStatusDot />
+                        <span className="max-w-[140px] truncate">{agent.name}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Optional properties appear inline once selected; their pickers

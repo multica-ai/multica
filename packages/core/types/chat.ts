@@ -24,7 +24,8 @@ export type ChatMessageKind =
   | "no_response"
   | "onboarding_kickoff"
   | "onboarding_opening"
-  | "wakeup";
+  | "wakeup"
+  | "project_notice";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
@@ -109,6 +110,8 @@ export interface ChatSession {
   /** True when the user has pinned this chat to the top of the list.
    *  Optional so older clients / non-list payloads stay valid. */
   pinned?: boolean;
+  /** True when this session is a Project workbench's canonical 1:1 Lead chat. */
+  is_project_main?: boolean;
   /** Present for Chats created by an external Channel. Historical Chats keep
    *  their source even after a newer route generation becomes current. */
   channel_source?: ChatChannelSource;

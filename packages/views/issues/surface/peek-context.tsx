@@ -139,10 +139,20 @@ export const IssuePeekActionsContext = createContext<IssuePeekActions | null>(nu
 export const IssuePeekIdContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
 export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
+/**
+ * When true inside a split-pane host (e.g. ProjectWorkbench), plain-clicking
+ * an issue mention or row opens it in-place in the right pane while Cmd/Ctrl
+ * still opens a new tab.
+ */
+export const IssuePeekPreferPlainClickContext = createContext<boolean>(false);
 
 /** `null` outside a surface that hosts a peek (e.g. a board inside a dialog). */
 export function useIssuePeekActions() {
   return useContext(IssuePeekActionsContext);
+}
+
+export function useIssuePeekPreferPlainClick() {
+  return useContext(IssuePeekPreferPlainClickContext);
 }
 
 /** The peeked issue id, for views that mark rows without a per-row hook. */

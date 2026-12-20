@@ -16,3 +16,6 @@ export const DASHBOARD_HISTORY_365D_FLAG = "dashboard_history_365d";
 // reducible either way, and the plan then decides through the
 // "skill_access_members" paid feature.
 export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
+// Dual-pane Project workbench V0 (MUL-11612): workspace-scoped dogfood flag
+// evaluated on the server and returned on Workspace.feature_flags.
+export const PROJECT_WORKBENCH_V0_FLAG = "project_workbench_v0";

@@ -163,6 +163,10 @@ export interface Project {
   archived_at?: string | null;
   archived_by_type?: "member" | "agent" | null;
   archived_by_id?: string | null;
+  /** Project Workbench V0 (MUL-11612): Lead Agent + canonical 1:1 chat + Overview OCC. */
+  lead_agent_id?: string | null;
+  chat_session_id?: string | null;
+  description_revision?: number;
 }
 
 export interface ArchiveProjectResponse extends Project {
@@ -184,6 +188,8 @@ export interface CreateProjectRequest {
   due_date?: string;
   /** Workflow to use from the start; omitted uses the Default workflow. */
   workflow_id?: string | null;
+  /** Lead Agent for the Project dual-pane workbench (MUL-11612). */
+  lead_agent_id?: string | null;
   // Resources to attach in the same transaction as the project. Server returns
   // 4xx (and rolls back) if any one is invalid or duplicate.
   resources?: CreateProjectResourceRequest[];
@@ -202,6 +208,13 @@ export interface UpdateProjectRequest {
   // Omit the key to leave the date untouched; send null (or "") to clear it.
   start_date?: string | null;
   due_date?: string | null;
+  lead_agent_id?: string | null;
+  expected_description_revision?: number;
+}
+
+export interface EditProjectDescriptionRequest {
+  edits: Array<{ old_text: string; new_text: string }>;
+  expected_description_revision?: number;
 }
 
 export interface ListProjectsResponse {

@@ -244,6 +244,7 @@ export type {
   ProjectPriority,
   CreateProjectRequest,
   UpdateProjectRequest,
+  EditProjectDescriptionRequest,
   ListProjectsResponse,
   ArchiveProjectResponse,
   ProjectResource,
