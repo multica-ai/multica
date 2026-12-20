@@ -203,6 +203,10 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 		return out, fmt.Errorf("task history still references runtime after detach: %d", remaining)
 	}
 
+	if err := qtx.UnbindOneShotAgentsFromRuntime(ctx, runtimeID); err != nil {
+		return out, fmt.Errorf("unbind one-shot agents: %w", err)
+	}
+
 	if opts.KeepBuilderConversations {
 		// Session before carrier, the order Builder sends and runtime switches
 		// use. An unbound carrier no longer matches the runtime-scoped cleanup

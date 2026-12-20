@@ -121,6 +121,13 @@ SELECT
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
+-- name: UnbindOneShotAgentsFromRuntime :exec
+-- Keep the private owner of each detached run. Deleting the carrier during
+-- runtime cleanup would also remove the task and its transcript.
+UPDATE agent
+SET runtime_id = NULL, updated_at = now()
+WHERE runtime_id = $1 AND kind = 'system' AND system_key LIKE 'oneshot:%';
+
 -- name: LockAgentBuilderCarrierForDelete :one
 -- Builder sessions own their hidden execution agent. Deleting the session
 -- removes that carrier with everything keyed by it (deleteSystemAgents); the

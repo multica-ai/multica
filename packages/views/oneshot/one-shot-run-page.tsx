@@ -12,6 +12,11 @@ const ACTIVE = new Set(["queued", "dispatched", "running", "waiting_local_direct
 
 export function OneShotRunPage({ taskId }: { taskId: string }) {
   const wsId = useWorkspaceId();
+  // Only carry the live transcript into the final fetch for this same run.
+  return <OneShotRun key={`${wsId}:${taskId}`} wsId={wsId} taskId={taskId} />;
+}
+
+function OneShotRun({ wsId, taskId }: { wsId: string; taskId: string }) {
   const { t } = useT("common");
   const [open, setOpen] = useState(true);
   const run = useQuery({
@@ -46,7 +51,7 @@ export function OneShotRunPage({ taskId }: { taskId: string }) {
       task={run.data.task}
       agentName={t(($) => $.oneshot.title)}
       items={items}
-      isLive={live}
+      isLive={live || messages.isPlaceholderData}
       contentState={messages.isError ? <Button onClick={() => void messages.refetch()}>{t(($) => $.oneshot.retry)}</Button> : undefined}
       onTranscriptPurged={() => void messages.refetch()}
     />

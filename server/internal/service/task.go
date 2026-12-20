@@ -4262,6 +4262,18 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	return claimed, nil
 }
 
+// TaskClaimCapabilities describes the daemon making this poll. Check queued
+// candidates after the shared empty-cache decision and before dispatch. An
+// older daemon must neither hide work from a newer one nor spend its last
+// slot claiming and requeueing the same unsupported run on every poll.
+type TaskClaimCapabilities struct {
+	OneShotRuns bool
+}
+
+func (c TaskClaimCapabilities) supports(task *db.AgentTaskQueue) bool {
+	return c.OneShotRuns || !task.TriggerEvidenceKind.Valid || task.TriggerEvidenceKind.String != string(attribution.EvidenceOneShotRun)
+}
+
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
 // still respecting each agent's max_concurrent_tasks limit.
 //
@@ -4270,7 +4282,11 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 // without touching Postgres. The cache is invalidated synchronously on
 // every enqueue (notifyTaskAvailable), so a queued task becomes
 // claimable on the next call rather than waiting for the TTL.
-func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.UUID) (*db.AgentTaskQueue, error) {
+func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.UUID, capabilities ...TaskClaimCapabilities) (*db.AgentTaskQueue, error) {
+	var offered TaskClaimCapabilities
+	if len(capabilities) > 0 {
+		offered = capabilities[0]
+	}
 	start := time.Now()
 	var (
 		outcome          = "no_task"
@@ -4387,6 +4403,9 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	}
 	var claimed *db.AgentTaskQueue
 	for _, candidate := range tasks {
+		if !offered.supports(&candidate) {
+			continue
+		}
 		agentKey := util.UUIDToString(candidate.AgentID)
 		if _, seen := triedAgents[agentKey]; seen {
 			continue
@@ -4711,7 +4730,7 @@ func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.
 // so a daemon can tell "this server acknowledged nothing" from "this server does
 // not know the field at all".
 func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
-	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, nil, forceRecheckRuntimeIDs...)
+	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, TaskClaimCapabilities{}, nil, forceRecheckRuntimeIDs...)
 }
 
 // UndeliveredClaimRecovery is a daemon's report that it may have lost a claim
@@ -4727,8 +4746,9 @@ type UndeliveredClaimRecovery struct {
 // step 2a: when recovery is non-nil, every dispatched, never-started task on
 // recovery.RuntimeIDs that the daemon does not hold is redelivered at once,
 // ahead of the time-based stale reclaim, instead of after the 90s recovery
-// window. A nil recovery is exactly ClaimTasksForRuntimes.
-func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
+// window. A nil recovery skips step 2a. The queued pass uses the capabilities
+// from this poll even when the daemon did not send a recovery report.
+func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, offered TaskClaimCapabilities, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
 	if len(runtimeIDs) == 0 || maxTasks <= 0 {
 		return nil, nil, nil
 	}
@@ -4996,6 +5016,9 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 				"candidates_remaining", len(candidates)-i,
 			)
 			break
+		}
+		if !offered.supports(&candidates[i]) {
+			continue
 		}
 		agentKey := util.UUIDToString(candidates[i].AgentID)
 		if _, tried := triedAgents[agentKey]; tried {

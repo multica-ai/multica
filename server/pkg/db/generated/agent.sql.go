@@ -11094,6 +11094,19 @@ func (q *Queries) UnbindAgentBuilderCarriersWithWorkByRuntime(ctx context.Contex
 	return result.RowsAffected(), nil
 }
 
+const unbindOneShotAgentsFromRuntime = `-- name: UnbindOneShotAgentsFromRuntime :exec
+UPDATE agent
+SET runtime_id = NULL, updated_at = now()
+WHERE runtime_id = $1 AND kind = 'system' AND system_key LIKE 'oneshot:%'
+`
+
+// Keep the private owner of each detached run. Deleting the carrier during
+// runtime cleanup would also remove the task and its transcript.
+func (q *Queries) UnbindOneShotAgentsFromRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, unbindOneShotAgentsFromRuntime, runtimeID)
+	return err
+}
+
 const updateAgent = `-- name: UpdateAgent :one
 UPDATE agent SET
     name = COALESCE($2, name),

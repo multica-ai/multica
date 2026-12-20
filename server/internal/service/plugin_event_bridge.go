@@ -44,6 +44,11 @@ func SubscribePluginEvents(bus *events.Bus, dispatcher EventSink) {
 	// check, where it costs nothing anyone is waiting for.
 	forward := func(pluginEvent string) events.Handler {
 		return func(e events.Event) {
+			// Workspace hooks have no member identity. The dispatcher
+			// receives only the payload, so check the audience here.
+			if e.MemberPrivateUserID != "" {
+				return
+			}
 			dispatcher.Dispatch(pluginEvent, e.WorkspaceID, e.Payload)
 		}
 	}

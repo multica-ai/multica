@@ -131,6 +131,21 @@ func TestEventBridgeMapsInternalEventsToThePublishedVocabulary(t *testing.T) {
 	}
 }
 
+func TestEventBridgeSkipsPrivateOneShotTasks(t *testing.T) {
+	bus := events.New()
+	SubscribePluginEvents(bus, recordingSink(func(eventType string) {
+		t.Errorf("dispatched private one-shot event %q to a workspace plugin", eventType)
+	}))
+	for _, eventType := range []string{protocol.EventTaskRunning, protocol.EventTaskCompleted, protocol.EventTaskFailed} {
+		bus.Publish(events.Event{
+			Type:                eventType,
+			WorkspaceID:         "00000000-0000-4000-8000-000000000001",
+			MemberPrivateUserID: "00000000-0000-4000-8000-000000000002",
+			Payload:             map[string]any{"task_id": "00000000-0000-4000-8000-000000000003"},
+		})
+	}
+}
+
 // The issue id travels with the event so the callback token can be narrowed to
 // it. Each payload shape the product actually publishes is covered.
 func TestEventBridgeFindsTheIssueInEveryPayloadShape(t *testing.T) {

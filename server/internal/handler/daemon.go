@@ -2504,6 +2504,10 @@ func (h *Handler) repairStaleCommentPlanIfNeeded(ctx context.Context, task *db.A
 // daemon never asks for more than its free execution-slot count anyway.
 const claimBatchMaxTasksCap = 32
 
+func taskClaimCapabilities(r *http.Request) service.TaskClaimCapabilities {
+	return service.TaskClaimCapabilities{OneShotRuns: requestHasClientCapability(r, protocol.DaemonCapabilityOneShotRunsV1)}
+}
+
 // ClaimTasksByRuntime is the machine-level (MUL-4257) batch claim endpoint. A
 // daemon posts every runtime_id it hosts plus its free execution-slot count and
 // receives up to max_tasks already-claimed tasks in ONE round trip — each
@@ -2691,7 +2695,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
 	}
 
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, taskClaimCapabilities(r), recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
@@ -4778,7 +4782,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if !valid || ctx.RuntimeID != runtimeID || !task.OriginatorUserID.Valid || agent.OwnerID != task.OriginatorUserID {
 			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Invalid one-shot run context", taskfailure.ReasonAgentUnknown, "invalid_oneshot", http.StatusConflict, "invalid one-shot run context")
 		}
-		if !requestHasClientCapability(r, protocol.DaemonCapabilityOneShotRunsV1) {
+		// A previously dispatched task can still reach an older daemon
+		// through lost-response recovery, bypassing queued candidate selection.
+		if !taskClaimCapabilities(r).OneShotRuns {
 			if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), *task); err != nil {
 				return resp, nil, nil, 0, 0, &claimBuildFailure{outcome: "oneshot_requeue_failed", status: http.StatusInternalServerError, message: "failed to defer one-shot task"}
 			}
@@ -5204,7 +5210,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	claimStart := time.Now()
-	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID))
+	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID), taskClaimCapabilities(r))
 	claimMs = time.Since(claimStart).Milliseconds()
 	if err != nil {
 		outcome = "error_claim"
@@ -7784,6 +7790,10 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 			TaskID: taskUUID,
 			Seq:    int32(sinceSeq),
 		})
+	} else if isTerminalTaskStatus(task.Status) && service.OneShotOwner(task) != "" {
+		// The one-shot page stops polling at completion and has no live
+		// message stream to fill gaps left by a lagging replica.
+		messages, queryErr = h.Queries.ListTaskMessages(r.Context(), taskUUID)
 	} else {
 		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
 	}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -42,6 +45,7 @@ func submitOneShot(t *testing.T, input service.OneShotRunInput) string {
 		t.Fatal(err)
 	}
 	dbfx.Cleanup(t, "DELETE FROM agent WHERE id = $1", task.AgentID)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE id = $1", resp.TaskID)
 	return resp.TaskID
 }
 
@@ -108,6 +112,16 @@ func TestOneShotSubmissionClaimAndCompletion(t *testing.T) {
 			messageMu.Unlock()
 		}
 	})
+	// Hold the read replica just before the last batch. The one-shot page
+	// stops polling after fetching the transcript of a completed run.
+	replica, err := testPool.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replica.Rollback(context.Background())
+	if _, err := replica.Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
 	testutil.Call(t, testHandler.ReportTaskMessages, daemonTaskRequest(t, "/messages", id, TaskMessageBatchRequest{Messages: []TaskMessageRequest{
 		{Seq: 1, Type: "text", Content: "Reviewing patch."},
 		{Seq: 2, Type: "tool_use", Tool: "Read", Input: map[string]any{"path": "fixture.txt"}},
@@ -137,6 +151,42 @@ func TestOneShotSubmissionClaimAndCompletion(t *testing.T) {
 	}
 	if output, ok := result.Task.Result.(map[string]any); !ok || output["output"] != "Reviewed." {
 		t.Fatalf("completed run lost result: %+v", result.Task.Result)
+	}
+
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	var messages []protocol.TaskMessagePayload
+	read := withChatTestWorkspaceCtx(t, withURLParam(newRequest("GET", "/api/tasks/"+id+"/messages", nil), "taskId", id))
+	testutil.Call(t, h.ListTaskMessagesByUser, read).Want(http.StatusOK).JSON(&messages)
+	if len(messages) != 2 || messages[1].Seq != 2 {
+		t.Fatalf("final one-shot read returned %d messages, want both messages despite replica lag", len(messages))
+	}
+}
+
+func TestOneShotRunSurvivesRuntimeRemoval(t *testing.T) {
+	runtimeID := oneShotRuntime(t)
+	id := submitOneShot(t, service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "Review"})
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", id)
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	q := testHandler.Queries.WithTx(tx)
+	if _, err := service.TeardownRuntime(t.Context(), q, parseUUID(runtimeID), service.RuntimeTeardownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DeleteAgentRuntime(t.Context(), q, parseUUID(runtimeID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var run OneShotRunResponse
+	read := withChatTestWorkspaceCtx(t, withURLParam(newRequest("GET", "/api/tasks/oneshot/"+id, nil), "taskId", id))
+	testutil.Call(t, testHandler.GetOneShotRun, read).Want(http.StatusOK).JSON(&run)
+	if run.Task.Status != "completed" || run.Input.RuntimeID != runtimeID {
+		t.Fatalf("unexpected run after runtime removal: %+v", run)
 	}
 }
 
@@ -310,13 +360,89 @@ func TestOneShotSharedRuntimeKeepsClaimEventsPrivate(t *testing.T) {
 }
 
 func TestOneShotOldDaemonDoesNotExecute(t *testing.T) {
-	runtimeID := oneShotRuntime(t)
-	id := submitOneShot(t, service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "review"})
-	req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/claim", nil), "runtimeId", runtimeID)
-	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(409)
-	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(id))
-	if err != nil || task.Status != "queued" {
-		t.Fatalf("unsupported daemon consumed task: %+v err=%v", task, err)
+	for _, tc := range []struct {
+		name         string
+		batch, mixed bool
+	}{
+		{name: "singular/one-shot only"},
+		{name: "singular/mixed queue", mixed: true},
+		{name: "batch/one-shot only", batch: true},
+		{name: "batch/mixed queue", batch: true, mixed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimeID := oneShotRuntime(t)
+			id := submitOneShot(t, service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "review"})
+			var regularID string
+			if tc.mixed {
+				agentID := dbfx.Agent(t, "Regular agent", runtimeID, testutil.Cols{"runtime_mode": "local"})
+				regularID = dbfx.Task(t, agentID, testutil.Cols{
+					"runtime_id": runtimeID,
+					"issue_id":   dbfx.Issue(t, "Regular issue"),
+				})
+				// Put the incompatible task first without relying on insertion timing.
+				dbfx.Exec(t, `UPDATE agent_task_queue AS run
+					SET priority = regular.priority, created_at = regular.created_at - interval '1 second'
+					FROM agent_task_queue AS regular WHERE run.id = $1 AND regular.id = $2`, id, regularID)
+			}
+
+			assertOneShotPoll(t, runtimeID, tc.batch, "", regularID)
+			task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.Status != "queued" || task.DispatchedAt.Valid {
+				t.Fatalf("unsupported daemon consumed one-shot: status=%s dispatched=%v", task.Status, task.DispatchedAt.Valid)
+			}
+			assertOneShotPoll(t, runtimeID, tc.batch, protocol.DaemonCapabilityOneShotRunsV1, id)
+		})
+	}
+}
+
+func assertOneShotPoll(t *testing.T, runtimeID string, batch bool, capability, wantID string) {
+	t.Helper()
+	var req *http.Request
+	var claim http.HandlerFunc
+	if batch {
+		runtime, err := testHandler.Queries.GetAgentRuntime(t.Context(), parseUUID(runtimeID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req = newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", map[string]any{
+			"daemon_id": runtime.DaemonID.String, "runtime_ids": []string{runtimeID}, "max_tasks": 1,
+		})
+		claim = testHandler.ClaimTasksByRuntime
+	} else {
+		req = withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/claim", nil), "runtimeId", runtimeID)
+		claim = testHandler.ClaimTaskByRuntime
+	}
+	if capability != "" {
+		req.Header.Set("X-Client-Capabilities", capability)
+	}
+	resp := testutil.Call(t, claim, req).Want(http.StatusOK)
+	if batch {
+		var result batchClaimResponse
+		resp.JSON(&result)
+		if wantID == "" {
+			if result.Tasks == nil || len(result.Tasks) != 0 {
+				t.Fatal("expected an empty tasks array")
+			}
+		} else if len(result.Tasks) != 1 || result.Tasks[0].ID != wantID {
+			t.Fatalf("expected exactly task %s in one batch poll", wantID)
+		}
+		return
+	}
+	if wantID == "" {
+		if task, ok := resp.Map()["task"]; !ok || task != nil {
+			t.Fatal("expected a null task")
+		}
+		return
+	}
+	var result struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	resp.JSON(&result)
+	if result.Task == nil || result.Task.ID != wantID {
+		t.Fatalf("expected task %s in one poll", wantID)
 	}
 }
 
