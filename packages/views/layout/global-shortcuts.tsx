@@ -28,7 +28,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
-import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
+import { canUseFloatingChatSurface } from "../chat/floating-chat-visibility";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { handleWorkspaceUndoKeyDown } from "../common/workspace-undo";
 import { useAppShell } from "./app-shell-context";
@@ -145,8 +145,11 @@ export function GlobalShortcuts() {
     // from the finder leaves the keypress its outside-the-app meaning instead of
     // swallowing it for an action that would visibly do nothing.
     const canUseFloatingChat = () =>
-      useChatStore.getState().floatingChatEnabled &&
-      !isFloatingChatRouteSuppressed(depsRef.current.navigation.pathname, depsRef.current.workspacePaths.chat());
+      canUseFloatingChatSurface(
+        useChatStore.getState().floatingChatEnabled,
+        depsRef.current.navigation.pathname,
+        depsRef.current.workspacePaths.chat(),
+      );
 
     const run = (actionId: ShortcutActionId) => {
       const { navigation: nav, toggleNav: toggle } = depsRef.current;

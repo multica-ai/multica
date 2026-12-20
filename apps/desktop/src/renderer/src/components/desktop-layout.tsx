@@ -36,6 +36,7 @@ import {
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
+import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-visibility";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -196,8 +197,9 @@ function MainCanvas({
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-1 ring-page-border",
         railMounted && !isCompact ? "ml-0" : "ml-2",
         // In a workspace the bottom bar takes the place of the bottom margin
-        // from `md` up.
-        railMounted ? "mb-2 md:mb-0" : "mb-2",
+        // from `md` up on fine-pointer screens; coarse-pointer screens hide
+        // the bottom bar and keep the symmetric `mb-2` frame.
+        railMounted ? "mb-2 md:mb-0 md:pointer-coarse:mb-2" : "mb-2",
       )}
     >
       {railMounted && <SpacePanel />}
@@ -320,13 +322,13 @@ function DesktopAppMenuBridge({
         workspacePaths: p,
         onOpenDaemonLogs: openLogs,
       } = depsRef.current;
-      const canUseFloatingChat = () => {
-        if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
-        const chatPath = p.chat();
-        return (
-          nav.pathname !== chatPath && !nav.pathname.startsWith(`${chatPath}/`)
+      const canUseFloatingChat = () =>
+        !isGuest &&
+        canUseFloatingChatSurface(
+          useChatStore.getState().floatingChatEnabled,
+          nav.pathname,
+          p.chat(),
         );
-      };
       switch (command) {
         case "new-tab": {
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;

@@ -23,7 +23,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useShortcut } from "@multica/core/shortcuts";
-import { isFloatingChatRouteSuppressed } from "../../chat/floating-chat-visibility";
+import { canUseFloatingChatSurface } from "../../chat/floating-chat-visibility";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { usePalette } from "../palette-context";
@@ -77,9 +77,10 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         shortcut: toggleChatShortcut,
         run: () => {
           // ⌘J opens the floating chat where it is available; elsewhere (the
-          // Chat page itself, or with the overlay turned off) go to Chat.
+          // Chat page itself, wide touch surfaces without a launcher, or with
+          // the overlay turned off) go to Chat.
           const chat = useChatStore.getState();
-          if (chat.floatingChatEnabled && !isFloatingChatRouteSuppressed(pathname, chatPath)) {
+          if (canUseFloatingChatSurface(chat.floatingChatEnabled, pathname, chatPath)) {
             chat.setOpen(true);
           } else {
             navigation.push(chatPath);

@@ -6,6 +6,10 @@ const MOBILE_BREAKPOINT = 768
 // collapsed (see SIDEBAR_AUTO_COLLAPSE_QUERY), which leaves a foldable's inner
 // screen or a tablet enough reading width for both panes.
 const COMPACT_BREAKPOINT = 768
+// Primary pointer is coarse (touchscreens: phones, foldables, tablets —
+// including iPadOS and mobile browsers in desktop-site mode). Touchscreen
+// laptops with a mouse or trackpad report `pointer: fine`, so they stay false.
+const COARSE_POINTER_QUERY = "(pointer: coarse)"
 
 function useIsBelow(breakpoint: number) {
   const [isBelow, setIsBelow] = React.useState<boolean | undefined>(undefined)
@@ -38,6 +42,46 @@ export function useMobileBreakpoint(): boolean | undefined {
     subscribeToMobileBreakpoint,
     () => window.innerWidth < MOBILE_BREAKPOINT,
     () => undefined,
+  )
+}
+
+function subscribeToCoarsePointer(onChange: () => void) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {}
+  }
+  const mql = window.matchMedia(COARSE_POINTER_QUERY)
+  mql.addEventListener("change", onChange)
+  return () => mql.removeEventListener("change", onChange)
+}
+
+/** Imperative viewport check matching `useIsMobile()`. SSR-safe (`false`). */
+export function isMobileViewport(): boolean {
+  if (typeof window === "undefined") return false
+  return window.innerWidth < MOBILE_BREAKPOINT
+}
+
+/**
+ * Imperative check for touch-primary devices (`(pointer: coarse)`). Covers
+ * phones (portrait and landscape), foldables, tablets, and mobile browsers
+ * requesting desktop websites without matching mouse/trackpad laptops.
+ */
+export function isCoarsePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false
+  }
+  return window.matchMedia(COARSE_POINTER_QUERY).matches
+}
+
+/**
+ * Reactive `(pointer: coarse)` check. Server snapshot is `false` so SSR
+ * matches the default desktop markup; pair with CSS `pointer-coarse:*` rules
+ * whenever first-paint layout must not shift during hydration.
+ */
+export function useIsCoarsePointer(): boolean {
+  return React.useSyncExternalStore(
+    subscribeToCoarsePointer,
+    isCoarsePointer,
+    () => false,
   )
 }
 

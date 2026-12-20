@@ -13,6 +13,7 @@ interface TeamStatus {
 const h = vi.hoisted(() => ({
   chat: { floatingChatEnabled: true },
   isMobile: false,
+  isCoarsePointer: false,
   workspace: { id: "ws-test" } as { id: string } | null,
   team: { working: [], stuck: [], byAgent: new Map() } as TeamStatus,
 }));
@@ -31,7 +32,10 @@ vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => h.workspace,
   useWorkspacePaths: () => ({ chat: () => "/acme/chat", agents: () => "/acme/agents" }),
 }));
-vi.mock("@multica/ui/hooks/use-mobile", () => ({ useIsMobile: () => h.isMobile }));
+vi.mock("@multica/ui/hooks/use-mobile", () => ({
+  useIsMobile: () => h.isMobile,
+  useIsCoarsePointer: () => h.isCoarsePointer,
+}));
 vi.mock("./panels/team-status", () => ({ useTeamAgentStatus: () => h.team }));
 vi.mock("./app-shell-context", () => ({ useAppShell: () => null }));
 vi.mock("../chat/components/chat-bar", () => ({ ChatBar: () => <div data-testid="chat-bar" /> }));
@@ -58,6 +62,7 @@ function renderBar(pathname = "/acme/issues") {
 beforeEach(() => {
   h.chat.floatingChatEnabled = true;
   h.isMobile = false;
+  h.isCoarsePointer = false;
   h.workspace = { id: "ws-test" };
   h.team = { working: [], stuck: [], byAgent: new Map() };
 });
@@ -106,12 +111,26 @@ describe("AppBottomBar", () => {
     expect(screen.queryByTestId("chat-bar")).not.toBeInTheDocument();
   });
 
-  it("renders nothing on a narrow window or without a workspace", () => {
+  it("renders nothing on a narrow window, on touch-primary devices, or without a workspace", () => {
     h.isMobile = true;
     expect(renderBar().container).toBeEmptyDOMElement();
 
     h.isMobile = false;
+    h.isCoarsePointer = true;
+    expect(renderBar().container).toBeEmptyDOMElement();
+
+    h.isCoarsePointer = false;
     h.workspace = null;
     expect(renderBar().container).toBeEmptyDOMElement();
+  });
+
+  it("carries the CSS coarse-pointer hide rule so SSR first paint never flashes on touch screens", () => {
+    renderBar();
+
+    expect(screen.getByRole("contentinfo", { name: "Status bar" })).toHaveClass(
+      "hidden",
+      "md:flex",
+      "pointer-coarse:hidden",
+    );
   });
 });
