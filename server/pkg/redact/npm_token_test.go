@@ -57,3 +57,59 @@ func TestFindNPMAccessToken(t *testing.T) {
 		t.Fatalf("Mask = %q, want %q", got, want)
 	}
 }
+
+// A token inside a connection-string password must not split the password:
+// the connection-string rule claims the whole password first, so neither Text
+// nor Find/Replace leaves the parts around the token in the clear.
+func TestRedactNPMAccessTokenInsideConnectionPassword(t *testing.T) {
+	t.Parallel()
+	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	input := "redis://app:pre-" + tok + "-tail@cache.example.com:6379"
+
+	got := Text(input)
+	for _, leak := range []string{tok, "pre-", "-tail"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Text(%q) = %q, leaks %q", input, got, leak)
+		}
+	}
+
+	ms := FindBounded(input, 1<<20)
+	if len(ms) != 1 || ms[0].Rule != RuleConnectionPassword || ms[0].Value != "pre-"+tok+"-tail" {
+		t.Fatalf("FindBounded = %+v, want one connection_string_password match covering the whole password", ms)
+	}
+	replaced := Replace(input, ms)
+	for _, leak := range []string{tok, "pre-", "-tail"} {
+		if strings.Contains(replaced, leak) {
+			t.Errorf("Replace = %q, leaks %q", replaced, leak)
+		}
+	}
+}
+
+// Serialized JSON tool output puts a token right after a short control escape
+// such as a literal `\t`, where a leading \b does not hold. The escape is kept
+// and only the token is replaced, in Text and in Find/Replace.
+func TestRedactNPMAccessTokenAfterJSONEscape(t *testing.T) {
+	t.Parallel()
+	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	input := `{"value":"line1\n` + tok + `\t` + tok + `"}`
+	want := `{"value":"line1\n[REDACTED NPM TOKEN]\t[REDACTED NPM TOKEN]"}`
+	if got := Text(input); got != want {
+		t.Errorf("Text() = %q, want %q", got, want)
+	}
+
+	ms := FindBounded(input, 1<<20)
+	if len(ms) != 2 {
+		t.Fatalf("FindBounded = %+v, want two npm_token matches", ms)
+	}
+	for _, m := range ms {
+		if m.Rule != RuleNPMToken || m.Value != tok || input[m.Start:m.End] != tok {
+			t.Errorf("match %+v does not cover exactly the token", m)
+		}
+		if got, want := Mask(m), "npm_••••••••wxyz"; got != want {
+			t.Errorf("Mask = %q, want %q", got, want)
+		}
+	}
+	if got := Replace(input, ms); got != want {
+		t.Errorf("Replace() = %q, want %q", got, want)
+	}
+}

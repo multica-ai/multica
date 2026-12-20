@@ -147,16 +147,6 @@ var patterns = []secretPattern{
 		literals:    []string{"sk_live_", "rk_live_"},
 	},
 
-	// npm access tokens: `npm_` followed by exactly 36 letters and digits.
-	// npm_* environment variable names (npm_config_registry, ...) do not match
-	// because the body must be exactly 36 alphanumerics with no underscore.
-	{
-		re:          regexp.MustCompile(`\bnpm_[0-9A-Za-z]{36}\b`),
-		replacement: "[REDACTED NPM TOKEN]",
-		rule:        RuleNPMToken,
-		literals:    []string{"npm_"},
-	},
-
 	// JWT tokens (three base64url segments)
 	{
 		re:          regexp.MustCompile(`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
@@ -176,6 +166,21 @@ var patterns = []secretPattern{
 		rule:        RuleConnectionPassword,
 		placeholder: "[REDACTED PASSWORD]",
 		literals:    []string{"://"},
+	},
+
+	// npm access tokens: `npm_` followed by exactly 36 letters and digits.
+	// npm_* environment variable names (npm_config_registry, ...) do not match
+	// because the body must be exactly 36 alphanumerics with no underscore.
+	// It runs after the connection-string rule so a token inside a password
+	// does not split that password and leave the rest of it in the clear, and
+	// like the Multica token rule it keeps a short JSON control escape that
+	// acts as the separator before the token.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>npm_[0-9A-Za-z]{36})\b`),
+		replacement: "${1}[REDACTED NPM TOKEN]",
+		rule:        RuleNPMToken,
+		placeholder: "[REDACTED NPM TOKEN]",
+		literals:    []string{"npm_"},
 	},
 }
 

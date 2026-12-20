@@ -30,15 +30,16 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // hyphen rule above does not match the underscore form. Publishable
   // pk_live_ keys are public and intentionally left unredacted.
   { re: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/g, replacement: "[REDACTED STRIPE KEY]" },
-  // npm access tokens (npm_ + 36 letters and digits). npm_* environment
-  // variable names such as npm_config_registry are left alone.
-  { re: /\bnpm_[0-9A-Za-z]{36}\b/g, replacement: "[REDACTED NPM TOKEN]" },
   // JWT tokens
   { re: /\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: "[REDACTED JWT]" },
   // Bearer tokens
   { re: /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, replacement: "Bearer [REDACTED]" },
   // Connection strings with embedded passwords
   { re: /(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?:\/\/[^:\s]+:[^@\s]+@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
+  // npm access tokens (npm_ + 36 letters and digits). npm_* environment
+  // variable names such as npm_config_registry are left alone. Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server does.
+  { re: /(?:\b|(\\[bfnrt]))npm_[0-9A-Za-z]{36}\b/g, replacement: "$1[REDACTED NPM TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.

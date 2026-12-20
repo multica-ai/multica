@@ -14,6 +14,24 @@ describe("redactSecrets", () => {
     }
     const once = redactSecrets("npm token " + tok);
     expect(redactSecrets(once)).toBe(once);
+    const assignment = redactSecrets("NPM_TOKEN=" + tok);
+    expect(assignment).toBe("NPM_TOKEN=[REDACTED NPM TOKEN]");
+    expect(redactSecrets(assignment)).toBe(assignment);
+  });
+
+  it("keeps the whole connection-string password redacted when it contains an npm token", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    const result = redactSecrets("redis://app:pre-" + tok + "-tail@cache.example.com:6379");
+    for (const leak of [tok, "pre-", "-tail"]) {
+      expect(result).not.toContain(leak);
+    }
+  });
+
+  it("redacts npm tokens after JSON control escapes and keeps the escape", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    expect(redactSecrets(String.raw`{"value":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
+      String.raw`{"value":"line1\n[REDACTED NPM TOKEN]\t[REDACTED NPM TOKEN]"}`,
+    );
   });
 
   it("leaves npm_* names and wrong-length npm_ strings alone", () => {
