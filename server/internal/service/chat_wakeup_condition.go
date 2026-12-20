@@ -27,7 +27,7 @@ type ChatWakeupCondition struct {
 	// issue, children_done, issue_reply
 	IssueID    string `json:"issue_id,omitempty"`
 	Identifier string `json:"identifier,omitempty"` // display
-	// issue: done | ended | in_review | blocked, or Status for one status key.
+	// issue: one of watchedIssueStates, or Status for one status key.
 	State  string `json:"state,omitempty"`
 	Status string `json:"status,omitempty"`
 	// children_done: this stage and earlier ones; every sub-issue when omitted.
@@ -178,10 +178,10 @@ func (s *ChatWakeupService) normalizeChatCondition(ctx context.Context, tx pgx.T
 				}
 			}
 			out.Status = c.Status
-		case slices.Contains([]string{"done", "ended", "in_review", "blocked"}, c.State):
+		case slices.Contains(watchedIssueStates, c.State):
 			out.State = c.State
 		default:
-			return nil, badChatCondition("state must be done, ended, in_review or blocked, or pass a status key")
+			return nil, badChatCondition("state must be done, ended, in_review, blocked or settled, or pass a status key")
 		}
 	case "children_done":
 		id, identifier, err := issueRef()
@@ -293,16 +293,7 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		if err != nil {
 			return false, "", nil, err
 		}
-		var met bool
-		switch c.State {
-		case "done":
-			met = category == "done"
-		case "ended":
-			met = category == "done" || category == "closed"
-		case "in_review", "blocked":
-			met = status == c.State
-		}
-		return met, "status:" + status, observed, nil
+		return issueStateMet(c.State, status, category), "status:" + status, observed, nil
 	case "children_done":
 		parent, err := util.ParseUUID(c.IssueID)
 		if err != nil {
@@ -394,6 +385,9 @@ func describeChatCondition(raw []byte) string {
 	case "issue":
 		if c.Status != "" {
 			return fmt.Sprintf("%s reaches status %s", c.Identifier, c.Status)
+		}
+		if c.State == "settled" {
+			return fmt.Sprintf("%s is settled (in review, blocked, done or cancelled)", c.Identifier)
 		}
 		return fmt.Sprintf("%s is %s", c.Identifier, strings.ReplaceAll(c.State, "_", " "))
 	case "children_done":
