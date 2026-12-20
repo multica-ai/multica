@@ -82,7 +82,7 @@ Every tool in the table connects the same way: the Multica daemon on a computer 
    ```
 
    On Windows, use `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` for the first line. Self-hosted instances use the commands in the [Self-host quickstart](/self-host-quickstart).
-3. Check that the tool shows up as a runtime under that computer on the **Runtimes** page, or with `multica runtime list`. After installing another tool, run `multica daemon restart` or reopen Desktop.
+3. Check that the tool shows up as a runtime under that computer on the **Runtimes** page, or with `multica runtime list`. The running daemon checks for new tools every two minutes.
 4. [Create an agent](/agents-create) on that runtime and assign it an issue.
 
 If the tool is installed somewhere the daemon's `PATH` does not reach, point `MULTICA_<PREFIX>_PATH` at it; see [Environment variables](/environment-variables#daemon-configuration). One computer can host several tools, and a workspace can mix computers, so a team can run Claude Code on one machine and Codex or Kimi on another from the same board.
