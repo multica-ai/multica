@@ -377,6 +377,17 @@
     "overview_dismiss": "Ignorer",
     "overview_reload": "Recharger",
     "overview_placeholder": "Rédigez les objectifs, décisions et le contexte durable de ce projet...",
-    "overview_synced_footer": "v{{revision}} · Synchronisé automatiquement avec chaque tâche déléguée"
+    "overview_synced_footer": "v{{revision}} · Synchronisé automatiquement avec chaque tâche déléguée",
+    "chat_origin_prefix": "Voici le début du chat du projet.",
+    "chat_origin_active_suffix": "le pilote et va d'abord se présenter.",
+    "chat_origin_type_now": "Vous pouvez aussi commencer à écrire dès maintenant.",
+    "chat_origin_offline_suffix": "le pilote. Il est hors ligne pour le moment et répondra à votre premier message dès son retour.",
+    "chat_origin_static_suffix": "le pilote. Commencez par décrire ce sur quoi vous souhaitez avancer.",
+    "chat_origin_no_lead": "Voici le début du chat du projet. Assignez un Lead Agent pour commencer à collaborer.",
+    "kickoff_waiting": "En attente de {{name}}",
+    "kickoff_preparing_intro": "Préparation de la présentation",
+    "kickoff_preparing_first": "Préparation du premier message",
+    "starter_plan": "Aide-moi à clarifier l'aperçu et planifier les premières tâches",
+    "starter_review": "Passe en revue les tâches actuelles et propose les prochaines étapes"
   }
 }

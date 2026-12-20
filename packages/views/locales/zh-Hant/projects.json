@@ -367,6 +367,17 @@
     "overview_dismiss": "略過",
     "overview_reload": "重新載入",
     "overview_placeholder": "寫下此專案的目標、決策與長期背景...",
-    "overview_synced_footer": "v{{revision}} · 自動同步至每個派發的任務"
+    "overview_synced_footer": "v{{revision}} · 自動同步至每個派發的任務",
+    "chat_origin_prefix": "這是專案對話的開頭，",
+    "chat_origin_active_suffix": "負責這個專案，會先打個招呼。",
+    "chat_origin_type_now": "你也可以現在就直接說。",
+    "chat_origin_offline_suffix": "負責這個專案。目前處於離線狀態，上線後會回覆你的第一則訊息。",
+    "chat_origin_static_suffix": "負責這個專案，直接說說你想推進的事情吧。",
+    "chat_origin_no_lead": "這是專案對話的開頭，指定一位 Lead Agent 即可開始協作。",
+    "kickoff_waiting": "等待 {{name}} 接手",
+    "kickoff_preparing_intro": "正在準備開場介紹",
+    "kickoff_preparing_first": "正在準備第一則訊息",
+    "starter_plan": "幫我梳理 Overview 並規劃第一批任務",
+    "starter_review": "檢視目前任務並提供下一步建議"
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
@@ -67,7 +67,7 @@ import {
   traceToolArgSummary,
 } from "../../common/task-transcript/trace-event-presenter";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
-import { TaskStatusPill } from "./task-status-pill";
+import { TaskStatusPill, type TaskStatusPillStageOverrides } from "./task-status-pill";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import { LIVE_END_ROW_ATTR, useStickToBottom } from "./stick-to-bottom";
@@ -144,6 +144,10 @@ interface ChatMessageListProps {
   wakeups?: ChatWakeup[];
   /** Project workbenches manage promises in the header. Keep their return dividers. */
   hideWakeupCards?: boolean;
+  /** Optional permanent conversation-start header shown at the top once all older pages are loaded. */
+  listHeader?: ReactNode;
+  /** Optional stage label overrides for the native bottom TaskStatusPill (e.g. Project Lead kickoff). */
+  statusPillLabelOverrides?: TaskStatusPillStageOverrides;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -160,10 +164,14 @@ interface ChatMessageListProps {
 
 interface ChatListContext {
   isFetchingOlderMessages: boolean;
+  hasOlderMessages: boolean;
+  listHeader?: ReactNode;
+  footerIsLiveEnd: boolean;
   showStatusPill: boolean;
   pendingTask: ChatPendingTask | null | undefined;
   liveTaskMessages: readonly TaskMessagePayload[] | undefined;
   availability: AgentAvailability | undefined;
+  statusPillLabelOverrides?: TaskStatusPillStageOverrides;
 }
 
 /**
@@ -197,6 +205,7 @@ function ChatListHeader({ context }: { context?: ChatListContext }) {
           {t(($) => $.message_list.loading_older)}
         </div>
       )}
+      {!context?.hasOlderMessages && context?.listHeader}
     </div>
   );
 }
@@ -205,10 +214,12 @@ function AnimatedStatusPillSlot({
   pendingTask,
   taskMessages,
   availability,
+  stageLabelOverrides,
 }: {
   pendingTask: ChatPendingTask;
   taskMessages: readonly TaskMessagePayload[];
   availability: AgentAvailability | undefined;
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
 }) {
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
@@ -231,6 +242,7 @@ function AnimatedStatusPillSlot({
         pendingTask={pendingTask}
         taskMessages={taskMessages}
         availability={availability}
+        stageLabelOverrides={stageLabelOverrides}
       />
     </motion.div>
   );
@@ -245,7 +257,10 @@ function AnimatedStatusPillSlot({
 // between the final reply (and its follow-up pills) and the composer.
 function ChatListFooter({ context }: { context?: ChatListContext }) {
   return (
-    <div className={cn(CHAT_COLUMN, "pb-4 space-y-4")}>
+    <div
+      className={cn(CHAT_COLUMN, "pb-4 space-y-4")}
+      {...(context?.footerIsLiveEnd ? { [LIVE_END_ROW_ATTR]: "" } : {})}
+    >
       <AnimatePresence initial={false}>
         {context?.showStatusPill && context.pendingTask ? (
           <AnimatedStatusPillSlot
@@ -253,6 +268,7 @@ function ChatListFooter({ context }: { context?: ChatListContext }) {
             pendingTask={context.pendingTask}
             taskMessages={context.liveTaskMessages ?? []}
             availability={context.availability}
+            stageLabelOverrides={context.statusPillLabelOverrides}
           />
         ) : null}
       </AnimatePresence>
@@ -286,6 +302,8 @@ export function ChatMessageList({
   annotations,
   wakeups,
   hideWakeupCards,
+  listHeader,
+  statusPillLabelOverrides,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -424,10 +442,14 @@ export function ChatMessageList({
 
   const listContext: ChatListContext = {
     isFetchingOlderMessages,
+    hasOlderMessages,
+    listHeader,
+    footerIsLiveEnd: renderItems.length === 0,
     showStatusPill,
     pendingTask,
     liveTaskMessages,
     availability,
+    statusPillLabelOverrides,
   };
 
   // Every previewable file in this session, in message order, so opening one

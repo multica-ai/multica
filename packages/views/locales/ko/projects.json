@@ -367,6 +367,17 @@
     "overview_dismiss": "닫기",
     "overview_reload": "새로고침",
     "overview_placeholder": "이 프로젝트의 목표, 결정 사항 및 지속적인 맥락을 작성하세요...",
-    "overview_synced_footer": "v{{revision}} · 배정된 모든 이슈에 자동 동기화됨"
+    "overview_synced_footer": "v{{revision}} · 배정된 모든 이슈에 자동 동기화됨",
+    "chat_origin_prefix": "프로젝트 채팅의 시작입니다.",
+    "chat_origin_active_suffix": "이(가) 리드하며 먼저 인사를 건넬 예정입니다.",
+    "chat_origin_type_now": "지금 바로 메시지를 입력해도 됩니다.",
+    "chat_origin_offline_suffix": "이(가) 리드합니다. 현재 오프라인 상태이며 다시 연결되면 첫 메시지에 답장합니다.",
+    "chat_origin_static_suffix": "이(가) 리드합니다. 진행하고 싶은 작업을 설명하며 시작해 보세요.",
+    "chat_origin_no_lead": "프로젝트 채팅의 시작입니다. Lead Agent를 지정해 협업을 시작하세요.",
+    "kickoff_waiting": "{{name}} 대기 중",
+    "kickoff_preparing_intro": "소개를 준비하는 중",
+    "kickoff_preparing_first": "첫 메시지를 준비하는 중",
+    "starter_plan": "개요를 정리하고 첫 이슈들을 계획해 줘",
+    "starter_review": "현재 이슈를 검토하고 다음 단계를 제안해 줘"
   }
 }

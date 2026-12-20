@@ -377,6 +377,17 @@
     "overview_dismiss": "Descartar",
     "overview_reload": "Recargar",
     "overview_placeholder": "Escribe objetivos, decisiones y contexto duradero para este proyecto...",
-    "overview_synced_footer": "v{{revision}} · Sincronizado automáticamente con cada tarea asignada"
+    "overview_synced_footer": "v{{revision}} · Sincronizado automáticamente con cada tarea asignada",
+    "chat_origin_prefix": "Este es el inicio del chat del proyecto.",
+    "chat_origin_active_suffix": "lo lidera y se presentará primero.",
+    "chat_origin_type_now": "También puedes empezar a escribir ahora.",
+    "chat_origin_offline_suffix": "lo lidera. Ahora está sin conexión, así que responderá a tu primer mensaje cuando vuelva.",
+    "chat_origin_static_suffix": "lo lidera. Empieza describiendo en qué quieres trabajar.",
+    "chat_origin_no_lead": "Este es el inicio del chat del proyecto. Asigna un Lead Agent para empezar a colaborar.",
+    "kickoff_waiting": "Esperando a {{name}}",
+    "kickoff_preparing_intro": "Preparando una presentación",
+    "kickoff_preparing_first": "Preparando el primer mensaje",
+    "starter_plan": "Ayúdame a aclarar el resumen y planificar las primeras tareas",
+    "starter_review": "Revisa las tareas actuales y sugiere los próximos pasos"
   }
 }

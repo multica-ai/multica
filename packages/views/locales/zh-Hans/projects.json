@@ -367,6 +367,17 @@
     "overview_dismiss": "忽略",
     "overview_reload": "刷新",
     "overview_placeholder": "写下项目目标、关键决策与长期上下文...",
-    "overview_synced_footer": "v{{revision}} · 自动同步给每个派发的任务"
+    "overview_synced_footer": "v{{revision}} · 自动同步给每个派发的任务",
+    "chat_origin_prefix": "这是项目对话的开头，",
+    "chat_origin_active_suffix": "负责这个项目，会先打个招呼。",
+    "chat_origin_type_now": "你也可以现在就直接说。",
+    "chat_origin_offline_suffix": "负责这个项目。目前处于离线状态，上线后会回复你的第一条消息。",
+    "chat_origin_static_suffix": "负责这个项目，直接说说你想推进的事情吧。",
+    "chat_origin_no_lead": "这是项目对话的开头，指定一位 Lead Agent 即可开始协作。",
+    "kickoff_waiting": "等待 {{name}} 接手",
+    "kickoff_preparing_intro": "正在准备开场介绍",
+    "kickoff_preparing_first": "正在准备第一条消息",
+    "starter_plan": "帮我梳理 Overview 并规划第一批任务",
+    "starter_review": "查看当前任务并给出下一步建议"
   }
 }

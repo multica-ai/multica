@@ -367,6 +367,17 @@
     "overview_dismiss": "閉じる",
     "overview_reload": "再読み込み",
     "overview_placeholder": "このプロジェクトの目標、決定事項、継続的なコンテキストを記入...",
-    "overview_synced_footer": "v{{revision}} · 割り当てられたすべての課題へ自動同期"
+    "overview_synced_footer": "v{{revision}} · 割り当てられたすべての課題へ自動同期",
+    "chat_origin_prefix": "ここはプロジェクトチャットの始まりです。",
+    "chat_origin_active_suffix": "がリードを担当し、最初にあいさつします。",
+    "chat_origin_type_now": "このまま先に入力して始めても構いません。",
+    "chat_origin_offline_suffix": "がリードを担当しています。現在はオフラインのため、復帰後に最初のメッセージへ返信します。",
+    "chat_origin_static_suffix": "がリードを担当しています。まず進めたい内容を伝えてください。",
+    "chat_origin_no_lead": "ここはプロジェクトチャットの始まりです。Lead Agent を割り当てて協働を始めましょう。",
+    "kickoff_waiting": "{{name}} を待機中",
+    "kickoff_preparing_intro": "自己紹介を準備中",
+    "kickoff_preparing_first": "最初のメッセージを準備中",
+    "starter_plan": "概要を整理して最初の課題を計画して",
+    "starter_review": "現在の課題を確認して次のステップを提案して"
   }
 }

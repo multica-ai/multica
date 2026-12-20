@@ -377,6 +377,17 @@
     "overview_dismiss": "Dismiss",
     "overview_reload": "Reload",
     "overview_placeholder": "Write goals, decisions, and durable context for this project...",
-    "overview_synced_footer": "v{{revision}} · Synced automatically to every dispatched issue"
+    "overview_synced_footer": "v{{revision}} · Synced automatically to every dispatched issue",
+    "chat_origin_prefix": "This is the start of the project chat.",
+    "chat_origin_active_suffix": "leads it and will introduce itself first.",
+    "chat_origin_type_now": "You can also go ahead and type now.",
+    "chat_origin_offline_suffix": "leads it. It's offline right now, so it will reply to your first message once it's back.",
+    "chat_origin_static_suffix": "leads it. Start by describing what you want to work on.",
+    "chat_origin_no_lead": "This is the start of the project chat. Assign a Lead Agent to start collaborating.",
+    "kickoff_waiting": "Waiting for {{name}}",
+    "kickoff_preparing_intro": "Preparing an introduction",
+    "kickoff_preparing_first": "Preparing a first message",
+    "starter_plan": "Help me clarify the Overview and plan the first issues",
+    "starter_review": "Review current issues and suggest next steps"
   }
 }

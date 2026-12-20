@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "motion/react";
 import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -11,17 +10,11 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
-import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
-import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { toast } from "sonner";
 import { api, dispatchReasonCode } from "@multica/core/api";
-import { useReducedMotion } from "@multica/core/appearance";
 import {
   isAgentRuntimeBound,
   useAgentPresenceDetail,
-  type AgentAvailability,
 } from "@multica/core/agents";
 import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -29,14 +22,12 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import {
   chatKeys,
   chatQuickActionsPendingOptions,
-  isTaskMessageTaskId,
   pendingChatTaskOptions,
-  taskMessagesOptions,
   usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import type { Attachment, ChatMessage, ChatPendingTask, Project } from "@multica/core/types";
+import type { Attachment, ChatMessage, Project } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatInput } from "../../chat/components/chat-input";
@@ -46,12 +37,10 @@ import { CollapsibleSlot } from "../../chat/components/collapsible-slot";
 import { OfflineBanner } from "../../chat/components/offline-banner";
 import { ArchivedAgentBanner } from "../../chat/components/archived-agent-banner";
 import { RuntimeRequiredBanner } from "../../chat/components/runtime-required-banner";
-import { effectiveTaskStatus } from "../../chat/components/task-status-pill";
 import { useChatContextItems } from "../../chat/components/use-chat-context-items";
 import { useChatTaskActions } from "../../chat/components/use-chat-task-actions";
 import { useQuickActionsFailureToast } from "../../chat/components/use-quick-actions-failure-toast";
 import { seedAcceptedPendingTask } from "../../chat/components/use-chat-controller";
-import { formatElapsedSecs } from "../../chat/lib/format";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ChatAppRequests } from "../../common/app-requests";
 import { useT } from "../../i18n";
@@ -73,84 +62,32 @@ interface ProjectWorkbenchChatProps {
   onToggleRightPanel?: () => void;
 }
 
-function projectTagline(project: Project): string {
-  const desc = project.description?.trim();
-  if (!desc) {
-    return "Discuss goals, break work into issues, and review automatic progress updates here.";
-  }
-  const titleLower = project.title.trim().toLowerCase();
-  const firstLine = desc
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith("#"))
-    .map((line) => line.replace(/^[-*]\s*/, "").trim())
-    .find((line) => line.length > 0 && line.toLowerCase() !== titleLower);
-  if (!firstLine) {
-    return "Discuss goals, break work into issues, and review automatic progress updates here.";
-  }
-  return firstLine.length > 140 ? `${firstLine.slice(0, 137)}...` : firstLine;
-}
-
-function ProjectKickoffPlaceholder({
-  pendingTask,
+/**
+ * Permanent conversation-start header anchored at the very top of a Project's
+ * main chat (Option 1, MUL-11612). Shared verbatim between the live list header
+ * and the offline/skipped static fallback so nothing shifts or disappears when
+ * the first message arrives.
+ */
+function ProjectConversationHeader({
+  project,
   leadAgentId,
   leadAgentName,
-  hasOverview,
-  availability,
+  mode,
 }: {
-  pendingTask: ChatPendingTask;
-  leadAgentId: string;
-  leadAgentName: string;
-  hasOverview: boolean;
-  availability: AgentAvailability | undefined;
+  project: Project;
+  leadAgentId: string | null;
+  leadAgentName: string | null;
+  mode: "active" | "offline" | "static";
 }) {
   const { t } = useT("projects");
-  const reduceMotion = useReducedMotion();
-  const taskId = pendingTask.task_id ?? "";
-  const { data: liveTaskMessages = [] } = useQuery({
-    ...taskMessagesOptions(taskId),
-    enabled: isTaskMessageTaskId(taskId),
-  });
-
-  // Lock monotonic elapsed anchor to the server-authoritative created_at so
-  // refreshes continue from the real elapsed time without jumping backwards.
-  const anchorRef = useRef<number | null>(null);
-  if (anchorRef.current === null) {
-    if (pendingTask.created_at) {
-      const parsed = Date.parse(pendingTask.created_at);
-      anchorRef.current = Number.isFinite(parsed) ? parsed : Date.now();
-    } else {
-      anchorRef.current = Date.now();
-    }
-  }
-  const anchor = anchorRef.current;
-
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const status = effectiveTaskStatus(pendingTask.status, liveTaskMessages);
-  const elapsedSecs = Math.max(0, Math.floor((now - anchor) / 1000));
-  const isPreparing = status === "running";
-  const isStatic =
-    !isPreparing &&
-    (((status === "queued" || status === "dispatched") && availability === "offline") ||
-      status === "waiting_local_directory");
-  const label = isPreparing
-    ? hasOverview
-      ? "Preparing a first message"
-      : "Preparing an introduction"
-    : `Waiting for ${leadAgentName}`;
 
   return (
     <div
-      data-testid="project-workbench-empty-state"
-      className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-5 pb-8", CHAT_GUTTER)}
+      data-testid="project-conversation-origin"
+      className="mb-4 border-b border-border/60 pt-2 pb-5"
     >
-      <div className={cn(CHAT_COLUMN, "flex items-start gap-3")}>
-        <div className="shrink-0 pt-0.5">
+      <div>
+        {leadAgentId ? (
           <ActorAvatar
             actorType="agent"
             actorId={leadAgentId}
@@ -159,60 +96,48 @@ function ProjectKickoffPlaceholder({
             enableHoverCard={false}
             profileLink={false}
           />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span className="truncate text-label font-medium text-foreground">
-              {leadAgentName}
-            </span>
-            <span className="shrink-0 text-caption text-muted-foreground">
-              {t(($) => $.lead.agent)}
-            </span>
+        ) : (
+          <div className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+            {project.icon ? (
+              <ProjectIcon project={project} size="md" />
+            ) : (
+              <Sparkles className="size-4 text-muted-foreground" />
+            )}
           </div>
+        )}
+      </div>
 
-          <div className="mt-2.5 space-y-2" aria-hidden="true">
-            <Skeleton className="h-3 w-full max-w-[340px] rounded-full bg-muted/70" />
-            <Skeleton className="h-3 w-3/5 max-w-[220px] rounded-full bg-muted/60" />
-          </div>
+      <h1 className="mt-3 text-title-sm font-semibold tracking-tight text-foreground">
+        {project.title}
+      </h1>
 
-          <div
-            data-testid="project-workbench-kickoff-status"
-            aria-live="polite"
-            className="mt-3 flex items-center gap-1.5 text-caption text-muted-foreground"
-          >
-            {!isStatic && <MulticaIcon mode="think" size={16} />}
-            <span className="inline-flex min-w-0 items-center truncate">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={label}
-                  initial={reduceMotion ? false : { opacity: 0, y: 3 }}
-                  animate={{
-                    opacity: 1,
-                    y: 0,
-                    transition: {
-                      duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
-                      ease: UI_EASE_OUT,
-                    },
-                  }}
-                  exit={{
-                    opacity: 0,
-                    y: reduceMotion ? 0 : -3,
-                    transition: {
-                      duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro,
-                      ease: UI_EASE_IN,
-                    },
-                  }}
-                  className="truncate"
-                >
-                  <ShimmerText active={!isStatic}>{label}</ShimmerText>
-                </motion.span>
-              </AnimatePresence>
-              <span className="ml-1.5 shrink-0 opacity-70 tabular-nums">
-                · {formatElapsedSecs(elapsedSecs)}
-              </span>
-            </span>
-          </div>
-        </div>
+      <div className="mt-1.5 space-y-0.5 text-caption leading-relaxed text-muted-foreground">
+        {leadAgentName ? (
+          mode === "offline" ? (
+            <p>
+              {t(($) => $.workbench.chat_origin_prefix)}{" "}
+              <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
+              {t(($) => $.workbench.chat_origin_offline_suffix)}
+            </p>
+          ) : mode === "static" ? (
+            <p>
+              {t(($) => $.workbench.chat_origin_prefix)}{" "}
+              <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
+              {t(($) => $.workbench.chat_origin_static_suffix)}
+            </p>
+          ) : (
+            <>
+              <p>
+                {t(($) => $.workbench.chat_origin_prefix)}{" "}
+                <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
+                {t(($) => $.workbench.chat_origin_active_suffix)}
+              </p>
+              <p>{t(($) => $.workbench.chat_origin_type_now)}</p>
+            </>
+          )
+        ) : (
+          <p>{t(($) => $.workbench.chat_origin_no_lead)}</p>
+        )}
       </div>
     </div>
   );
@@ -283,12 +208,31 @@ export function ProjectWorkbenchChat({
       pendingTask?.status === "dispatched" ||
       pendingTask?.status === "running" ||
       pendingTask?.status === "waiting_local_directory");
-  const isKickoffPending =
-    pendingTaskId != null &&
-    (isRunning || pendingTask?.status === "deferred");
 
   usePendingChatTurnPolling(wsId, sessionId, isRunning ? pendingTaskId : null);
   const hasOverview = Boolean(project.description?.trim());
+  const isLeadOffline =
+    Boolean(leadAgent) &&
+    (isAgentArchived || !runtimeBound || availability === "offline");
+  const kickoffStatusLabels = useMemo(
+    () =>
+      leadAgent
+        ? {
+            waiting: t(($) => $.workbench.kickoff_waiting, { name: leadAgent.name }),
+            thinking: hasOverview
+              ? t(($) => $.workbench.kickoff_preparing_first)
+              : t(($) => $.workbench.kickoff_preparing_intro),
+          }
+        : undefined,
+    [hasOverview, leadAgent, t],
+  );
+  const starters = useMemo(
+    () => [
+      t(($) => $.workbench.starter_plan),
+      t(($) => $.workbench.starter_review),
+    ],
+    [t],
+  );
 
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId),
@@ -507,78 +451,52 @@ export function ProjectWorkbenchChat({
         pendingTask={pendingTask}
         pendingTaskLoading={pendingQuery.isLoading}
         availability={availability}
-        holdEmptyUntilFirstOutput
         hideWakeupCards
+        listHeader={
+          <ProjectConversationHeader
+            project={project}
+            leadAgentId={leadAgent?.id ?? null}
+            leadAgentName={leadAgent?.name ?? null}
+            mode="active"
+          />
+        }
+        kickoffStatusLabels={kickoffStatusLabels}
         onQuickAction={(action) => void handleSend(action.prompt)}
         onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
         quickActionsDisabled={Boolean(pendingTaskId) || inputDisabled}
         quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
       >
-        {/* Option B cold-start: first-message Lead placeholder while kickoff is
-            queued/running; falls back to static Project page when offline,
-            stopped, or skipped. */}
-        {isKickoffPending && pendingTask && leadAgent ? (
-          <ProjectKickoffPlaceholder
-            key={pendingTask.task_id ?? "kickoff"}
-            pendingTask={pendingTask}
-            leadAgentId={leadAgent.id}
-            leadAgentName={leadAgent.name}
-            hasOverview={hasOverview}
-            availability={availability}
-          />
-        ) : (
-          <div
-            data-testid="project-workbench-empty-state"
-            className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-8"
-          >
-            <div className="w-full max-w-xl text-center">
-              <div className="mx-auto flex justify-center">
-                {leadAgent ? (
-                  <ActorAvatar
-                    actorType="agent"
-                    actorId={leadAgent.id}
-                    size="xl"
-                    showStatusDot={false}
-                    enableHoverCard={false}
-                    profileLink={false}
-                  />
-                ) : (
-                  <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
-                    {project.icon ? (
-                      <ProjectIcon project={project} size="lg" />
-                    ) : (
-                      <Sparkles className="size-4 text-muted-foreground" />
-                    )}
-                  </div>
-                )}
+        {/* State 5 fallback (Lead offline / kickoff skipped / empty static):
+            reuses the exact same top conversation-start header so nothing jumps
+            if the user starts typing, with starter prompts underneath. */}
+        <div
+          data-testid="project-workbench-empty-state"
+          className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", CHAT_GUTTER)}
+        >
+          <div className={cn(CHAT_COLUMN, "pt-4 pb-8")}>
+            <ProjectConversationHeader
+              project={project}
+              leadAgentId={leadAgent?.id ?? null}
+              leadAgentName={leadAgent?.name ?? null}
+              mode={isLeadOffline ? "offline" : "static"}
+            />
+            {!inputDisabled && (
+              <div className="flex flex-col items-start gap-2">
+                {starters.map((starter, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    data-testid={`project-chat-starter-${idx}`}
+                    onClick={() => triggerStarter(starter)}
+                    className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                  >
+                    {starter}
+                  </button>
+                ))}
               </div>
-              <h1 className="mt-3 text-title-sm font-semibold tracking-tight text-foreground">
-                {project.title}
-              </h1>
-              <p className="mx-auto mt-1.5 max-w-md text-caption leading-relaxed text-muted-foreground">
-                {projectTagline(project)}
-              </p>
-              {!inputDisabled && (
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {[
-                    "Help me clarify the Overview and plan the first batch of issues",
-                    "Review current issues in this project and suggest next steps",
-                  ].map((starter, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      data-testid={`project-chat-starter-${idx}`}
-                      onClick={() => triggerStarter(starter)}
-                      className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
-                    >
-                      {starter}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
           </div>
-        )}
+        </div>
       </ChatWindowMessages>
 
       <CollapsibleSlot slotKey="project-chat-status-banner" visible={statusBanner !== null}>

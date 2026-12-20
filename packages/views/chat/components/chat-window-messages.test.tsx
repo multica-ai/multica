@@ -18,8 +18,13 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
 }));
 const listProps = vi.hoisted(() => ({
-  current: null as null | { revealKey?: string | null; onRevealed?: () => void;
-    enterTransition?: string | null },
+  current: null as null | {
+    revealKey?: string | null;
+    onRevealed?: () => void;
+    enterTransition?: string | null;
+    listHeader?: unknown;
+    statusPillLabelOverrides?: { waiting?: string; thinking?: string };
+  },
 }));
 vi.mock("./chat-message-list", () => ({
   ChatMessageList: ({
@@ -28,14 +33,24 @@ vi.mock("./chat-message-list", () => ({
     revealKey,
     onRevealed,
     enterTransition,
+    listHeader,
+    statusPillLabelOverrides,
   }: {
     active: boolean;
     messages: ChatMessage[];
     revealKey?: string | null;
     onRevealed?: () => void;
     enterTransition?: string | null;
+    listHeader?: unknown;
+    statusPillLabelOverrides?: { waiting?: string; thinking?: string };
   }) => {
-    listProps.current = { revealKey, onRevealed, enterTransition };
+    listProps.current = {
+      revealKey,
+      onRevealed,
+      enterTransition,
+      listHeader,
+      statusPillLabelOverrides,
+    };
     return (
       <div data-testid="messages" data-active={active}>
         {messages.map((message) => <p key={message.id}>{message.content}</p>)}
@@ -231,28 +246,24 @@ describe("floating chat session reveal", () => {
   });
 });
 
-describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
+describe("Project kickoff Option 1 (MUL-11612)", () => {
   const TASK_ID = "019c0000-0000-7000-8000-000000000099";
+  const LATER_TASK_ID = "019c0000-0000-7000-8000-000000000100";
+  const kickoffLabels = {
+    waiting: "Waiting for Fixture Agent",
+    thinking: "Preparing an introduction",
+  };
 
   function renderColdStart({
     messages = [],
     pendingTask = null,
-    taskMessages = [],
   }: {
     messages?: ChatMessage[];
     pendingTask?: { task_id: string; status: string; created_at: string } | null;
-    taskMessages?: Array<{
-      task_id: string;
-      issue_id: string;
-      seq: number;
-      type: "text" | "thinking" | "tool_use" | "tool_result" | "error";
-      content?: string;
-    }>;
   }) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(chatKeys.messagesPage("session-cold"), pages(messages));
-    qc.setQueryData(chatKeys.taskMessages(TASK_ID), taskMessages);
-    fetchTaskMessages.mockResolvedValue(taskMessages);
+    const header = <div data-testid="origin-header">origin</div>;
     const view = render(
       <QueryClientProvider client={qc}>
         <ChatWindowMessages
@@ -260,7 +271,8 @@ describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
           pendingTask={pendingTask}
           pendingTaskLoading={false}
           availability={undefined}
-          holdEmptyUntilFirstOutput
+          listHeader={header}
+          kickoffStatusLabels={kickoffLabels}
           onQuickAction={vi.fn()}
           quickActionsDisabled={false}
           quickActionsPendingMessageId={null}
@@ -269,15 +281,16 @@ describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
         </ChatWindowMessages>
       </QueryClientProvider>,
     );
-    return { qc, view };
+    return { qc, view, header };
   }
 
-  it("holds empty state while hidden project_kickoff is queued or thinking without text", () => {
+  it("mounts ChatMessageList immediately with listHeader and kickoff status overrides while kickoff is queued/running", () => {
     renderColdStart({
       messages: [
         {
           ...message("kickoff-1", "session-cold"),
           message_kind: "project_kickoff",
+          task_id: TASK_ID,
         },
       ],
       pendingTask: {
@@ -285,51 +298,21 @@ describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
         status: "running",
         created_at: "2026-12-20T00:00:00Z",
       },
-      taskMessages: [
-        { task_id: TASK_ID, issue_id: "", seq: 1, type: "thinking", content: "Planning" },
-      ],
     });
 
-    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
-    expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
-  });
-
-  it("transitions to ChatMessageList as soon as Lead streams its first text chunk", async () => {
-    const { qc } = renderColdStart({
-      messages: [
-        {
-          ...message("kickoff-1", "session-cold"),
-          message_kind: "project_kickoff",
-        },
-      ],
-      pendingTask: {
-        task_id: TASK_ID,
-        status: "running",
-        created_at: "2026-12-20T00:00:00Z",
-      },
-      taskMessages: [],
-    });
-
-    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
-
-    act(() => {
-      qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
-        { task_id: TASK_ID, issue_id: "", seq: 1, type: "text", content: "Hello!" },
-      ]);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("messages")).toBeInTheDocument();
-    });
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
     expect(screen.queryByTestId("cold-empty")).not.toBeInTheDocument();
+    expect(listProps.current?.listHeader).toBeTruthy();
+    expect(listProps.current?.statusPillLabelOverrides).toEqual(kickoffLabels);
   });
 
-  it("transitions to ChatMessageList immediately when user sends a visible message", () => {
+  it("keeps kickoff status overrides when user speaks first into the in-flight kickoff turn", () => {
     renderColdStart({
       messages: [
         {
           ...message("kickoff-1", "session-cold"),
           message_kind: "project_kickoff",
+          task_id: TASK_ID,
         },
         message("user-msg-1", "session-cold"),
       ],
@@ -338,14 +321,34 @@ describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
         status: "running",
         created_at: "2026-12-20T00:00:00Z",
       },
-      taskMessages: [],
     });
 
     expect(screen.getByTestId("messages")).toBeInTheDocument();
-    expect(screen.queryByTestId("cold-empty")).not.toBeInTheDocument();
+    expect(listProps.current?.statusPillLabelOverrides).toEqual(kickoffLabels);
   });
 
-  it("stays on static empty state after kickoff is cancelled/skipped with only hidden kickoff row", () => {
+  it("uses standard status pill labels on regular turns after kickoff has finished", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+          task_id: TASK_ID,
+        },
+        message("user-msg-1", "session-cold"),
+      ],
+      pendingTask: {
+        task_id: LATER_TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:01:00Z",
+      },
+    });
+
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
+    expect(listProps.current?.statusPillLabelOverrides).toBeUndefined();
+  });
+
+  it("falls back to static empty state when Lead is offline or kickoff was skipped/cancelled with no visible messages", () => {
     renderColdStart({
       messages: [
         {
@@ -354,7 +357,6 @@ describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
         },
       ],
       pendingTask: null,
-      taskMessages: [],
     });
 
     expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
