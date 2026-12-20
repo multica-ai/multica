@@ -149,3 +149,27 @@ func TestModelRefreshDoesNotStartAfterLifecycleEnds(t *testing.T) {
 		t.Fatalf("started %d refreshes after daemon shutdown", calls.Load())
 	}
 }
+
+func TestModelRefreshDropsResultWhenShutdownRacesDiscovery(t *testing.T) {
+	key := staleLifecycleCatalog(t, t.Name())
+	root, stop := context.WithCancel(t.Context())
+	defer stop()
+	_, err := cachedDiscoveryWithContext(WithModelDiscoveryLifecycle(t.Context(), root), key, func(context.Context) (Catalog, error) {
+		// Shutdown has completed, but the AfterFunc that cancels the
+		// refresh may still be waiting to run when discovery returns.
+		stop()
+		return Catalog{Models: []Model{{ID: "late"}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitLifecycleRefreshIdle(t, key)
+	if root.Err() == nil {
+		t.Fatal("discovery never reached shutdown")
+	}
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	if got := modelCache[key].models[0].ID; got != "verified" {
+		t.Fatalf("refresh published %q after shutdown", got)
+	}
+}

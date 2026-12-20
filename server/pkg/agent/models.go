@@ -614,18 +614,21 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 					}()
 					refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
 					defer cancel()
-					if lifecycle, ok := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context); ok {
+					lifecycle, _ := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context)
+					if lifecycle != nil {
 						stop := context.AfterFunc(lifecycle, cancel)
 						defer stop()
-						if lifecycle.Err() != nil {
-							cancel()
-						}
 					}
-					if refreshCtx.Err() != nil {
+					// AfterFunc runs asynchronously. Check the lifecycle itself
+					// before starting discovery and accepting its result.
+					stopped := func() bool {
+						return refreshCtx.Err() != nil || (lifecycle != nil && lifecycle.Err() != nil)
+					}
+					if stopped() {
 						return
 					}
 					catalog, err := fn(refreshCtx)
-					if refreshCtx.Err() != nil || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
+					if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
 						return
 					}
 					storeModelCacheEntry(key, catalog)
