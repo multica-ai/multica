@@ -605,6 +605,10 @@
     "agents_group": "智能体",
     "archive_tooltip": "归档",
     "quick_jump_label": "快捷跳转",
+    "scroll_to_top": "回到顶部",
+    "scroll_to_bottom": "跳到底部",
+    "already_at_top": "已在顶部",
+    "already_at_bottom": "已在底部",
     "description_nav_label": "任务描述",
     "sub_issues_nav_progress": "已完成 {{done}}/{{total}}",
     "thread_nav_label": "快速跳转到讨论",
@@ -930,6 +934,20 @@
       "tooltip_title": "通过外部 MCP 写入",
       "tooltip_client": "客户端：{{client}}",
       "tooltip_view_log": "查看对应 MCP 日志"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 条内部交接 · {{from}} 派发给 {{to}}",
+      "single_leader": "1 条内部交接 · {{from}} 交回 {{to}}",
+      "single_to": "1 条内部交接 · {{from}} 交给 {{to}}",
+      "single_generic": "1 条内部交接 · {{from}}",
+      "group_rounds_other": "{{count}} 条内部交接 · {{first}} ⇄ {{second}}（{{rounds}} 轮互审）",
+      "group_pair_other": "{{count}} 条内部交接 · {{first}}、{{second}}",
+      "group_generic_other": "{{count}} 条小队内部交接",
+      "collapse_bar": "收起 · {{summary}}",
+      "show_all_other": "展开全部过程 ({{count}})",
+      "show_remaining_other": "展开剩余过程 ({{count}})",
+      "hide_all": "折叠过程",
+      "minimap_folded_other": "{{count}} 条内部交接（已折叠）"
     }
   },
   "reply": {
@@ -1655,7 +1673,9 @@
       "hourly": "每小时",
       "every_hours": "每 {{hours}} 小时",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "custom_time_placeholder": "试试 monday 9am、下周三下午3点、2小时后...",
+    "pick_date_time": "从日历选择"
   },
   "duplicates": {
     "banner_prefix": "重复于",
@@ -1678,7 +1698,7 @@
     "source_auto": "自动关联",
     "unlink": "移除关联",
     "unlinked": "已移除 {{pr}}",
-    "unlinked_moved": "已移除 {{pr}}。其余 PR 均已合并，任务已改为 {{status}}。",
+    "unlinked_moved": "已移除 {{pr}}，已改为 {{status}}",
     "unlink_failed": "移除关联失败。",
     "undo": "撤销",
     "disable": "此任务合并后不改状态",

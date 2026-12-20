@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # 확인 및 검색
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "로그인 실패"
 
 # 생성 및 수정
@@ -356,6 +357,8 @@ multica runtime profile create --display-name "사내 Claude 래퍼" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[CLI 데몬 다시 시작](/daemon-runtimes#restarting-cli)에서 로컬 설정을 다시 읽고 등록 결과를 확인할 수 있습니다.
+
 `daemon autostart`는 현재 profile이 로그인할 때 시작되도록 등록합니다. 플랫폼별 차이는 [로그인 시 자동 시작](/daemon-runtimes#autostart)을 참고하세요. `runtime usage`는 기본적으로 90일을 집계하며 `--days`는 최대 365입니다. `runtime update`는 해당 컴퓨터의 데몬이 CLI를 지정한 버전으로 업데이트하게 합니다. **런타임** 페이지의 **업데이트**(사용 중일 때 [유휴 시까지 대기](/daemon-runtimes#updating-cli))와 달리, 이 요청은 대기열에 들어가지 않습니다. 머신이 작업을 실행 중이면 업데이트는 기다리지 않고 실패합니다. `--wait`를 붙이면 업데이트가 끝날 때까지 기다리며, 업데이트 실패, 업데이트 시간 초과 또는 대기 자체의 시간 초과 시 종료 코드는 0이 아닙니다. `runtime profile create`는 호환 도구를 `--runtime-type`으로 지정합니다(예전 `--protocol-family`도 쓸 수 있음). `--command-name`에는 실행 파일만 지정하고, 고정 인수는 `--fixed-args`에 `--custom-args`와 같은 JSON 문자열 배열로 지정합니다. `update`에서는 각 플래그가 자기 값만 바꿉니다. `--command-name`만 바꾸면 기존 고정 인수는 그대로 남고, `--fixed-args '[]'`로 고정 인수를 지울 수 있습니다. `runtime profile create`는 기본적으로 현재 컴퓨터에 연결합니다. 다른 등록된 로컬 컴퓨터를 선택하려면 `--daemon-id <id>`를 지정하세요. 기존 설정은 `multica runtime profile update <profile-id> --daemon-id <id>`로 컴퓨터에 연결할 수 있습니다.
 
 활성 에이전트가 계속 연결된 런타임을 삭제하면 명령이 기본적으로 거부됩니다. `multica runtime delete <id> --cascade`는 에이전트의 런타임 연결을 해제하고 설정과 기록을 보존하며 활성 실행을 취소합니다.
@@ -396,6 +399,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead`에는 멤버나 에이전트의 이름을 씁니다. `--default-branch-hint`는 저장소의 기본 브랜치를 에이전트에게 알려 줄 뿐 브랜치를 바꾸지는 않습니다.
 - 워크스페이스의 `--context`는 워크스페이스의 모든 에이전트에게 제공됩니다. `--slug`는 만든 뒤 바꿀 수 없습니다. `--issue-prefix`는 대문자로 바뀌며, 변경하면 기존 태스크 번호가 모두 다시 매겨져 외부에서 참조하던 예전 번호는 더 이상 연결되지 않습니다.
 - `--issue-title-template`은 `{{date}}`(UTC, `YYYY-MM-DD`)만 치환하며 다른 `{{...}}`는 거부합니다. 일정 트리거의 `--timezone` 기본값은 UTC입니다.
+- `autopilot trigger-update <autopilot-id> <trigger-id>`에 `--cron` 또는 `--timezone`을 지정해 [일정](/autopilots)을 변경하세요. `--enabled=false`를 사용하면 해당 트리거만 비활성화됩니다. 생략한 필드는 기존 값을 유지합니다.
 
 ### Webhook 이벤트 필터 [#webhook-event-filters]
 
@@ -517,14 +521,16 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 이전 CSV 파싱 방식에서의 전환: 두 파일을 첨부할 때는 `--attachment a,b`를 `--attachment a --attachment b`로 바꾸세요. 앞의 표기는 이제 이름이 `a,b`인 단일 파일을 가리킵니다. 예전 우회 방식인 `--attachment '"report,final.csv"'`의 여분 CSV 큰따옴표도 제거하고, 파일 이름 자체에 큰따옴표가 들어 있는 경우가 아니라면 `--attachment 'report,final.csv'`를 사용하세요.
 
+`multica attachment download <attachment-id> -o ./attachments`는 필요하면 디렉터리를 생성합니다. `-o`(`--output-dir`)를 생략하면 현재 디렉터리에 저장합니다. 다운로드에 성공하면 같은 이름의 파일을 덮어씁니다. HTTP 부분 응답을 받거나 다운로드가 100 MiB를 초과하거나 바이트 수가 응답의 `size_bytes`와 다르면 파일을 쓰기 전에 오류가 발생합니다.
+
 ### Core
 
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 태스크 목록 | `--status`, `--include-closed`(기본으로 숨겨지는 취소된 태스크도 포함), `--priority`, `--assignee`, `--project`, `--blocked`(끝나지 않은 선행 작업이나 앞 단계를 기다리는 태스크만), `--updated-since` / `--updated-until`(RFC3339 범위, 함께 지정), `--metadata`(반복 가능), `--property`(반복 가능, `"이름=값"` 또는 `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` 같은 비교; `__none__`은 미설정과 일치), `--limit`, `--offset`, `--sort`(`property:<이름 또는 id>` 지원), `--full-id`, `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환), `--fields`(JSON 전용. 남길 필드를 쉼표로 구분) |
-| | `get <id>` | 태스크 하나 확인(JSON 출력에만 `pinned_comments` 포함) | `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환) |
-| | `create` | 태스크 생성 | `--title`(필수), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by`(반복 가능; 시작 전에 기다릴 태스크 키 또는 UUID), `--project`, `--start-date`, `--due-date`, `--attachment`(반복 가능), `--property`(반복 가능), `--allow-duplicate`(같은 제목의 닫히지 않은 태스크가 있어도 생성) |
-| | `update <id>` | 태스크 필드 업데이트 | `create`와 같은 종류의 필드에 `--remove-blocked-by`(반복 가능; 수동 선행 작업 제거), `--description-base-revision`(`issue get`의 값; 설명이 변경되었으면 덮어쓰기 거부), `--position`, `--no-start`, `--duplicate-of` 추가 |
+| | `get <id>` | 태스크 하나 확인(JSON 출력에만 `pinned_comments` 포함) | JSON 출력 전용. `--fields`(쉼표로 구분한 필드 이름), `--compact`(`null`, 빈 배열과 빈 객체 생략), `--resolve-properties`(저장된 id와 함께 속성, 옵션, 멤버 이름을 반환) |
+| | `create` | 태스크 생성 | `--title`(필수), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by`(반복 가능; 시작 전에 기다릴 태스크 키 또는 UUID), `--project`, `--start-date`, `--due-date`, `--attachment`(반복 가능), `--property`(반복 가능), `--no-start`(생성 시에만 실행을 건너뛰며 이후 선행 작업이 끝나면 시작할 수 있음), `--allow-duplicate`(같은 제목의 닫히지 않은 태스크가 있어도 생성) |
+| | `update <id>` | 태스크 필드 업데이트 | `--allow-duplicate`, `--property`를 제외한 `create` 필드에 `--remove-blocked-by`(반복 가능; 수동 선행 작업 제거), `--description-base-revision`(`issue get`의 값; 설명이 변경되었으면 덮어쓰기 거부), `--position`, `--duplicate-of` 추가 |
 | | `edit-description <id>` | 전체를 다시 쓰지 않고 태스크 설명의 정확한 텍스트를 부분 치환 | `--old` / `--old-file`(필수), `--new` / `--new-file`(필수), `--replace-all` |
 | | `batch update <id>...` | 여러 태스크에 같은 변경 적용 | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | 하나 이상의 태스크를 영구 삭제 | `--yes`로 확인 생략. 태스크 번호 또는 전체 UUID 사용; `--dry-run` |
@@ -586,7 +592,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | `workspace` | `list/get/create/update/switch` | 워크스페이스 관리. `switch`는 현재 profile의 기본 워크스페이스 설정. 에이전트 실행에서는 `list`에 해당 워크스페이스만 | `create`: `--name`, `--slug`(모두 필수), `--issue-prefix`, `--description`, `--context` / `--context-stdin`. `update`는 slug를 제외한 같은 항목 변경 |
 | | `mcp list/add/update/remove` | 워크스페이스의 MCP 서버 라이브러리를 관리 | 쓰기는 owner/admin 전용. 여기에 추가한 서버는 어떤 에이전트에도 할당되지 않으며 `multica agent mcp add`로 할당합니다. `list`는 이름과 transport만 표시하고, 저장된 항목은 쓰기 전용이라 어떤 역할에도 반환되지 않습니다. `--server-config-file` / `--server-config-stdin`은 토큰이 셸 기록에 남지 않게 합니다 |
 | | `member list/invite <email>` | 멤버 확인 및 초대 전송 | `invite`: `--role`(member 또는 admin, 기본 member) |
-| `repo` | `list/add/remove/checkout` | 워크스페이스 저장소 관리 및 로컬 checkout | `--url`(반복 가능). `add`: `--sparse-paths`, `--clear-sparse-paths`. `checkout`: `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
+| `repo` | `list/add/remove/checkout` | 워크스페이스 저장소 관리. `checkout <url>`은 에이전트 실행 중에만 사용 가능 | `add` / `remove` 명령에서 `--url` 반복 가능. URL이 하나면 `add`에서 `--description`과 `--sparse-paths` 또는 `--clear-sparse-paths`도 지원. `checkout` 옵션은 `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 스킬 관리 | `get`: `--with-content`(기본은 메타데이터와 `revision`만 반환); `update`: `--base-revision`(`skill get`의 값; 내용이 변경되었으면 HTTP 409로 덮어쓰기 거부) |
 | | `import` | URL 또는 로컬 파일에서 스킬 가져오기 | `--url` / `--file`, `--on-conflict`(`fail`, `overwrite`, `rename`, `skip`, 기본 `fail`) |
 | | `search <query>` | 스킬 검색 | |
@@ -604,7 +610,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `unread <id>...` | 알림을 읽지 않음으로 표시 | |
 | | `archive [<id>...]` | 알림 보관(각 알림의 태스크 전체에 적용). 또는 일괄 보관 | `--all`, `--read`, `--completed` (모두 `--yes` 필요) |
 | | `unarchive <id>...` | 보관한 알림 복원 | |
-| | `snooze [<id>...]` | 알림의 태스크 또는 `--issue`로 지정한 태스크를 지정 시각까지 미루기 | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `snooze [<id>...]` | 알림의 태스크 또는 `--issue`로 지정한 태스크를 지정 시각까지 미루기 | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `fri 3pm`, `2026-12-25`), `--issue` |
 | | `unsnooze [<id>...]` | 미뤄둔 태스크를 지금 되돌리기(`--discard`로 단독 알림 취소) | `--issue`, `--discard` |
 
 ### Runtime
@@ -612,7 +618,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
 | `daemon` | `start` | 로컬 데몬 시작 | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout`(`0`은 상한 없음), `--max-concurrent-tasks`, `--no-auto-update`. 모두 대응하는 `MULTICA_*` 환경 변수가 있음 |
-| | `stop` / `status` / `restart` | 중지, 상태 확인, 다시 시작(`restart`와 `start`의 flag가 같음) | |
+| | `stop` / `status` / `restart` | 중지, 상태 확인, 다시 시작(`restart`와 `start`의 flag가 같음) | `stop --force`는 정상 종료를 기다린 뒤 시간이 초과되면 강제 종료 |
 | | `logs` | 데몬 로그 확인 | `--follow`, `--lines` |
 | | `disk-usage` | 로컬 디스크 사용량 확인 | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | 데몬 워크스페이스 및 저장소 캐시 수동 정리(데몬 관리 태스크 내부에서는 사용 불가) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output`(`table` 또는 `json`) |
@@ -631,7 +637,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | `user` | `profile get/update` | 현재 사용자 profile 확인 또는 업데이트 | |
 | `login` | — | 브라우저에서 로그인하고 모든 워크스페이스 자동 설정 | `--token`(값을 함께 쓰지 않으면 터미널에서 대화형 입력), `--remote`(다른 기기의 브라우저에서 승인한 뒤 코드를 붙여넣어 로그인) |
 | `setup` | `cloud`(기본), `self-host` | 서비스 주소 저장, 로그인 완료, 데몬 시작 | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
-| `attachment` | `download <attachment-id>`, `upload <path>` | 첨부 파일 다운로드 또는 업로드 | `download`: `--output-dir`. `upload`: `--task` |
+| `attachment` | `download <attachment-id>`, `upload <path>` | 첨부 파일 다운로드 또는 채팅 답변에 로컬 파일 첨부 | `download`: `-o` / `--output-dir`. `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | 현재 profile의 로컬 설정 확인 또는 변경 | 우선순위: 명령줄 flag > 환경 변수 > `config.json` > 내장 기본값. 빈 문자열로 설정하면 삭제 |
 | `update` | — | CLI를 최신 버전으로 업데이트 | |
 | `version` | — | 버전 정보 확인 | `--output`(`text` 또는 `json`) |

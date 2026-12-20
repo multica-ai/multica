@@ -20,3 +20,4 @@ license, as for the rest of Multica.
 | Package | Feature |
 | --- | --- |
 | `projectfolder` | Project folders |
+| `secretscan` | Comment secret scanning (MUL-10283) |

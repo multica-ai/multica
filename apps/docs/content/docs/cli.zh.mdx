@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # 查看和搜索
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "登录失败"
 
 # 创建和修改
@@ -356,6 +357,8 @@ multica runtime profile create --display-name "内部 Claude 封装" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[重启 CLI 守护进程](/daemon-runtimes#restarting-cli)可重读本地配置并检查运行时注册结果。
+
 `daemon autostart` 为当前 profile 登记开机自启，平台差异见[开机自启](/daemon-runtimes#autostart)。`runtime usage` 默认统计 90 天，`--days` 最多 365。`runtime update` 让那台电脑上的守护进程把 CLI 更新到指定版本。与在**运行时**页面点击**更新**（忙碌时会[排队等待空闲](/daemon-runtimes#updating-cli)）不同，该请求不会排队：如果机器正在执行任务，这次更新会直接失败，而不会等待。`--wait` 等待更新结束；更新失败、更新超时或等待本身超时时，命令会以非零状态退出。`runtime profile create` 用 `--runtime-type` 指定兼容的工具（旧的 `--protocol-family` 仍可用）。`--command-name` 只填可执行文件；固定参数用 `--fixed-args` 设置，值是 JSON 字符串数组，写法同 `--custom-args`。`update` 时两个参数各改各的：只改 `--command-name` 会保留原有固定参数，`--fixed-args '[]'` 会清空固定参数。 `runtime profile create` 默认绑定当前机器；使用 `--daemon-id <id>` 可以选择另一台已登记的本地机器。 旧配置可以通过 `multica runtime profile update <profile-id> --daemon-id <id>` 绑定机器。
 
 默认不能删除仍绑定活跃智能体的运行时。`multica runtime delete <id> --cascade` 会解绑这些智能体、保留其配置与历史记录，并取消它们的活动运行。
@@ -396,6 +399,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
 - 工作区的 `--context` 会提供给工作区里的每个智能体。`--slug` 创建后不能修改；`--issue-prefix` 会转成大写，修改它会给所有现有任务重新编号，外部引用里的旧编号随之失效。
 - `--issue-title-template` 只替换 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 会被拒绝。定时触发器的 `--timezone` 默认 UTC。
+- 用 `autopilot trigger-update <autopilot-id> <trigger-id>` 加 `--cron` 或 `--timezone` 修改[时间表](/autopilots)，也可以用 `--enabled=false` 单独停用这个触发器。未指定的字段保持原值。
 
 ### Webhook 事件过滤 [#webhook-event-filters]
 
@@ -517,14 +521,16 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 从旧 CSV 解析方式迁移：要添加两个文件，将 `--attachment a,b` 改为 `--attachment a --attachment b`。前一种写法现在只选择名为 `a,b` 的单个文件。旧用法 `--attachment '"report,final.csv"'` 中额外的 CSV 双引号也须移除，改用 `--attachment 'report,final.csv'`；只有文件名本身包含双引号时才保留。
 
+`multica attachment download <attachment-id> -o ./attachments` 会在需要时创建目录。省略 `-o`（`--output-dir`）会保存到当前目录。下载成功会覆盖同名文件。遇到 HTTP 部分响应、下载超过 100 MiB 或字节数与返回的 `size_bytes` 不符时，CLI 会在写入前报错。
+
 ### Core
 
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
-| | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | `--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
-| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
-| | `update <id>` | 更新任务字段 | 与 `create` 同类字段，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--no-start`、`--duplicate-of` |
+| | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | 仅适用于 JSON 输出。`--fields`（用逗号分隔字段名）、`--compact`（省略 `null`、空数组和空对象）、`--resolve-properties`（在保存的 id 旁附上属性、选项和成员名称） |
+| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--no-start`（只跳过创建时的运行，后续解除阻塞仍可启动）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
+| | `update <id>` | 更新任务字段 | 除 `--allow-duplicate` 和 `--property` 外与 `create` 同类，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--duplicate-of` |
 | | `edit-description <id>` | 精确替换任务描述中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填）、`--new` / `--new-file`（必填）、`--replace-all` |
 | | `batch update <id>...` | 对多条任务应用相同修改 | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | 永久删除一条或多条任务 | `--yes` 跳过确认；接受任务编号或完整 UUID; `--dry-run` |
@@ -586,7 +592,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `workspace` | `list/get/create/update/switch` | 管理工作区；`switch` 设置当前 profile 的默认工作区；智能体运行时 `list` 只返回所在工作区 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同类字段 |
 | | `mcp list/add/update/remove` | 管理工作区的 MCP 服务库 | 写操作需要 owner/admin。这里添加的服务不会分配给任何 agent——用 `multica agent mcp add` 分配给某个 agent。`list` 只列出名称与 transport；存储的条目是只写的，任何角色都读不回。`--server-config-file` / `--server-config-stdin` 避免 token 进入 shell 历史 |
 | | `member list/invite <email>` | 查看成员、发出邀请 | `invite`：`--role`（member 或 admin，默认 member） |
-| `repo` | `list/add/remove/checkout` | 管理工作区仓库并检出到本机 | `--url`（可重复）；`add`：`--sparse-paths`、`--clear-sparse-paths`；`checkout`：`--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | 管理工作区仓库。`checkout <url>` 仅在智能体运行中可用 | `add` / `remove` 可重复指定 `--url`。单个 URL 的 `add` 还支持 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支持 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（默认只返回元数据和 `revision`）；`update`：`--base-revision`（取自 `skill get`，内容已变更时返回 HTTP 409 拒绝覆盖） |
 | | `import` | 从 URL 或本地文件导入 skill | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，默认 `fail`） |
 | | `search <query>` | 搜索 skill | |
@@ -604,7 +610,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `unread <id>...` | 将通知标为未读 | |
 | | `archive [<id>...]` | 归档通知（作用于所在任务的全部通知）；或批量归档 | `--all`、`--read`、`--completed`（均需 `--yes`） |
 | | `unarchive <id>...` | 恢复已归档的通知 | |
-| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
 | | `unsnooze [<id>...]` | 让延后的任务立即回到收件箱，或加 `--discard` 取消纯延后提醒 | `--issue`、`--discard` |
 
 ### Runtime
@@ -612,7 +618,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
 | `daemon` | `start` | 启动本机守护进程 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` 表示不设上限）、`--max-concurrent-tasks`、`--no-auto-update`；均有对应的 `MULTICA_*` 环境变量 |
-| | `stop` / `status` / `restart` | 停止、查看状态、重启（`restart` 与 `start` 同一套 flag） | |
+| | `stop` / `status` / `restart` | 停止、查看状态、重启（`restart` 与 `start` 同一套 flag） | `stop --force` 先等待正常退出，超时后再强制终止 |
 | | `logs` | 查看守护进程日志 | `--follow`、`--lines` |
 | | `disk-usage` | 查看本机磁盘占用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手动清理守护进程工作区与仓库缓存（守护进程托管任务内不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
@@ -631,7 +637,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `user` | `profile get/update` | 查看或更新当前用户资料 | |
 | `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录） |
 | `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
-| `attachment` | `download <attachment-id>`、`upload <path>` | 下载或上传附件 | `download`：`--output-dir`；`upload`：`--task` |
+| `attachment` | `download <attachment-id>`、`upload <path>` | 下载附件或给对话回复附加本地文件 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 查看版本信息 | `--output`（`text` 或 `json`） |

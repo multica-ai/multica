@@ -222,7 +222,7 @@ Qualquer pessoa com acesso à tarefa pode ler os logs de um ambiente. O Multica 
 | Em execução | Pronto ou escutando (no caso de servidor detectado). |
 | Encerrado | Os processos terminaram por conta própria, por exemplo após uma falha. O código de saída e as últimas linhas de saída são exibidos. |
 | Parado | Parado por um agente, um membro ou pelo TTL ("Parado ao expirar"). |
-| Sem resposta | A máquina que o executa não o reporta há três minutos: o daemon parou, ou a máquina entrou em suspensão ou ficou offline. Ele volta a mostrar o estado real assim que o daemon se reportar. |
+| Sem resposta | A máquina que o executa está offline, como mostra o runtime dela: o daemon parou, ou a máquina entrou em suspensão ou perdeu a conexão. Ele volta a mostrar o estado real assim que o runtime fica online de novo. |
 
 Enquanto o daemon está parado, ele não supervisiona nada; ambientes cujos processos continuam vivos são retomados quando o daemon reinicia. Um diretório de execução com um ambiente em execução não é removido pela limpeza de workspaces do daemon até que o ambiente pare.
 

@@ -67,6 +67,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	// Stop and restart release the profile's launchd job whenever no daemon
+	// answers, and the default profile's label is the developer's own
+	// LaunchAgent. Tests that check the hook stub it themselves.
+	preventSupervisorRestart = func(string) {}
+
 	code := m.Run()
 	// Windows cannot remove the current working directory.
 	_ = os.Chdir(os.TempDir())

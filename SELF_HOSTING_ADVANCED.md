@@ -240,7 +240,6 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 |----------|---------|-------------|
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
-| `FF_AGENT_QUESTIONS` | on | Agent briefs teach `multica issue question ask`, so agents can ask a question card that people answer with a click. Set `off` to take that guidance out of new briefs; posted questions stay answerable. |
 
 With Docker Compose, set them in `.env` and run `make selfhost` (or `docker compose -f docker-compose.selfhost.yml up -d`) again. `docker-compose.selfhost.yml` passes only the flags listed above, and only when they are set, so leave a flag out of `.env` to keep its default: a flag set to an empty value is off.
 
@@ -625,6 +624,28 @@ REMOTE_API_URL=http://localhost:8080 pnpm start
 
 In production, put a reverse proxy in front of both the backend and frontend to handle TLS and routing.
 
+### Auth rate limiting behind a proxy
+
+The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
+using an in-memory limiter. By default it uses the connecting peer's address,
+so clients behind the same proxy share a limit.
+
+On a single domain, the frontend normally forwards auth requests to the
+backend. Route `POST /auth/*` directly from Caddy to the backend as shown
+below. This makes Caddy the backend's immediate peer while keeping
+`GET /auth/callback` on the frontend. With a separate API domain, the API
+proxy already forwards these requests directly.
+
+Set `RATE_LIMIT_TRUSTED_PROXIES` on the backend to a comma-separated list
+of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
+replace client-supplied forwarding headers with the verified client address.
+If there are multiple proxies, verify each trusted hop in the chain.
+
+For a container deployment, check the proxy's peer IP as seen by the backend.
+Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
+the entire Docker subnet, which could also include the frontend and other
+containers. Recheck the address after recreating the proxy.
+
 ### Caddy (Recommended)
 
 **Single-domain layout** — frontend and backend served on the same hostname (this is what `docker-compose.selfhost.yml` defaults to):
@@ -632,11 +653,20 @@ In production, put a reverse proxy in front of both the backend and frontend to 
 ```
 multica.example.com {
     # WebSocket route — must come before the catch-all
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
         }
+    }
+
+    # Send auth API requests directly to the backend for per-IP limits.
+    @multica_auth {
+        method POST
+        path /auth/*
+    }
+    handle @multica_auth {
+        reverse_proxy localhost:8080
     }
 
     # Everything else → frontend
@@ -654,7 +684,7 @@ app.example.com {
 }
 
 api.example.com {
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
@@ -706,7 +736,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # WebSocket support
+    # Daemon WebSocket
+    location = /api/daemon/ws {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 86400;
+    }
+
+    # Browser WebSocket
     location /ws {
         proxy_pass http://localhost:8080;
         proxy_http_version 1.1;
@@ -733,6 +773,8 @@ When using separate domains for frontend and backend, set these environment vari
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=.example.com           # narrowest parent covering both hosts — read the scope warning below
 
@@ -766,6 +808,8 @@ A separate API domain is not required. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUB
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://app.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=                       # empty: cookies are host-only on app.example.com, which is correct here
 
@@ -775,10 +819,21 @@ NEXT_PUBLIC_WS_URL=                  # empty
 REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth, /health, and the MCP/OAuth paths listed below
 ```
 
-Serve everything from the single `app.example.com` vhost. HTTP works out of the box, because the frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app). WebSockets do **not** go through those rewrites, so add a block for `/ws` and `/collab` to the frontend vhost that reaches the backend directly:
+Serve everything from the single `app.example.com` vhost. The frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app).
+
+Route WebSockets directly to the backend for browsers (`/ws`), live document editing (`/collab`) and daemons (`/api/daemon/ws`). If the daemon cannot establish its WebSocket connection, it falls back to polling. If you set `MULTICA_DAEMON_SERVER_URL`, it overrides `MULTICA_PUBLIC_URL` for daemon setup. Make sure the host it names also forwards `/api/daemon/ws`.
 
 ```nginx
 # Add to the app.example.com server block above
+location = /api/daemon/ws {
+    proxy_pass http://localhost:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 86400;
+}
+
 location /ws {
     proxy_pass http://localhost:8080;
     proxy_http_version 1.1;
@@ -847,7 +902,7 @@ The backend exposes public health endpoints:
 
 ```text
 GET /health
-→ {"status":"ok"}
+→ {"status":"ok","pid":1234,"commit":"unknown","started_at":"2026-01-01T00:00:00Z"}
 
 GET /readyz
 → {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
@@ -856,10 +911,11 @@ GET /healthz
 → same response as /readyz
 ```
 
-Use `/health` for basic liveness / reachability checks. Use `/readyz` for
-dependency-aware readiness probes and external monitoring that should fail when
-the database is unavailable or migrations are not fully applied. `/healthz` is
-kept as an alias for operator familiarity.
+Use `/health` for liveness. The process ID, build commit and start time in the
+example identify the responding process. Use `/readyz` (or its alias `/healthz`)
+for readiness. On HTTP 503, a failed database check reports `db` as `error`
+and `migrations` as `unknown`. A missing migration reports `migrations` as
+`out_of_date`. The server caches readiness results for three seconds.
 
 ## Prometheus Metrics
 

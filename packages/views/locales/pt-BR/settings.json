@@ -199,6 +199,10 @@
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Recolher repasses internos da equipe",
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos."
     }
   },
   "appearance": {
@@ -368,9 +372,17 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
@@ -435,6 +447,10 @@
       "toggleRightSidebar": {
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
+      },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
       },
       "toggleChat": {
         "label": "Alternar janela de chat",
@@ -1686,7 +1702,8 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local"
     },
     "errors": {
       "not_found_title": "Esta página não existe",

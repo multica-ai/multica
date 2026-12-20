@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # 表示と検索
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "ログイン失敗"
 
 # 作成と更新
@@ -356,6 +357,8 @@ multica runtime profile create --display-name "社内 Claude ラッパー" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[CLI デーモンの再起動](/daemon-runtimes#restarting-cli)でローカル設定を再読み込みし、登録結果を確認できます。
+
 `daemon autostart` は現在のプロファイルをログイン時に起動するよう登録します。プラットフォームごとの違いは[ログイン時の自動起動](/daemon-runtimes#autostart)を参照してください。`runtime usage` は既定で 90 日分を集計し、`--days` は最大 365 です。`runtime update` はそのコンピューターのデーモンに CLI を指定のバージョンへ更新させます。**ランタイム**ページの**更新**（実行中は[アイドル時まで待機](/daemon-runtimes#updating-cli)）とは異なり、このリクエストはキューに入りません。マシンがタスクを実行中の場合、更新は待機せずに失敗します。`--wait` を付けると更新の完了を待ち、更新の失敗、更新のタイムアウト、待機自体のタイムアウトでは、終了コードが非ゼロになります。`runtime profile create` は互換ツールを `--runtime-type` で指定します（古い `--protocol-family` も使えます）。`--command-name` には実行ファイルだけを指定し、固定引数は `--fixed-args` に `--custom-args` と同じ JSON 文字列配列で指定します。`update` では各フラグが自分の項目だけを変更します。`--command-name` だけを変えても既存の固定引数は残り、`--fixed-args '[]'` で固定引数を消去できます。 `runtime profile create` は既定で現在のマシンに紐づけます。別の登録済みローカルマシンを選択するには `--daemon-id <id>` を指定します。 既存の未設定プロファイルは `multica runtime profile update <profile-id> --daemon-id <id>` でマシンに紐づけられます。
 
 アクティブなエージェントがまだ紐付いているランタイムの削除は、デフォルトで拒否されます。`multica runtime delete <id> --cascade` は、それらのエージェントをランタイムから解除して設定と履歴を保持し、アクティブな実行をキャンセルします。
@@ -396,6 +399,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` にはメンバーまたはエージェントの名前を指定します。`--default-branch-hint` はリポジトリの既定ブランチをエージェントに伝えるだけで、ブランチは切り替えません。
 - ワークスペースの `--context` は、ワークスペース内のすべてのエージェントに渡されます。`--slug` は作成後に変更できません。`--issue-prefix` は大文字に変換され、変更すると既存のすべてのタスクが振り直され、外部から参照している古い番号は使えなくなります。
 - `--issue-title-template` で置き換えられるのは `{{date}}`（UTC、`YYYY-MM-DD`）だけで、ほかの `{{...}}` は拒否されます。スケジュールトリガーの `--timezone` は既定で UTC です。
+- `autopilot trigger-update <autopilot-id> <trigger-id>` に `--cron` または `--timezone` を付けて[スケジュール](/autopilots)を変更します。`--enabled=false` でそのトリガーだけを無効にできます。省略した項目の値は変わりません。
 
 ### Webhook イベントフィルター [#webhook-event-filters]
 
@@ -517,14 +521,16 @@ CLI の設定ファイルには、あなたとして Multica にアクセスで�
 
 CSV 形式からの移行: 2 つのファイルを添付する場合は `--attachment a,b` を `--attachment a --attachment b` に書き換えてください。前者は現在 `a,b` という名前の単一ファイルを指します。従来の回避策だった `--attachment '"report,final.csv"'` の余分な CSV 引用符は取り除き、ファイル名自体に二重引用符が含まれる場合を除いて `--attachment 'report,final.csv'` と指定してください。
 
+`multica attachment download <attachment-id> -o ./attachments` は必要に応じてディレクトリを作成します。`-o`（`--output-dir`）を省略すると、現在のディレクトリに保存します。ダウンロードが成功すると同名のファイルは上書きされます。HTTP の部分応答、100 MiB を超えるダウンロード、返された `size_bytes` と実際のバイト数の不一致は書き込み前にエラーになります。
+
 ### Core
 
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
 | `issue` | `list` | タスクを一覧 | `--status`、`--include-closed`（既定では非表示のキャンセル済みタスクも含める）、`--priority`、`--assignee`、`--project`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
-| | `get <id>` | 単一のタスクを表示（`pinned_comments` は JSON 出力のみ） | `--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
-| | `create` | タスクを作成 | `--title`（必須）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（繰り返し可；開始前に待つタスクの番号または UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（繰り返し可）、`--property`（繰り返し可）、`--allow-duplicate`（同じタイトルの未完了タスクがあっても作成） |
-| | `update <id>` | タスクのフィールドを更新 | `create` と同系のフィールドに加え `--remove-blocked-by`（繰り返し可；手動のブロック元を解除）、`--description-base-revision`（`issue get` の値；説明が更新済みなら上書きを拒否）、`--position`、`--no-start`、`--duplicate-of` |
+| | `get <id>` | 単一のタスクを表示（`pinned_comments` は JSON 出力のみ） | JSON 出力のみ。`--fields`（フィールド名をカンマ区切りで指定）、`--compact`（`null`、空の配列とオブジェクトを省略）、`--resolve-properties`（保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
+| | `create` | タスクを作成 | `--title`（必須）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（繰り返し可；開始前に待つタスクの番号または UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（繰り返し可）、`--property`（繰り返し可）、`--no-start`（作成時のみ実行を抑止。後でブロックが解除されると実行される場合があります）、`--allow-duplicate`（同じタイトルの未完了タスクがあっても作成） |
+| | `update <id>` | タスクのフィールドを更新 | `--allow-duplicate` と `--property` を除く `create` の各項目に加え `--remove-blocked-by`（繰り返し可；手動のブロック元を解除）、`--description-base-revision`（`issue get` の値；説明が更新済みなら上書きを拒否）、`--position`、`--duplicate-of` |
 | | `edit-description <id>` | 全文を書き換えずにタスク説明の該当テキストを正確に置換 | `--old` / `--old-file`（必須）、`--new` / `--new-file`（必須）、`--replace-all` |
 | | `batch update <id>...` | 複数のタスクに同じ変更を適用 | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | 1 件以上のタスクを完全に削除 | `--yes` で確認を省略。タスク番号または完全な UUID を指定; `--dry-run` |
@@ -586,7 +592,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `workspace` | `list/get/create/update/switch` | ワークスペースを管理。`switch` は現在のプロファイルのデフォルトワークスペースを設定。エージェントの実行では `list` は自身のワークスペースのみ | `create`: `--name`、`--slug`（いずれも必須）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` は slug 以外の同じ項目を変更 |
 | | `mcp list/add/update/remove` | ワークスペースの MCP サーバーライブラリを管理 | 書き込みは owner/admin のみ。ここに追加したサーバーはどのエージェントにも割り当てられません — `multica agent mcp add` で割り当てます。`list` は名前と transport のみを表示し、保存されたエントリは書き込み専用でどのロールにも返りません。`--server-config-file` / `--server-config-stdin` はトークンをシェル履歴から守ります |
 | | `member list/invite <email>` | メンバーの表示と招待 | `invite`: `--role`（member または admin。デフォルトは member） |
-| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理し、ローカルにチェックアウト | `--url`（繰り返し可）；`add`: `--sparse-paths`、`--clear-sparse-paths`；`checkout`: `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | スキルを管理 | `get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
 | | `import` | URL またはローカルファイルからスキルをインポート | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
 | | `search <query>` | スキルを検索 | |
@@ -604,7 +610,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `unread <id>...` | 通知を未読に戻す | |
 | | `archive [<id>...]` | 通知をアーカイブする（各通知のタスク全体に適用）。または一括で | `--all`、`--read`、`--completed`（いずれも `--yes` が必要） |
 | | `unarchive <id>...` | アーカイブした通知を復元する | |
-| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
 | | `unsnooze [<id>...]` | スヌーズ中のタスクを今すぐ戻す（`--discard` で独立リマインダーをキャンセル） | `--issue`、`--discard` |
 
 ### Runtime
@@ -612,7 +618,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
 | `daemon` | `start` | ローカルデーモンを起動 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` は上限なし）、`--max-concurrent-tasks`、`--no-auto-update`；それぞれに対応する `MULTICA_*` 環境変数があります |
-| | `stop` / `status` / `restart` | 停止、状態の確認、再起動（`restart` は `start` と同じフラグ） | |
+| | `stop` / `status` / `restart` | 停止、状態の確認、再起動（`restart` は `start` と同じフラグ） | `stop --force` は正常終了を待ち、タイムアウト後に強制終了 |
 | | `logs` | デーモンのログを表示 | `--follow`、`--lines` |
 | | `disk-usage` | ローカルのディスク使用量を表示 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | デーモンのワークスペースとリポジトリキャッシュを手動クリーンアップ（デーモン管理タスク内では利用不可） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` または `json`） |
@@ -631,7 +637,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `user` | `profile get/update` | 現在のユーザーのプロフィールを表示・更新 | |
 | `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力）、`--remote`（別のデバイスのブラウザで承認し、コードを貼り付けてサインイン） |
 | `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `--remote`、`self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
-| `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルのダウンロードとアップロード | `download`: `--output-dir`；`upload`: `--task` |
+| `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルをダウンロード、またはチャットの返信にローカルファイルを添付 | `download`: `-o` / `--output-dir`；`upload`: `--task` |
 | `config` | `show`、`set <key> <value>` | 現在のプロファイルのローカル設定を表示・編集 | 優先順位: コマンドラインフラグ > 環境変数 > `config.json` > 組み込みデフォルト。空文字列を設定すると値をクリア |
 | `update` | — | CLI を最新バージョンに更新 | |
 | `version` | — | バージョン情報を表示 | `--output`（`text` または `json`） |

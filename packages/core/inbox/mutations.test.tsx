@@ -26,7 +26,7 @@ import {
   undoUnsubscribeArchiveInbox,
   useUnsubscribeArchiveInbox,
 } from "./mutations";
-import { inboxKeys, useInboxUnreadCount } from "./queries";
+import { inboxKeys, snoozedInboxOptions, useInboxUnreadCount } from "./queries";
 import { onInboxSummaryInvalidate } from "./ws-updaters";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueKeys } from "../issues/queries";
@@ -156,6 +156,40 @@ describe("useMarkInboxRead", () => {
     });
   });
 
+  it("leaves an in-flight snoozed list request running (MUL-11559)", async () => {
+    // A read refreshes every inbox list but the snoozed one, so cancelling its
+    // request here would leave nothing to fetch it again.
+    let resolveSnoozed!: (rows: SnoozedInboxIssue[]) => void;
+    let snoozedSignal: AbortSignal | undefined;
+    const listSnoozedInbox = vi.fn((signal?: AbortSignal) => {
+      snoozedSignal = signal;
+      return new Promise<SnoozedInboxIssue[]>((resolve) => {
+        resolveSnoozed = resolve;
+      });
+    });
+    setApiInstance({
+      markInboxRead: vi.fn(async (id: string) => item({ id, read: true, archived: false })),
+      listSnoozedInbox,
+    } as unknown as ApiClient);
+    queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [item({ id: "comment" })]);
+    void queryClient.prefetchQuery(snoozedInboxOptions(WORKSPACE_ID));
+    await waitFor(() => expect(listSnoozedInbox).toHaveBeenCalledTimes(1));
+
+    const { result } = renderHook(() => useMarkInboxRead(), {
+      wrapper: createWrapper(queryClient),
+    });
+    result.current.mutate("comment");
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(snoozedSignal?.aborted).toBe(false);
+    resolveSnoozed([]);
+    await waitFor(() =>
+      expect(queryClient.getQueryData(inboxKeys.snoozed(WORKSPACE_ID))).toEqual([]),
+    );
+    expect(queryClient.getQueryState(inboxKeys.snoozed(WORKSPACE_ID))?.isInvalidated).toBe(false);
+    expect(listSnoozedInbox).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the issue's active items when the row was opened from the archive", async () => {
     queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
       item({ id: "active", type: "issue_assigned", archived: false }),
@@ -278,9 +312,11 @@ describe("useMarkIssueInboxRead", () => {
     });
   });
 
-  it("refreshes the inbox caches when the server read rows", async () => {
+  it("refreshes the inbox caches when the server read rows, all but the snoozed list", async () => {
     const markIssueInboxRead = vi.fn(async () => ({ count: 2 }));
     setApiInstance({ markIssueInboxRead } as unknown as ApiClient);
+    queryClient.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [item()]);
+    queryClient.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(WORKSPACE_ID), []);
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useMarkIssueInboxRead(WORKSPACE_ID), {
@@ -293,7 +329,9 @@ describe("useMarkIssueInboxRead", () => {
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.unreadSummary() }),
     );
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.all(WORKSPACE_ID) });
+    expect(queryClient.getQueryState(inboxKeys.list(WORKSPACE_ID))?.isInvalidated).toBe(true);
+    // The snoozed list carries no read state (MUL-11559).
+    expect(queryClient.getQueryState(inboxKeys.snoozed(WORKSPACE_ID))?.isInvalidated).toBe(false);
   });
 
   it("refreshes when the response did not say how many rows changed", async () => {
@@ -1075,7 +1113,6 @@ describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
         id: "inbox-1",
         issueId: "issue-1",
         prevStatus: "in_review",
-        label: "MUL-1",
       });
     });
 
@@ -1125,7 +1162,6 @@ describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
         id: "inbox-1",
         issueId: "issue-1",
         prevStatus: "in_review",
-        label: "MUL-1",
       });
     });
 
@@ -1170,7 +1206,6 @@ describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
         id: "inbox-1",
         issueId: "issue-1",
         prevStatus: "in_review",
-        label: "MUL-1",
       });
     });
 
@@ -1214,7 +1249,6 @@ describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
         id: "inbox-1",
         issueId: "issue-1",
         prevStatus: "in_review",
-        label: "MUL-1",
       });
     });
 

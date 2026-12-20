@@ -63,6 +63,7 @@ import { PickerEmpty, PickerItem, PickerSection, PropertyPicker } from "./picker
 import { IssuePickerModal } from "../../modals/issue-picker-modal";
 import { useStatusLabel } from "../utils/status-label";
 import { useWakeupText } from "./wakeup-presentation";
+import { WakeupCustomTimeInput } from "./wakeup-custom-time-input";
 import { useReopenOnReveal } from "./use-sidebar-reveal-motion";
 import {
   WAKEUP_EVENT_TYPES,
@@ -269,12 +270,11 @@ export function WakeupCreateForm({
         </p>
       )}
       {draft.condition === "at" && draft.atPreset === "custom" && (
-        <Input
-          type="datetime-local"
-          aria-label={t(($) => $.wakeups.local_time, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
+        <WakeupCustomTimeInput
+          ariaLabel={t(($) => $.wakeups.local_time, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
           className="mt-2.5"
           value={draft.atCustom}
-          onChange={(event) => update({ atCustom: event.target.value })}
+          onChange={(atCustom) => update({ atCustom })}
         />
       )}
       <label htmlFor={`${id}-instruction`} className="mt-4 mb-1.5 block text-caption font-medium">

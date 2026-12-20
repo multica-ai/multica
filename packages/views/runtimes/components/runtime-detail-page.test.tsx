@@ -22,7 +22,7 @@ const TEST_RESOURCES = {
 const WS = "ws-test";
 
 const { apiMock, navigationMock, useWSEventMock } = vi.hoisted(() => ({
-  apiMock: { deleteRuntime: vi.fn() },
+  apiMock: { deleteRuntime: vi.fn(), runtimeRestart: vi.fn().mockResolvedValue(null) },
   navigationMock: { push: vi.fn(), replace: vi.fn() },
   useWSEventMock: vi.fn(),
 }));

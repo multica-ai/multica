@@ -47,10 +47,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 應用預設 | 日誌級別 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到終止訊號後，開始優雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 執行時離線後可重新連線且不終止在途執行的寬限時間；低於 `150s` 時按 `150s` 處理 |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（關閉） | 把分鐘欄位包含 0 或 30 的自動化時間表（如 `0 9 * * *`、`*/30 * * * *`）錯開，避免同時開始。每個時間表在計劃時間後固定延遲一段時間再執行，延遲由觸發器 ID 決定，在 `0` 到此值之間；其他分鐘的時間表照常準時執行。取值為 Go duration，例如 `4m` |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（關閉） | 如果 cron 的分鐘欄位包含 0 或 30，每次觸發都會加上由觸發器 ID 決定的固定延遲。延遲大於等於零且小於設定的 Go 時長（如 `4m`）。其他排程不受影響。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
-| `FF_AGENT_QUESTIONS` | `on` | 在新的任務簡報中說明如何用 `multica issue question ask` 傳送提問卡片。設為 `off` 只會隱藏這段說明，AI 代理仍可提問，成員仍可回答。 |
 
 在 Kubernetes 中設定 shutdown hold 時，`terminationGracePeriodSeconds` 要大於 hold 與實際退出所需時間之和。
 
@@ -249,7 +248,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
-| 自託管 Git | `MULTICA_VCS_SECRET_KEY` | base64 編碼的 32 位元組加密金鑰（`openssl rand -base64 32`）；未配置時該功能整體不可用 |
+| 自託管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 連線](/vcs-integration)和 Webhook 使用的 32 位元組金鑰，以 Base64 編碼（`openssl rand -base64 32`）。缺少有效金鑰時，整合項目仍可顯示，但**連線**按鈕無法使用。 |
 | 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
 | 主題商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他倉庫的 `index.json`，例如官方倉庫的 fork；見 [主題與外觀](/themes#自託管) |
 

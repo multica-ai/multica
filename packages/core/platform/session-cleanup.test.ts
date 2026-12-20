@@ -11,6 +11,7 @@ import {
   __clearDraftCleanupRegistryForTest,
 } from "../drafts/cleanup-registry";
 import { useSessionPromptStore } from "../session-prompt";
+import { useGithubStarLocalStore } from "../star-prompt";
 import type { StorageAdapter, Workspace } from "../types";
 import { workspaceKeys } from "../workspace/queries";
 import { clearClientSessionData } from "./session-cleanup";
@@ -68,6 +69,7 @@ describe("clearClientSessionData", () => {
     ] as Workspace[]);
     queryClient.setQueryData(["issues", "ws-1"], [{ id: "issue-1" }]);
     useSessionPromptStore.setState({ prompted: true, deckDealt: true });
+    useGithubStarLocalStore.getState().setStatus("starred");
 
     clearClientSessionData(queryClient, storage);
 
@@ -80,6 +82,7 @@ describe("clearClientSessionData", () => {
       prompted: false,
       deckDealt: false,
     });
+    expect(useGithubStarLocalStore.getState().status).toBeNull();
     // Server-state layer. Every query has staleTime: Infinity, so anything
     // left here would render for B and never refetch away.
     expect(queryClient.getQueryData(["issues", "ws-1"])).toBeUndefined();

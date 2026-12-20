@@ -129,7 +129,8 @@
         "business_autopilots": "自动化每人每月 3,000 次",
         "business_app_calls": "应用调用每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件存储",
-        "business_dashboard": "统计查看最近 365 天"
+        "business_dashboard": "统计查看最近 365 天",
+        "business_secret_scanning": "评论敏感信息扫描"
       }
     },
     "management": {

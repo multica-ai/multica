@@ -20,7 +20,7 @@ Par exemple, si un ordinateur sur lequel sont installés Claude Code et Codex es
 
 Les outils de codage IA qu'invoque un runtime local, leurs propres identifiants de connexion et vos répertoires de code locaux restent tous sur l'ordinateur connecté. Le serveur Multica n'exécute pas de commandes à la place des outils locaux et ne téléverse pas automatiquement l'intégralité de votre répertoire de travail.
 
-Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Ce contenu peut inclure des extraits de code ou d'autres éléments de contexte du projet qu'un agent a choisi de lire et d'inclure dans ses réponses.
+Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Le daemon envoie au serveur les entrées des outils et un aperçu de leurs sorties pour le [journal d’exécution](/tasks). La lecture d’un fichier ou une commande `git diff` peut y faire apparaître du code, même si l’agent ne le cite pas dans sa réponse.
 
 <Callout type="warning">
 « Exécution locale » ne signifie pas que chaque secret n'existe que sur cette machine. Les variables d'environnement personnalisées d'un agent et la configuration MCP sont stockées sur le serveur, et leur affichage est limité par les règles applicables aux valeurs sensibles ; les variables d'environnement personnalisées sont envoyées au runtime au moment de l'exécution.
@@ -31,7 +31,7 @@ Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les co
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop démarre le daemon automatiquement ; aucune commande supplémentaire n'est nécessaire.
+Multica Desktop démarre le daemon automatiquement ; aucune commande supplémentaire n'est nécessaire. Si le daemon local s’arrête avant la fin de son démarrage, Desktop peut réessayer après avoir confirmé que le processus s’est arrêté.
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ Par défaut, le daemon s'exécute en arrière-plan. Commandes courantes :
 | `multica daemon restart` | Redémarrer le daemon et détecter à nouveau les outils locaux |
 | `multica daemon stop` | Arrêter le daemon |
 | `multica daemon start --foreground` | Exécuter dans le terminal courant, pour le débogage |
+
+Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt normal avant de forcer l’arrêt. Sur macOS et Linux, après un arrêt forcé, la CLI tente d’arrêter les groupes de processus d’agents enregistrés par ce daemon. Elle signale une erreur si elle ne peut pas confirmer leur arrêt. Après un plantage, le daemon vérifie aussi les groupes restants au démarrage avant de reprendre les exécutions.
 
 Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change.
 
@@ -95,8 +97,15 @@ La commande enregistrée est `multica daemon start --foreground` pour ce profil,
 - Sous Windows, le daemon hérite de l'environnement de l'utilisateur qui ouvre la session ; ajoutez les répertoires des CLI d'agents à votre `PATH` utilisateur Windows afin que le daemon les trouve à la connexion. Sous macOS et Linux, la session ne reçoit que le `PATH` capturé dans votre shell au moment de `enable` (et actualisé lorsque Multica réécrit l'entrée) ; les autres variables exportées (clés d'API, `HTTPS_PROXY`, etc.) ne suivent pas. Enregistrez les réglages du daemon avec `multica config set` et placez les autres variables dans votre environnement utilisateur.
 - Une unité utilisateur systemd démarre à l'ouverture de session. Pour démarrer au boot sans ouvrir de session, exécutez `loginctl enable-linger <utilisateur>` comme l'indique la sortie de `enable`.
 - `multica daemon stop` arrête le daemon en cours mais conserve l'enregistrement.
+- Sous macOS, et sous Linux avec une unité utilisateur systemd, l'entrée enregistrée relance le daemon après une mise à jour de la CLI et après un arrêt inattendu du daemon. Un LaunchAgent enregistré par une ancienne CLI ne le fait qu'à partir de votre prochaine ouverture de session.
 - Si un fichier que Multica n'a pas créé occupe déjà cet emplacement (votre propre unité systemd, par exemple), `enable` et `disable` refusent de le modifier.
 - Un daemon lancé par Desktop est géré par Desktop ; `daemon start` n'affiche pas d'indication et ne met pas à jour d'enregistrement pour lui.
+
+### Redémarrer le démon de la CLI [#restarting-cli]
+
+Dans **Runtimes**, ouvrez votre machine et choisissez **Redémarrer la CLI**. Seul le propriétaire peut redémarrer un processus CLI compatible, en ligne et identifié sans ambiguïté. Le démon vérifie la connexion avant l’arrêt et relit la configuration au démarrage. Tous les espaces de travail qui le partagent sont brièvement déconnectés. Vous pouvez annuler pendant l’attente des exécutions. La demande en attente expire après 30 minutes.
+
+Pour une ancienne version, une machine hors ligne ou plusieurs processus, suivez le guide du terminal. Si vous avez modifié des variables d’environnement, lancez `multica daemon restart` dans ce terminal avec le même `--profile` et les mêmes options. Utilisez `multica daemon status --output json` avant et après pour vérifier l’absence de tâches actives, puis le nouveau PID et l’état `running`. Vérifiez l’état avant de réessayer si le résultat est incertain. Consultez les enregistrements et les commandes de secours, puis lancez une exécution pour tester le routage tiers.
 
 ### Mettre à jour la CLI depuis Runtimes [#updating-cli]
 
@@ -133,7 +142,7 @@ Une fois une limite atteinte, les nouvelles exécutions restent en file d'attent
 
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
-Pour les runtimes Claude Code et Codex, la page du runtime affiche aussi les **Limites** : la part déjà utilisée des fenêtres de 5 heures et hebdomadaire du forfait du compte de la CLI, leur prochaine réinitialisation, et si la consommation va plus vite que le temps écoulé. La CLI les signale pendant l'exécution des tâches : les valeurs datent donc de la dernière exécution du runtime. Les comptes à clé API n'ont pas de limites de forfait.
+Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé. Vous pouvez consulter ce quota restant depuis la barre d'état inférieure (**Quota** — vos runtimes en ligne par défaut, et les runtimes hors ligne ou partagés dans **Autres**), la liste des runtimes ou la page de détail d'un runtime. Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
 
 ## Configuration MCP locale [#local-mcp]
 
@@ -215,7 +224,7 @@ Le répertoire de suivi peut donc encore apparaître dans `multica daemon disk-u
 
 ### Cache de dépôts partagé
 
-Le daemon garde un cache de dépôt nu par dépôt de l'espace de travail, sous `.repos/<id-espace-de-travail>/` dans la racine des espaces de travail. Les exécutions du même espace de travail sur cette machine le partagent : chaque checkout crée un git worktree à partir du cache et ne récupère que les nouveaux commits, sans recloner. Les exécutions Codex sous Linux et Windows font exception et reçoivent un clone autonome avec `.git` dans le répertoire de travail, car le bac à sable workspace-write de Codex laisse en lecture seule les métadonnées Git situées hors du répertoire de travail.
+Le daemon garde un cache de dépôt nu par dépôt de l'espace de travail, sous `.repos/<id-espace-de-travail>/` dans la racine des espaces de travail. Les exécutions du même espace de travail sur cette machine le partagent : chaque checkout crée un git worktree à partir du cache et ne récupère que les nouveaux commits, sans recloner. Un nouveau checkout d'un identifiant de commit complet déjà présent dans le cache ignore le fetch distant ; `origin/*` peut donc être en retard par rapport au dépôt distant tant que `git fetch origin` n'a pas été exécuté. Les exécutions Codex sous Linux et Windows font exception et reçoivent un clone autonome avec `.git` dans le répertoire de travail, car le bac à sable workspace-write de Codex laisse en lecture seule les métadonnées Git situées hors du répertoire de travail.
 
 Les nouveaux noms de répertoire de cache utilisent jusqu'à 16 caractères ASCII du nom du dépôt et un hachage de 12 caractères, pour qu'une longue URL distante n'allonge pas les chemins des métadonnées Git sous Windows. Lors d'une synchronisation ou d'un checkout, un cache existant passe au nom court si aucun worktree enregistré ne reste après nettoyage des entrées obsolètes et si la destination n'existe pas. Son contenu est conservé sans nouveau clonage. Les caches avec des worktrees enregistrés gardent leur chemin d'origine afin de préserver les checkouts liés. Si la migration échoue, le daemon enregistre un avertissement et continue d'utiliser le cache existant ; une opération ultérieure pourra réessayer.
 

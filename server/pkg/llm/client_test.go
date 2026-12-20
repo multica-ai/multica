@@ -150,6 +150,17 @@ func TestGenerateText(t *testing.T) {
 	}
 }
 
+func TestGenerateTextRejectsTruncatedContent(t *testing.T) {
+	srv := stubUpstream(t, func(w http.ResponseWriter, body map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}]}`)
+	})
+	c := New(Config{APIKey: "k", BaseURL: srv.URL})
+	if got, err := c.GenerateText(t.Context(), "", "", "Title"); err == nil || got != "" {
+		t.Fatalf("got %q, err=%v", got, err)
+	}
+}
+
 func TestGenerateJSONModelParameters(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

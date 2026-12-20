@@ -370,5 +370,18 @@
     "handoff_alert_title": "移至「{{status}}」并交接？",
     "handoff_alert_message": "按项目工作流规则，移至「{{status}}」会将此任务交接给 {{name}}。",
     "handoff_alert_confirm": "移动并交接"
+  },
+  "handoff_fold": {
+    "single_dispatch": "1 条内部交接 · {{from}} 派发给 {{to}}",
+    "single_leader": "1 条内部交接 · {{from}} 交回 {{to}}",
+    "single_to": "1 条内部交接 · {{from}} 交给 {{to}}",
+    "single_generic": "1 条内部交接 · {{from}}",
+    "group_rounds_other": "{{count}} 条内部交接 · {{first}} ⇄ {{second}}（{{rounds}} 轮互审）",
+    "group_pair_other": "{{count}} 条内部交接 · {{first}}、{{second}}",
+    "group_generic_other": "{{count}} 条小队内部交接",
+    "collapse_bar": "收起 · {{summary}}",
+    "show_all": "查看过程 ({{count}})",
+    "show_remaining": "展开剩余 ({{count}})",
+    "hide_all": "收起过程"
   }
 }

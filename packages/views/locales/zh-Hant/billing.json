@@ -129,7 +129,8 @@
         "business_autopilots": "自動化每人每月 3,000 次",
         "business_app_calls": "應用呼叫每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件儲存",
-        "business_dashboard": "365 天分析歷史記錄"
+        "business_dashboard": "365 天分析歷史記錄",
+        "business_secret_scanning": "留言敏感資訊掃描"
       }
     },
     "management": {

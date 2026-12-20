@@ -27,7 +27,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -1747,7 +1746,8 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 	authMs = time.Since(start).Milliseconds()
 
 	updateStart := time.Now()
-	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID)
+	beat := newRestartBeat(restartKey(rt), req.RestartInstance)
+	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID, beat)
 	if err := h.recordHeartbeat(r.Context(), rt, redisRound); err != nil {
 		updateMs = time.Since(updateStart).Milliseconds()
 		outcome = "error_update"
@@ -1757,6 +1757,9 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 	updateMs = time.Since(updateStart).Milliseconds()
 
 	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req.DaemonHeartbeatRequestPayload, redisRound)
+	if err == nil && ack != nil {
+		ack.PendingRestart = h.Restarts.heartbeat(r.Context(), beat, uuidToString(rt.ID), redisRound)
+	}
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
 	probeSkillsMs = m.ProbeSkillsMs
@@ -1777,6 +1780,9 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 	// in the WS path and would be redundant noise on the HTTP path where the
 	// caller already knows which runtime it asked about.
 	resp := map[string]any{"status": ack.Status}
+	if ack.PendingRestart != nil {
+		resp["pending_restart"] = ack.PendingRestart
+	}
 	if ack.PendingUpdate != nil {
 		resp["pending_update"] = ack.PendingUpdate
 	}
@@ -1883,7 +1889,11 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 	}
 
 	redisStart := time.Now()
-	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs)
+	beats := make([]restartBeat, len(authorizedIDs))
+	for i, id := range authorizedIDs {
+		beats[i] = newRestartBeat(restartKey(runtimes[id]), req.RestartInstance)
+	}
+	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs, beats...)
 	redisMs := time.Since(redisStart).Milliseconds()
 	payload := protocol.DaemonHeartbeatRequestPayload{
 		SupportsBatchImport:  req.SupportsBatchImport,
@@ -1905,6 +1915,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if err != nil || ack == nil {
 			continue
 		}
+		ack.PendingRestart = h.Restarts.heartbeat(ctx, beats[j], entry.canonicalID, round)
 		ack.RuntimeID = entry.sentID
 		// Capabilities describe the WebSocket connection; the single HTTP
 		// form never sent them either.
@@ -1966,7 +1977,8 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.
-	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID)
+	beat := newRestartBeat(lease.MachineKey, req.RestartInstance)
+	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID, beat)
 	if err := h.recordHeartbeatLease(ctx, runtimeID, lease, redisRound); err != nil {
 		if isNotFound(err) {
 			if h.DaemonRuntimeGone != nil {
@@ -1978,6 +1990,9 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		return nil, err
 	}
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
+	if err == nil && ack != nil {
+		ack.PendingRestart = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+	}
 	return ack, err
 }
 
@@ -2684,6 +2699,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]AgentTaskResponse, 0, len(claimed))
 	awaitingReclaim := make(map[string]bool)
+	claimReq := withFirstTurnIssueBudget(r)
 	for i := range claimed {
 		if r.Context().Err() != nil {
 			break
@@ -2705,7 +2721,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		if handled, _ := h.repairStaleCommentPlanIfNeeded(r.Context(), &task, rtWorkspaceID); handled {
 			continue
 		}
-		resp, deliveredCommentIDs, issueSnapshot, _, _, failure := h.buildClaimedTaskResponse(r, &task, rt, uuidToString(task.RuntimeID), rtWorkspaceID)
+		resp, deliveredCommentIDs, issueSnapshot, _, _, failure := h.buildClaimedTaskResponse(claimReq, &task, rt, uuidToString(task.RuntimeID), rtWorkspaceID)
 		if failure != nil {
 			// Builder rejected this task (workspace isolation / chat-input);
 			// it has already settled the task where the failure requires it.
@@ -3038,7 +3054,11 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil
 	}
 
-	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, deliveredCommentIDs, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
+	commentReceipt := service.CommentDeliveryReceipt{IDs: deliveredCommentIDs}
+	if response != nil {
+		commentReceipt.Revisions = response.deliveredCommentRevisions
+	}
+	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		return receipt, nil, nil
 	}
@@ -3162,6 +3182,18 @@ func (h *Handler) rejectClaimSkillLoad(task *db.AgentTaskQueue, err error) *clai
 		status:  http.StatusInternalServerError,
 		message: "failed to load agent skills",
 	}
+}
+
+// isQuickCreateTask reports whether the claimed task row is an issue-less
+// quick-create job (MUL-11485). Used before hydrating execution-time context
+// (skills, connected apps, MCP overlays, plugin hooks, agent instructions) so
+// quick-create claims stay lean and neutral across both new and older daemons.
+func isQuickCreateTask(task *db.AgentTaskQueue) bool {
+	if task == nil || task.Context == nil || task.IssueID.Valid || task.ChatSessionID.Valid || task.AutopilotRunID.Valid || task.DocID.Valid {
+		return false
+	}
+	var qc service.QuickCreateContext
+	return json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType
 }
 
 // rejectClaimOnWorkspaceMismatch enforces the claim's tenant boundary against
@@ -3499,11 +3531,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Docs are always on now; installed daemons still leave the doc lines out
 	// of the brief unless the claim says so.
 	resp.DocsEnabled = true
-	resp.AgentQuestionsEnabled = featureflags.AgentQuestionsEnabled(r.Context(), h.FeatureFlags)
-	// Agent-trigger plugin hooks, as tools. A failure here degrades to no
-	// tools rather than failing the claim: a plugin that cannot be listed must
-	// not stop an agent from working on the issue.
-	if h.PluginService != nil && h.pluginsV1Enabled(r.Context()) {
+	// Agent questions are always on too; the field stays because installed
+	// daemons teach `multica issue question ask` only when the claim says so.
+	resp.AgentQuestionsEnabled = true
+	isQuickCreateClaim := isQuickCreateTask(task)
+	// Agent-trigger plugin hooks, as tools. Quick-create is a single-shot issue
+	// filer and never executes plugin hooks or external MCP tools (MUL-11485).
+	if !isQuickCreateClaim && h.PluginService != nil && h.pluginsV1Enabled(r.Context()) {
 		if tools, toolErr := h.PluginService.AgentHookTools(r.Context(), parseUUID(runtimeWorkspaceID)); toolErr != nil {
 			slog.Warn("plugins: could not list agent hook tools", "workspace_id", runtimeWorkspaceID, "error", toolErr)
 		} else {
@@ -3525,7 +3559,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// in the capability-aware response built below.
 	deliveredCommentIDs = []pgtype.UUID{}
 	composioMCPEnabled := h.composioMCPAppsEnabled(r.Context())
-	if composioMCPEnabled {
+	if !isQuickCreateClaim && composioMCPEnabled {
 		resp.ConnectedApps = parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
@@ -3630,50 +3664,48 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
-	mcpConfig, mcpErr := h.agentMcpConfig(agent)
+	var mcpConfig json.RawMessage
+	var mcpErr error
+	if !isQuickCreateClaim {
+		mcpConfig, mcpErr = h.agentMcpConfig(agent)
+	}
 	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
 	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Only bound AND enabled servers are read, so a
-	// workspace library entry nobody added reaches nothing. Read on every
-	// claim, exactly like the agent column, so an admin's edit or a toggle
-	// lands on the agent's next task with nothing to restart. Errors —
-	// including a failed read — leave the agent config untouched: a broken
-	// shared entry must never take away servers the agent runs with today.
-	if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-		slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
-			"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-	} else if len(bound) > 0 {
-		bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-		for _, server := range bound {
-			// A sealed entry that cannot be opened is a key problem, not a
-			// broken entry: fail like the agent's own settings rather than
-			// launch without a server the agent was given.
-			config, err := h.boundMcpServerConfig(agent.ID, server)
-			if err != nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
-			}
-			bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
-		}
-		if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
-			slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
+	// only runs `multica issue create` and never calls external MCP tools.
+	if !isQuickCreateClaim {
+		if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
+			slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
 				"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-		} else {
-			mcpConfig = resolved
+		} else if len(bound) > 0 {
+			bindings := make([]WorkspaceMcpBinding, 0, len(bound))
+			for _, server := range bound {
+				// A sealed entry that cannot be opened is a key problem, not a
+				// broken entry: fail like the agent's own settings rather than
+				// launch without a server the agent was given.
+				config, err := h.boundMcpServerConfig(agent.ID, server)
+				if err != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
+				}
+				bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
+			}
+			if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
+				slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+					"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
+			} else {
+				mcpConfig = resolved
+			}
 		}
 	}
 	// Layer the per-task overlay (set at enqueue from the initiator
 	// user's active integrations — currently Composio) on top of the
-	// agent's saved mcp_config. Overlay wins on server-name collisions
-	// because it carries the live user-scoped session URL. A malformed
-	// overlay is skipped so the agent still runs with its base config, but a
-	// sealed overlay that cannot be opened is a key problem and is handled
-	// like the agent's own settings.
+	// agent's saved mcp_config. Skipped on quick-create (MUL-11485).
 	var overlay json.RawMessage
 	var mcpConfigWithoutApps json.RawMessage
 	appsOverlayMerged := false
-	if composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
+	if !isQuickCreateClaim && composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
 		opened, err := h.taskRuntimeMcpOverlay(*task, agent.WorkspaceID)
 		if err != nil && agentsecret.IsSealedJSON(task.RuntimeMcpOverlay) {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
@@ -3715,10 +3747,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if rc := bytes.TrimSpace(agent.RuntimeConfig); len(rc) > 0 && !bytes.Equal(rc, []byte("{}")) && !bytes.Equal(rc, []byte("null")) {
 		runtimeConfig = json.RawMessage(agent.RuntimeConfig)
 	}
+	agentInstructions := agent.Instructions
+	if isQuickCreateClaim {
+		// Quick-create files the issue faithfully without carrying the agent's
+		// execution persona or workflow rules (MUL-11485).
+		agentInstructions = ""
+	}
 	resp.Agent = &TaskAgentData{
 		ID:                    uuidToString(agent.ID),
 		Name:                  agent.Name,
-		Instructions:          agent.Instructions,
+		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
 		CustomArgs:            customArgs,
 		McpConfig:             mcpConfig,
@@ -3737,34 +3775,30 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
 	}
 	// System agents carry a product-owned instruction layer that ships with
-	// this binary instead of being copied into their row at creation. That
-	// is what makes it hot-updatable: editing the embedded file and
-	// deploying reaches every existing workspace on its next task, with no
-	// migration and no client upgrade. agent.Instructions holds only the
-	// workspace's own notes, so a release can never overwrite them.
-	//
-	// Composing here covers every task kind, because this is the single
-	// place a claimed task's agent payload is assembled.
-	if agent.SystemKey.String == service.MikaSystemKey {
+	// this binary instead of being copied into their row at creation. Skipped
+	// on quick-create (MUL-11485) so filing stays neutral and fast.
+	if !isQuickCreateClaim && agent.SystemKey.String == service.MikaSystemKey {
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
 	}
-	if useSkillRefs {
-		_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
-		if err != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+	if !isQuickCreateClaim {
+		if useSkillRefs {
+			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+			}
+			agentSkillCount = len(skillRefs)
+			resp.Agent.SkillRefs = skillRefs
+		} else {
+			skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+			}
+			agentSkillCount = len(skills)
+			builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
+			builtinSkillCount = len(builtinSkills)
+			skills = append(skills, builtinSkills...)
+			resp.Agent.Skills = skills
 		}
-		agentSkillCount = len(skillRefs)
-		resp.Agent.SkillRefs = skillRefs
-	} else {
-		skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
-		if err != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
-		}
-		agentSkillCount = len(skills)
-		builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
-		builtinSkillCount = len(builtinSkills)
-		skills = append(skills, builtinSkills...)
-		resp.Agent.Skills = skills
 	}
 	if !claimResponseAgentIdentityMatches(resp) {
 		responseAgentID := ""
@@ -3802,6 +3836,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Include workspace ID and repos so the daemon can set up worktrees.
 	// Project context, repo precedence and the tenant/failure rules around both
 	// live in resolveClaimProjectContext, which every claim path shares.
+	var ephemeralSkillCandidates []memberSkillCandidate
 	if task.IssueID.Valid {
 		issue, issueErr := h.Queries.GetIssue(r.Context(), task.IssueID)
 		if issueErr != nil {
@@ -4032,11 +4067,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// coverage for this claim. The trigger snapshot CAS below also rejects a
 		// concurrent edit/delete that changes the FK after this read.
 		deliveredCommentIDs = commentDataIDs(deliveredComments)
+		resp.deliveredCommentRevisions = make(map[string]int64, len(deliveredComments))
+		for _, comment := range deliveredComments {
+			resp.deliveredCommentRevisions[comment.ID] = comment.source.Revision
+		}
 		// taskToResponse exposes the enqueue plan to UI task-list callers. A
 		// daemon claim must instead advertise only the structured ids actually
 		// present in this payload, especially when the delivery budget truncates.
 		resp.CoalescedCommentIDs = nil
 		for _, comment := range deliveredComments {
+			if !task.ChatSessionID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
+				task.TriggerCommentID.Valid && comment.AuthorType == "member" && comment.Content != "" && comment.source.AuthorID.Valid {
+				ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
+					senderID: comment.source.AuthorID,
+					content:  comment.Content,
+				})
+			}
 			if comment.ID == triggerCommentID {
 				// Populate the actual payload from the same successful read that
 				// earned the receipt. The richer GetComment lookup below resolves
@@ -4075,6 +4121,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				WorkspaceID: runtime.WorkspaceID,
 			}); err == nil && !comment.DeletedAt.Valid {
 				loadedTrigger = &comment
+				if _, delivered := resp.deliveredCommentRevisions[uuidToString(comment.ID)]; delivered {
+					resp.deliveredCommentRevisions[uuidToString(comment.ID)] = comment.Revision
+				}
 				resp.TriggerCommentContent = comment.Content
 				resp.TriggerThreadID = uuidToString(comment.ID)
 				if comment.ParentID.Valid {
@@ -4335,6 +4384,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 		}
+
+		// A cold start on an issue nobody has commented on gets the issue
+		// record with the claim, in place of its opening reads (MUL-11514).
+		// Decided after the resume source, since only a run that resumes
+		// nothing opens with those reads.
+		if claimNeedsFirstTurnIssue(r, task, &resp) {
+			var handed db.Issue
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			// The record may carry a description flushed from the live
+			// session after the snapshot above was taken; the snapshot must
+			// describe what this run was handed.
+			if len(resp.FirstTurnIssue) > 0 {
+				if encoded, err := json.Marshal(buildIssueStateSnapshot(handed)); err == nil {
+					issueSnapshot = encoded
+				}
+			}
+		}
 	}
 
 	// Chat task: populate workspace/session info from the chat_session table.
@@ -4578,6 +4644,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
+		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
+			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
+			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
+				senderID: cs.CreatorID,
+				content:  *resp.ChatSkillMessage,
+			})
+		}
 		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" {
 			// Keep the full input for cold starts and the daemon's local fresh
 			// retry. Only a positively identified provider session can omit
@@ -4753,19 +4826,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 				resp.QuickCreateSourceContext = append(json.RawMessage(nil), captured.Snapshot...)
 			}
-			// When the user picked a project in the modal, surface its title
-			// and resources to the daemon so the agent has the same context
-			// it would for an issue-bound task. A prompt-supplied project id
-			// that does not parse is treated as no project at all.
+			// When the user picked a project in the modal, surface ONLY its
+			// ownership metadata (ID/title/archived) so quick-create files the
+			// issue in the right project without pulling in execution-time
+			// project instructions, repositories, or local_directory resources
+			// (which would otherwise trip the worktree capability gate on older
+			// daemons that support quick-create). Execution-time directory
+			// binding and worktree gating run when the created issue itself is
+			// claimed (MUL-11485).
 			var quickCreateProjectID pgtype.UUID
 			if qc.ProjectID != "" {
 				if parsed, err := util.ParseUUID(qc.ProjectID); err == nil {
 					quickCreateProjectID = parsed
 				}
 			}
-			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), quickCreateProjectID, parseUUID(qc.WorkspaceID))
+			projectCtx, projectErr := h.resolveClaimProjectOwnership(r.Context(), quickCreateProjectID, parseUUID(qc.WorkspaceID))
 			if projectErr != nil {
-				slog.Error("quick-create claim: load project context failed; preserving task for redelivery",
+				slog.Error("quick-create claim: load project ownership failed; preserving task for redelivery",
 					"task_id", uuidToString(task.ID),
 					"project_id", qc.ProjectID,
 					"error", projectErr)
@@ -4775,7 +4852,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					message: "failed to load project context",
 				}
 			}
-			projectCtx.applyTo(&resp)
+			projectCtx.applyOwnershipTo(&resp)
 
 			// Parent-issue resolution for quick-create tasks opened from
 			// "Add sub issue". The handler already verified workspace
@@ -4815,12 +4892,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 
-			// Squad-leader briefing injection for quick-create tasks. When
-			// the user picked a squad in the modal, the task runs on the
-			// squad's leader agent (resolved by the handler). Surface the
-			// same Operating Protocol + Roster + user Instructions that
-			// issue-bound squad tasks see, so the leader can decide to
-			// delegate before opening the issue.
+			// Squad identity for quick-create tasks (MUL-11485). Keep surfacing
+			// resp.SquadID / resp.SquadName so `--assignee-picker` (and Qoder)
+			// still assign the newly created issue to the squad. Deliberately
+			// do NOT inject Squad Operating Protocol / Roster / Instructions
+			// here: quick-create only files the issue; the real squad-leader
+			// run starts once the squad-assigned issue is created, and THAT
+			// issue-bound claim receives the full leader briefing.
 			if resp.Agent != nil && qc.SquadID != "" {
 				wsUUID, wsErr := util.ParseUUID(qc.WorkspaceID)
 				squadUUID, sqErr := util.ParseUUID(qc.SquadID)
@@ -4829,22 +4907,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						ID:          squadUUID,
 						WorkspaceID: wsUUID,
 					}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
-						// Quick-create has no issue yet — there is no parent
-						// status to own on this turn. Once the leader opens the
-						// issue with the squad as assignee, the issue-bound
-						// claim path above grants ownership.
-						briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, false, leaderNoWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
-						if strings.TrimSpace(resp.Agent.Instructions) == "" {
-							resp.Agent.Instructions = briefing
-						} else {
-							resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + briefing
-						}
-						// Surface the squad identity to the daemon so the
-						// quick-create prompt defaults the new issue's
-						// assignee to the squad, not the leader agent.
 						resp.SquadID = uuidToString(squad.ID)
 						resp.SquadName = squad.Name
-						slog.Debug("injected squad leader briefing for quick-create",
+						slog.Debug("resolved squad ownership for quick-create without leader briefing",
 							"squad_id", uuidToString(squad.ID),
 							"squad_name", squad.Name,
 							"leader_agent_id", resp.Agent.ID,
@@ -4864,6 +4929,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}
 
+	// Ephemeral on-demand workspace skills (MUL-11460): when an authenticated
+	// human member explicitly selects a workspace skill via $skill that is not
+	// permanently enabled on the target agent, mount it for this run only after
+	// verifying the sender's skill-visibility permission.
+	if len(ephemeralSkillCandidates) > 0 {
+		ephemeralCount, ephemeralErr := h.attachClaimEphemeralSkills(
+			r.Context(), task, parseUUID(resp.WorkspaceID), agent.OwnerID, &resp, ephemeralSkillCandidates, useSkillRefs,
+		)
+		if ephemeralErr != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, ephemeralErr)
+		}
+		agentSkillCount += ephemeralCount
+	}
+
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
 	// system prompt that workspace owners set in Settings → General. Inject it
 	// into the brief regardless of task kind (issue / chat / autopilot /
@@ -4878,12 +4957,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if resp.ParentIssue != nil && parentIssueNumber > 0 {
 			resp.ParentIssue.Identifier = service.IssueIdentifier(ws.IssuePrefix, parentIssueNumber)
 		}
-		if ws.Context.Valid {
-			resp.WorkspaceContext = ws.Context.String
-		}
-		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
-		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
-			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		if !isQuickCreateClaim {
+			if ws.Context.Valid {
+				resp.WorkspaceContext = ws.Context.String
+			}
+			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+			}
 		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
@@ -4909,7 +4990,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	} else {
 		parked := make([]string, 0, 2)
 		for _, entry := range entries {
-			if entry.ParksAgent && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed {
+			if issuestatus.ParksAgent(entry) && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed {
 				parked = append(parked, entry.Key)
 			}
 			if entry.IsSystem {
@@ -4925,7 +5006,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				Name:        entry.Name,
 				Category:    issuestatus.WireCategory(entry.Key, entry.Category),
 				Description: entry.Description,
-				ParksAgent:  entry.ParksAgent && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed,
+				ParksAgent:  issuestatus.ParksAgent(entry) && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed,
 			})
 		}
 		resp.ParkedStatusKeys = &parked
@@ -5140,7 +5221,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	outcome = "claimed"
 	buildStart = time.Now()
 
-	resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure := h.buildClaimedTaskResponse(r, task, runtime, runtimeID, runtimeWorkspaceID)
+	resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure := h.buildClaimedTaskResponse(withFirstTurnIssueBudget(r), task, runtime, runtimeID, runtimeWorkspaceID)
 	if failure != nil {
 		outcome = failure.outcome
 		if failure.settled {
@@ -5329,6 +5410,30 @@ func (h *Handler) ResolveTaskSkillBundles(w http.ResponseWriter, r *http.Request
 			"task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to load skill bundles")
 		return
+	}
+
+	// If any requested workspace skill ref was not in the agent's permanent
+	// skill set, check whether this task ephemerally authorized it from a
+	// human member's explicit $skill selection (MUL-11460).
+	missingWorkspaceIDs := make(map[string]bool)
+	for _, ref := range req.Skills {
+		if ref.Source == skillbundle.SourceWorkspace {
+			if _, ok := allowed[service.AgentSkillBundleKey(ref.Source, ref.ID)]; !ok {
+				missingWorkspaceIDs[ref.ID] = true
+			}
+		}
+	}
+	if len(missingWorkspaceIDs) > 0 {
+		ephemeralAllowed, ephemeralErr := h.resolveTaskEphemeralSkillBundles(r.Context(), task, runtime.WorkspaceID, missingWorkspaceIDs)
+		if ephemeralErr != nil {
+			slog.Error("resolve skill bundles: load ephemeral skills failed",
+				"task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID), "error", ephemeralErr)
+			writeError(w, http.StatusInternalServerError, "failed to load skill bundles")
+			return
+		}
+		for k, v := range ephemeralAllowed {
+			allowed[k] = v
+		}
 	}
 
 	resolved := make([]service.AgentSkillData, 0, len(req.Skills))
@@ -6033,33 +6138,15 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		if len(scoped) == 0 {
 			continue
 		}
-		// The first qualifying comment enqueues the follow-up task; later ones
-		// find it AlreadyPending and merge in, so all undelivered comments end
-		// up covered by a single bounded run.
-		//
-		// A BLOCKED replay must not be discarded (#5914, Elon round 8): the slot
-		// can be held by a task that will never see this comment (it predates that
-		// task and is not in its planned ids), so dropping the failure here is
-		// exactly how a promised follow-up is lost. Hand the obligation to that
-		// blocker instead, keeping it alive until some run provably covers it.
-		res := h.enqueueCommentAgentTriggers(ctx, issue, c.ID, scoped)[agentID]
+		// Same-head queued input can coalesce into one follow-up. A blocker at
+		// another head cannot accept it, so retain an independent obligation
+		// until a later run delivers it or the input is withdrawn.
+		res := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: c, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)[agentID]
 		handled := res.status != DispatchBlocked
-		if res.status == DispatchBlocked {
-			headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, task.IssueID)
-			if h.propagateUncoveredCommentObligation(ctx, issue, scoped[0], c.ID, headSha) {
-				handled = true
-				slog.Info("reconcile comments on completion: replay blocked, obligation handed to the active task",
-					"issue_id", uuidToString(task.IssueID), "agent_id", agentID, "comment_id", uuidToString(c.ID))
-			} else {
-				// The slot is held by a DIFFERENT-head queued task: it can neither
-				// cover this comment nor accept it (merging would let an old-head
-				// run consume a new-head request — TEN-356). Today's schema has no
-				// safe place to park the obligation, so surface it loudly rather
-				// than let it disappear quietly.
-				slog.Error("reconcile comments on completion: replay blocked and obligation could not be handed off; comment needs a durable obligation record",
-					"issue_id", uuidToString(task.IssueID), "agent_id", agentID, "comment_id", uuidToString(c.ID),
-					"reason", res.reason)
-			}
+		if !handled {
+			slog.Error("reconcile comments on completion: could not retain input",
+				"issue_id", uuidToString(task.IssueID), "agent_id", agentID,
+				"comment_id", uuidToString(c.ID), "reason", res.reason)
 		}
 		// The replayed agent steer is now an ordinary input of the follow-up;
 		// its failed receipt would otherwise invite a member to resend it.

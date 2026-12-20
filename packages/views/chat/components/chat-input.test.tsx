@@ -1080,6 +1080,23 @@ describe("ChatInput project context", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
   });
 
+  it("keeps steering when a skill link is only inside a blockquote or inline code", () => {
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
+    renderInput(props);
+    const editor = screen.getByTestId("editor");
+
+    fireEvent.change(editor, {
+      target: { value: "> [$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)\n\nPlease ignore the quote" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+
+    fireEvent.change(editor, {
+      target: { value: "Mentioned `[$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)` in code" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+  });
+
   it("keeps Stop available while content is uploading", async () => {
     let resolveUpload!: (value: UploadResult) => void;
     mockApiUploadFile.mockImplementation(

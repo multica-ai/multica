@@ -242,7 +242,7 @@ func seedForeignWorkspace(t *testing.T) string {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, id)
 	})
 	return id
 }

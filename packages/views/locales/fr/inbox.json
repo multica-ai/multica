@@ -153,12 +153,9 @@
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",
-    "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
-    "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
+    "unsubscribed_archived_subtree": "Désabonné avec sous-tâches",
     "undo": "Annuler",
-    "done_archived": "{{label}} marqué comme terminé et archivé",
-    "done_archived_undo_hint": "Annuler rétablit le statut {{status}} et le remet dans la boîte de réception",
-    "done_archived_partial_undo_hint": "Annuler rétablit le statut {{status}}"
+    "done_archived": "Terminé et archivé"
   },
   "kept": {
     "archived": "Archivée",
@@ -197,7 +194,7 @@
     "done_archive_failed": "Impossible de marquer comme terminé",
     "undo_done_archive_failed": "Impossible d’annuler",
     "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
-    "done_archived_partial": "{{label}} marqué comme terminé, mais l’archivage a échoué"
+    "done_archived_partial": "Terminé, échec de l'archivage"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -228,12 +225,18 @@
     "change_time": "Changer l'heure",
     "hours_1": "Dans 1 heure",
     "hours_3": "Dans 3 heures",
-    "today": "Aujourd'hui",
+    "today": "Ce matin",
+    "evening": "Ce soir",
     "tomorrow": "Demain",
     "next_week": "Semaine prochaine",
-    "pick_time": "Choisir une date et une heure…",
-    "picker_title": "Choisir une date et une heure",
-    "picker_back": "Retour",
+    "next_month": "Dans un mois",
+    "input_placeholder": "Essayez lundi, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Date non reconnue. Essayez lundi, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personnaliser...",
+    "picker_title": "Reporter la notification jusqu’au",
+    "previous_month_button": "Mois précédent",
+    "next_month_button": "Mois suivant",
+    "apply": "Appliquer",
     "picker_time": "Heure",
     "picker_hour": "Heure",
     "picker_minute": "Minute",
@@ -252,7 +255,11 @@
     "view_empty": "Rien de reporté",
     "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
     "cancel": "Annuler le report",
-    "toast_cancelled": "Report annulé"
+    "toast_cancelled": "Report annulé",
+    "input_past": "Cette date est passée. Indiquez une date future.",
+    "input_too_far": "Dépasse la limite d’un an. Indiquez une date dans l’année.",
+    "disambiguate_tomorrow_monday": "Demain (début de semaine prochaine)",
+    "disambiguate_following_monday": "Lundi suivant"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",
@@ -279,6 +286,6 @@
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}",
-    "just_done_archived": "{{label}} marqué comme terminé et archivé"
+    "just_done_archived": "Terminé et archivé : {{label}}"
   }
 }

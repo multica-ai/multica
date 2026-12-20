@@ -177,7 +177,7 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 	}
 	h.recordAssistLLMUsage(ctx, workspaceID, sessionID, pgtype.UUID{}, "chat_title", usage)
 
-	title := sanitizeChatTitle(raw)
+	title := sanitizeChatTitle(chatTitleAnswer(raw))
 	if title == "" {
 		// Model returned only quotes/punctuation/whitespace — treat as "no
 		// usable title" and fall back silently to the original.
@@ -226,6 +226,32 @@ func (h *Handler) recordAssistLLMUsage(ctx context.Context, workspaceID, chatSes
 	}); err != nil {
 		slog.Warn("assist llm usage record failed", "purpose", purpose, "error", err)
 	}
+}
+
+// Some gateways include thinking blocks in content. Strip them before the
+// title length cap can discard the answer. A template may supply the opening
+// tag itself, leaving only a closing tag in the response; that bare closing
+// tag counts as the end of reasoning only when a line break (or the end of the
+// reply) follows it, so a one-line title that mentions </think> stays intact.
+// Leading blocks are then peeled in order. Literal tags elsewhere are kept.
+func chatTitleAnswer(raw string) string {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, "<think>") {
+		if before, after, ok := strings.Cut(text, "</think>"); ok && !strings.Contains(before, "<think>") {
+			rest := strings.TrimLeft(after, " \t\r")
+			if rest == "" || strings.HasPrefix(rest, "\n") {
+				text = strings.TrimSpace(rest)
+			}
+		}
+	}
+	for strings.HasPrefix(text, "<think>") {
+		_, answer, ok := strings.Cut(text, "</think>")
+		if !ok {
+			return ""
+		}
+		text = strings.TrimSpace(answer)
+	}
+	return text
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite

@@ -475,6 +475,9 @@ func (c *Client) GenerateTextWithUsage(ctx context.Context, model, systemPrompt,
 	if len(completion.Choices) == 0 {
 		return "", Usage{}, errors.New("llm: upstream returned no choices")
 	}
+	if completion.Choices[0].FinishReason == "length" {
+		return "", Usage{}, errors.New("llm: upstream reached the token limit before completing the text")
+	}
 	return completion.Choices[0].Message.Content, c.usageFromCompletion(model, completion), nil
 }
 

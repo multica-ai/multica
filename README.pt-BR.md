@@ -104,7 +104,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
-- **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** A mesa deles é a sua máquina — um daemon no seu notebook ou servidor na nuvem. O código nunca sai de lá.
+- **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** O daemon executa suas ferramentas no seu notebook ou servidor. Os logs de execução enviados ao Multica podem conter trechos de código.
 
 ## Passe o trabalho adiante.
 
@@ -211,10 +211,11 @@ o runtime que você acabou de conectar, selecione um provedor e dê um nome a el
 **Criar com IA** gerar a configuração a partir de uma descrição. Esse nome é como ele aparece no
 quadro e nos comentários.
 
-**3. Atribua algo a ele.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar a
-execução na sua máquina. Atribuir uma tarefa no **Backlog** não inicia a execução. Quando quiser
-começar, mova a tarefa para **A fazer**. O agente comenta o andamento e move a tarefa para
-**Em revisão** quando terminar.
+**3. Atribua uma tarefa ao agente.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar
+a execução na sua máquina. Em novos espaços de trabalho, o **Backlog** também inicia execuções por
+padrão. Se **Início auto** estiver desativado para o Backlog em **Configurações → Fluxos de trabalho →
+Biblioteca de status**, mova a tarefa para **A fazer** quando quiser começar. O agente comenta o
+andamento e move a tarefa para **Em revisão** ao terminar.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)
 

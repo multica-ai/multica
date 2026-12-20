@@ -41,6 +41,7 @@
     "new_autopilot": "新建自動化",
     "chat_with_agent": "和 AI 代理對話",
     "change_theme": "切換主題...",
+    "cycle_page_width": "切換頁面寬度",
     "send_feedback": "傳送意見回饋",
     "copy_issue_link": "複製任務連結",
     "copy_identifier": "複製識別符號 ({{identifier}})",

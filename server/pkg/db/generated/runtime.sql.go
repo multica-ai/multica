@@ -1305,6 +1305,61 @@ func (q *Queries) ListNonOwnerActiveTasksByRuntimeForUpdate(ctx context.Context,
 	return items, nil
 }
 
+const listOnlinePersonalLocalRuntimes = `-- name: ListOnlinePersonalLocalRuntimes :many
+SELECT ar.id, ar.workspace_id, ar.daemon_id, ar.owner_id, ar.runtime_mode, ar.status, ar.metadata, ar.last_seen_at
+FROM agent_runtime ar
+INNER JOIN member m ON m.workspace_id = ar.workspace_id AND m.user_id = ar.owner_id
+WHERE ar.owner_id = $1
+  AND ar.runtime_mode = 'local'
+  AND ar.status = 'online'
+ORDER BY ar.last_seen_at DESC NULLS LAST, ar.updated_at DESC
+`
+
+type ListOnlinePersonalLocalRuntimesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	DaemonID    pgtype.Text        `json:"daemon_id"`
+	OwnerID     pgtype.UUID        `json:"owner_id"`
+	RuntimeMode string             `json:"runtime_mode"`
+	Status      string             `json:"status"`
+	Metadata    []byte             `json:"metadata"`
+	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
+}
+
+// Online local runtimes owned by a specific user in workspaces they still
+// belong to. Strictly excludes cloud/sandbox runtimes and runtimes owned by
+// any other member (even public/shared ones or workspace admin access).
+// Liveness is read from agent_runtime.status (the liveness authority);
+// last_seen_at only breaks ties.
+func (q *Queries) ListOnlinePersonalLocalRuntimes(ctx context.Context, userID pgtype.UUID) ([]ListOnlinePersonalLocalRuntimesRow, error) {
+	rows, err := q.db.Query(ctx, listOnlinePersonalLocalRuntimes, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOnlinePersonalLocalRuntimesRow{}
+	for rows.Next() {
+		var i ListOnlinePersonalLocalRuntimesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DaemonID,
+			&i.OwnerID,
+			&i.RuntimeMode,
+			&i.Status,
+			&i.Metadata,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeOwnersByDaemon = `-- name: ListRuntimeOwnersByDaemon :many
 SELECT id, owner_id FROM agent_runtime
 WHERE workspace_id = $1 AND daemon_id = $2
@@ -2686,10 +2741,11 @@ INSERT INTO agent_runtime (
     metadata,
     owner_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, provider) WHERE profile_id IS NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -2752,6 +2808,8 @@ type UpsertAgentRuntimeRow struct {
 // member's runtime by re-registering its (daemon_id, provider). Daemon-token
 // registration passes NULL here and NULL owner_id, which keeps the existing
 // owner via the COALESCE below.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 // Built-in runtimes carry no profile_id. The arbiter is the partial unique
 // index from migration 121 (WHERE profile_id IS NULL); the predicate must be
 // spelled out so Postgres selects that partial index, not the custom-runtime
@@ -2808,10 +2866,11 @@ INSERT INTO agent_runtime (
     owner_id,
     profile_id,
     last_seen_at
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, now()
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, daemon_id, profile_id) WHERE profile_id IS NOT NULL
 DO UPDATE SET
     name = EXCLUDED.name,
@@ -2872,7 +2931,8 @@ type UpsertAgentRuntimeWithProfileRow struct {
 // profiles of the same protocol family. provider carries the base runtime
 // identity so ResolveBackend applies its descriptor; profile_id preserves
 // custom-profile provenance. (xmax = 0) AS inserted mirrors UpsertAgentRuntime,
-// and the required_owner_id fence matches it too.
+// and the required_owner_id fence matches it too. So does the workspace
+// write fence (see LockWorkspaceForDelete).
 func (q *Queries) UpsertAgentRuntimeWithProfile(ctx context.Context, arg UpsertAgentRuntimeWithProfileParams) (UpsertAgentRuntimeWithProfileRow, error) {
 	row := q.db.QueryRow(ctx, upsertAgentRuntimeWithProfile,
 		arg.WorkspaceID,

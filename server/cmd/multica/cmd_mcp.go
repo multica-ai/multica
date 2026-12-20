@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -198,7 +199,8 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 	}
 	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes))
+	// A truncated prefix can itself be valid JSON. Read one extra byte to detect overflow.
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes+1))
 	if readErr != nil {
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, fmt.Sprintf("failed to read MCP response: %v", readErr))
@@ -210,17 +212,24 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return nil
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := formatBridgeHTTPError(resp.StatusCode, body)
+	var compact bytes.Buffer
+	var msg string
+	switch {
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		if len(body) > mcpBridgeMaxLineBytes {
+			body = nil
+		}
+		msg = formatBridgeHTTPError(resp.StatusCode, body)
+	case len(body) > mcpBridgeMaxLineBytes:
+		msg = "MCP response exceeds maximum message size"
+	case !utf8.Valid(body) || json.Compact(&compact, body) != nil:
+		msg = "invalid MCP response"
+	}
+	if msg != "" {
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, msg)
 		}
-		return fmt.Errorf("%s", msg)
-	}
-
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return nil
+		return errors.New(msg)
 	}
 
 	// Record MCP traffic for the run's tool-read attribution log. tools/list
@@ -234,7 +243,7 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 				Tools []json.RawMessage `json:"tools"`
 			} `json:"result"`
 		}
-		if json.Unmarshal(trimmed, &envelope) == nil {
+		if json.Unmarshal(body, &envelope) == nil {
 			schema, _ := json.Marshal(envelope.Result.Tools)
 			cli.RecordToolRead(cli.ToolReadRecord{
 				Command:        "mcp tools/list",
@@ -261,11 +270,6 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		})
 	}
 
-	// Ensure single-line JSON output on stdout for newline-delimited stdio MCP framing.
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, trimmed); err != nil {
-		compact.Write(trimmed)
-	}
 	compact.WriteByte('\n')
 	if _, err := writer.Write(compact.Bytes()); err != nil {
 		return err

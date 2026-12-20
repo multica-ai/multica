@@ -98,6 +98,7 @@ export type {
   RuntimeRateLimitWindow,
   RuntimeRateLimits,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   RuntimeUsageByAgent,
   DashboardUsageDaily,
   DashboardUsageByAgent,

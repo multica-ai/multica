@@ -1102,7 +1102,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
   if (isLoading) {
     return shell(
       <Skeleton className="h-4 w-32" />,
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className={OBJECT_PAGE_BODY}>
         <div className="flex items-center gap-3">
           <Skeleton className="size-12 rounded-xl" />
           <div className="space-y-1.5">
@@ -1237,7 +1237,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
         </ObjectPanelSection>
       }
     >
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className={OBJECT_PAGE_BODY}>
         {autopilot.pause_reason === "agent_runtime_required" && (
           <div
             role="status"

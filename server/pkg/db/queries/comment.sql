@@ -538,6 +538,20 @@ WHERE c.id = (SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1);
 -- Centralizing this here means every comment entrypoint inherits both
 -- guarantees regardless of what a caller passes. The "Updated date" sort and
 -- the daemon GC TTL both read updated_at, so this consistency is load-bearing.
+--
+-- The issue row lock is also this statement's workspace write fence (see
+-- LockWorkspaceForDelete): teardown locks every issue of the workspace
+-- FOR UPDATE before it deletes comments, and no issue can be created while it
+-- runs, so a comment either commits before that lock or finds its issue gone.
+-- Taking the workspace row here as well would lock issue then workspace, the
+-- opposite of teardown's order.
+--
+-- parent_id has no foreign key to lean on (MUL-11572): a reply takes the FOR
+-- KEY SHARE lock on its parent that the key used to take, after the issue
+-- (the issue -> comment order every comment mutation shares), and is not
+-- written once the parent is gone. The deleting transaction holds the issue,
+-- so such a reply only gets here after it commits; it then gets
+-- pgx.ErrNoRows, though the issue touch above has already run.
 WITH touched_issue AS (
     UPDATE issue SET
         updated_at = now(),
@@ -549,6 +563,11 @@ WITH touched_issue AS (
     INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, id)
     SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
+    WHERE sqlc.narg(parent_id)::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM comment parent
+        WHERE parent.id = sqlc.narg(parent_id) AND parent.workspace_id = ti.workspace_id
+        FOR KEY SHARE
+    )
     RETURNING *
 )
 SELECT inserted_comment.*, touched_issue.revision AS issue_revision,
@@ -628,6 +647,79 @@ WITH locked_issue AS MATERIALIZED (
         suppressed_agent_ids = CASE WHEN target.content IS DISTINCT FROM $2
                                     THEN sqlc.narg(suppressed_agent_ids)::uuid[]
                                     ELSE comment.suppressed_agent_ids END,
+        revision = comment.revision + CASE WHEN target.did_change THEN 1 ELSE 0 END,
+        updated_at = CASE WHEN target.did_change THEN now() ELSE comment.updated_at END
+    FROM target
+    WHERE comment.id = target.id
+    RETURNING comment.id, comment.issue_id, comment.author_type, comment.author_id,
+              comment.content, comment.type, comment.created_at, comment.updated_at,
+              comment.parent_id, comment.workspace_id, comment.resolved_at,
+              comment.resolved_by_type, comment.resolved_by_id, comment.pinned_at,
+              comment.pinned_by_type, comment.pinned_by_id, comment.source_task_id,
+              comment.quick_action_id, comment.via_plugin_id, comment.actor_source, comment.actor_source_label, comment.revision,
+              comment.deleted_at, comment.question, comment.question_answer,
+              comment.question_answered_at, comment.question_answer_comment_id, target.did_change
+), withdrawn_inputs AS (
+    DELETE FROM comment_delivery_obligation obligation
+    USING updated_comment
+    WHERE updated_comment.did_change
+      AND obligation.comment_id = updated_comment.id
+      AND obligation.workspace_id = updated_comment.workspace_id
+), touched_issue AS (
+    UPDATE issue
+    SET revision = issue.revision + 1,
+        last_activity_at = GREATEST(COALESCE(issue.last_activity_at, issue.updated_at), now())
+    FROM updated_comment
+    WHERE updated_comment.did_change
+      AND issue.id = updated_comment.issue_id
+      AND issue.workspace_id = updated_comment.workspace_id
+    RETURNING issue.id, issue.revision, issue.updated_at, issue.last_activity_at
+)
+SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type,
+       updated_comment.author_id, updated_comment.content, updated_comment.type,
+       updated_comment.created_at, updated_comment.updated_at, updated_comment.parent_id,
+       updated_comment.workspace_id, updated_comment.resolved_at,
+       updated_comment.resolved_by_type, updated_comment.resolved_by_id,
+       updated_comment.pinned_at, updated_comment.pinned_by_type, updated_comment.pinned_by_id,
+       updated_comment.source_task_id, updated_comment.quick_action_id,
+       updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
+       updated_comment.deleted_at, updated_comment.question, updated_comment.question_answer,
+       updated_comment.question_answered_at, updated_comment.question_answer_comment_id,
+       COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
+       (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
+       (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
+FROM updated_comment;
+
+-- name: RewriteComment :one
+-- Replaces comment text and any structured question/answer JSON in place
+-- (used by secret redaction). Holds the same issue -> comment lock order and
+-- revision CAS as UpdateComment, but does not withdraw delivery obligations
+-- since redaction cleans text without altering agent triggers.
+WITH locked_issue AS MATERIALIZED (
+    SELECT issue.id
+    FROM issue
+    JOIN comment ON comment.issue_id = issue.id
+                AND comment.workspace_id = issue.workspace_id
+    WHERE comment.id = $1
+    FOR UPDATE OF issue
+), issue_fence AS MATERIALIZED (
+    SELECT count(*) AS locked_count FROM locked_issue
+), target AS MATERIALIZED (
+    SELECT comment.*,
+           ROW(comment.content, comment.question, comment.question_answer) IS DISTINCT FROM
+               ROW($2, sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb) AS did_change
+    FROM comment
+    CROSS JOIN issue_fence
+    WHERE comment.id = $1
+      AND issue_fence.locked_count >= 0
+      AND comment.deleted_at IS NULL
+      AND revision = sqlc.arg(expected_revision)::bigint
+    FOR UPDATE OF comment
+), updated_comment AS (
+    UPDATE comment SET
+        content = $2,
+        question = sqlc.narg(question)::jsonb,
+        question_answer = sqlc.narg(question_answer)::jsonb,
         revision = comment.revision + CASE WHEN target.did_change THEN 1 ELSE 0 END,
         updated_at = CASE WHEN target.did_change THEN now() ELSE comment.updated_at END
     FROM target
@@ -806,9 +898,11 @@ WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
 
 -- name: DeleteLeafComment :one
--- Removes a comment that has no replies. The NOT EXISTS guard keeps this
--- statement from ever reaching the legacy parent_id cascade: a comment with a
--- reply is tombstoned instead, never deleted with its replies.
+-- Removes a comment that has no replies. The NOT EXISTS guard keeps a comment
+-- with a reply from being deleted with its replies: it is tombstoned instead.
+-- The delete transaction holds the comment's issue, which every reply insert
+-- updates first, so no reply can appear behind the check. The caller removes
+-- the comment's attachments, reactions and task references (MUL-11572).
 DELETE FROM comment
 WHERE comment.id = @id AND comment.workspace_id = @workspace_id
   AND NOT EXISTS (SELECT 1 FROM comment child WHERE child.parent_id = comment.id)

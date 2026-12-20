@@ -47,10 +47,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | アプリのデフォルト | ログレベル |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 終了シグナル受信後、グレースフルシャットダウンを開始するまでの待機時間 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | オフラインのランタイムが処理中の作業を失敗させずに再接続できる猶予時間。`150s` 未満は `150s` に補正されます |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（無効） | 分フィールドに 0 または 30 を含むオートパイロットのスケジュール（`0 9 * * *`、`*/30 * * * *` など）を分散させ、一斉に開始しないようにします。各スケジュールは予定時刻から一定時間遅れて実行され、その遅延はトリガー ID から決まる `0` からこの値までの固定値です。それ以外の分のスケジュールは予定どおりに実行されます。`4m` のような Go の duration を指定します |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（無効） | cron の分フィールドに 0 または 30 を含むスケジュールでは、毎回トリガー ID に基づく固定の遅延が加わります。遅延は 0 以上、指定した Go の duration（例 `4m`）未満です。ほかのスケジュールには適用されません。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web と Desktop がワークスペースごとにローカル検索インデックスを保持します。コメントの合計が 16 MiB を超えるタスクはコメントなしでインデックスされるため、ローカル検索ではそれらのコメントの内容は見つかりません。`off` にするとクライアントはサーバー経由の検索に切り替わります |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 分析ページで 365 日の期間を有効にします。1 年分の集計クエリがデータベースに重い場合は `off` にしてください |
-| `FF_AGENT_QUESTIONS` | `on` | 新しいタスクの指示に `multica issue question ask` で質問カードを投稿する方法を追加します。`off` にすると説明だけが省かれ、エージェントは引き続き質問を投稿でき、メンバーは回答できます。 |
 
 Kubernetes で shutdown hold を設定する場合、`terminationGracePeriodSeconds` は hold と実際のシャットダウンにかかる時間の合計より大きくしてください。
 
@@ -249,7 +248,7 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
-| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |
+| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | [Git 連携](/vcs-integration)と Webhook 用の Base64 エンコードされた 32 バイトの鍵（`openssl rand -base64 32`）。有効な鍵がないと、連携が表示されても **Connect** は無効です。 |
 | キーローテーション | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`（`LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）を無停止でローテーションするための旧 32 バイト base64 キー（任意）。サーバーは現在のキーで暗号化し、新旧どちらのキーの暗号文も復号できます |
 | テーマストア | `MULTICA_THEME_REGISTRY_URL` | 公式レジストリの fork など、別のレジストリの `index.json`。[テーマと外観](/themes#セルフホスト)を参照 |
 

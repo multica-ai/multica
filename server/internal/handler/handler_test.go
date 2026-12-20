@@ -213,10 +213,10 @@ func cleanupHandlerTestFixture(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, handlerTestWorkspaceSlug); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, handlerTestWorkspaceSlug); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, handlerTestEmail); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteUserByEmail, handlerTestEmail); err != nil {
 		return err
 	}
 	return nil
@@ -249,6 +249,13 @@ func setWorkspaceIssuePrefixForTest(t *testing.T, prefix string) {
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `UPDATE workspace SET issue_prefix = $1 WHERE id = $2`, previous, testWorkspaceID)
 	})
+}
+
+// Refresh the fixture just before claiming. The suite-wide runtime's initial
+// heartbeat can expire before tests reach the claim path.
+func refreshClaimFixtureHeartbeat(t *testing.T, runtimeID string) {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, runtimeID)
 }
 
 func handlerTestRuntimeID(t *testing.T) string {
@@ -2290,7 +2297,7 @@ func TestCreateWorkspaceUsesRequestedSlug(t *testing.T) {
 	ctx := context.Background()
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2311,7 +2318,7 @@ func TestCreateWorkspaceSlugConflictReturnsConflict(t *testing.T) {
 	retriedSlug := handlerTestWorkspaceSlug + "-2"
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, retriedSlug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, retriedSlug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2433,11 +2440,11 @@ func TestVerifyCode(t *testing.T) {
 			workspaces, listErr := testHandler.Queries.ListWorkspaces(ctx, user.ID)
 			if listErr == nil {
 				for _, workspace := range workspaces {
-					_ = testHandler.Queries.DeleteWorkspace(ctx, workspace.ID)
+					testPool.Exec(ctx, testutil.DeleteWorkspaceByID, workspace.ID)
 				}
 			}
 		}
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Send code first
@@ -2535,7 +2542,7 @@ func TestVerifyCodeAcceptsConfiguredDevCodeOutsideProduction(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2668,7 +2675,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Send code

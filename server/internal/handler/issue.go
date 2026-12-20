@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -342,6 +343,13 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // after commit.
 func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
+		// UpdateIssue writes nothing when the new parent was deleted after the
+		// caller checked it (MUL-11573): tell that apart from a stale revision.
+		if _, parentErr := q.GetIssue(ctx, params.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+			return db.Issue{}, nil, errIssueParentGone
+		}
+	}
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
 	}
@@ -2782,8 +2790,6 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
 	needs := allIssueDetailReadNeeds()
 	if len(fields) > 0 {
 		needs = issueDetailReadNeeds{
@@ -2794,68 +2800,14 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 			Attachments:   slices.Contains(fields, "attachments"),
 		}
 	}
-	detail := h.readIssueDetail(r.Context(), issue, needs)
-	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
-	if detailLabels == nil {
-		detailLabels = []LabelResponse{}
-	}
-	resp.Labels = &detailLabels
-
-	if writeQueryCancellation(w, r, detail.dependentsErr) {
-		return
-	}
-	if detail.dependentsErr != nil {
-		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
-	} else {
-		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
-		resp.Blocking = &blocking
-	}
-
-	if writeQueryCancellation(w, r, detail.reactionsErr) {
-		return
-	}
-	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
-		for i, rx := range detail.reactions {
-			resp.Reactions[i] = issueReactionToResponse(rx)
-		}
-	}
-
-	if writeQueryCancellation(w, r, detail.attachmentsErr) {
-		return
-	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, mode)
-		}
-	}
-
-	if needs.SourceContext {
-		var sourceContext *sourceContextDetailResponse
-		err := detail.sourceContextErr
-		if err == nil {
-			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
-		}
-		if err == nil {
-			resp.SourceContext = sourceContext
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			if writeQueryCancellation(w, r, err) {
-				return
-			}
-			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-			// The frozen context is part of the issue's execution contract, not an
-			// optional decoration. Returning a successful detail response without it
-			// would let agents run with silently incomplete instructions.
-			writeError(w, http.StatusInternalServerError, "failed to load issue source context")
+	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
 			return
 		}
+		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
+		return
 	}
-
-	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
 	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
@@ -2878,6 +2830,84 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// errIssueSourceContext is issueDetailResponse failing to load the issue's
+// source context, without which the detail is not answered.
+var errIssueSourceContext = errors.New("load issue source context")
+
+// issueDetailResponse renders GetIssue's response body, before the opt-in
+// pinned comments and any field projection, for an issue already authorized
+// for a reader whose hidden projects are hidden. r supplies the context, the
+// log attributes and the blocker viewer (withBlockerViewer). It fails only on
+// a read the client abandoned, which writeQueryCancellation recognizes, or on
+// errIssueSourceContext; any other optional read that fails leaves its field
+// out. The daemon claim renders a run's first-turn issue through it too
+// (MUL-11514), so an agent reads the same record either way.
+func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
+	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
+	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue, needs)
+	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
+	if detailLabels == nil {
+		detailLabels = []LabelResponse{}
+	}
+	resp.Labels = &detailLabels
+
+	if isQueryCancellation(r, detail.dependentsErr) {
+		return IssueResponse{}, detail.dependentsErr
+	}
+	if detail.dependentsErr != nil {
+		// Leave the key out rather than claim nothing waits on this issue.
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
+	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
+		resp.Blocking = &blocking
+	}
+
+	if isQueryCancellation(r, detail.reactionsErr) {
+		return IssueResponse{}, detail.reactionsErr
+	}
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
+			resp.Reactions[i] = issueReactionToResponse(rx)
+		}
+	}
+
+	if isQueryCancellation(r, detail.attachmentsErr) {
+		return IssueResponse{}, detail.attachmentsErr
+	}
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
+			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+		}
+	}
+
+	if needs.SourceContext {
+		var sourceContext *sourceContextDetailResponse
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+		}
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if isQueryCancellation(r, err) {
+				return IssueResponse{}, err
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			return IssueResponse{}, errIssueSourceContext
+		}
+	}
+
+	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+	return resp, nil
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
@@ -4194,6 +4224,10 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
+// errIssueParentGone reports an update whose new parent was deleted between
+// the handler's check and the write.
+var errIssueParentGone = errors.New("parent issue not found in this workspace")
+
 // errIssueDescriptionRevisionConflict: a description written from a
 // description_base_revision that is no longer current, without the live
 // session that could merge it.
@@ -4738,9 +4772,23 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeRevisionConflict(w, "issue_description", prevIssue.ID, *req.DescriptionBaseRevision, prevIssue.DescriptionRevision)
 			return
 		}
+		if errors.Is(err, errIssueParentGone) {
+			writeError(w, http.StatusBadRequest, errIssueParentGone.Error())
+			return
+		}
+		// UpdateIssue writes nothing when the project it moves the issue to
+		// was deleted after the check above (MUL-11572).
+		if errors.Is(err, pgx.ErrNoRows) && params.ProjectID.Valid && params.ProjectID != prevIssue.ProjectID {
+			if _, getErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+				ID: params.ProjectID, WorkspaceID: prevIssue.WorkspaceID,
+			}); isNotFound(getErr) {
+				writeError(w, http.StatusBadRequest, "project not found in this workspace")
+				return
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
-			if reloadErr == nil {
+			if reloadErr == nil && current.Revision != *req.ExpectedRevision {
 				writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
 				return
 			}
@@ -5097,12 +5145,16 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-	// Fail any linked autopilot runs before delete (ON DELETE SET NULL clears issue_id).
+	// Fail any linked autopilot runs before delete (DeleteIssueDependents clears issue_id).
 	_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
 
 	deleteResult, err := h.deleteIssueAndCollectAttachmentURLs(r.Context(), issue, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete issue")
+		return
+	}
+	if len(deleteResult.Gone) > 0 {
+		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
 
@@ -5134,6 +5186,9 @@ type issueDeleteResult struct {
 	// ClearedDuplicates lost their duplicate mark because their original was
 	// deleted. They stay cancelled.
 	ClearedDuplicates []clearedDuplicate
+	// Gone are the issues a concurrent delete removed first. Nothing was done
+	// for them; the rest of the batch was deleted.
+	Gone []pgtype.UUID
 }
 
 // clearedDuplicate pairs a duplicate whose mark a delete cleared with the
@@ -5147,16 +5202,32 @@ func (h *Handler) deleteIssueAndCollectAttachmentURLs(ctx context.Context, issue
 	return h.deleteIssuesAndCollectAttachmentURLs(ctx, []db.Issue{issue}, excludedIssueIDs)
 }
 
+// deleteIssuesAndCollectAttachmentURLs deletes the issues in one transaction,
+// all or none, together with every row that names them; no foreign key does
+// any of it (MUL-11573).
+//
+// The transaction holds the workspace's issue-blocker graph lock from start to
+// commit, and every issue delete and blocker edit in the workspace waits for
+// it. So the issues' tasks, which with their transcripts are most of what an
+// issue delete removes, go first, outside it: purgeIssueTasks deletes them a
+// committed page at a time. What the transaction itself deletes per issue is
+// a fixed set of index lookups on the issue's own rows, plus any task written
+// since the purge, which deleteOwnerTasks sweeps under the issue's lock.
 func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issues []db.Issue, excludedIssueIDs []pgtype.UUID) (issueDeleteResult, error) {
 	sort.Slice(issues, func(i, j int) bool {
 		return uuidToString(issues[i].ID) < uuidToString(issues[j].ID)
 	})
+	if err := h.purgeIssueTasks(ctx, issues); err != nil {
+		return issueDeleteResult{}, err
+	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return issueDeleteResult{}, fmt.Errorf("begin issue delete: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	var cancelledAppRequests []db.AppActionRequest
+	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
 		if err = qtx.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID); err != nil {
 			return issueDeleteResult{}, err
@@ -5167,7 +5238,13 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	for _, issue := range issues {
 		if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
 			ID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		}); err != nil {
+		}); errors.Is(err, pgx.ErrNoRows) {
+			// Another delete held the graph lock this one waited for and took
+			// the issue. Failing would roll back the rest of the batch after
+			// purgeIssueTasks already removed their tasks.
+			result.Gone = append(result.Gone, issue.ID)
+			continue
+		} else if err != nil {
 			return issueDeleteResult{}, fmt.Errorf("lock issue for delete: %w", err)
 		}
 		detached, err := qtx.DetachDirectChildIssues(ctx, db.DetachDirectChildIssuesParams{
@@ -5185,6 +5262,21 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		for _, duplicate := range cleared {
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
+		}
+		// An app request outlives the run that made it, but not its issue:
+		// approving it later would run the call for work that is gone.
+		withdrawn, err := qtx.CancelPendingAppActionRequestsForIssue(ctx, db.CancelPendingAppActionRequestsForIssueParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue app requests: %w", err)
+		}
+		cancelledAppRequests = append(cancelledAppRequests, withdrawn...)
+		if h.ConnectedApps != nil {
+			// Issue deletion also removes the inbox rows used to identify recipients.
+			if err := teamNoticeHolders.Capture(ctx, qtx, withdrawn); err != nil {
+				return issueDeleteResult{}, fmt.Errorf("capture team request notification holders: %w", err)
+			}
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
 		if err != nil {
@@ -5228,14 +5320,72 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
-		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
-			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
+		if err := deleteIssueRows(ctx, qtx, issue); err != nil {
+			return issueDeleteResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
 	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
+	}
 	return result, nil
+}
+
+// deleteIssueRows deletes a locked issue (LockIssueForDelete) and every row
+// that names it. The issue's FOR UPDATE lock is the write fence: each writer
+// of these rows takes FOR KEY SHARE on the issue first, so none can add a row
+// between these statements and the commit.
+func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+	if err := deleteOwnerTasks(ctx, qtx, issueTaskOwner, issue.ID); err != nil {
+		return fmt.Errorf("delete issue tasks: %w", err)
+	}
+	if err := qtx.DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue dependents: %w", err)
+	}
+	if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue: %w", err)
+	}
+	return nil
+}
+
+// purgeIssueTasks deletes the tasks of issues that are about to be deleted, a
+// keyset page per committed transaction, before the delete transaction takes
+// the issue-blocker graph lock. The tasks were already cancelled
+// (CancelTasksForIssue). Pages stay deleted if the delete then fails: the
+// issues are still there without their task history, and deleting them again
+// finishes the job, as with a workspace (purgeWorkspaceBulkData).
+func (h *Handler) purgeIssueTasks(ctx context.Context, issues []db.Issue) error {
+	ids := make([]pgtype.UUID, len(issues))
+	for i, issue := range issues {
+		ids[i] = issue.ID
+	}
+	owners, err := h.Queries.ListIssueOwnersWithTasks(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("list issues with tasks: %w", err)
+	}
+	for _, issueID := range owners {
+		if err := purgeOwnerTasks(ctx, issueTaskOwner, issueID, h.inTaskPurgeBatch); err != nil {
+			return fmt.Errorf("purge issue tasks: %w", err)
+		}
+	}
+	return nil
+}
+
+// inTaskPurgeBatch runs one page of purgeIssueTasks in its own transaction.
+// Unlike inWorkspaceDeleteBatch it leaves the delete triggers on: the usage
+// rollups of the deleted tasks stay, and must be marked for recomputation.
+func (h *Handler) inTaskPurgeBatch(ctx context.Context, run func(*db.Queries) error) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin task purge batch: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := run(h.Queries.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // publishIssueSnapshots broadcasts issue:updated for issues a delete rewrote:
@@ -5710,6 +5860,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				skip(issueID, identifier, skipErr.code, skipErr.message)
 				continue
 			}
+			if errors.Is(err, errIssueParentGone) {
+				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)
 			skip(issueID, identifier, "write_failed", "failed to write this issue")
 			continue
@@ -5959,13 +6113,27 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.deleteS3Objects(r.Context(), deleteResult.AttachmentURLs)
+	// An issue a concurrent delete took first is reported like one that was
+	// not found up front; that delete announced it.
+	gone := make(map[string]bool, len(deleteResult.Gone))
+	for _, id := range deleteResult.Gone {
+		gone[uuidToString(id)] = true
+	}
+	for i, result := range results {
+		if result.Outcome == batchOutcomeDeleted && gone[result.IssueID] {
+			results[i] = batchIssueResult{IssueID: result.IssueID, Outcome: batchOutcomeSkipped, Code: "not_found", Message: "issue not found"}
+		}
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	for _, issue := range issues {
+		if gone[uuidToString(issue.ID)] {
+			continue
+		}
 		h.publish(protocol.EventIssueDeleted, workspaceID, actorType, actorID, map[string]any{"issue_id": uuidToString(issue.ID), "project_id": uuidToPtr(issue.ProjectID)})
 	}
 	h.publishIssueSnapshots(r.Context(), deleteResult.DetachedChildren, actorType, actorID)
 	h.publishClearedDuplicates(r.Context(), deleteResult.ClearedDuplicates, actorType, actorID)
-	deleted := len(issues)
+	deleted := len(issues) - len(deleteResult.Gone)
 
 	slog.Info("batch delete issues", append(logger.RequestAttrs(r), "count", deleted)...)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "results": results})

@@ -244,7 +244,7 @@ describe("InboxEmptyState", () => {
       },
     });
     const { nav, qc } = renderEmpty();
-    expect(screen.getByText("Marked MUL-9 as done and archived")).toBeInTheDocument();
+    expect(screen.getByText("Completed and archived MUL-9")).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));

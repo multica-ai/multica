@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -55,7 +56,7 @@ func insertRateLimitUser(t *testing.T, pool *pgxpool.Pool) string {
 	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Rate Limit', $1) RETURNING id`, email).Scan(&id); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, id) })
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), testutil.DeleteUserByID, id) })
 	return id
 }
 
@@ -71,7 +72,7 @@ func insertRateLimitWorkspace(t *testing.T, pool *pgxpool.Pool, members ...strin
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1`, id)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, id)
 	})
 	for _, userID := range members {
 		if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, id, userID); err != nil {

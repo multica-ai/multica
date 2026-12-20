@@ -615,6 +615,10 @@
     "metadata_description": "Datos de clave-valor que registran los agentes y las integraciones para coordinar el flujo de trabajo.",
     "section_load_failed_retry": "No se ha podido cargar. Reintentar",
     "quick_jump_label": "Navegación rápida",
+    "scroll_to_top": "Volver arriba",
+    "scroll_to_bottom": "Ir al final",
+    "already_at_top": "Ya estás arriba",
+    "already_at_bottom": "Ya estás al final",
     "description_nav_label": "Descripción de la tarea",
     "sub_issues_nav_progress": "{{done}}/{{total}} completadas",
     "thread_nav_show_replies_one": "Mostrar {{count}} respuesta",
@@ -937,6 +941,26 @@
       "tooltip_title": "Publicado mediante MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver registro MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 pase interno · {{from}} asignó a {{to}}",
+      "single_leader": "1 pase interno · {{from}} devolvió a {{to}}",
+      "single_to": "1 pase interno · {{from}} pasó a {{to}}",
+      "single_generic": "1 pase interno · {{from}}",
+      "group_rounds_one": "{{count}} pase interno · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_rounds_other": "{{count}} pases internos · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_pair_one": "{{count}} pase interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} pases internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} pase interno",
+      "group_generic_other": "{{count}} pases internos",
+      "collapse_bar": "Contraer · {{summary}}",
+      "show_all_one": "Mostrar proceso ({{count}})",
+      "show_all_other": "Mostrar proceso ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Contraer proceso",
+      "minimap_folded_one": "{{count}} pase interno (contraído)",
+      "minimap_folded_other": "{{count}} pases internos (contraídos)"
     }
   },
   "reply": {
@@ -1630,7 +1654,9 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Elegir en el calendario"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1663,7 +1689,7 @@
     "not_merged_action": "Quitar",
     "issue_disabled": "El auto-completado está desactivado para esta tarea",
     "issue_disabled_action": "Activar",
-    "unlinked_moved": "{{pr}} eliminado. Todos los PR restantes están fusionados, así que la tarea pasó a {{status}}.",
+    "unlinked_moved": "{{pr}} eliminado · pasó a {{status}}",
     "waiting_to_one": "Pasa a {{status}} cuando {{prs}} se fusione",
     "waiting_to_other": "Pasa a {{status}} cuando {{prs}} se fusionen",
     "all_merged_to": "Todos los PR fusionados. El próximo PR fusionado mueve esta tarea a {{status}}.",

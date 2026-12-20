@@ -85,7 +85,7 @@ var inboxSnoozeCmd = &cobra.Command{
 	Short: "Snooze issues until a time",
 	Long: "Snooze the issue of each notification id (a UUID from `inbox list --output json`) — or any visible issue passed via --issue <key-or-UUID>, even when it is not in your inbox — until a time, as Snooze does in the app. Snoozing a snoozed issue changes its time.\n\n" +
 		"An issue with no notifications in your inbox gets a standalone reminder that appears at that time. Ordinary updates wait until the snooze ends. A direct mention or assignment to you can bring the issue back early.\n\n" +
-		"--until takes an RFC 3339 time, a duration from now (30m, 3h, 1d, 1w), or \"tomorrow\" (9:00 local time). Like the app, a snooze of a day or more made between 22:00 and 6:00 comes back at 9:00. The time must be within a year.\n\n" +
+		"--until takes an RFC 3339 time, a duration from now (30m, 3h, 1d, 1w), or natural language such as \"tomorrow\", \"monday\", \"fri 3pm\", \"next friday\", \"next week\", \"dec 25\", or \"2026-12-25\" (9:00 local time when no clock time is given). Like the app, a snooze of a day or more made between 22:00 and 6:00 comes back at 9:00. The time must be within a year.\n\n" +
 		inboxAccessNote,
 	RunE: runInboxSnooze,
 }
@@ -128,7 +128,7 @@ func registerInboxArchiveFlags(cmd *cobra.Command) {
 
 func registerInboxSnoozeFlags(cmd *cobra.Command) {
 	cmd.Flags().String("issue", "", "Snooze this issue even if it is not in your inbox (issue key or UUID)")
-	cmd.Flags().String("until", "", "When the issue comes back: RFC 3339 time, 30m, 3h, 1d, 1w, or tomorrow")
+	cmd.Flags().String("until", "", "When the issue comes back: RFC 3339, duration (30m, 3h, 1d, 1w), or natural date/time (monday, fri 3pm, next friday, 2026-12-25)")
 	registerInboxOutputFlag(cmd)
 }
 
@@ -905,27 +905,358 @@ func runInboxUnsnooze(cmd *cobra.Command, args []string) error {
 	return runInboxItemWrites(cmd, args, inboxWriteResult{Action: "unsnooze"}, "unsnoozed", postInboxItem("unsnooze", body))
 }
 
-var inboxRelativeTime = regexp.MustCompile(`^(\d+)\s*([mhdw])$`)
+var (
+	inboxRelativeTime = regexp.MustCompile(`^(\d+)\s*([mhdw])$`)
+	inboxClockTimeRe  = regexp.MustCompile(`^(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$`)
+	inboxISODateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(.+))?$`)
+	inboxSlashDateRe  = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})(?:\s+(.+))?$`)
+	inboxMonthDayRe   = regexp.MustCompile(`^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:\s+(.+))?$`)
+	inboxDayMonthRe   = regexp.MustCompile(`^(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s+(\d{4}))?(?:\s+(.+))?$`)
+	inboxWeekdayRe    = regexp.MustCompile(`^(?:(this|next)\s+)?(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?)(?:\s+(.+))?$`)
+	inboxRelDayRe     = regexp.MustCompile(`^(today|tonight|tomorrow|tom|tmr|tmrw)(?:\s+(.+))?$`)
+	inboxAnchorRe     = regexp.MustCompile(`^(next week|next month|weekend|this weekend|eod|end of day|eow|end of week|eom|end of month)(?:\s+(.+))?$`)
+)
 
 // Mirrors the app's snooze presets (packages/core/inbox/snooze.ts): a day or
 // more keeps the clock time, except at night, when it lands in the morning.
 const (
 	inboxMorningHour    = 9
+	inboxEveningHour    = 18
 	inboxNightStartHour = 22
 	inboxNightEndHour   = 6
 )
 
-// parseInboxTime reads an RFC 3339 time, "tomorrow" (9:00 local), or a
-// duration such as 30m, 3h, 1d or 1w. Durations count forward from now, or
-// backward when back is set.
+var inboxWeekdayMap = map[string]time.Weekday{
+	"sun": time.Sunday, "sunday": time.Sunday,
+	"mon": time.Monday, "monday": time.Monday,
+	"tue": time.Tuesday, "tues": time.Tuesday, "tuesday": time.Tuesday,
+	"wed": time.Wednesday, "weds": time.Wednesday, "wednesday": time.Wednesday,
+	"thu": time.Thursday, "thur": time.Thursday, "thurs": time.Thursday, "thursday": time.Thursday,
+	"fri": time.Friday, "friday": time.Friday,
+	"sat": time.Saturday, "saturday": time.Saturday,
+}
+
+var inboxMonthMap = map[string]time.Month{
+	"jan": time.January, "january": time.January,
+	"feb": time.February, "february": time.February,
+	"mar": time.March, "march": time.March,
+	"apr": time.April, "april": time.April,
+	"may": time.May,
+	"jun": time.June, "june": time.June,
+	"jul": time.July, "july": time.July,
+	"aug": time.August, "august": time.August,
+	"sep": time.September, "sept": time.September, "september": time.September,
+	"oct": time.October, "october": time.October,
+	"nov": time.November, "november": time.November,
+	"dec": time.December, "december": time.December,
+}
+
+func parseInboxClockTail(raw string, implicitEvening bool) (hour, minute int, ok bool) {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "at "))
+	switch s {
+	case "morning":
+		return inboxMorningHour, 0, true
+	case "noon", "midday":
+		return 12, 0, true
+	case "afternoon":
+		return 14, 0, true
+	case "evening", "tonight", "eod":
+		return inboxEveningHour, 0, true
+	case "night":
+		return 20, 0, true
+	case "midnight":
+		return 0, 0, true
+	}
+	m := inboxClockTimeRe.FindStringSubmatch(s)
+	if m == nil || (m[2] == "" && m[3] == "" && !implicitEvening) {
+		return 0, 0, false
+	}
+	h, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	minVal := 0
+	if m[2] != "" {
+		minVal, err = strconv.Atoi(m[2])
+		if err != nil || minVal < 0 || minVal > 59 {
+			return 0, 0, false
+		}
+	}
+	if m[3] != "" {
+		if h < 1 || h > 12 {
+			return 0, 0, false
+		}
+		h %= 12
+		if m[3] == "pm" {
+			h += 12
+		}
+	} else if implicitEvening && h >= 1 && h <= 11 {
+		h += 12
+	}
+	if h < 0 || h > 23 {
+		return 0, 0, false
+	}
+	return h, minVal, true
+}
+
+func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
+	loc := now.Location()
+	// Reject both invalid calendar dates (e.g. Feb 30) and DST spring-forward
+	// skipped wall times (e.g. 2027-03-14 02:30 in America/New_York).
+	buildDay := func(y int, m time.Month, d, h, minVal int) (time.Time, bool) {
+		t := time.Date(y, m, d, h, minVal, 0, 0, loc)
+		if t.Year() != y || t.Month() != m || t.Day() != d || t.Hour() != h || t.Minute() != minVal {
+			return time.Time{}, false
+		}
+		return t, true
+	}
+	buildOffsetDay := func(offsetDays, h, minVal int) (time.Time, bool) {
+		y, mo, d := now.AddDate(0, 0, offsetDays).Date()
+		return buildDay(y, mo, d, h, minVal)
+	}
+
+	if m := inboxRelDayRe.FindStringSubmatch(value); m != nil {
+		offset := 0
+		h, minVal := inboxMorningHour, 0
+		implicitEvening := m[1] == "tonight"
+		switch m[1] {
+		case "tonight":
+			h = inboxEveningHour
+		case "tomorrow", "tom", "tmr", "tmrw":
+			offset = 1
+		}
+		if m[2] != "" {
+			var ok bool
+			h, minVal, ok = parseInboxClockTail(m[2], implicitEvening)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		return buildOffsetDay(offset, h, minVal)
+	}
+
+	if m := inboxWeekdayRe.FindStringSubmatch(value); m != nil {
+		targetDow, ok := inboxWeekdayMap[m[2]]
+		if !ok {
+			return time.Time{}, false
+		}
+		h, minVal := inboxMorningHour, 0
+		if m[3] != "" {
+			h, minVal, ok = parseInboxClockTail(m[3], false)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		todayDow := int(now.Weekday())
+		target := int(targetDow)
+		var diff int
+		if m[1] == "next" {
+			todayISO := todayDow
+			if todayISO == 0 {
+				todayISO = 7
+			}
+			targetISO := target
+			if targetISO == 0 {
+				targetISO = 7
+			}
+			diff = 7 - todayISO + targetISO
+		} else {
+			diff = (target - todayDow + 7) % 7
+			if diff == 0 {
+				t, ok := buildOffsetDay(0, h, minVal)
+				if !ok || !t.After(now) {
+					diff = 7
+				}
+			}
+		}
+		return buildOffsetDay(diff, h, minVal)
+	}
+
+	if m := inboxAnchorRe.FindStringSubmatch(value); m != nil {
+		var tailH, tailM int
+		hasTail := false
+		if m[2] != "" {
+			var ok bool
+			tailH, tailM, ok = parseInboxClockTail(m[2], false)
+			if !ok {
+				return time.Time{}, false
+			}
+			hasTail = true
+		}
+		pickTime := func(defH int) (int, int) {
+			if hasTail {
+				return tailH, tailM
+			}
+			return defH, 0
+		}
+		switch m[1] {
+		case "next week":
+			mon := (1 - int(now.Weekday()) + 7) % 7
+			if mon < 2 {
+				mon += 7
+			}
+			h, minVal := pickTime(inboxMorningHour)
+			return buildOffsetDay(mon, h, minVal)
+		case "next month":
+			y, mo, d := now.Date()
+			nextMonthAnchor := time.Date(y, mo+1, 1, 0, 0, 0, 0, loc)
+			last := time.Date(nextMonthAnchor.Year(), nextMonthAnchor.Month()+1, 0, 0, 0, 0, 0, loc).Day()
+			if d > last {
+				d = last
+			}
+			h, minVal := pickTime(inboxMorningHour)
+			return buildDay(nextMonthAnchor.Year(), nextMonthAnchor.Month(), d, h, minVal)
+		case "weekend", "this weekend":
+			sat := (6 - int(now.Weekday()) + 7) % 7
+			if sat == 0 {
+				sat = 7
+			}
+			h, minVal := pickTime(inboxMorningHour)
+			return buildOffsetDay(sat, h, minVal)
+		case "eod", "end of day":
+			h, minVal := pickTime(inboxEveningHour)
+			t, ok := buildOffsetDay(0, h, minVal)
+			if !ok || !t.After(now) {
+				return buildOffsetDay(1, h, minVal)
+			}
+			return t, true
+		case "eow", "end of week":
+			fri := (5 - int(now.Weekday()) + 7) % 7
+			h, minVal := pickTime(inboxEveningHour)
+			if fri == 0 {
+				t, ok := buildOffsetDay(0, h, minVal)
+				if !ok || !t.After(now) {
+					fri = 7
+				}
+			}
+			return buildOffsetDay(fri, h, minVal)
+		case "eom", "end of month":
+			y, mo, _ := now.Date()
+			last := time.Date(y, mo+1, 0, 0, 0, 0, 0, loc).Day()
+			h, minVal := pickTime(inboxMorningHour)
+			t, ok := buildDay(y, mo, last, h, minVal)
+			if !ok || !t.After(now) {
+				nextMonthAnchor := time.Date(y, mo+1, 1, 0, 0, 0, 0, loc)
+				nextLast := time.Date(nextMonthAnchor.Year(), nextMonthAnchor.Month()+1, 0, 0, 0, 0, 0, loc).Day()
+				return buildDay(nextMonthAnchor.Year(), nextMonthAnchor.Month(), nextLast, h, minVal)
+			}
+			return t, true
+		}
+	}
+
+	if m := inboxISODateRe.FindStringSubmatch(value); m != nil {
+		y, _ := strconv.Atoi(m[1])
+		mo, _ := strconv.Atoi(m[2])
+		d, _ := strconv.Atoi(m[3])
+		h, minVal := inboxMorningHour, 0
+		if m[4] != "" {
+			var ok bool
+			h, minVal, ok = parseInboxClockTail(m[4], false)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		return buildDay(y, time.Month(mo), d, h, minVal)
+	}
+
+	if m := inboxSlashDateRe.FindStringSubmatch(value); m != nil {
+		mo, _ := strconv.Atoi(m[1])
+		d, _ := strconv.Atoi(m[2])
+		h, minVal := inboxMorningHour, 0
+		if m[3] != "" {
+			var ok bool
+			h, minVal, ok = parseInboxClockTail(m[3], false)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		y := now.Year()
+		t, ok := buildDay(y, time.Month(mo), d, h, minVal)
+		if !ok {
+			return time.Time{}, false
+		}
+		if !t.After(now) {
+			t, ok = buildDay(y+1, time.Month(mo), d, h, minVal)
+		}
+		return t, ok
+	}
+
+	if m := inboxMonthDayRe.FindStringSubmatch(value); m != nil {
+		mo := inboxMonthMap[m[1]]
+		d, _ := strconv.Atoi(m[2])
+		h, minVal := inboxMorningHour, 0
+		if m[4] != "" {
+			var ok bool
+			h, minVal, ok = parseInboxClockTail(m[4], false)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		explicitYear := m[3] != ""
+		y := now.Year()
+		if explicitYear {
+			y, _ = strconv.Atoi(m[3])
+		}
+		t, ok := buildDay(y, mo, d, h, minVal)
+		if !ok {
+			return time.Time{}, false
+		}
+		if !explicitYear && !t.After(now) {
+			t, ok = buildDay(y+1, mo, d, h, minVal)
+		}
+		return t, ok
+	}
+
+	if m := inboxDayMonthRe.FindStringSubmatch(value); m != nil {
+		d, _ := strconv.Atoi(m[1])
+		mo := inboxMonthMap[m[2]]
+		h, minVal := inboxMorningHour, 0
+		if m[4] != "" {
+			var ok bool
+			h, minVal, ok = parseInboxClockTail(m[4], false)
+			if !ok {
+				return time.Time{}, false
+			}
+		}
+		explicitYear := m[3] != ""
+		y := now.Year()
+		if explicitYear {
+			y, _ = strconv.Atoi(m[3])
+		}
+		t, ok := buildDay(y, mo, d, h, minVal)
+		if !ok {
+			return time.Time{}, false
+		}
+		if !explicitYear && !t.After(now) {
+			t, ok = buildDay(y+1, mo, d, h, minVal)
+		}
+		return t, ok
+	}
+
+	if h, minVal, ok := parseInboxClockTail(value, false); ok {
+		t, ok := buildOffsetDay(0, h, minVal)
+		if !ok || !t.After(now) {
+			return buildOffsetDay(1, h, minVal)
+		}
+		return t, true
+	}
+
+	return time.Time{}, false
+}
+
+// parseInboxTime reads an RFC 3339 time, a duration such as 30m, 3h, 1d or 1w,
+// or (when back is false) natural expressions like "tomorrow", "monday",
+// "fri 3pm", "next week", "dec 25", or "2026-12-25". Durations count forward
+// from now, or backward when back is set.
 func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(value))), " ")
 	if t, err := time.Parse(time.RFC3339, strings.ToUpper(value)); err == nil {
 		return t, nil
 	}
-	if value == "tomorrow" && !back {
-		y, m, d := now.AddDate(0, 0, 1).Date()
-		return time.Date(y, m, d, inboxMorningHour, 0, 0, 0, now.Location()), nil
+	if !back {
+		if t, ok := parseInboxNaturalFuture(value, now); ok {
+			return t, nil
+		}
 	}
 	match := inboxRelativeTime.FindStringSubmatch(value)
 	if match == nil {
@@ -935,7 +1266,7 @@ func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
 			}
 			return now.Add(d), nil
 		}
-		return time.Time{}, fmt.Errorf("%q is not an RFC 3339 time, a duration such as 30m, 3h, 1d or 1w, or tomorrow", value)
+		return time.Time{}, fmt.Errorf("%q is not an RFC 3339 time, a duration such as 30m, 3h, 1d or 1w, or a natural date/time such as tomorrow, monday, fri 3pm, or 2026-12-25", value)
 	}
 	n, err := strconv.Atoi(match[1])
 	if err != nil || n <= 0 {

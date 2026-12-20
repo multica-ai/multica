@@ -20,7 +20,7 @@ For example, if a computer has both Claude Code and Codex installed and is conne
 
 The AI coding tools a local runtime invokes, those tools' own login credentials, and your local code directories all stay on the connected computer. The Multica server does not execute commands on behalf of local tools, and it does not automatically upload your entire working directory.
 
-So the team can collaborate, the server stores issues, comments, agent configuration, run context, run records, and the results agents write back. That content can include code snippets or other project context an agent chose to read and include in its replies.
+So the team can collaborate, the server stores issues, comments, agent configuration, run context, run records, and the results agents write back. The daemon sends tool inputs and output previews to the server for the [execution log](/tasks). A file read or a `git diff` can put code in that log even if the agent never quotes it in a reply.
 
 <Callout type="warning">
 "Local execution" does not mean every secret exists only on this machine. An agent's custom environment variables and MCP configuration are stored on the server, and their display is limited by the sensitive-value rules; custom environment variables are sent to the runtime at execution time.
@@ -31,7 +31,7 @@ So the team can collaborate, the server stores issues, comments, agent configura
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop starts the daemon automatically; no extra command is needed.
+Multica Desktop starts the daemon automatically; no extra command is needed. If the local daemon exits before it finishes starting, Desktop can retry once it confirms the process is gone.
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ The daemon runs in the background by default. Common commands:
 | `multica daemon restart` | Restart the daemon and re-detect local tools |
 | `multica daemon stop` | Stop the daemon |
 | `multica daemon start --foreground` | Run in the current terminal, for debugging |
+
+If the daemon stops responding, `multica daemon stop --force` waits for a graceful shutdown before forcing it to exit. On macOS and Linux, after a forced exit the CLI tries to stop the agent process groups recorded for that daemon and reports an error if it cannot confirm cleanup. After a crash, the daemon checks for leftover groups on startup before recovering runs.
 
 To place run workspaces on another disk, persist a root for the current profile with `multica config set workspaces_root <path>`, or pass `--workspaces-root <path>` to `daemon start` or `daemon restart`. The flag overrides `MULTICA_WORKSPACES_ROOT`, which overrides the profile config. Existing run directories are not moved when the root changes.
 
@@ -95,8 +97,15 @@ The registered command is `multica daemon start --foreground` for that profile, 
 - On Windows, the daemon inherits the environment of the user signing in; add agent CLI directories to your Windows user `PATH` so the daemon can find them at login. On macOS and Linux, the login session receives only the `PATH` captured from your shell at `enable` time (and refreshed when Multica rewrites the entry); other exported variables (API keys, `HTTPS_PROXY`, and so on) do not carry over. Persist daemon settings with `multica config set` and put other variables in your user environment.
 - A systemd user unit starts at login. To start at boot without logging in, run `loginctl enable-linger <username>` as the `enable` output suggests.
 - `multica daemon stop` stops the running daemon but keeps the registration.
+- On macOS, and on Linux with a systemd user unit, the registered entry brings the daemon back after a CLI update and after the daemon exits unexpectedly. A LaunchAgent registered by an older CLI starts doing this after your next login.
 - If a file Multica did not create already sits at that location (your own systemd unit, for example), `enable` and `disable` refuse to modify it.
 - A daemon launched by Desktop is managed by Desktop; `daemon start` neither hints nor refreshes a registration for it.
+
+### Restarting the CLI daemon [#restarting-cli]
+
+On **Runtimes**, open your machine and choose **Restart CLI**. Only the owner can restart a single online CLI process that supports this action. The daemon checks your login before stopping and reloads the profile from disk on startup. All workspaces sharing the process briefly disconnect. You can cancel while waiting for runs to finish. A queued request expires after 30 minutes.
+
+Use the terminal guide for an older, offline or ambiguous daemon. If you changed environment variables in another terminal, run `multica daemon restart` there with the same `--profile` and startup flags. Check `multica daemon status --output json` before and after. Wait for zero active tasks first, then verify the new PID and `running`. If the page cannot confirm the restart, check status before retrying. Review registration and fallback commands, then start a new run to verify third-party routing.
 
 ### Updating the CLI from Runtimes [#updating-cli]
 
@@ -133,7 +142,7 @@ Once a limit is reached, new runs keep queueing. Adjust a single agent's concurr
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
-For Claude Code and Codex runtimes, the runtime's page also shows **Limits**: how much of the plan's 5-hour session and weekly windows the CLI account has used, when each resets, and whether usage is running ahead of the time elapsed. The CLI reports these while it runs tasks, so the numbers are as of the runtime's latest run. API-key accounts have no plan limits to show.
+For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time. You can inspect remaining quota from the bottom status bar (**Quota** — showing your own online runtimes by default, with offline and workspace-shared runtimes in **Others**), the runtime list, or a runtime's detail page. Claude Code updates from rate-limit events emitted while running tasks; Codex, Antigravity (`agy` 1.5.22+), and Grok CLI are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier `agy` builds skip background quota checks. API-key accounts have no plan limits to show.
 
 ## Local MCP configuration [#local-mcp]
 
@@ -215,7 +224,7 @@ The record directory can therefore still appear in `multica daemon disk-usage --
 
 ### Shared repository cache
 
-The daemon keeps one bare-repository cache per workspace repository, under `.repos/<workspace-id>/` in the workspaces root. Runs of the same workspace on this computer share it: each checkout creates a git worktree from the cache and only fetches new commits instead of cloning again. Codex runs on Linux and Windows are the exception and get a standalone clone with `.git` inside the work directory, because Codex's workspace-write sandbox leaves Git metadata outside the work directory read-only.
+The daemon keeps one bare-repository cache per workspace repository, under `.repos/<workspace-id>/` in the workspaces root. Runs of the same workspace on this computer share it: each checkout creates a git worktree from the cache and only fetches new commits instead of cloning again. Fresh checkouts of a full commit ID already present in the cache skip the remote fetch, so `origin/*` may lag behind the remote until `git fetch origin` runs. Codex runs on Linux and Windows are the exception and get a standalone clone with `.git` inside the work directory, because Codex's workspace-write sandbox leaves Git metadata outside the work directory read-only.
 
 New cache directory names use up to 16 ASCII characters from the repository name plus a 12-character hash, keeping long remote URLs from lengthening Git's metadata paths on Windows. During sync or checkout, an existing cache moves to the short name if no registered worktrees remain after pruning stale entries and the destination does not exist. Its contents are preserved without cloning again. Caches with registered worktrees keep their original paths so linked checkouts continue working. If migration fails, the daemon logs a warning and continues using the existing cache; a later attempt can retry.
 

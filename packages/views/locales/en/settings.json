@@ -199,6 +199,10 @@
       "quick": "Create with agent",
       "manual": "Manual create",
       "unsupported": "Not available when creating with an agent"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Fold internal squad handoffs",
+      "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines. The opening comment, @mentions of people, questions, active or failed runs, and final replies stay expanded."
     }
   },
   "appearance": {
@@ -368,9 +372,17 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "content_width": {
+      "title": "Page width",
+      "description": "Reading width on issues, docs, chat, and detail pages. Narrow panes tighten automatically.",
+      "standard": "Standard",
+      "wide": "Wide",
+      "full": "Full",
+      "switched_toast": "Page width: {{width}}"
+    },
     "density": {
       "title": "Density",
-      "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
+      "description": "Row height in lists, search, and sidebar, plus board and detail-page spacing.",
       "compact": "Compact",
       "default": "Default",
       "comfortable": "Comfortable"
@@ -435,6 +447,10 @@
       "toggleRightSidebar": {
         "label": "Toggle right sidebar",
         "description": "Available on pages with a right sidebar."
+      },
+      "cyclePageWidth": {
+        "label": "Cycle page width",
+        "description": "Switch reading width between Standard, Wide, and Full across detail pages."
       },
       "toggleChat": {
         "label": "Toggle chat window",
@@ -1653,6 +1669,7 @@
       "restarting": "Restarting daemon",
       "restarting_description": "Runtimes will be back online in a few seconds.",
       "view_logs": "View logs",
+      "start_local": "Start local daemon",
       "managed_externally": "Managed outside the app",
       "restart": "Restart",
       "stop": "Stop",
