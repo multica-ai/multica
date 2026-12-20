@@ -912,13 +912,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// here and the prompt response is still covered: this send happens first.
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
+		turnPrompt, _ := opts.promptForSession(prompt, resumeLanded)
 		streamingCurrentTurn.Store(true)
 		// Steering opens only once the prompt is on the wire and closes as soon
 		// as it answers; see hermesSupplementSession.
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
+				{"type": "text", "text": opts.turnText(turnPrompt+mcpDropNotice, resumeLanded)},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -2807,18 +2808,6 @@ func extractACPProvenanceSessionID(result json.RawMessage) string {
 		return ""
 	}
 	return strings.TrimSpace(r.Meta.Hermes.SessionProvenance.ACPSessionID)
-}
-
-// hermesTurnText prepends the caller's continuity notice when this task meant
-// to continue a conversation but the resume landed on a fresh session. Same
-// contract as the codex backend's codexTurnInput: the notice is empty whenever
-// the daemon's own prompt already carries it, so a turn can never pay for the
-// paragraph twice.
-func hermesTurnText(prompt string, resumeExpected, resumeLanded bool, notice string) string {
-	if resumeExpected && !resumeLanded {
-		return notice + prompt
-	}
-	return prompt
 }
 
 // buildHermesSessionParams constructs the params map for the ACP `session/new`
