@@ -19,6 +19,10 @@ import { useNewProjectDraftResetOnWorkspaceChange } from "@/data/stores/new-proj
 import { useChatSessionPickerResetOnWorkspaceChange } from "@/data/stores/chat-session-picker-store";
 import { useT } from "@/lib/i18n";
 
+// A screen that throws inside a workspace shows Retry and a way back to the
+// inbox instead of taking down the whole app.
+export { WorkspaceErrorBoundary as ErrorBoundary } from "@/components/workspace-error-boundary";
+
 /**
  * Shared Stack.Screen options for every iOS formSheet-presented sheet route.
  *
@@ -91,7 +95,7 @@ function RealtimeSubscriptions() {
 
 /**
  * Workspace context layout. Reads the slug from the URL (the route is the
- * source of truth — see apps/mobile/CLAUDE.md "Behavioral parity"), validates
+ * source of truth), validates
  * membership against the workspaces list, then syncs id+slug into the
  * Zustand store so ApiClient.fetch can read the slug synchronously when
  * injecting the X-Workspace-Slug header.

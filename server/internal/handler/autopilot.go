@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -840,7 +841,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Title == "" {
+	if strings.TrimSpace(req.Title) == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
@@ -854,6 +855,9 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" {
 		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+		return
+	}
+	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, "")) {
 		return
 	}
 	if req.IssueTitleTemplate != nil {
@@ -897,10 +901,6 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.projectIsArchived(r.Context(), h.Queries, projectID, wsUUID) {
-		writeProjectArchived(w)
-		return
-	}
 
 	// Parse before insert so a malformed payload doesn't open a transaction.
 	subscribers, ok := parseAutopilotSubscribers(w, req.Subscribers)
@@ -922,6 +922,10 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// either this save commits first and revocation prunes it, or revocation
 	// commits first and this save rejects the departed subscriber.
 	if !h.lockAndValidateAutopilotSubscribers(w, r, qtx, subscribers, wsUUID) {
+		return
+	}
+
+	if !lockAutopilotProject(w, r, qtx, projectID, wsUUID) {
 		return
 	}
 
@@ -1106,15 +1110,30 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		ProjectID:          prev.ProjectID,
 	}
 	if req.Title != nil {
+		if strings.TrimSpace(*req.Title) == "" {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
 		params.Title = pgtype.Text{String: *req.Title, Valid: true}
 	}
 	if req.Status != nil {
+		if s := *req.Status; s != "active" && s != "paused" && s != "archived" {
+			writeError(w, http.StatusBadRequest, "status must be active, paused or archived")
+			return
+		}
 		params.Status = pgtype.Text{String: *req.Status, Valid: true}
 	}
 	if req.ExecutionMode != nil {
+		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" {
+			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+			return
+		}
 		params.ExecutionMode = pgtype.Text{String: *req.ExecutionMode, Valid: true}
 	}
 	if _, ok := rawFields["description"]; ok {
+		if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, prev.Description.String)) {
+			return
+		}
 		params.Description = ptrToText(req.Description)
 	}
 	if _, ok := rawFields["issue_title_template"]; ok {
@@ -1218,8 +1237,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
-	if (projectChanged || resuming) && h.projectIsArchived(r.Context(), qtx, params.ProjectID, prev.WorkspaceID) {
-		writeProjectArchived(w)
+	if (projectChanged || resuming) && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
@@ -1244,8 +1262,12 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
 	}
+	// Deleting the project clears project_id without touching updated_at,
+	// so compare it too: writing back the snapshot's project_id would point
+	// the autopilot at a project that no longer exists (MUL-11572).
 	if lockedPrev.UpdatedAt.Valid != prev.UpdatedAt.Valid ||
-		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) {
+		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) ||
+		lockedPrev.ProjectID != prev.ProjectID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "the autopilot changed while it was being edited; reload and try again.",
 			"code":  "autopilot_update_conflict",
@@ -1493,12 +1515,6 @@ func (h *Handler) AddAutopilotCollaborator(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	// Only workspace members can be granted access — agents already reach
-	// autopilots through their own dispatch path, not this grant list.
-	if !h.isWorkspaceEntity(r.Context(), "member", req.UserID, workspaceID) {
-		writeError(w, http.StatusBadRequest, "user_id must be a member of this workspace")
-		return
-	}
 
 	// granted_by is the audit record of who widened access. A grant outlives the
 	// run that made it, so it must name the human who authorized it rather than
@@ -1506,12 +1522,45 @@ func (h *Handler) AddAutopilotCollaborator(w http.ResponseWriter, r *http.Reques
 	grantedByUUID := actor.UserID
 	grantedBy := uuidToString(grantedByUUID)
 
-	if _, err := h.Queries.AddAutopilotCollaborator(r.Context(), db.AddAutopilotCollaboratorParams{
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	// Member removal prunes grants under this lock; taking it before the
+	// membership check keeps a concurrent grant from landing behind the prune.
+	if err := qtx.LockSubscriberWrites(r.Context(), db.LockSubscriberWritesParams{
+		WorkspaceID: ap.WorkspaceID,
+		UserID:      targetUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	// Only workspace members can be granted access — agents already reach
+	// autopilots through their own dispatch path, not this grant list.
+	if _, err := qtx.LockActiveMember(r.Context(), db.LockActiveMemberParams{
+		UserID:      targetUUID,
+		WorkspaceID: ap.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusBadRequest, "user_id must be a member of this workspace")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	if _, err := qtx.AddAutopilotCollaborator(r.Context(), db.AddAutopilotCollaboratorParams{
 		AutopilotID: ap.ID,
 		UserType:    "member",
 		UserID:      targetUUID,
 		GrantedBy:   grantedByUUID,
 	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to grant access")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to grant access")
 		return
 	}
@@ -1942,15 +1991,31 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	prev, err := h.Queries.GetAutopilotTrigger(r.Context(), triggerUUID)
-	if err != nil || uuidToString(prev.AutopilotID) != uuidToString(ap.ID) {
-		writeError(w, http.StatusNotFound, "trigger not found")
-		return
-	}
-
 	var req UpdateAutopilotTriggerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Merge omitted fields and decide whether to republish against the same
+	// locked row. A concurrent edit may have committed while we waited.
+	prev, err := qtx.LockAutopilotTriggerForUpdate(r.Context(), db.LockAutopilotTriggerForUpdateParams{
+		ID: triggerUUID, AutopilotID: ap.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "trigger not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
 		return
 	}
 
@@ -1980,6 +2045,10 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
 	}
 	if req.CronExpression != nil {
+		if prev.Kind == "schedule" && *req.CronExpression == "" {
+			writeError(w, http.StatusBadRequest, "cron_expression is required for schedule triggers")
+			return
+		}
 		params.CronExpression = pgtype.Text{String: *req.CronExpression, Valid: true}
 	}
 	if req.Timezone != nil {
@@ -2039,14 +2108,6 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	}
 
 	userID := uuidToString(actor.UserID)
-
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update trigger")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
 	trigger, err := qtx.UpdateAutopilotTrigger(r.Context(), params)
 	if err != nil {
@@ -2148,7 +2209,26 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// No foreign key cleans up after the trigger (MUL-11570). Delete it first:
+	// CreateAutopilotRun and CreateWebhookDelivery take FOR KEY SHARE on it, so
+	// once this holds the row no new run or delivery can name it, and one that
+	// locked it earlier has committed before the statements below read.
+	// autopilot_id routes both through the autopilot's index.
 	if err := qtx.DeleteAutopilotTrigger(r.Context(), triggerUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DetachAutopilotRunsFromTrigger(r.Context(), db.DetachAutopilotRunsFromTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DeleteWebhookDeliveriesForTrigger(r.Context(), db.DeleteWebhookDeliveriesForTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
 		return
 	}
@@ -2349,7 +2429,12 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 		// full payload from GetAutopilotRun.
 		resp[i] = runToResponseSlim(run)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runs": resp, "total": len(resp)})
+	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to count runs")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": resp, "total": total})
 }
 
 // GetAutopilotRun returns a single run including its full trigger_payload.
@@ -2445,7 +2530,11 @@ func (h *Handler) TriggerAutopilot(w http.ResponseWriter, r *http.Request) {
 	if idempotencyKey == "" {
 		idempotencyKey = service.NewRequestIdempotencyKey()
 	}
-	run, reasonCode, err := h.AutopilotService.DispatchAutopilotManualWithKey(r.Context(), autopilot, pgtype.UUID{}, nil, invokerUserID, idempotencyKey)
+	startedBy := service.ManualRunStartedByMember
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actorType == "agent" {
+		startedBy = service.ManualRunStartedByAgent
+	}
+	run, reasonCode, err := h.AutopilotService.DispatchAutopilotManualWithKey(r.Context(), autopilot, pgtype.UUID{}, nil, invokerUserID, idempotencyKey, startedBy)
 	if err != nil {
 		var quotaErr *service.AutopilotQuotaExceededError
 		if errors.As(err, &quotaErr) {

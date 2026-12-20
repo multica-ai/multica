@@ -1,0 +1,41 @@
+---
+title: Áreas mantidas pela comunidade
+description: Quais partes do Multica são mantidas por colaboradores da comunidade, o que isso significa em termos de suporte e como relatar um problema nessas áreas.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+A maior parte do Multica é construída e suportada pela equipe principal. Algumas áreas foram contribuídas por voluntários que permaneceram como seus mantenedores. Essas áreas entram em todas as versões lançadas, mas não têm SLA oficial de suporte.
+
+Esta página é a lista oficial. Consulte-a para saber do que você depende antes de estruturar um fluxo de trabalho sobre uma dessas áreas; ela também credita pelo nome as pessoas que contribuíram com esse trabalho.
+
+## O que significa ser mantido pela comunidade
+
+**Com o que nos comprometemos.** A área entra em todas as versões. A equipe principal mantém o código compilando e seus testes passando durante refatorações de camadas compartilhadas, e encaminha problemas nessa área para os respectivos mantenedores.
+
+**O que não podemos prometer.** Não usamos essas plataformas no dia a dia, portanto não conseguimos validar o comportamento na plataforma real. Um bug que exija acesso real à plataforma depende da disponibilidade de um voluntário, o que significa que não há garantia de tempo de resposta.
+
+**Como uma área é descontinuada.** Se uma área quebrar de um jeito que não conseguimos corrigir sem acesso real, e nenhuma correção surgir após algumas versões, podemos descontinuá-la em vez de deixá-la quebrada silenciosamente. Essa regra protege tanto os mantenedores quanto você: um voluntário que fique sem tempo ou siga para outros projetos não deve uma correção a ninguém.
+
+## As áreas
+
+| Área | Código | Mantenedores | Desde | Status |
+| --- | --- | --- | --- | --- |
+| [Integração de chat com DingTalk](/dingtalk-bot-integration) | `server/internal/integrations/dingtalk` | [@yyclaw](https://github.com/yyclaw) | 2026-08 | Ativo |
+| [Integração de chat com WeCom](/channels) | `server/internal/integrations/wecom` | [@seacen](https://github.com/seacen) | 2026-08 | Ativo |
+| [Integração de chat com Telegram](/telegram-bot-integration) | `server/internal/integrations/telegram` | [@pseudoyu](https://github.com/pseudoyu) | 2026-11 | Ativo |
+| [Integração de chat com WeChat](/weixin-bot-integration) | `server/internal/integrations/weixin` | [@luxuze](https://github.com/luxuze) | 2026-11 | Ativo |
+
+Esta lista muda apenas quando a responsabilidade por uma área muda. Tudo o que não está listado aqui é mantido pela equipe principal.
+
+## Como relatar um problema em uma dessas áreas
+
+<Callout type="warning">
+Abra uma [issue no GitHub](https://github.com/multica-ai/multica/issues). Por favor, não envie DM nem mencione com `@` um mantenedor diretamente. Eles concordaram em ser o primeiro ponto de contato para questões que **nós** encaminhamos, não uma central de suporte que qualquer pessoa possa acionar diretamente.
+</Callout>
+
+O formulário de issue tem um campo **Area**. Preenchê-lo é o que nos permite encaminhar o relato para o mantenedor certo.
+
+## Tornando-se mantenedor
+
+Se você contribuir com uma nova integração ou outra área substancial, teremos essa conversa com você antes do merge: com o que nos comprometemos, o que pediríamos a você e a regra de descontinuação acima. Recusar não é problema: isso altera apenas como a área é rotulada e não tem efeito sobre a aprovação do merge.

@@ -56,17 +56,16 @@ const opencodeInterruptTimeout = 5 * time.Second
 // trade-off the reasoning check already makes, and strictly better than
 // regressing working 1.x profiles on a guess.
 func opencodeUsesV2Contract(cfg Config) bool {
-	if !cfg.BuiltinRuntime {
-		return false
-	}
-	// parseSemver scans for a semver token anywhere in the string, which is what
-	// this needs: 2.x reports `opencode v2.0.10` where 1.x reports a bare
-	// `1.18.31`, and extractVersionLine keeps whichever whole line it matched.
-	version, err := parseSemver(strings.TrimSpace(cfg.CLIVersion))
-	if err != nil {
-		return false
-	}
-	return version.Major >= 2
+	return cfg.BuiltinRuntime && OpenCodeVersionIsV2OrLater(cfg.CLIVersion)
+}
+
+// OpenCodeVersionIsV2OrLater reports whether the detected OpenCode CLI
+// version is 2.x or later. An unrecognized version returns false.
+func OpenCodeVersionIsV2OrLater(cliVersion string) bool {
+	// OpenCode 2.x reports "opencode v2.0.10" while 1.x reports a bare
+	// "1.18.31". parseSemver accepts both forms.
+	version, err := parseSemver(cliVersion)
+	return err == nil && version.Major >= 2
 }
 
 // opencodeModelArg folds a thinking level into the model string for the 2.x
@@ -105,10 +104,10 @@ func opencodeModelArg(model, thinkingLevel string) (string, bool) {
 // is the *composed* set, and only one of its sources is the agent's own column:
 // the daemon also folds in the workspace MCP servers bound to the agent (at
 // claim), the task's integration/Composio servers and the plugin-hook tool
-// server (at run), and the runtime's own servers on top of those. A task whose
-// agent has no MCP configuration at all still arrives here with a non-empty
-// config, so an error telling the operator to edit agent.mcp_config would point
-// at a field that may be empty already and would not release the task.
+// server (at run). A task whose agent has no MCP configuration at all still
+// arrives here with a non-empty config, so an error telling the operator to
+// edit agent.mcp_config would point at a field that may be empty already and
+// would not release the task.
 //
 // 2.x honours no environment channel for config — OPENCODE_CONFIG_CONTENT (the
 // 1.x channel), OPENCODE_CLI_CONFIG_CONTENT, OPENCODE_CONFIG and

@@ -404,12 +404,16 @@ func TestStartDshProfileProvision_RunsAtMostOnce(t *testing.T) {
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(readRecord(t, record), "plugin --profile multica add") {
+		if !d.dshInstallInFlight.Load() {
+			got := readRecord(t, record)
+			if count := strings.Count(got, "args=plugin --profile multica add "); count != 1 {
+				t.Fatalf("install invocation count = %d, want 1; recorded %q", count, got)
+			}
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("the install never ran; recorded %q", readRecord(t, record))
+	t.Fatalf("the install did not finish; recorded %q", readRecord(t, record))
 }
 
 func TestStartDshProfileProvision_UnconfiguredNeverStarts(t *testing.T) {
@@ -534,6 +538,22 @@ func TestKickAgentDiscovery_NonBlockingAndCollapsing(t *testing.T) {
 	// A zero-value Daemon (tests build one directly) has no channel and must
 	// not panic or block.
 	(&Daemon{}).kickAgentDiscovery()
+}
+
+func TestDshProfileWithExplicitHomeOnly(t *testing.T) {
+	root := pinnedDshHome(t)
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+
+	installMulticaProfile(t, root)
+	if !dshMulticaProfilePresent() {
+		t.Error("installed profile under DSH_HOME was reported missing")
+	}
+
+	writeDshProfileManifest(t, root, `{"dsh":{"profile":{"bundles":["dsh-profile-multica"]}}}`)
+	if !dshMulticaProfileNeedsMigration() {
+		t.Error("legacy profile under DSH_HOME was not protected from automatic installation")
+	}
 }
 
 // The discovery loop polls this every tick to decide whether to force a round.

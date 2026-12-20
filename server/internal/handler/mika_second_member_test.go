@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // addSecondWorkspaceMember creates another member of the handler test
@@ -25,7 +26,7 @@ func addSecondWorkspaceMember(t *testing.T, email string) string {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE creator_id = $1`, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 
 	if _, err := testPool.Exec(ctx, `

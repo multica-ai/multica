@@ -1,8 +1,7 @@
 /**
  * Mirror of `packages/views/agents/components/tabs/task-failure.ts:REASON_LABEL`.
  *
- * Why mirror: mobile cannot import from packages/views per the apps/mobile
- * CLAUDE.md sharing rule. Only the human copy is mobile-owned.
+ * Why mirror: mobile does not import from packages/views; only the human copy is mobile-owned.
  *
  * Keyed by the raw wire value rather than a closed enum, same as the web map:
  * `failure_reason` is an open string that grows as classifier rules land, and
@@ -29,6 +28,8 @@ export const REASONS = new Set([
   "runtime_reconnect_timeout",
   "runtime_recovery",
   "timeout",
+  "cleanup_unconfirmed",
+  "cleanup_blocked",
   "iteration_limit",
   "agent_blocked",
   "api_invalid_request",
@@ -45,6 +46,7 @@ export const REASONS = new Set([
   "agent_error.provider_capacity_or_rate_limit",
   "agent_error.provider_server_error",
   "agent_error.provider_network",
+  "agent_error.provider_content_filter",
 
   // Agent process side — agent / runner.
   "agent_error.process_failure",
@@ -62,6 +64,7 @@ export const REASONS = new Set([
   "codex_resume_oversized",
   "idle_watchdog",
   "local_directory_error",
+  "local_directory_missing",
   "cancelled",
 
   // Coarse values, still present on historical rows.

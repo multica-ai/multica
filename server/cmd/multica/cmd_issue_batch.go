@@ -77,6 +77,8 @@ type issueBatchResult struct {
 	Outcome    string `json:"outcome"`
 	Code       string `json:"code,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// RunOutcome is kept so --output json passes it through.
+	RunOutcome *issueRunOutcome `json:"run_outcome,omitempty"`
 }
 
 type issueBatchResponse struct {
@@ -90,13 +92,15 @@ type issueBatchResponse struct {
 // they ignore labels, properties and dry_run, so a dry run there would write.
 func requireIssueBatchOps(ctx context.Context, client *cli.APIClient) error {
 	var config struct {
-		Supported bool `json:"issue_batch_ops_supported"`
+		Supported     bool   `json:"issue_batch_ops_supported"`
+		ServerVersion string `json:"server_version"`
 	}
 	if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 		return fmt.Errorf("check batch support: %w", err)
 	}
 	if !config.Supported {
-		return errors.New("this server version does not support batch results or dry runs; update the server, or change issues one at a time with `multica issue update`")
+		return fmt.Errorf("this server version does not support batch results or dry runs%s; update the server, or change issues one at a time with `multica issue update`",
+			cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 	}
 	return nil
 }
@@ -368,6 +372,7 @@ func printIssueBatchResults(cmd *cobra.Command, resp issueBatchResponse) error {
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, resp)
 	}
+	noStart, _ := cmd.Flags().GetBool("no-start")
 	rows := make([][]string, 0, len(resp.Results))
 	counts := map[string]int{}
 	for _, r := range resp.Results {
@@ -378,6 +383,9 @@ func printIssueBatchResults(cmd *cobra.Command, resp issueBatchResponse) error {
 		reason := r.Message
 		if r.Code != "" && reason == "" {
 			reason = r.Code
+		}
+		if reason == "" {
+			reason = issueRunOutcomeNote(r.RunOutcome, noStart)
 		}
 		rows = append(rows, []string{key, strings.ReplaceAll(r.Outcome, "_", " "), reason})
 		counts[r.Outcome]++

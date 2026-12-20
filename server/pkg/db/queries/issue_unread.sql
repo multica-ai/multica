@@ -25,14 +25,15 @@ RETURNING workspace_id, user_id;
 -- continue strictly after the (created_at, issue_id) of the previous page's
 -- last row, so every row is reachable however many there are.
 -- comment_id is the last live comment the unread run posted on this issue: where
--- opening the issue from the sidebar lands. The run just ended, so its comment
--- is among the issue's newest and the newest-first timeline index finds it fast.
+-- opening the issue from the sidebar lands. A manual marker has no run.
+-- Guard the inner scan so it can skip the entire comment history in that case.
 SELECT u.issue_id, u.outcome, u.agent_id, u.task_id, u.created_at, run_comment.id AS comment_id
 FROM issue_unread u
 LEFT JOIN LATERAL (
   SELECT c.id
   FROM comment c
-  WHERE c.issue_id = u.issue_id
+  WHERE u.task_id IS NOT NULL
+    AND c.issue_id = u.issue_id
     AND c.source_task_id = u.task_id
     AND c.deleted_at IS NULL
   ORDER BY c.created_at DESC, c.id DESC
@@ -44,7 +45,7 @@ WHERE u.workspace_id = sqlc.arg(workspace_id)
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
     SELECT 1 FROM issue hidden_issue
     WHERE hidden_issue.id = u.issue_id
-      AND hidden_issue.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
   ))
   AND (
     sqlc.narg(before_created_at)::timestamptz IS NULL

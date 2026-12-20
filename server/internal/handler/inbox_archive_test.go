@@ -99,6 +99,59 @@ func TestArchivedInboxMatchedNotificationKeepsItsCommentAnchor(t *testing.T) {
 	}
 }
 
+// An exact type, as the CLI filters, picks the group's newest notification of
+// that type, even under a newer one of another type or of the same type group.
+func TestArchivedInboxExactTypeMatchesBeforeGrouping(t *testing.T) {
+	ws := dbfx.Workspace(t, "Archive exact types", "archive-exact-type-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	old := time.Now().UTC().Add(-time.Hour)
+	insert := func(issue, kind string, created time.Time) string {
+		return dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": testUserID,
+			"type": kind, "severity": "info", "title": "Typed", "issue_id": issue,
+			"archived": true, "created_at": created,
+		})
+	}
+	mentioned := dbfx.Issue(t, "Mentioned, then changed", testutil.Cols{"workspace_id": ws})
+	mention := insert(mentioned, "mentioned", old)
+	insert(mentioned, "status_changed", old.Add(time.Minute))
+	commented := dbfx.Issue(t, "Commented, then reacted", testutil.Cols{"workspace_id": ws})
+	comment := insert(commented, "new_comment", old)
+	insert(commented, "reaction_added", old.Add(time.Minute))
+	get := func(query string) []string {
+		var page archivedInboxPageResponse
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?"+query, ws)).Want(http.StatusOK).JSON(&page)
+		ids := []string{}
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+	for query, want := range map[string][]string{
+		"notification_types=mentioned":                         {mention},
+		"notification_types=mentioned&group_id=" + mentioned:   {mention},
+		"notification_types=new_comment":                       {comment},
+		"notification_types=new_comment&group_id=" + commented: {comment},
+		"notification_types=new_comment,mentioned":             {comment, mention},
+		"notification_types=issue_assigned":                    {},
+	} {
+		got := get(query)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", query, got, want)
+		}
+	}
+	var page archivedInboxPageResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?limit=1", ws)).Want(http.StatusOK).JSON(&page)
+	if page.NextCursor == nil {
+		t.Fatal("two groups at limit=1 left no cursor")
+	}
+	for _, query := range []string{"notification_types=a,,b", "notification_types=mentioned&limit=1&cursor=" + url.QueryEscape(*page.NextCursor)} {
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?"+query, ws)).Want(http.StatusBadRequest)
+	}
+}
+
 func TestArchivedInboxFiltersAndLookupUseLatestGroup(t *testing.T) {
 	ws := dbfx.Workspace(t, "Archive filters", "archive-filter-"+uuid.NewString())
 	dbfx.Member(t, ws, testUserID, "owner")
@@ -270,5 +323,94 @@ func TestArchivedInboxNotificationAndIssueFilters(t *testing.T) {
 
 	for _, query := range []string{"types=bogus", "negated=creator", "due_dates=later&" + day, "due_dates=today", "today=03/11/2026", "received_after=yesterday"} {
 		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?"+query, ws)).Want(http.StatusBadRequest)
+	}
+}
+
+// The archive lists an issue only while the recipient has no active row on it.
+// The active set is read once per query (MUL-11206), so it must stay scoped to
+// the recipient, and an active row without an issue must not hide anything:
+// a NULL in a NOT IN set would empty the whole archive.
+func TestArchivedInboxExcludesIssuesWithActiveRows(t *testing.T) {
+	ws := dbfx.Workspace(t, "Archive active exclusion", "archive-active-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	other := dbfx.User(t, "Other recipient", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, other, "member")
+	reopened := dbfx.Issue(t, "Archived, then notified again", testutil.Cols{"workspace_id": ws, "status": "in_review"})
+	archived := dbfx.Issue(t, "Archived", testutil.Cols{"workspace_id": ws, "status": "todo"})
+	old := time.Now().UTC().Add(-time.Hour)
+	insert := func(recipient string, issue *string, archived bool, created time.Time) string {
+		return dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": recipient,
+			"type": "mentioned", "severity": "info", "title": "Active exclusion", "issue_id": issue,
+			"archived": archived, "created_at": created,
+		})
+	}
+	insert(testUserID, &reopened, true, old)
+	insert(testUserID, &reopened, false, old.Add(time.Minute))
+	archivedRow := insert(testUserID, &archived, true, old)
+	insert(other, &archived, false, old.Add(time.Minute))
+	noIssue := insert(testUserID, nil, true, old.Add(-time.Minute))
+	insert(testUserID, nil, false, old.Add(time.Minute))
+
+	want := []string{archivedRow, noIssue}
+	slices.Sort(want)
+	ids := func(items []InboxItemResponse) []string {
+		got := []string{}
+		for _, item := range items {
+			got = append(got, item.ID)
+		}
+		slices.Sort(got)
+		return got
+	}
+	var legacy []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInbox), inboxRequest(http.MethodGet, "/api/inbox/archived", ws)).Want(http.StatusOK).JSON(&legacy)
+	if got := ids(legacy); !slices.Equal(got, want) {
+		t.Errorf("legacy archive = %v, want %v", got, want)
+	}
+	for query, want := range map[string][]string{
+		"":                             want,
+		"group_id=" + reopened:         {},
+		"group_id=" + archived:         {archivedRow},
+		"group_id=" + noIssue:          {noIssue},
+		"unread_only=true":             want,
+		"notification_types=mentioned": want,
+	} {
+		var page archivedInboxPageResponse
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?"+query, ws)).Want(http.StatusOK).JSON(&page)
+		if got := ids(page.Items); !slices.Equal(got, want) {
+			t.Errorf("page %q = %v, want %v", query, got, want)
+		}
+	}
+	var facets archivedInboxFacetsResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.GetArchivedInboxFacets), inboxRequest(http.MethodGet, "/api/inbox/archived/facets", ws)).Want(http.StatusOK).JSON(&facets)
+	if len(facets.Statuses) != 1 || facets.Statuses["todo"] != 1 || facets.UnreadCount != 2 {
+		t.Errorf("facets = %+v, want only the archived issue and the row without one", facets)
+	}
+}
+
+// A row without a comment takes the comment of its group's newest archived
+// row that has one, whether the page lists it or looks its group up.
+func TestArchivedInboxPageAnchorsNewestComment(t *testing.T) {
+	ws := dbfx.Workspace(t, "Archive newest anchor", "archive-newest-anchor-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	issue := dbfx.Issue(t, "Commented twice", testutil.Cols{"workspace_id": ws})
+	older, newer := uuid.NewString(), uuid.NewString()
+	old := time.Now().UTC().Add(-time.Hour)
+	insert := func(created time.Time, details string) string {
+		return dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": testUserID,
+			"type": "status_changed", "severity": "info", "title": "Anchor", "issue_id": issue,
+			"archived": true, "created_at": created, "details": details,
+		})
+	}
+	insert(old, `{"comment_id":"`+older+`"}`)
+	insert(old.Add(time.Minute), `{"comment_id":"`+newer+`"}`)
+	newest := insert(old.Add(2*time.Minute), `{"comment_id":""}`)
+	for _, query := range []string{"", "group_id=" + issue} {
+		var page archivedInboxPageResponse
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page?"+query, ws)).Want(http.StatusOK).JSON(&page)
+		if len(page.Items) != 1 || page.Items[0].ID != newest || string(page.Items[0].Details) != `{"comment_id":"`+newer+`"}` {
+			t.Errorf("%q: want the newest row with the newer comment, got %+v", query, page.Items)
+		}
 	}
 }

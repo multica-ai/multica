@@ -39,8 +39,13 @@ REASON: <one short line>
 <the comment body to post on the issue, using the exact mention markdown from the Squad Roster; leave it empty for no_action>
 `
 
-var leaderOutcomeLine = regexp.MustCompile(`(?im)^\s*\**OUTCOME\**\s*:\s*\**\s*(action|no_action|failed)\b.*$`)
-var leaderReasonLine = regexp.MustCompile(`(?im)^\s*\**REASON\**\s*:\s*\**\s*(.*)$`)
+// A split OUTCOME must occupy the first nonblank line by itself. Otherwise delegation
+// text such as "Failed build" would be consumed as a status.
+const leaderOutcomeValue = `(action|no_action|failed)`
+
+var leaderOutcomeLine = regexp.MustCompile(`(?im)^[ \t]*\**OUTCOME\**[ \t]*:[ \t]*\**[ \t]*` +
+	`(?:` + leaderOutcomeValue + `\b.*|(?:\r?\n[ \t]*)+\**` + leaderOutcomeValue + `\**[ \t]*\r?)$`)
+var leaderReasonLine = regexp.MustCompile(`(?im)^[ \t]*\**REASON\**[ \t]*:[ \t]*\**[ \t]*(.*)$`)
 
 // parseLeaderOutput reads the contract in leaderBridgeNote. Output without an
 // OUTCOME line is treated as an action whose whole text is the comment, so a
@@ -50,7 +55,11 @@ func parseLeaderOutput(output string) (outcome, reason, comment string) {
 	if loc == nil {
 		return "action", "", strings.TrimSpace(output)
 	}
-	outcome = strings.ToLower(output[loc[2]:loc[3]])
+	start, end := loc[2], loc[3]
+	if start < 0 { // The second capture holds a split outcome.
+		start, end = loc[4], loc[5]
+	}
+	outcome = strings.ToLower(output[start:end])
 	rest := output[loc[1]:]
 	if m := leaderReasonLine.FindStringSubmatchIndex(rest); m != nil && strings.TrimSpace(rest[:m[0]]) == "" {
 		reason = strings.TrimSpace(strings.Trim(rest[m[2]:m[3]], "*"))

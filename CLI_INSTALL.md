@@ -59,40 +59,19 @@ brew upgrade multica-ai/tap/multica
 
 ### Option B: Download from GitHub Releases (macOS/Linux, no Homebrew)
 
-If Homebrew is not available, download the binary directly.
-
-Detect OS and architecture, then download the correct archive:
+Without Homebrew, the installer detects the OS and CPU architecture and downloads the matching CLI archive from GitHub Releases.
 
 ```bash
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')   # "darwin" or "linux"
-ARCH=$(uname -m)                                # "x86_64" or "arm64"
-
-# Normalize architecture name
-if [ "$ARCH" = "x86_64" ]; then
-  ARCH="amd64"
-fi
-
-# Get the latest release tag from GitHub
-LATEST=$(curl -sI https://github.com/multica-ai/multica/releases/latest | grep -i '^location:' | sed 's/.*tag\///' | tr -d '\r\n')
-
-# Download and extract
-VERSION="${LATEST#v}"
-curl -sL "https://github.com/multica-ai/multica/releases/download/${LATEST}/multica-cli-${VERSION}-${OS}-${ARCH}.tar.gz" -o /tmp/multica.tar.gz
-tar -xzf /tmp/multica.tar.gz -C /tmp multica
-sudo mv /tmp/multica /usr/local/bin/multica
-rm /tmp/multica.tar.gz
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
 ```
 
-Verify:
+Verify the installation in your shell:
 
 ```bash
 multica version
 ```
 
-**If this fails:**
-- Check that `/usr/local/bin` is in `$PATH`.
-- On Linux, you may need `chmod +x /usr/local/bin/multica`.
-- If `sudo` is not available, install to a user-writable directory: `mv /tmp/multica ~/.local/bin/multica` and ensure `~/.local/bin` is in `$PATH`.
+If the command is missing, check that the installation directory printed by the script is on your `PATH`. If it installed to `~/.local/bin`, you may need to restart your shell.
 
 ### Option C: Windows (PowerShell)
 
@@ -112,24 +91,29 @@ multica version
 
 **If this fails:**
 - Restart your terminal so the updated PATH takes effect.
-- If you use Scoop, the installer will use it automatically: `scoop bucket add multica https://github.com/multica-ai/scoop-bucket.git && scoop install multica`
 - If your execution policy blocks the script: `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` then re-run.
 
 ---
 
-## Step 3: Log in
+## Step 3: Connect to Multica
 
-Run:
+Run these commands from a terminal on the user's machine. A Multica-managed agent run cannot change the user's CLI profile or start the daemon. Make sure at least one [supported coding tool](https://multica.ai/docs/install-agent-runtime) is installed and signed in.
+
+Set up a new Multica Cloud profile with this command.
 
 ```bash
-multica login
+multica setup
 ```
 
-**Important:** This command opens a browser window for OAuth authentication. Tell the user:
+For a self-hosted instance, use `multica setup self-host`. For a remote service, supply both the API and web addresses.
 
-> "A browser window will open for Multica login. Please complete the authentication in your browser, then come back here."
+```bash
+multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
+```
 
-Wait for the command to complete. It will automatically discover and watch all workspaces the user belongs to.
+`setup` saves the addresses, opens a browser for the user to approve sign-in, discovers workspaces, and starts the daemon. Over SSH, add `--remote` to the setup command. Have the user open the printed URL on a device that can reach the web app and paste the one-time code into the original terminal.
+
+If the profile already points to the right server and web app, `multica login` or `multica login --remote` signs in again without running setup. To use a [personal access token](https://multica.ai/docs/auth-tokens#personal-access-tokens), have the user run `multica login --token` and enter it at the prompt.
 
 Verify:
 
@@ -139,13 +123,9 @@ multica auth status
 
 Expected output should show the authenticated user and server URL.
 
-**If login fails:**
-- If no browser is available (headless environment), the user can generate a Personal Access Token at `https://multica.ai/settings?tab=tokens` and run: `multica login --token <mul_...>` (use `--token=` with an empty value to be prompted interactively).
-- If the server URL needs to be customized: `multica config set server_url <url>` before logging in.
-
 ---
 
-## Step 4: Start the daemon
+## Step 4: Check the daemon and start it if needed
 
 First, check if the daemon is already running:
 

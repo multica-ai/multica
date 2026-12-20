@@ -12,7 +12,16 @@ import (
 )
 
 const archivedInboxFacets = `-- name: ArchivedInboxFacets :many
-WITH base AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- See ListArchivedInboxPage.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = $1::uuid
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = $2::uuid
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), base AS MATERIALIZED (
     SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
@@ -31,18 +40,12 @@ WITH base AS MATERIALIZED (
       AND i.recipient_id = $2::uuid
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
-      AND ($3::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM issue hidden_issue
-          WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY($3::uuid[])
-      ))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id AND active.archived = false
-      ))
+      -- A row without an issue counts as outside any project, which a guest's
+      -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
+      AND ($3::uuid[] IS NULL OR NOT (COALESCE(
+          (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+          '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), notification_match AS MATERIALIZED (
     SELECT base.id, base.issue_id, base.group_id, base.created_at, base.read, base.type_group, base.actor,
            (cardinality($4::text[]) = 0
@@ -207,8 +210,23 @@ func (q *Queries) ArchivedInboxFacets(ctx context.Context, arg ArchivedInboxFace
 
 const listArchivedInboxPage = `-- name: ListArchivedInboxPage :many
 
-WITH base AS MATERIALIZED (
-    SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read,
+WITH active_issue AS MATERIALIZED (
+    -- Issues that still have an active row, read once and probed as a hash
+    -- below. A correlated NOT EXISTS ran once per archived row, and the planner
+    -- served it from idx_inbox_active_shown, which has no issue_id, so every
+    -- probe walked the recipient's whole active inbox (MUL-11206). DISTINCT
+    -- keeps this on idx_inbox_active_by_issue; dropping NULLs keeps NOT IN
+    -- from ever comparing against one.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = $1::uuid
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = $2::uuid
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), base AS MATERIALIZED (
+    SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read, i.type,
+           NULLIF(i.details->>'comment_id', '') AS comment_id,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -226,31 +244,26 @@ WITH base AS MATERIALIZED (
       AND i.recipient_id = $2::uuid
       AND i.archived = true
       -- MUL-8472: private projects the caller cannot see.
-      AND ($3::uuid[] IS NULL OR i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM issue hidden_issue
-          WHERE hidden_issue.id = i.issue_id
-            AND hidden_issue.project_id = ANY($3::uuid[])
-      ))
+      -- A row without an issue counts as outside any project, which a guest's
+      -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
+      AND ($3::uuid[] IS NULL OR NOT (COALESCE(
+          (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+          '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
       AND ($4::uuid IS NULL OR i.issue_id = $4::uuid
            OR (i.issue_id IS NULL AND i.id = $4::uuid))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), newest AS (
-    SELECT DISTINCT ON (group_id) base.id, base.issue_id, base.group_id, base.created_at, base.read, base.type_group, base.actor
+    SELECT DISTINCT ON (group_id) id, issue_id, group_id, created_at, read
     FROM base
     WHERE (cardinality($5::text[]) = 0
            OR (type_group = ANY($5::text[])) <> ('type' = ANY($6::text[])))
-      AND (cardinality($7::text[]) = 0
-           OR COALESCE(actor = ANY($7::text[]), false) <> ('actor' = ANY($6::text[])))
-      AND ($8::timestamptz IS NULL OR created_at >= $8::timestamptz)
+      AND (cardinality($7::text[]) = 0 OR type = ANY($7::text[]))
+      AND (cardinality($8::text[]) = 0
+           OR COALESCE(actor = ANY($8::text[]), false) <> ('actor' = ANY($6::text[])))
+      AND ($9::timestamptz IS NULL OR created_at >= $9::timestamptz)
     ORDER BY group_id, created_at DESC, id DESC
 ), projected AS (
-    SELECT newest.id, newest.created_at, newest.read,
+    SELECT newest.id, newest.issue_id, newest.created_at, newest.read,
            iss.id AS issue_ref, iss.status AS issue_status, iss.priority AS issue_priority,
            COALESCE(iss.project_id::text, 'none') AS project_key,
            CASE WHEN iss.assignee_id IS NULL THEN 'none'
@@ -261,36 +274,49 @@ WITH base AS MATERIALIZED (
     FROM newest
     LEFT JOIN issue iss ON iss.id = newest.issue_id
       AND iss.workspace_id = $1::uuid
-), selected AS (
-    SELECT projected.id, projected.created_at, projected.issue_status, projected.issue_priority
+), selected AS MATERIALIZED (
+    SELECT projected.id, projected.issue_id, projected.created_at, projected.issue_status, projected.issue_priority
     FROM projected
-    WHERE (cardinality($9::text[]) = 0 OR (issue_ref IS NOT NULL
-           AND (issue_status = ANY($9::text[])) <> ('status' = ANY($6::text[]))))
-      AND (cardinality($10::text[]) = 0 OR (issue_ref IS NOT NULL
-           AND (issue_priority = ANY($10::text[])) <> ('priority' = ANY($6::text[]))))
+    WHERE (cardinality($10::text[]) = 0 OR (issue_ref IS NOT NULL
+           AND (issue_status = ANY($10::text[])) <> ('status' = ANY($6::text[]))))
       AND (cardinality($11::text[]) = 0 OR (issue_ref IS NOT NULL
-           AND (project_key = ANY($11::text[])) <> ('project' = ANY($6::text[]))))
+           AND (issue_priority = ANY($11::text[])) <> ('priority' = ANY($6::text[]))))
       AND (cardinality($12::text[]) = 0 OR (issue_ref IS NOT NULL
-           AND (assignee_key = ANY($12::text[])) <> ('assignee' = ANY($6::text[]))))
+           AND (project_key = ANY($12::text[])) <> ('project' = ANY($6::text[]))))
       AND (cardinality($13::text[]) = 0 OR (issue_ref IS NOT NULL
-           AND (label_ids && $13::text[]) <> ('label' = ANY($6::text[]))))
-      AND (cardinality($14::text[]) = 0 OR (issue_ref IS NOT NULL AND COALESCE(
-               ('overdue' = ANY($14::text[]) AND due_date < $15::date)
-            OR ('today' = ANY($14::text[]) AND due_date = $15::date)
-            OR ('this_week' = ANY($14::text[])
-                AND due_date >= $15::date - (EXTRACT(ISODOW FROM $15::date)::int - 1)
-                AND due_date < $15::date - (EXTRACT(ISODOW FROM $15::date)::int - 1) + 7)
-            OR ('next_7_days' = ANY($14::text[])
-                AND due_date >= $15::date AND due_date < $15::date + 7)
-            OR ('none' = ANY($14::text[]) AND due_date IS NULL), false)
+           AND (assignee_key = ANY($13::text[])) <> ('assignee' = ANY($6::text[]))))
+      AND (cardinality($14::text[]) = 0 OR (issue_ref IS NOT NULL
+           AND (label_ids && $14::text[]) <> ('label' = ANY($6::text[]))))
+      AND (cardinality($15::text[]) = 0 OR (issue_ref IS NOT NULL AND COALESCE(
+               ('overdue' = ANY($15::text[]) AND due_date < $16::date)
+            OR ('today' = ANY($15::text[]) AND due_date = $16::date)
+            OR ('this_week' = ANY($15::text[])
+                AND due_date >= $16::date - (EXTRACT(ISODOW FROM $16::date)::int - 1)
+                AND due_date < $16::date - (EXTRACT(ISODOW FROM $16::date)::int - 1) + 7)
+            OR ('next_7_days' = ANY($15::text[])
+                AND due_date >= $16::date AND due_date < $16::date + 7)
+            OR ('none' = ANY($15::text[]) AND due_date IS NULL), false)
            <> ('dueDate' = ANY($6::text[]))))
-      AND (NOT $16::boolean OR NOT read)
-      AND ($17::timestamptz IS NULL OR
-           (created_at, id) < ($17::timestamptz, $18::uuid))
+      AND (NOT $17::boolean OR NOT read)
+      AND ($18::timestamptz IS NULL OR
+           (created_at, id) < ($18::timestamptz, $19::uuid))
     ORDER BY created_at DESC, id DESC
-    LIMIT $19::int
+    LIMIT $20::int
+), anchor AS MATERIALIZED (
+    -- Each selected group's newest notification with a comment, from base,
+    -- which holds every archived row of those groups. This replaces a probe
+    -- per returned row that walked the recipient's archive in created_at
+    -- order. Only this page's groups are sorted; ANY(ARRAY(...)) keeps that
+    -- one filtered scan where IN (...) can plan as a rescanning semi join.
+    SELECT DISTINCT ON (base.group_id) base.group_id, base.comment_id
+    FROM base
+    WHERE base.comment_id IS NOT NULL
+      AND base.group_id = ANY(ARRAY(SELECT selected.issue_id FROM selected WHERE selected.issue_id IS NOT NULL))
+    ORDER BY base.group_id, base.created_at DESC, base.id DESC
 )
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, selected.issue_status, selected.issue_priority,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, selected.issue_status, selected.issue_priority,
+       iss.title AS issue_title,
+       iss.number AS issue_number,
        iss.project_id AS issue_project_id,
        iss.assignee_type AS issue_assignee_type,
        iss.assignee_id AS issue_assignee_id,
@@ -305,44 +331,39 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
 FROM selected
 JOIN inbox_item i ON i.id = selected.id
 LEFT JOIN issue iss ON iss.id = i.issue_id AND iss.workspace_id = i.workspace_id
-LEFT JOIN LATERAL (
-    SELECT a.details->>'comment_id' AS comment_id
-    FROM inbox_item a
-    WHERE i.issue_id IS NOT NULL AND a.issue_id = i.issue_id
-      AND a.workspace_id = i.workspace_id AND a.recipient_type = i.recipient_type
-      AND a.recipient_id = i.recipient_id AND a.archived = true
-      AND NULLIF(a.details->>'comment_id', '') IS NOT NULL
-    ORDER BY a.created_at DESC, a.id DESC LIMIT 1
-) anchor ON true
+LEFT JOIN anchor ON anchor.group_id = i.issue_id
 ORDER BY i.created_at DESC, i.id DESC
 `
 
 type ListArchivedInboxPageParams struct {
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	RecipientID      pgtype.UUID        `json:"recipient_id"`
-	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
-	GroupID          pgtype.UUID        `json:"group_id"`
-	Types            []string           `json:"types"`
-	Negated          []string           `json:"negated"`
-	Actors           []string           `json:"actors"`
-	ReceivedAfter    pgtype.Timestamptz `json:"received_after"`
-	Statuses         []string           `json:"statuses"`
-	Priorities       []string           `json:"priorities"`
-	Projects         []string           `json:"projects"`
-	Assignees        []string           `json:"assignees"`
-	Labels           []string           `json:"labels"`
-	DueDates         []string           `json:"due_dates"`
-	Today            pgtype.Date        `json:"today"`
-	UnreadOnly       bool               `json:"unread_only"`
-	BeforeTime       pgtype.Timestamptz `json:"before_time"`
-	BeforeID         pgtype.UUID        `json:"before_id"`
-	PageLimit        int32              `json:"page_limit"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	RecipientID       pgtype.UUID        `json:"recipient_id"`
+	HiddenProjectIds  []pgtype.UUID      `json:"hidden_project_ids"`
+	GroupID           pgtype.UUID        `json:"group_id"`
+	Types             []string           `json:"types"`
+	Negated           []string           `json:"negated"`
+	NotificationTypes []string           `json:"notification_types"`
+	Actors            []string           `json:"actors"`
+	ReceivedAfter     pgtype.Timestamptz `json:"received_after"`
+	Statuses          []string           `json:"statuses"`
+	Priorities        []string           `json:"priorities"`
+	Projects          []string           `json:"projects"`
+	Assignees         []string           `json:"assignees"`
+	Labels            []string           `json:"labels"`
+	DueDates          []string           `json:"due_dates"`
+	Today             pgtype.Date        `json:"today"`
+	UnreadOnly        bool               `json:"unread_only"`
+	BeforeTime        pgtype.Timestamptz `json:"before_time"`
+	BeforeID          pgtype.UUID        `json:"before_id"`
+	PageLimit         int32              `json:"page_limit"`
 }
 
 type ListArchivedInboxPageRow struct {
 	InboxItem         InboxItem   `json:"inbox_item"`
 	IssueStatus       pgtype.Text `json:"issue_status"`
 	IssuePriority     pgtype.Text `json:"issue_priority"`
+	IssueTitle        pgtype.Text `json:"issue_title"`
+	IssueNumber       pgtype.Int4 `json:"issue_number"`
 	IssueProjectID    pgtype.UUID `json:"issue_project_id"`
 	IssueAssigneeType pgtype.Text `json:"issue_assignee_type"`
 	IssueAssigneeID   pgtype.UUID `json:"issue_assignee_id"`
@@ -359,6 +380,8 @@ type ListArchivedInboxPageRow struct {
 // review_requested, task_completed, agent_blocked and agent_completed are no
 // longer written, but archived rows from older servers still carry them.
 // Select narrow group representatives before loading bodies or comment anchors.
+// notification_types matches exact types, for callers such as the CLI that
+// filter by one type rather than a type group.
 func (q *Queries) ListArchivedInboxPage(ctx context.Context, arg ListArchivedInboxPageParams) ([]ListArchivedInboxPageRow, error) {
 	rows, err := q.db.Query(ctx, listArchivedInboxPage,
 		arg.WorkspaceID,
@@ -367,6 +390,7 @@ func (q *Queries) ListArchivedInboxPage(ctx context.Context, arg ListArchivedInb
 		arg.GroupID,
 		arg.Types,
 		arg.Negated,
+		arg.NotificationTypes,
 		arg.Actors,
 		arg.ReceivedAfter,
 		arg.Statuses,
@@ -407,8 +431,11 @@ func (q *Queries) ListArchivedInboxPage(ctx context.Context, arg ListArchivedInb
 			&i.InboxItem.Section,
 			&i.InboxItem.SnoozedUntil,
 			&i.InboxItem.SnoozedAt,
+			&i.InboxItem.ReturnedAt,
 			&i.IssueStatus,
 			&i.IssuePriority,
+			&i.IssueTitle,
+			&i.IssueNumber,
 			&i.IssueProjectID,
 			&i.IssueAssigneeType,
 			&i.IssueAssigneeID,

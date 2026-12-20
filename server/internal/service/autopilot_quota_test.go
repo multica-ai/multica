@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -129,7 +130,7 @@ func addAutopilotQuotaMember(t *testing.T, f *autopilotQuotaFixture, role string
 	}
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, f.workspaceID, userID)
-		f.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		f.pool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID
 }
@@ -172,6 +173,76 @@ func TestAutopilotQuotaRejectsUnknownExecutionSource(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "invalid autopilot execution source") {
 		t.Fatalf("unknown source error = %v, want application validation", err)
+	}
+}
+
+func TestAutopilotQuotaUnmeteredRunIgnoresFullQuota(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 0)
+	metrics := &autopilotQuotaMetricsRecorder{}
+	fixture.service.QuotaMetrics = metrics
+	ctx := context.Background()
+	params := fixture.createRunArgs
+	params.Source = "manual"
+
+	run, reused, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "member-run-now", params)
+	if err != nil || reused {
+		t.Fatalf("unmetered admission = reused %v, %v; want a fresh run", reused, err)
+	}
+	if run.QuotaReservationID.Valid {
+		t.Fatal("unmetered run reserved quota")
+	}
+	usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+	if err != nil || *usage.Used != 0 || *usage.Reserved != 0 || len(usage.BlockedCounts) != 0 {
+		t.Fatalf("usage after unmetered run = %+v, %v; want nothing counted or blocked", usage, err)
+	}
+	if got := metrics.count("enforce", "manual", "unmetered"); got != 1 {
+		t.Fatalf("unmetered decisions = %d, want 1", got)
+	}
+
+	// A retried request reuses its run; a new request gets a new one.
+	again, reused, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "member-run-now", params)
+	if err != nil || !reused || again.ID != run.ID {
+		t.Fatalf("retried unmetered admission = %s reused %v, %v; want %s reused", util.UUIDToString(again.ID), reused, err, util.UUIDToString(run.ID))
+	}
+	other, reused, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "member-run-now-2", params)
+	if err != nil || reused || other.ID == run.ID {
+		t.Fatalf("second unmetered admission = %s reused %v, %v; want a new run", util.UUIDToString(other.ID), reused, err)
+	}
+
+	// The same source stays metered when it is not a member's own press.
+	if _, _, err := fixture.service.createAutopilotRunWithQuota(ctx, fixture.workspaceID, "manual", "agent-run-now", params); !errors.As(err, new(*AutopilotQuotaExceededError)) {
+		t.Fatalf("metered manual admission error = %v, want quota exceeded", err)
+	}
+
+	if _, _, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manul", "invalid-source", params); err == nil ||
+		!strings.Contains(err.Error(), "invalid autopilot execution source") {
+		t.Fatalf("unknown source error = %v, want application validation", err)
+	}
+}
+
+func TestAutopilotQuotaUnmeteredConcurrentRetriesShareOneRun(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 0)
+	ctx := context.Background()
+	params := fixture.createRunArgs
+	params.Source = "manual"
+
+	const attempts = 8
+	ids := make([]pgtype.UUID, attempts)
+	errs := make([]error, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			run, _, err := fixture.service.createUnmeteredAutopilotRun(ctx, fixture.workspaceID, "manual", "concurrent-run-now", params)
+			ids[i], errs[i] = run.ID, err
+		}()
+	}
+	wg.Wait()
+	for i := range attempts {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("attempt %d = %s, %v; want every attempt to share %s", i, util.UUIDToString(ids[i]), errs[i], util.UUIDToString(ids[0]))
+		}
 	}
 }
 
@@ -403,7 +474,7 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
 	functionName := pgx.Identifier{"test_fail_quota_notice_" + suffix}.Sanitize()
 	triggerName := pgx.Identifier{"test_fail_quota_notice_trigger_" + suffix}.Sanitize()
-	if _, err := fixture.pool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, fixture.pool, fmt.Sprintf(`
 		CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			IF NEW.workspace_id = '%s'::uuid
@@ -420,7 +491,9 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 		t.Fatalf("install inbox failure trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		fixture.pool.Exec(context.Background(), fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON inbox_item", triggerName))
+		if err := testutil.ExecDDL(context.Background(), fixture.pool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON inbox_item", triggerName)); err != nil {
+			t.Errorf("drop inbox failure trigger: %v", err)
+		}
 		fixture.pool.Exec(context.Background(), fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
 	})
 
@@ -463,7 +536,7 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 		t.Fatalf("failed multi-recipient transaction persisted %d notices, want zero", failedTransactionNotices)
 	}
 
-	if _, err := fixture.pool.Exec(ctx, fmt.Sprintf("DROP TRIGGER %s ON inbox_item", triggerName)); err != nil {
+	if err := testutil.ExecDDL(ctx, fixture.pool, fmt.Sprintf("DROP TRIGGER %s ON inbox_item", triggerName)); err != nil {
 		t.Fatalf("remove inbox failure trigger: %v", err)
 	}
 	_, _, err = fixture.service.createAutopilotRunWithQuota(
@@ -563,6 +636,15 @@ func TestAutopilotQuotaNoticeRetriesAfterWorkspaceManagerIsRestored(t *testing.T
 		fixture.workspaceID, fixture.publisherID,
 	); err != nil {
 		t.Fatalf("remove final workspace manager role: %v", err)
+	}
+	// The demoted owner also created the autopilot, and an autopilot's creator
+	// is notified too. Point the autopilot at a creator who is no longer a
+	// member so the rejection has no recipient at all.
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE autopilot SET created_by_type = 'member', created_by_id = $2 WHERE id = $1`,
+		fixture.autopilotID, uuid.New(),
+	); err != nil {
+		t.Fatalf("point autopilot at a departed creator: %v", err)
 	}
 
 	assertRejected := func(key string) {

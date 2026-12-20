@@ -19,6 +19,14 @@ export type AppActionPolicy = "allow" | "confirm" | "block";
  * `custom` only the apps an admin listed. */
 export type AppCatalogMode = "all" | "curated" | "custom";
 
+export interface AppConnectionMetadata {
+  brand?: "feishu" | "lark" | string;
+  app_id?: string;
+  account_name?: string;
+  granted_domains?: string[];
+  granted_scopes?: string[];
+}
+
 export interface AppConnection {
   id: string;
   toolkit_slug: string;
@@ -28,6 +36,8 @@ export interface AppConnection {
   last_used_at: string | null;
   /** Saved account rules still block one or more action classes. */
   actions_blocked?: boolean;
+  /** Non-secret metadata for CLI apps such as Feishu / Lark. */
+  metadata?: AppConnectionMetadata;
 }
 
 export interface AgentApp {
@@ -35,6 +45,19 @@ export interface AgentApp {
   toolkit_slug: string;
   account_scope: AppAccountScope;
   level: AppAccessLevel;
+}
+
+/** Everything waiting for a team account for one app: agents' runs and
+ * members' asks. */
+export interface AppTeamRequest {
+  toolkit_slug: string;
+  /** People waiting: whoever started each run, and members who asked. */
+  requested_by: string[];
+  /** Members who asked themselves; they can withdraw it. */
+  asked_by?: string[];
+  /** Agents waiting on it, or that members wanted it for; may be empty. */
+  agent_ids: string[];
+  last_requested_at: string;
 }
 
 export interface AppsOverview {
@@ -46,6 +69,20 @@ export interface AppsOverview {
   team: AppConnection[];
   personal: AppConnection[];
   agent_apps: AgentApp[];
+  /** Open requests for team accounts the workspace has not connected. */
+  team_requests?: AppTeamRequest[];
+}
+
+/** What disconnecting one of the caller's accounts stops in its workspace. */
+export interface PersonalAppImpact {
+  agents: {
+    id: string;
+    name: string;
+    workspace_id: string;
+    workspace_name: string;
+    /** A run the caller started is using the agent right now. */
+    running: boolean;
+  }[];
 }
 
 export interface AppCatalogEntry {
@@ -53,20 +90,72 @@ export interface AppCatalogEntry {
   name: string;
   logo?: string;
   category?: string;
+  category_id?: string;
   curated: boolean;
   recommended_scope?: AppAccountScope;
   /** False only in the admin's full view for apps the catalog leaves out. */
   allowed?: boolean;
+  /** "key" when connecting asks the member for an API key or token. */
+  connect_method?: "oauth" | "key";
+  /** Non-Composio app backend ("multica_remote" | "multica_cli"). */
+  provider?: string;
 }
 
-/** One tool of an app and how this workspace classifies it. */
-export interface AppTool {
-  slug: string;
-  name: string;
-  description: string;
-  auto_class: AppActionClass;
-  class: AppActionClass;
-  overridden: boolean;
+export interface LarkDomainPreset {
+  key: string;
+  recommended: boolean;
+  scopes: string[];
+}
+
+export interface LarkExistingAppInfo {
+  app_id: string;
+  brand: "feishu" | "lark" | string;
+  status: string;
+  account_name?: string;
+  granted_domains?: string[];
+  granted_scopes?: string[];
+}
+
+export interface LarkDomainsResponse {
+  domains: LarkDomainPreset[];
+  existing_app?: LarkExistingAppInfo | null;
+}
+
+export interface LarkRegisterBeginResponse {
+  session_token: string;
+  verification_url: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+  brand: "feishu" | "lark" | string;
+}
+
+export interface LarkRegisterPollResponse {
+  status: "pending" | "ready" | "expired" | "denied" | "error";
+  session_token?: string;
+  brand?: "feishu" | "lark" | string;
+  app_id?: string;
+  interval?: number;
+  message?: string;
+}
+
+export interface LarkAuthBeginResponse {
+  session_token: string;
+  verification_url: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+  brand: "feishu" | "lark" | string;
+  app_id: string;
+  scopes: string[];
+  domains: string[];
+}
+
+export interface LarkAuthPollResponse {
+  status: "pending" | "connected" | "expired" | "denied" | "error";
+  interval?: number;
+  message?: string;
+  connection?: AppConnection;
 }
 
 export type AppCallOutcome =
@@ -76,7 +165,8 @@ export type AppCallOutcome =
   | "pending"
   | "approved"
   | "rejected"
-  | "rate_limited";
+  | "rate_limited"
+  | "quota_exceeded";
 
 /** One call an issue's runs made through an app. */
 export interface IssueAppCall {
@@ -156,6 +246,12 @@ export interface AppRequest {
   error: string | null;
   reason: string | null;
   redacted: boolean;
+  /** A connect request for an app the agent does not have yet; answering it
+   * adds the app to the agent. */
+  adds_app?: boolean;
+  /** Whether the viewer may answer it: any admin for a team account request,
+   * otherwise the approver. Older servers omit it. */
+  can_decide?: boolean;
   expires_at: string;
   decided_by: string | null;
   decided_at: string | null;

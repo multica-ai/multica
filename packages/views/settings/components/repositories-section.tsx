@@ -121,8 +121,11 @@ export function repositoryIdentity(rawURL: string): string | null {
 }
 
 interface RepositoryDraft {
-  /** Index being edited, or null when adding. */
-  index: number | null;
+  /**
+   * Stored URL of the repository being edited, or null when adding. The server
+   * keeps URLs unique; a row index goes stale when the list changes elsewhere.
+   */
+  editingURL: string | null;
   url: string;
   description: string;
 }
@@ -144,7 +147,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
 
   const [draft, setDraft] = useState<RepositoryDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [pendingRemovalIndex, setPendingRemovalIndex] = useState<number | null>(null);
+  const [pendingRemovalURL, setPendingRemovalURL] = useState<string | null>(null);
   const {
     connecting: connectingGitHub,
     connect: connectGitHub,
@@ -369,31 +372,34 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
   const draftDuplicate =
     !!draftIdentity &&
     repositories.some(
-      (repository, index) =>
-        index !== draft?.index &&
+      (repository) =>
+        repository.url !== draft?.editingURL &&
         repositoryIdentity(repository.url) === draftIdentity,
     );
 
   const saveDraft = async () => {
     if (!draft || !draft.url.trim() || draftDuplicate) return;
+    const existing = draft.editingURL
+      ? repositories.find((repository) => repository.url === draft.editingURL)
+      : undefined;
     const entry: WorkspaceRepo = {
       url: draft.url.trim(),
       ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
+      ...(existing?.sparse_paths?.length ? { sparse_paths: existing.sparse_paths } : {}),
     };
-    const next =
-      draft.index === null
-        ? [...repositories, entry]
-        : repositories.map((repository, index) =>
-            index === draft.index ? entry : repository,
-          );
+    const next = existing
+      ? repositories.map((repository) =>
+          repository.url === draft.editingURL ? entry : repository,
+        )
+      : [...repositories, entry];
     if (await persist(next)) setDraft(null);
   };
 
-  const removeRepository = async (index: number) => {
+  const removeRepository = async (url: string) => {
     const ok = await persist(
-      repositories.filter((_, repoIndex) => repoIndex !== index),
+      repositories.filter((repository) => repository.url !== url),
     );
-    if (ok) setPendingRemovalIndex(null);
+    if (ok) setPendingRemovalURL(null);
   };
 
   const openGitHubPicker = () => {
@@ -478,7 +484,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     disabled={connectingGitHub || !githubConnectConfigured}
                     onClick={() => void connectGitHub()}
                   >
-                    {connectingGitHub ? <LoaderCircle className="animate-spin" /> : <GitHubMark className="size-4" />}
+                    {connectingGitHub ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <GitHubMark className="size-4" />}
                     {githubInstallations.length > 0
                       ? t(($) => $.github.add_account)
                       : t(($) => $.repositories.connect_github)}
@@ -486,7 +492,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 </>
               ) : null}
               <DropdownMenuItem
-                onClick={() => setDraft({ index: null, url: "", description: "" })}
+                onClick={() => setDraft({ editingURL: null, url: "", description: "" })}
               >
                 <Pencil />
                 {t(($) => $.repositories.add_manually)}
@@ -553,7 +559,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                       <DropdownMenuItem
                         onClick={() =>
                           setDraft({
-                            index,
+                            editingURL: repository.url,
                             url: repository.url,
                             description: repository.description ?? "",
                           })
@@ -564,7 +570,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
-                        onClick={() => setPendingRemovalIndex(index)}
+                        onClick={() => setPendingRemovalURL(repository.url)}
                       >
                         <Trash2 />
                         {t(($) => $.repositories.delete_confirm_action)}
@@ -587,7 +593,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              {draft?.index === null
+              {draft?.editingURL === null
                 ? t(($) => $.repositories.add_title)
                 : t(($) => $.repositories.edit_title)}
             </DialogTitle>
@@ -731,7 +737,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
           <div className="min-h-0 flex-1 overflow-y-auto border-y">
             {githubRepositoriesQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 px-6 py-12 text-body text-muted-foreground">
-                <LoaderCircle className="size-4 animate-spin" />
+                <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.repositories.github_loading)}
               </div>
             ) : githubRepositoriesQuery.isError ? (
@@ -842,9 +848,9 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       </Dialog>
 
       <AlertDialog
-        open={pendingRemovalIndex !== null}
+        open={pendingRemovalURL !== null}
         onOpenChange={(open) => {
-          if (!open && !saving) setPendingRemovalIndex(null);
+          if (!open && !saving) setPendingRemovalURL(null);
         }}
       >
         <AlertDialogContent>
@@ -864,8 +870,8 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
               variant="destructive"
               disabled={saving}
               onClick={() => {
-                if (pendingRemovalIndex !== null) {
-                  void removeRepository(pendingRemovalIndex);
+                if (pendingRemovalURL !== null) {
+                  void removeRepository(pendingRemovalURL);
                 }
               }}
             >

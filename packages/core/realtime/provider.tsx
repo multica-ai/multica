@@ -1,15 +1,15 @@
 "use client";
 
 import {
-  createContext,
-  use,
   useEffect,
+  useMemo,
   useState,
   useCallback,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { WSClient, type WSConnectionStatus } from "../api/ws-client";
+import { useQueryClient } from "@tanstack/react-query";
+import { WSClient } from "../api/ws-client";
 import type { WSEventType, StorageAdapter } from "../types";
 import type { ClientIdentity } from "../platform/types";
 import type { StoreApi, UseBoundStore } from "zustand";
@@ -22,21 +22,25 @@ import {
 import { useLocalSearchIndexSync } from "../search-index/hooks";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import { createLogger } from "../logger";
+import { useIsGuest } from "../permissions/use-current-member";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
+import { WSContext, type WSStatus } from "./context";
+
+const GUEST_REFRESH_MS = 30_000;
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
 
-/** `offline` means no connection is wanted: signed out or outside a workspace. */
-export type WSStatus = WSConnectionStatus | "offline";
+export { useWS, useOptionalWS, type WSStatus } from "./context";
 
-interface WSContextValue {
-  subscribe: (event: WSEventType, handler: EventHandler) => () => void;
-  onReconnect: (callback: () => void) => () => void;
-  subscribeStatus: (listener: () => void) => () => void;
-  getStatus: () => WSStatus;
+/** The co-editing service is served next to realtime: `…/ws` → `…/collab`. */
+export function collabUrlFromWsUrl(wsUrl: string): string {
+  const url = new URL(wsUrl, globalThis.location?.href ?? "http://localhost");
+  if (url.protocol === "http:") url.protocol = "ws:";
+  if (url.protocol === "https:") url.protocol = "wss:";
+  url.pathname = url.pathname.replace(/\/ws\/?$/, "") + "/collab";
+  url.search = "";
+  return url.toString();
 }
-
-const WSContext = createContext<WSContextValue | null>(null);
 
 export interface WSProviderProps {
   children: ReactNode;
@@ -76,6 +80,20 @@ export function WSProvider({
   );
   const wsId = useSyncExternalStore(subscribeToCurrentSlug, getCurrentWsId, () => null);
   const [wsClient, setWsClient] = useState<WSClient | null>(null);
+  // The server streams nothing to a guest (MUL-9420), so a guest polls the
+  // queries on screen instead of holding a socket.
+  const isGuest = useIsGuest(wsId);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!isGuest) return;
+    const refresh = () => void queryClient.invalidateQueries({ type: "active" });
+    const timer = window.setInterval(refresh, GUEST_REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [isGuest, queryClient]);
 
   useEffect(() => () => useGitHubConnectionStore.getState().reset(), [user?.id]);
 
@@ -88,7 +106,7 @@ export function WSProvider({
   const identityOS = identity?.os;
 
   useEffect(() => {
-    if (!user || !wsSlug) return;
+    if (!user || !wsSlug || isGuest) return;
 
     // In token mode we need a token from storage; in cookie mode the HttpOnly
     // cookie is sent automatically with the WS upgrade request.
@@ -112,16 +130,32 @@ export function WSProvider({
           : undefined,
     });
     ws.setAuth(token, wsSlug);
+    ws.setTaskSubscriptionsPaused(document.visibilityState === "hidden");
     setWsClient(ws);
     ws.connect();
 
+    const onOnline = () => ws.probe({ force: true });
+    const onFocus = () => ws.probe();
+    const onVisibilityChange = () => {
+      const visible = document.visibilityState === "visible";
+      ws.setTaskSubscriptionsPaused(!visible);
+      if (visible) ws.probe();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       ws.disconnect();
       setWsClient(null);
     };
   }, [
     user,
     wsSlug,
+    isGuest,
     wsUrl,
     storage,
     cookieAuth,
@@ -167,17 +201,28 @@ export function WSProvider({
     [wsClient],
   );
 
+  const subscribeTask = useCallback(
+    (taskId: string, onSubscribed: () => void) => {
+      if (!wsClient) return () => {};
+      return wsClient.subscribeTask(taskId, onSubscribed);
+    },
+    [wsClient],
+  );
+
+  const collabUrl = useMemo(() => collabUrlFromWsUrl(wsUrl), [wsUrl]);
+
   return (
     <WSContext.Provider
-      value={{ subscribe, onReconnect: onReconnectCb, subscribeStatus, getStatus }}
+      value={{
+        collabUrl,
+        subscribe,
+        onReconnect: onReconnectCb,
+        subscribeStatus,
+        getStatus,
+        subscribeTask,
+      }}
     >
       {children}
     </WSContext.Provider>
   );
-}
-
-export function useWS() {
-  const ctx = use(WSContext);
-  if (!ctx) throw new Error("useWS must be used within WSProvider");
-  return ctx;
 }

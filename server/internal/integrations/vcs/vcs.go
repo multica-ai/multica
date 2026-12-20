@@ -117,7 +117,7 @@ type Account struct {
 type Provider interface {
 	Kind() Kind
 	// EventKind classifies an inbound webhook from its headers.
-	EventKind(h http.Header) EventKind
+	EventKind(h http.Header, body []byte) EventKind
 	// VerifySignature authenticates the raw body against the connection's
 	// stored secret. Forgejo/Gitea use HMAC-SHA256 (X-Gitea-Signature);
 	// GitLab uses a plaintext token compare (X-Gitlab-Token).
@@ -129,6 +129,28 @@ type Provider interface {
 	// ValidateToken confirms the token works against instanceURL and returns
 	// the authenticated account. Maps a 401/403 to ErrUnauthorized.
 	ValidateToken(ctx context.Context, instanceURL, token string) (Account, error)
+}
+
+// RepositoryAccessChecker verifies that the connection token can read the
+// exact repository named by a GitLab system-hook event. Workspace registration
+// is an allowlist, not proof of provider access.
+type RepositoryAccessChecker interface {
+	RepositoryReadable(ctx context.Context, instanceURL, owner, name, token string) (bool, error)
+}
+
+// PullRequestStatsFetcher looks up a pull request's diff stats when the
+// webhook payload does not carry them. GitLab merge request hooks have no
+// additions/deletions/changed-files fields, so without a lookup every GitLab
+// row stores 0/0/0 and the UI hides the "+x -y" segment.
+type PullRequestStatsFetcher interface {
+	PullRequestStats(ctx context.Context, instanceURL, owner, name string, number int32, token string) (PullRequestStats, error)
+}
+
+// PullRequestStats is the diff summary returned by PullRequestStatsFetcher.
+type PullRequestStats struct {
+	Additions    int32
+	Deletions    int32
+	ChangedFiles int32
 }
 
 // registry maps a Kind to its Provider. Populated by package init in the

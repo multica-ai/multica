@@ -12,10 +12,10 @@ import (
 )
 
 const addDelegatedSubscriber = `-- name: AddDelegatedSubscriber :execrows
-WITH RECURSIVE ancestors(node_id, parent_id, depth) AS (
-    SELECT root.id, root.parent_issue_id, 0 FROM issue root WHERE root.id = $1
-    UNION ALL
-    SELECT i.id, i.parent_issue_id, a.depth + 1
+WITH RECURSIVE ancestors(node_id, parent_id, is_root) AS (
+    SELECT root.id, root.parent_issue_id, true FROM issue root WHERE root.id = $1
+    UNION
+    SELECT i.id, i.parent_issue_id, false
     FROM issue i JOIN ancestors a ON i.id = a.parent_id
 ),
 active_member AS (
@@ -32,8 +32,9 @@ WHERE NOT EXISTS (
     JOIN ancestors a ON a.node_id = s.issue_id
     WHERE s.user_type = 'member' AND s.user_id = $2
       AND s.unsubscribed_at IS NOT NULL
-      AND (a.depth = 0 OR s.opt_out_scope = 'subtree')
+      AND (a.is_root OR s.opt_out_scope = 'subtree')
 )
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -70,6 +71,8 @@ type AddDelegatedSubscriberParams struct {
 // ON CONFLICT keeps AddIssueSubscriber's two rules: never resurrect a
 // tombstone, and upgrade an active 'delegated' row when the user becomes
 // directly involved.
+// UNION drops repeated rows, so a parent loop an older server stored still
+// ends the walk.
 func (q *Queries) AddDelegatedSubscriber(ctx context.Context, arg AddDelegatedSubscriberParams) (int64, error) {
 	result, err := q.db.Exec(ctx, addDelegatedSubscriber,
 		arg.IssueID,
@@ -85,7 +88,8 @@ func (q *Queries) AddDelegatedSubscriber(ctx context.Context, arg AddDelegatedSu
 
 const addIssueSubscriber = `-- name: AddIssueSubscriber :execrows
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -117,6 +121,11 @@ type AddIssueSubscriberParams struct {
 // Returns rows affected so the caller only broadcasts subscriber:added when an
 // active subscription actually changed. Publishing unconditionally made the
 // frontend insert a subscriber the DB had refused to write.
+//
+// Every insert into issue_subscriber takes the FOR KEY SHARE lock on the issue
+// that the issue_subscriber.issue_id foreign key used to take (MUL-11573): a
+// subscription written while the issue is being deleted waits for the delete
+// and then writes nothing.
 func (q *Queries) AddIssueSubscriber(ctx context.Context, arg AddIssueSubscriberParams) (int64, error) {
 	result, err := q.db.Exec(ctx, addIssueSubscriber,
 		arg.IssueID,
@@ -244,10 +253,10 @@ func (q *Queries) GetDelegatedSubscriptionFacts(ctx context.Context, arg GetDele
 }
 
 const hasAncestorOptOut = `-- name: HasAncestorOptOut :one
-WITH RECURSIVE ancestors(node_id, parent_id, depth) AS (
-    SELECT root.id, root.parent_issue_id, 0 FROM issue root WHERE root.id = $1
-    UNION ALL
-    SELECT i.id, i.parent_issue_id, a.depth + 1 FROM issue i JOIN ancestors a ON i.id = a.parent_id
+WITH RECURSIVE ancestors(node_id, parent_id, is_root) AS (
+    SELECT root.id, root.parent_issue_id, true FROM issue root WHERE root.id = $1
+    UNION
+    SELECT i.id, i.parent_issue_id, false FROM issue i JOIN ancestors a ON i.id = a.parent_id
 )
 SELECT EXISTS(
     SELECT 1
@@ -255,7 +264,7 @@ SELECT EXISTS(
     JOIN ancestors a ON a.node_id = s.issue_id
     WHERE s.user_type = $2 AND s.user_id = $3
       AND s.unsubscribed_at IS NOT NULL
-      AND (a.depth = 0 OR s.opt_out_scope = 'subtree')
+      AND (a.is_root OR s.opt_out_scope = 'subtree')
 ) AS opted_out
 `
 
@@ -276,6 +285,8 @@ type HasAncestorOptOutParams struct {
 //
 // An 'issue'-scoped tombstone on an ancestor deliberately does NOT match: the
 // user declined that one issue, not everything the agent files beneath it.
+// UNION drops repeated rows, so a parent loop an older server stored still
+// ends the walk.
 func (q *Queries) HasAncestorOptOut(ctx context.Context, arg HasAncestorOptOutParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasAncestorOptOut, arg.ID, arg.UserType, arg.UserID)
 	var opted_out bool
@@ -347,7 +358,7 @@ WHERE i.workspace_id = $1
   AND s.user_id = $2
   AND s.unsubscribed_at IS NULL
   -- MUL-8472: private projects the caller cannot see.
-  AND ($3::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($3::uuid[])))
+  AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
 `
 
 type ListSubscribedIssueIDsParams struct {
@@ -471,6 +482,7 @@ WHERE i.id = $1
   AND $2::text = 'member'
   AND ps.user_id = $3
   AND NOT EXISTS (SELECT 1 FROM retired)
+  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO NOTHING
 `
 
@@ -497,7 +509,8 @@ func (q *Queries) RemoveIssueSubscriber(ctx context.Context, arg RemoveIssueSubs
 
 const subscribeToIssueExplicitly = `-- name: SubscribeToIssueExplicitly :exec
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id)
 DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.reason
 `
@@ -588,7 +601,7 @@ func (q *Queries) UndoIssueUnsubscribe(ctx context.Context, arg UndoIssueUnsubsc
 const unsubscribeFromIssueSubtree = `-- name: UnsubscribeFromIssueSubtree :many
 WITH RECURSIVE subtree(node_id) AS (
     SELECT root.id FROM issue root WHERE root.id = $1
-    UNION ALL
+    UNION
     SELECT i.id FROM issue i JOIN subtree s ON i.parent_issue_id = s.node_id
 ),
 retire_descendants AS (
@@ -601,7 +614,8 @@ retire_descendants AS (
 ),
 retire_root AS (
     INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-    VALUES ($1, $2, $3, 'manual', now(), 'subtree')
+    SELECT $1, $2, $3, 'manual', now(), 'subtree'
+    WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
     ON CONFLICT (issue_id, user_type, user_id)
     DO UPDATE SET unsubscribed_at = now(), opt_out_scope = 'subtree'
     RETURNING issue_id
@@ -631,6 +645,8 @@ type UnsubscribeFromIssueSubtreeParams struct {
 // Returns every issue id it actually tombstoned so the caller can broadcast one
 // subscriber:removed per issue; publishing only the root left other open tabs
 // showing a stale subscription on the children.
+// UNION drops repeated rows, so a parent loop an older server stored still
+// ends the walk.
 func (q *Queries) UnsubscribeFromIssueSubtree(ctx context.Context, arg UnsubscribeFromIssueSubtreeParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, unsubscribeFromIssueSubtree, arg.ID, arg.UserType, arg.UserID)
 	if err != nil {

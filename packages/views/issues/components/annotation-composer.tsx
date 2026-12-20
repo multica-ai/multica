@@ -76,12 +76,20 @@ export function AnnotationComposer({
   const save = () => {
     if (busy || inFlight.current || !canSave) return;
     const note = editorRef.current?.getMarkdown() ?? "";
-    if (note.trim()) onSave(note, true);
+    if (!note.trim()) return;
+    // Cancel any armed 100ms debounce so a late onUpdate cannot write a stale
+    // pendingAnnotation after confirmNote clears it.
+    editorRef.current?.flushPendingUpdate?.();
+    onSave(note, true);
   };
   const send = async () => {
     if (!controls || controls.targetMissing || busy || inFlight.current || !canSave) return;
     const note = editorRef.current?.getMarkdown() ?? "";
     if (!note.trim()) return;
+    // Cancel any armed 100ms debounce before confirmNote + submit snapshot,
+    // matching ReplyInput/CommentInput so a late onUpdate cannot mutate the
+    // draft entry mid-flight and defeat the post-submit cleanup guard.
+    editorRef.current?.flushPendingUpdate?.();
     inFlight.current = true;
     onBusyChange(true);
     setSending(true);
@@ -110,6 +118,7 @@ export function AnnotationComposer({
           placeholder={t(($) => $.reply.annotations.note_placeholder)}
           className="min-h-8 max-h-32 overflow-y-auto px-2 py-1.5"
           currentIssueId={issueId} showBubbleMenu={false} debounceMs={100}
+          flushPendingOnUnmount
           onUpdate={onChange} onEnter={save} onSubmit={send} />
       </div>
       <VoiceHud voice={voice} />
@@ -139,14 +148,14 @@ export function AnnotationComposer({
           {controls && (controls.restart
             // Stopping a run must stay spelled out, never an unlabeled icon.
             ? <Button size="sm" variant="destructive" disabled={sendDisabled} onClick={send} aria-busy={busy || undefined}>
-              {busy && <Loader2 className="animate-spin" />}
+              {busy && <Loader2 className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.comment.restart_send)}
               <ShortcutKeycaps shortcut={SEND} decorative />
             </Button>
             : <IconButton label={t(($) => sendAll ? $.reply.annotations.send_all : $.comment.send_tooltip)}
               shortcut={<ShortcutKeycaps shortcut={SEND} decorative />}
               disabled={sendDisabled} onClick={send} aria-busy={busy || undefined}>
-              {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}
+              {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}
             </IconButton>)}
           <Button size="sm" disabled={!annotation.note.trim() || !canSave || busy} onClick={save}
             aria-label={t(($) => existing ? $.reply.annotations.save : $.reply.annotations.confirm_add)}>

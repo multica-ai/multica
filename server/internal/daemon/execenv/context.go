@@ -28,6 +28,7 @@ type taskContextMarkerFile struct {
 	AgentID       string `json:"agent_id,omitempty"`
 	IssueID       string `json:"issue_id,omitempty"`
 	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
 }
 
 // EnsureWorkspacesRootMarker writes a persistent daemon-task marker at
@@ -169,6 +170,13 @@ func writeContextFilesTracked(workDir, provider string, ctx TaskContextForEnv, m
 		return nil, err
 	}
 
+	// Quick-create runs only file an issue; skip materializing agent skills
+	// and project resource sidecars on disk so native provider skill discovery
+	// cannot auto-load execution skills during issue creation (MUL-11485).
+	if classifyTask(ctx) == kindQuickCreate {
+		return nil, nil
+	}
+
 	preparedSkillNames := resolveSkillSlugs(ctx.AgentSkills)
 	if len(ctx.AgentSkills) > 0 {
 		// Hermes materializes skills into its per-task HERMES_HOME/skills during
@@ -215,6 +223,7 @@ func writeTaskContextMarker(workDir string, ctx TaskContextForEnv, manifest *sid
 		AgentID:       ctx.AgentID,
 		IssueID:       ctx.IssueID,
 		ChatSessionID: ctx.ChatSessionID,
+		DocID:         ctx.DocID,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -971,12 +980,6 @@ func writeSkillFiles(skillsDir string, skills []SkillContextForEnv, manifest *si
 func writeSkillFilesTracked(skillsDir string, skills []SkillContextForEnv, manifest *sidecarManifest, installed map[string]string) error {
 	_, err := writeSkillFilesWithNamesTracked(skillsDir, skills, manifest, installed)
 	return err
-}
-
-// writeSkillFilesWithNames returns the allocated invocation names in input
-// order, including suffixes needed to preserve user-owned skill directories.
-func writeSkillFilesWithNames(skillsDir string, skills []SkillContextForEnv, manifest *sidecarManifest) ([]string, error) {
-	return writeSkillFilesWithNamesTracked(skillsDir, skills, manifest, nil)
 }
 
 // writeSkillFilesWithNamesTracked additionally records, when installed is

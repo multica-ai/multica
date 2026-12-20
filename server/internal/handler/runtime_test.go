@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -423,7 +424,7 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 				'cutoff-test', 'old-day',    111, 0, 0, 0, 1),
 			(($2::date + interval '4 hours') AT TIME ZONE 'Asia/Shanghai', $3, $4, $5, NULL,
 				'cutoff-test', 'cutoff-day', 222, 0, 0, 0, 1)
-		ON CONFLICT ON CONSTRAINT uq_task_usage_hourly_key DO UPDATE
+		ON CONFLICT (bucket_hour, workspace_id, runtime_id, agent_id, project_id, squad_id, provider, model) DO UPDATE
 			SET input_tokens = EXCLUDED.input_tokens,
 			    output_tokens = EXCLUDED.output_tokens,
 			    cache_read_tokens = EXCLUDED.cache_read_tokens,
@@ -470,7 +471,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, userID) })
 
 	// Explicit ?tz= wins over the stored preference.
 	req := newRequest("GET", "/api/dashboard/usage/daily?tz=America/New_York", nil)
@@ -501,7 +502,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&bareUserID); err != nil {
 		t.Fatalf("insert bare user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, bareUserID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, bareUserID) })
 	req = newRequest("GET", "/api/dashboard/usage/daily", nil)
 	req.Header.Set("X-User-ID", bareUserID)
 	if got := testHandler.resolveViewingTZ(req); got != "UTC" {
@@ -519,7 +520,7 @@ func TestResolveViewingTZ(t *testing.T) {
 	).Scan(&badTZUserID); err != nil {
 		t.Fatalf("insert bad-tz user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, badTZUserID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteUserByID, badTZUserID) })
 	req = newRequest("GET", "/api/dashboard/usage/daily", nil)
 	req.Header.Set("X-User-ID", badTZUserID)
 	if got := testHandler.resolveViewingTZ(req); got != "UTC" {

@@ -367,10 +367,8 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		} else if runCtx.Err() == context.Canceled {
 			scanResult.status = "aborted"
 			scanResult.errMsg = "execution cancelled"
-		} else if exitErr != nil && scanResult.status == "completed" && !scanResult.sawTerminalSignal {
-			// A productive terminal 1.x stream can survive a teardown failure.
-			// On 2.x, step closure is intermediate and the process exit remains
-			// authoritative, so sawTerminalSignal stays false there.
+		} else if exitErr != nil && scanResult.status == "completed" &&
+			!scanResult.completedBeforeCrash(uint32(streamProcessExitCode(exitErr))) {
 			scanResult.status = "failed"
 			scanResult.errMsg = fmt.Sprintf("opencode exited with error: %v", exitErr)
 		} else if exitErr != nil && scanResult.noTerminalSignal {
@@ -444,6 +442,14 @@ type eventResult struct {
 	// need "this run really completed" must test this field; status defaults to
 	// "completed" and cannot carry that meaning on its own.
 	sawTerminalSignal bool
+	lastFinishReason  string
+}
+
+// OpenCode can crash on Windows after reporting a successful final step
+// (#5872). Require an explicit stop as well as a productive terminal step.
+// On 2.x the process exit is authoritative and sawTerminalSignal stays false.
+func (r eventResult) completedBeforeCrash(exitCode uint32) bool {
+	return exitCode == 0xc0000409 && r.sawTerminalSignal && r.lastFinishReason == "stop"
 }
 
 // processEvents reads JSON lines from r, dispatches events to ch, and returns
@@ -476,6 +482,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 	stepHasContinuationTool := false // current step has a local tool result OpenCode must feed back
 	awaitingContinuation := false    // the last step_finish still required another step
 	sawStepFinish := false           // at least one step closed; see eventResult.sawTerminalSignal
+	var lastFinishReason string
 
 	// Step bracketing still misses a third shape: a step that opens and closes
 	// cleanly while carrying nothing at all — no text, no tool call, and no
@@ -551,6 +558,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 		case "step_finish":
 			openStep = false
 			sawStepFinish = true
+			lastFinishReason = event.Part.Reason
 			awaitingContinuation = event.Part.Reason == "tool-calls" ||
 				(event.Part.Reason != "" && stepHasContinuationTool)
 			stepHasContinuationTool = false
@@ -637,6 +645,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 		// positive proof of completion there, and a failed prompt write must
 		// keep failing the run (Execute keys that on this field).
 		sawTerminalSignal: sawStepFinish && !noTerminalSignal && !exitIsTerminal,
+		lastFinishReason:  lastFinishReason,
 	}
 }
 

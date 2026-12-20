@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -132,12 +133,38 @@ func (h *Handler) parseArchivedInboxFilters(w http.ResponseWriter, r *http.Reque
 
 // A cursor is tied to the recipient and filters, so it cannot accidentally
 // continue a different archive or a changed filter selection.
-func archivedInboxScope(p db.ArchivedInboxFacetsParams, groupID pgtype.UUID) string {
+func archivedInboxScope(p db.ArchivedInboxFacetsParams, groupID pgtype.UUID, notificationTypes []string) string {
 	encoded, _ := json.Marshal(struct {
-		Filters db.ArchivedInboxFacetsParams
-		Group   pgtype.UUID
-	}{p, groupID})
+		Filters           db.ArchivedInboxFacetsParams
+		Group             pgtype.UUID
+		NotificationTypes []string `json:",omitempty"`
+	}{p, groupID, notificationTypes})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+
+// archivedInboxNotificationTypes reads the exact-type filter, which the CLI
+// sends because it filters on one type rather than a type group.
+func archivedInboxNotificationTypes(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	types := []string{}
+	raw := r.URL.Query().Get("notification_types")
+	if raw == "" {
+		return types, true
+	}
+	if len(raw) > 8192 {
+		writeError(w, http.StatusBadRequest, "filter is too long")
+		return nil, false
+	}
+	types = strings.Split(raw, ",")
+	if len(types) > 100 {
+		writeError(w, http.StatusBadRequest, "too many filter values")
+		return nil, false
+	}
+	if slices.Contains(types, "") {
+		writeError(w, http.StatusBadRequest, "empty filter value")
+		return nil, false
+	}
+	slices.Sort(types)
+	return slices.Compact(types), true
 }
 
 func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +181,10 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		Assignees: filters.Assignees, Labels: filters.Labels, DueDates: filters.DueDates, Today: filters.Today,
 		UnreadOnly: filters.UnreadOnly,
 	}
+	p.NotificationTypes, ok = archivedInboxNotificationTypes(w, r)
+	if !ok {
+		return
+	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		var err error
@@ -169,7 +200,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	scope := archivedInboxScope(filters, p.GroupID)
+	scope := archivedInboxScope(filters, p.GroupID, p.NotificationTypes)
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
 		if len(raw) > 2048 {
 			writeError(w, http.StatusBadRequest, "invalid archive cursor")
@@ -201,7 +232,11 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p.HiddenProjectIds = hidden.Param()
-	rows, err := runInboxRead(r.Context(), h, "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
+	// Archive pages and per-issue lookups refetch on every inbox event, so they
+	// read the replica when one is configured. A refetch that reaches the
+	// replica before it replays the archive or restore that prompted it shows
+	// the group where it was until the next inbox event refetches it.
+	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
 		return q.ListArchivedInboxPage(ctx, p)
 	})
 	if err != nil {
@@ -212,10 +247,13 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 	if resp.HasMore {
 		rows = rows[:limit]
 	}
+	issuePrefix := h.getIssuePrefix(r.Context(), filters.WorkspaceID)
 	for _, row := range rows {
 		item := inboxToResponse(row.InboxItem)
+		item.IssueIdentifier = inboxIssueIdentifier(issuePrefix, row.IssueNumber)
 		item.Body = inboxListBody(row.InboxItem.Type, row.InboxItem.IssueID, row.InboxItem.Body)
 		item.IssueStatus, item.IssuePriority = textToPtr(row.IssueStatus), textToPtr(row.IssuePriority)
+		item.IssueTitle = textToPtr(row.IssueTitle)
 		item.IssueProjectID, item.IssueDueDate = uuidToPtr(row.IssueProjectID), dateToPtr(row.IssueDueDate)
 		item.IssueAssigneeType, item.IssueAssigneeID = textToPtr(row.IssueAssigneeType), uuidToPtr(row.IssueAssigneeID)
 		item.IssueLabelIDs = inboxLabelIDs(row.IssueLabelIds)
@@ -232,6 +270,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	h.resolveAppAutopilotInboxTitles(r.Context(), filters.WorkspaceID, hidden, resp.Items)
 	if resp.HasMore {
 		last := rows[len(rows)-1].InboxItem
 		encoded, _ := json.Marshal(archivedInboxCursor{Time: last.CreatedAt.Time.Format(time.RFC3339Nano), ID: uuidToString(last.ID), Scope: scope})

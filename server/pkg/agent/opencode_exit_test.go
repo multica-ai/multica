@@ -31,6 +31,9 @@ func TestOpencodeExitHelperProcess(t *testing.T) {
 			if mode == "continuation" {
 				reason = "tool-calls"
 			}
+			if mode == "error-reason" {
+				reason = "error"
+			}
 			input, output := 8, 2
 			if mode == "void" {
 				input, output = 0, 0
@@ -41,6 +44,9 @@ func TestOpencodeExitHelperProcess(t *testing.T) {
 			fmt.Println(`{"type":"error","sessionID":"ses_exit","error":{"name":"UnknownError","data":{"message":"synthetic provider failure"}}}`)
 		}
 	}
+	if mode == "ordinary" {
+		os.Exit(1)
+	}
 	exitCode := 134
 	if runtime.GOOS == "windows" {
 		// ExitProcess converts this signed int to STATUS_STACK_BUFFER_OVERRUN.
@@ -49,19 +55,44 @@ func TestOpencodeExitHelperProcess(t *testing.T) {
 	os.Exit(exitCode)
 }
 
+// Exercise the Windows status on hosts whose native exit codes are only 8 bits.
+func TestOpencodeWindowsTeardownStatus(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"stop", "error", "tool-calls", ""} {
+		stream := fmt.Sprintf(`{"type":"step_finish","part":{"reason":%q,"tokens":{"input":8}}}`, reason)
+		b := &opencodeBackend{cfg: Config{Logger: quietAntigravityLogger()}}
+		result := b.processEvents(strings.NewReader(stream), make(chan Message, 1))
+		if got := result.completedBeforeCrash(0xc0000409); got != (reason == "stop") {
+			t.Errorf("finish reason %q: accepted teardown exit = %v", reason, got)
+		}
+		if result.completedBeforeCrash(1) {
+			t.Errorf("finish reason %q: accepted ordinary failure", reason)
+		}
+	}
+}
+
 func TestOpencodeBackendCrashOnExit(t *testing.T) {
 	t.Parallel()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Unix exit codes cannot represent the Windows crash status. An ordinary
+	// exit 134 after the same events must still fail.
+	terminalStatus, terminalError := "failed", "exit status 134"
+	if runtime.GOOS == "windows" {
+		terminalStatus, terminalError = "completed", ""
+	}
 	for _, tc := range []struct {
 		name, mode, version, status, errorText string
 		builtin                                bool
 	}{
-		{"v1 terminal", "complete", "1.17.16", "completed", "", true},
-		{"custom terminal", "complete", "", "completed", "", false},
-		{"v1 usage only", "usage", "1.17.16", "completed", "", true},
+		{"v1 terminal", "complete", "1.17.16", terminalStatus, terminalError, true},
+		{"custom terminal", "complete", "", terminalStatus, terminalError, false},
+		{"v1 usage only", "usage", "1.17.16", terminalStatus, terminalError, true},
+		{"v1 ordinary failure", "ordinary", "1.17.16", "failed", "exit status 1", true},
+		{"custom ordinary failure", "ordinary", "", "failed", "exit status 1", false},
+		{"v1 error finish reason", "error-reason", "1.17.16", "failed", "opencode exited with error", true},
 		{"v1 no events", "empty", "1.17.16", "failed", "opencode exited with error", true},
 		{"v1 unfinished step", "unfinished", "1.17.16", "failed", "step still open", true},
 		{"v1 tool continuation", "continuation", "1.17.16", "failed", "required a continuation", true},
@@ -88,7 +119,7 @@ func TestOpencodeBackendCrashOnExit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			session, err := backend.Execute(ctx, "synthetic prompt", ExecOptions{Cwd: home, Model: "synthetic/model"})
 			if err != nil {

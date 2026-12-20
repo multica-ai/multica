@@ -18,6 +18,7 @@ Feishu/Lark, Slack, DingTalk, WeCom, Telegram, and WeChat are available. WeChat 
 | DM the agent | Supported | Supported | Supported | Supported | Supported | Only the account that scanned the QR code |
 | Groups or channels | Triggered by @-mentioning the Bot | Triggered by @-mentioning the Bot | Triggered by @-mentioning the Bot | Triggered by @-mentioning the Bot | Triggered by @-mentioning or replying to the Bot | Not supported |
 | Create issues | `/issue` message command; creates the issue from your input as-is | `/issue` slash command; the agent writes up the description before creating | `/issue` message command; creates the issue from your input as-is | `/issue` message command; creates the issue from your input as-is | `/issue` message command; creates the issue from your input as-is | `/issue` message command; creates the issue from your input as-is |
+| List commands | `/help` | `@Multica /help` | `/help` | `/help` | `/help` | `/help` |
 | Start a new Chat | `/new [message]` | DM: `/new [message]`; channel/thread: `@Multica /new [message]` | `/new [message]` | `/new [message]` | `/new [message]` | `/new [message]` |
 | Clear the current Chat context | `/clear [message]` | DM: `/clear [message]`; channel/thread: `@Multica /clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` | `/clear [message]` |
 | Connection | Platform long connection | Socket Mode | Stream mode | Platform long connection | `getUpdates` long polling | iLink long polling |
@@ -26,7 +27,7 @@ New connections are currently open only for mainland-China Feishu; existing inte
 
 Each Bot is bound to one Multica agent. To use several agents on the same chat platform, connect a separate Bot for each.
 
-DingTalk, WeCom, and Telegram are [community-maintained](/community-maintained): they ship in every release, but carry no official support SLA. Report problems in [GitHub issues](https://github.com/multica-ai/multica/issues).
+DingTalk, WeCom, Telegram, and WeChat are [community-maintained](/community-maintained): they ship in every release, but carry no official support SLA. Report problems in [GitHub issues](https://github.com/multica-ai/multica/issues).
 
 WeCom handles text messages today. Voice, image, and file messages get a short reply explaining that, and are not passed to the agent.
 
@@ -43,18 +44,20 @@ Step-by-step guides:
 ## How a message is processed
 
 1. Multica resolves the Bot to its workspace and agent.
-2. In a group or channel, only messages that explicitly @-mention the Bot continue; DMs need no mention.
-3. Multica verifies the sender's account binding and workspace membership.
+2. In a group or channel, @-mention the Bot. On Telegram, you can also reply directly to one of its messages. DMs need no mention.
+3. Multica checks the sender's account binding, workspace membership, and permission to run the agent.
 4. The message joins an [agent chat](/chat) session, and a run is created.
 5. The agent's reply goes back to the original DM or thread.
 
-Channel messages that don't @-mention the Bot never trigger the agent and never become a turn of their own. Feishu/Lark and Telegram attach the group's recent messages as read-only context in front of the turn when someone addresses the Bot; each platform's page has the details.
+Group messages that don't address the Bot don't start a turn. When you address the Bot, Feishu/Lark and Telegram include recent group messages as read-only context. See each platform's guide for details.
 
 `/issue` is a command, not a chat turn: Multica creates the issue from the message, assigns it to the agent the Bot is bound to, and posts the result back to the original chat. The command itself never appears in Multica Chat. Slack's native slash command goes through a separate asynchronous issue-creation flow.
 
 <ChannelChatDemo />
 
 ## Conversation controls
+
+Send `/help` in a DM (on Slack, use `@Multica /help`), or @-mention the Bot with `/help` in a group or channel, to list the available commands: `/help`, `/new [message]`, `/clear [message]`, and `/issue <title>` (subsequent lines become the description). This includes WeCom and WeChat (DMs only). Multica replies directly without creating a Chat or run or changing the active Chat. On Slack, `@Multica /help` lists the message commands. Native `/issue <description>` starts a separate flow where the agent creates an issue from your description.
 
 `/new` creates a new Multica Chat and routes later messages from that external conversation to it. `/new <message>` creates the Chat and uses the message as its first turn. The previous Chat remains stored and usable in Multica.
 
@@ -71,7 +74,7 @@ On Slack, `/new` and `/clear` are native slash commands in a DM. A native slash-
 - Telegram separates sessions by chat; forum topics are isolated by topic.
 - WeChat keeps a session for the connected Bot and the account that scanned its QR code.
 
-Follow-ups in a channel still need a fresh @-mention. Apart from the recent context described above, the agent never reads the channel history automatically.
+Direct each follow-up to the Bot, even in an existing session. The session doesn't automatically include the channel's full history.
 
 ## Account binding
 
@@ -87,7 +90,7 @@ Account binding only confirms who the sender is. Other members on the chat platf
 
 ## Manage connections
 
-Workspace owners and admins can connect or disconnect Bots; for Feishu/Lark, DingTalk, and WeChat, the agent's owner can also connect and disconnect its Bots. Regular members can view connected integrations and use the agents they have access to.
+Workspace owners and admins can connect or disconnect Bots; for Feishu/Lark, Slack, DingTalk, and WeChat, the agent's owner can also connect and disconnect its Bots. Regular members can view connected integrations and use the agents they have access to.
 
 After disconnecting, the Bot stops receiving new messages. Existing Multica conversations and run records are kept.
 
