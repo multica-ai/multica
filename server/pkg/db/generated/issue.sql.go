@@ -436,6 +436,9 @@ const deleteIssue = `-- name: DeleteIssue :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
+cleared_run_preset AS (
+ DELETE FROM issue_run_preset WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),

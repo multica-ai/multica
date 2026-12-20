@@ -3673,6 +3673,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
+	// Layer the agent's presets: base preset chain, then the agent's own
+	// settings, then the run preset selected on the issue or chat session.
+	settings, presetErr := h.resolveClaimAgentSettings(r.Context(), task, agent, customArgs)
+	if presetErr != nil {
+		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimPresetLoad(r.Context(), task, presetErr)
+	}
+	if settings.layered {
+		slog.Info("task claim: agent presets applied",
+			"task_id", uuidToString(task.ID),
+			"agent_id", uuidToString(agent.ID),
+			"run_preset", settings.runPreset,
+			"model_source", settings.resolved.Sources.Model,
+			"thinking_level_source", settings.resolved.Sources.ThinkingLevel,
+			"instructions_sources", settings.resolved.Sources.Instructions,
+			"custom_args_sources", settings.resolved.Sources.CustomArgs,
+		)
+	}
 	// Fold in the workspace MCP servers this agent has been explicitly
 	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
 	// only runs `multica issue create` and never calls external MCP tools.
@@ -3748,7 +3765,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if rc := bytes.TrimSpace(agent.RuntimeConfig); len(rc) > 0 && !bytes.Equal(rc, []byte("{}")) && !bytes.Equal(rc, []byte("null")) {
 		runtimeConfig = json.RawMessage(agent.RuntimeConfig)
 	}
-	agentInstructions := agent.Instructions
+	agentInstructions := settings.resolved.Instructions
 	if isQuickCreateClaim {
 		// Quick-create files the issue faithfully without carrying the agent's
 		// execution persona or workflow rules (MUL-11485).
@@ -3759,12 +3776,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		Name:                  agent.Name,
 		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
-		CustomArgs:            customArgs,
+		CustomArgs:            settings.resolved.CustomArgs,
 		McpConfig:             mcpConfig,
 		AppsOverlayMerged:     appsOverlayMerged,
 		McpConfigWithoutApps:  mcpConfigWithoutApps,
-		Model:                 agent.Model.String,
-		ThinkingLevel:         agent.ThinkingLevel.String,
+		Model:                 settings.resolved.Model,
+		ThinkingLevel:         settings.resolved.ThinkingLevel,
+		RunPreset:             settings.runPreset,
 		ServiceTier:           agent.ServiceTier.String,
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
@@ -3779,7 +3797,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// this binary instead of being copied into their row at creation. Skipped
 	// on quick-create (MUL-11485) so filing stays neutral and fast.
 	if !isQuickCreateClaim && agent.SystemKey.String == service.MikaSystemKey {
-		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
+		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, settings.resolved.Instructions)
 	}
 	if !isQuickCreateClaim {
 		if useSkillRefs {

@@ -87,6 +87,17 @@ La liste des agents affiche deux types de statut côte à côte :
 
 « Hors ligne » ne signifie pas que l'agent a été supprimé. Les exécutions déjà en file d'attente attendent le rétablissement du runtime ; seul « archivé » signifie qu'il ne peut plus recevoir de nouveau travail.
 
+## Préréglages : paramètres partagés et paramètres par ticket
+
+Un préréglage est un ensemble nommé de paramètres d'agent : modèle, niveau de réflexion, instructions et arguments CLI. Un préréglage peut en étendre un autre.
+
+- **Préréglage de base.** Un agent peut hériter d'un préréglage de base et ne définir que ce qui diffère. Quand le préréglage de base change, tous les agents qui en héritent suivent, sauf pour les champs qu'ils définissent eux-mêmes.
+- **Préréglages d'exécution.** Le propriétaire d'un agent peut autoriser des préréglages d'exécution. Un ticket ou un chat avec cet agent peut alors en choisir un pour ses exécutions, par exemple un niveau de réflexion plus élevé pour un ticket difficile, sans copie de l'agent.
+
+Chaque exécution combine la chaîne du préréglage de base, puis les paramètres propres à l'agent, puis le préréglage d'exécution choisi. Le modèle et le niveau de réflexion viennent de la dernière couche qui les définit. Les instructions et les arguments CLI s'ajoutent dans cet ordre, sauf si un préréglage est configuré pour remplacer ce qui précède.
+
+Seuls les `owner` et `admin` de l'espace de travail peuvent créer, modifier ou supprimer des préréglages. Le propriétaire de l'agent, ou un `owner` ou `admin`, choisit le préréglage de base et les préréglages d'exécution autorisés. Les préréglages ne peuvent pas contenir d'identifiants ; gardez-les dans les variables d'environnement de l'agent. Voir [`multica agent preset`](/cli) pour les commandes.
+
 ## Archiver et restaurer
 
 Les agents que vous n'utilisez plus peuvent être archivés. Un agent archivé n'apparaît plus dans les sélecteurs et ne peut plus être assigné ni @mentionné ; son historique est conservé et il peut être restauré plus tard.

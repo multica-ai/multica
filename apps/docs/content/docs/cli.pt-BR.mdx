@@ -295,6 +295,11 @@ multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
 multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
+multica agent preset list
+multica agent preset create --name <name> --thinking-level <level> --custom-args '<json-array>'
+multica agent preset bind <agent-id> --base <preset> --run <preset>,<preset>
+multica agent preset show <agent-id>
+multica issue update <issue-id> --run-preset <preset>
 ```
 
 Para desvincular várias skills, passe os IDs separados por vírgulas a `remove`. O comando para no primeiro erro e não restaura os vínculos já removidos. Confira a lista com `multica agent skills list <agent-id>` antes de tentar de novo.
