@@ -725,6 +725,29 @@ describe("ContentEditor", () => {
     expect(ref.current?.getMarkdown()).toBe("kept body\n\n");
   });
 
+  it("withholds IME candidates from shared autosave until composition finishes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(<ContentEditor value="base" onUpdate={onUpdate} debounceMs={1500} deferUpdateDuringComposition />);
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(1600);
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
   it("flushes a pending debounced update on unmount when flushPendingOnUnmount is set", () => {
     vi.useFakeTimers();
     const onUpdate = vi.fn();

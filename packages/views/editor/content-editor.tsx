@@ -161,6 +161,8 @@ interface ContentEditorBaseProps {
   placeholder?: string;
   className?: string;
   debounceMs?: number;
+  /** Keep IME candidate text local while editing a shared document. */
+  deferUpdateDuringComposition?: boolean;
   onSubmit?: () => void;
   /** Fixed annotation keys: Enter saves, Shift+Enter breaks, Mod+Enter submits. */
   onEnter?: () => void;
@@ -442,6 +444,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       placeholder: placeholderText = "",
       className,
       debounceMs = 300,
+      deferUpdateDuringComposition = false,
       onSubmit,
       onEnter,
       onBlur,
@@ -838,7 +841,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           pendingFlushRef.current = { editor: ed, doc: ed.state.doc };
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
+        debounceRef.current = setTimeout(function emit() {
+          // Selecting a candidate can take longer than the autosave delay.
+          // Keep the dirty guard and original base until the IME commits.
+          if (deferUpdateDuringComposition && !ed.isDestroyed && ed.view.composing) {
+            debounceRef.current = setTimeout(emit, Math.max(debounceMs, 100));
+            return;
+          }
           debounceRef.current = undefined;
           pendingFlushRef.current = null;
           const base = pendingBaseRef.current ?? documentBaseRef.current;
