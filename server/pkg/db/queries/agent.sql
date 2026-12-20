@@ -105,12 +105,50 @@ SELECT
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
--- name: DeleteSystemAgentByID :exec
+-- name: LockAgentBuilderCarrierForDelete :one
 -- Builder sessions own their hidden execution agent. Deleting the session
--- removes that carrier and its task rows; the kind guard prevents this cleanup
--- path from ever deleting a user-authored agent.
-DELETE FROM agent
-WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%';
+-- removes that carrier with everything keyed by it (deleteSystemAgents); the
+-- kind guard prevents this cleanup path from ever deleting a user-authored
+-- agent. No row means the session's agent is not a carrier.
+SELECT id FROM agent
+WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
+FOR UPDATE;
+
+-- name: CountSquadsLedByAgents :one
+-- Stands in for squad.leader_id's ON DELETE RESTRICT (MUL-11575): an agent a
+-- squad still names as its leader is not deleted. A leader is always an agent
+-- of the squad's own workspace (CreateSquad and UpdateSquad resolve it there),
+-- so each agent is looked up through the squad workspace index. The lookup is
+-- a subquery per agent on purpose: as a join, an array of unknown size makes
+-- the generic plan hash the whole squad table.
+SELECT COALESCE(sum((
+    SELECT count(*) FROM squad s
+    WHERE s.workspace_id = a.workspace_id AND s.leader_id = a.id
+)), 0)::bigint AS led
+FROM agent a
+WHERE a.id = ANY(@agent_ids::uuid[]);
+
+-- name: DeleteSystemAgents :exec
+-- Deletes system agents with the rows that name them directly; the caller has
+-- already deleted their chat sessions and tasks (deleteSystemAgents). These
+-- were the agent_skill, daemon_connection and task_token foreign keys' ON
+-- DELETE CASCADE (MUL-11575). task_token is also swept by task_id with the
+-- tasks; this arm catches a token whose task belongs elsewhere. Every arm uses
+-- the index that leads with agent_id. The kind guard keeps a user agent and its
+-- rows out of this statement whatever the caller passes.
+WITH doomed AS MATERIALIZED (
+    SELECT id FROM agent WHERE id = ANY(@agent_ids::uuid[]) AND kind = 'system'
+),
+deleted_agent_skills AS (
+    DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_daemon_connections AS (
+    DELETE FROM daemon_connection WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_task_tokens AS (
+    DELETE FROM task_token WHERE agent_id IN (SELECT id FROM doomed)
+)
+DELETE FROM agent WHERE id IN (SELECT id FROM doomed);
 
 -- name: RebindAgentBuilderRuntime :one
 -- Re-points a builder carrier at another runtime mid-conversation. The carrier
@@ -118,7 +156,7 @@ WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%';
 -- UPDATE is the only thing that actually moves subsequent replies; the live-draft
 -- picker alone never did. model is reset wholesale because model ids are
 -- per-runtime — the new runtime resolves its own default instead of inheriting an
--- id it may not serve. The kind/system_key guard mirrors DeleteSystemAgentByID so
+-- id it may not serve. The kind/system_key guard mirrors LockAgentBuilderCarrierForDelete so
 -- this path can never touch a user-authored agent.
 --
 -- Callers MUST hold LockChatSessionForRuntimeBind on the owning chat_session for
@@ -670,6 +708,10 @@ WHERE id = $1 AND issue_id IS NULL
 -- after the owner rows (the CASE fixes that order; a comment delete holds the
 -- issue before the comment), and is not written once either is gone. Their
 -- deletes clear these columns on the parent, so that only happens in a race.
+-- parent_task_id has none either (MUL-11575): FOR KEY SHARE OF p locks the
+-- parent after those checks, as every task delete locks the owner rows before
+-- the task, and a parent deleted meanwhile (a committed purge page, which does
+-- not lock the owner) yields no row.
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, chat_session_id, autopilot_run_id,
     doc_id, doc_thread_id, doc_comment_id,
@@ -724,6 +766,7 @@ WHERE p.id = $1
             ))
       ELSE FALSE
   END
+FOR KEY SHARE OF p
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING

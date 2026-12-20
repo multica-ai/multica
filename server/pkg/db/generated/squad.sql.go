@@ -84,6 +84,7 @@ const createSquad = `-- name: CreateSquad :one
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
 SELECT $1, $2, $3, $4, $5, $6
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $4 FOR KEY SHARE)
 RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode
 `
 
@@ -96,7 +97,10 @@ type CreateSquadParams struct {
 	AvatarUrl   pgtype.Text `json:"avatar_url"`
 }
 
-// Takes the workspace write fence (see LockWorkspaceForDelete).
+// Takes the workspace write fence (see LockWorkspaceForDelete), then FOR KEY
+// SHARE on the leader agent, the lock leader_id's foreign key used to take
+// (MUL-11575): an agent delete holds it FOR UPDATE and refuses while a squad
+// names it (CountSquadsLedByAgents), so the two cannot both commit.
 func (q *Queries) CreateSquad(ctx context.Context, arg CreateSquadParams) (Squad, error) {
 	row := q.db.QueryRow(ctx, createSquad,
 		arg.WorkspaceID,

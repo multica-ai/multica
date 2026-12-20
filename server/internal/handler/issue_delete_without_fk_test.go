@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -202,9 +203,9 @@ func TestIssueDeleteWithoutForeignKeys(t *testing.T) {
 func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 	ctx := t.Context()
 	fx := d.fx
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2 // three tasks per issue cross a page boundary
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2 // three tasks per issue cross a page boundary
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	label := fx.Insert(t, "issue_label", testutil.Cols{"workspace_id": fx.WorkspaceID, "name": "nofk", "color": "red"})
 	pullRequest := fx.Insert(t, "github_pull_request", testutil.Cols{
@@ -554,9 +555,9 @@ func TestDeleteIssues_PurgesTasksBeforeTakingTheGraphLock(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := t.Context()
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	runtime := handlerTestRuntimeID(t)
 	agent := dbfx.Agent(t, "Graph lock purge agent", runtime)
