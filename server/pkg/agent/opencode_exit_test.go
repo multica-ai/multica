@@ -43,6 +43,9 @@ func TestOpencodeExitHelperProcess(t *testing.T) {
 		if mode == "error" {
 			fmt.Println(`{"type":"error","sessionID":"ses_exit","error":{"name":"UnknownError","data":{"message":"synthetic provider failure"}}}`)
 		}
+		if mode == "truncated" {
+			fmt.Print(`{"type":"step_start","sessionID":`)
+		}
 	}
 	if mode == "ordinary" {
 		os.Exit(1)
@@ -71,6 +74,22 @@ func TestOpencodeWindowsTeardownStatus(t *testing.T) {
 	}
 }
 
+func TestOpencodeCrashAfterMoreOutput(t *testing.T) {
+	t.Parallel()
+	const stop = `{"type":"step_finish","part":{"reason":"stop","tokens":{"input":8}}}`
+	for _, tail := range []string{
+		`{"type":"step_start","sessionID":`,
+		`{"type":"text","part":{"text":"Still working"}}`,
+		`{"type":"tool_use","part":{"tool":"read"}}`,
+	} {
+		b := &opencodeBackend{cfg: Config{Logger: quietAntigravityLogger()}}
+		result := b.processEvents(strings.NewReader(stop+"\n"+tail), make(chan Message, 4))
+		if result.completedBeforeCrash(0xc0000409) {
+			t.Errorf("a previous stop hid a crash after %q", tail)
+		}
+	}
+}
+
 func TestOpencodeBackendCrashOnExit(t *testing.T) {
 	t.Parallel()
 	executable, err := os.Executable()
@@ -93,6 +112,7 @@ func TestOpencodeBackendCrashOnExit(t *testing.T) {
 		{"v1 ordinary failure", "ordinary", "1.17.16", "failed", "exit status 1", true},
 		{"custom ordinary failure", "ordinary", "", "failed", "exit status 1", false},
 		{"v1 error finish reason", "error-reason", "1.17.16", "failed", "opencode exited with error", true},
+		{"v1 truncated next event", "truncated", "1.17.16", "failed", "opencode exited with error", true},
 		{"v1 no events", "empty", "1.17.16", "failed", "opencode exited with error", true},
 		{"v1 unfinished step", "unfinished", "1.17.16", "failed", "step still open", true},
 		{"v1 tool continuation", "continuation", "1.17.16", "failed", "required a continuation", true},
