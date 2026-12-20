@@ -755,6 +755,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     markForCoalescedRefresh(qc, wsId, [
       { queryKey: workspaceKeys.agents(wsId) },
       { queryKey: runtimeKeys.all(wsId) },
+      { queryKey: ["issue-wakeup-summaries", wsId] },
     ]);
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
     // Every open tab reconnects, and these two stay mounted for the whole
@@ -1448,11 +1449,15 @@ export function useRealtimeSync(
                 ) {
                   qc.invalidateQueries({ queryKey: detailKey });
                 }
-                qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
               }
             });
-            // A rule shows how the run it started ended (last_task_status).
-            if (wsId) refreshIssueWakeups(wsId, issueId);
+            // Workspace-wide wakeup summaries coalesce across issues and defer
+            // while hidden instead of refetching once per finishing issue.
+            if (wsId) {
+              markForCoalescedRefresh(qc, wsId, [{ queryKey: ["issue-wakeup-summaries", wsId] }]);
+              // A rule shows how the run it started ended (last_task_status).
+              refreshIssueWakeups(wsId, issueId);
+            }
           }
         }
       }
@@ -1590,9 +1595,7 @@ export function useRealtimeSync(
           payload.status_changed &&
           qc.getQueryData<IssueWakeupSummaryRow[]>(summariesKey)?.some((row) => row.issue_id === issue.id)
         ) {
-          debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
-            qc.invalidateQueries({ queryKey: summariesKey });
-          });
+          markForCoalescedRefresh(qc, wsId, [{ queryKey: summariesKey }]);
         }
         onIssueUpdated(qc, wsId, issue, {
           assigneeChanged: payload.assignee_changed,
@@ -1651,9 +1654,9 @@ export function useRealtimeSync(
       const { workspace_id } = p as IssueUnreadChangedPayload;
       if (workspace_id) {
         void refreshIssueUnread(qc, workspace_id);
-        debouncedRefresh(`issue-wakeup-summaries:${workspace_id}`, () => {
-          qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", workspace_id] });
-        });
+        markForCoalescedRefresh(qc, workspace_id, [
+          { queryKey: ["issue-wakeup-summaries", workspace_id] },
+        ]);
       }
     });
 
@@ -1913,9 +1916,7 @@ export function useRealtimeSync(
       if (entry?.action?.startsWith("wakeup_")) {
         const wsId = getCurrentWsId();
         if (wsId) {
-          debouncedRefresh(`issue-wakeup-summaries:${wsId}`, () => {
-            qc.invalidateQueries({ queryKey: ["issue-wakeup-summaries", wsId] });
-          });
+          markForCoalescedRefresh(qc, wsId, [{ queryKey: ["issue-wakeup-summaries", wsId] }]);
           if (issue_id) refreshIssueWakeups(wsId, issue_id);
         }
       }
