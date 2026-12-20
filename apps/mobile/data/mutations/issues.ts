@@ -40,6 +40,7 @@ import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import { shouldAcceptServerRevision } from "@/data/revision";
 import {
   advanceCommentRevision,
+  appendTimelineEntry,
   invalidateIssueOwnerProjections,
   onIssueAuxiliaryRevision,
   reconcileIssueFullSnapshotRevision,
@@ -126,12 +127,8 @@ export function useCreateComment(issueId: string) {
         // and content can arrive before the POST fails and replace this row
         // (`appendCreatedComment`). Put the row back so the failed send
         // still has Retry / Discard; the broadcast comment stays as well.
-        qc.setQueryData<TimelineEntry[]>(ctx.key, (old) => {
-          if (!old) return old;
-          return old.some((e) => e.id === optimistic.id)
-            ? old
-            : [...old, optimistic];
-        });
+        // Re-insert in timeline order: comments may have arrived meanwhile.
+        if (wsId) appendTimelineEntry(qc, wsId, issueId, optimistic);
         useFailedCommentsStore.getState().markFailed(optimistic.id, {
           content: vars.content,
           parentId: vars.parentId,

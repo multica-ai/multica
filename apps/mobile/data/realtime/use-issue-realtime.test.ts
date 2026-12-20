@@ -202,6 +202,7 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
     state.subscriptionSetups.length = 0;
     useFailedCommentsStore.setState({ failed: {} });
     vi.mocked(api.createComment).mockReset();
+    vi.useRealTimers();
   });
 
   it("replaces the in-flight optimistic row with the broadcast comment", () => {
@@ -266,6 +267,10 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
   });
 
   it("keeps a failed row for Retry / Discard when the POST fails after a matching broadcast", async () => {
+    // The optimistic row is stamped 08:30, between the broadcast comment
+    // (08:00) and a later comment from someone else (09:00).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-11T08:30:00Z"));
     state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     state.qc.setQueryData<TimelineEntry[]>(timelineKey, [earlier]);
     let fail!: (err: Error) => void;
@@ -284,13 +289,27 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
     const optimisticId = rows()?.[1];
     expect(optimisticId).toMatch(/^optimistic-/);
 
-    // The broadcast pairs with the in-flight row, then the POST times out.
+    // The broadcast pairs with the in-flight row, someone else comments, then
+    // the POST times out.
     emit("comment:created", { comment: confirmed, issue_revision: confirmed.issue_revision });
     expect(rows()).toEqual(["comment-1", "comment-2"]);
+    emit("comment:created", {
+      comment: {
+        ...confirmed,
+        id: "comment-3",
+        author_id: "user-2",
+        content: "someone else",
+        created_at: "2026-09-11T09:00:00Z",
+        updated_at: "2026-09-11T09:00:00Z",
+      },
+      issue_revision: 3,
+    });
     fail(new Error("timeout"));
     await expect(sending).rejects.toThrow("timeout");
+    vi.useRealTimers();
 
-    expect(rows()).toEqual(["comment-1", "comment-2", optimisticId]);
+    // Restored in timeline order, not after the newer comment.
+    expect(rows()).toEqual(["comment-1", "comment-2", optimisticId, "comment-3"]);
     expect(useFailedCommentsStore.getState().failed[optimisticId!]).toMatchObject({
       content: confirmed.content,
       error: "timeout",
