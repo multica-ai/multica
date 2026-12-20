@@ -1,12 +1,18 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type {
+  Comment,
   CommentDeletedPayload,
   CommentUpdatedPayload,
   Issue,
+  TimelineEntry,
 } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/data/api";
+import { useCreateComment } from "@/data/mutations/issues";
 import { issueKeys } from "@/data/queries/issue-keys";
+import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
+import { commentToTimelineEntry } from "./issue-ws-updaters";
 import { useIssueRealtime } from "./use-issue-realtime";
 
 type EventHandler = (payload: unknown) => void;
@@ -23,15 +29,44 @@ const state = vi.hoisted(() => ({
   subscriptionSetups: [] as SubscriptionSetup[],
 }));
 
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQueryClient: () => state.qc,
-}));
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  return {
+    ...actual,
+    useQueryClient: () => state.qc,
+    // Drive useCreateComment through a real MutationObserver so onMutate and
+    // onSuccess run as they do in the app.
+    useMutation: (
+      options: ConstructorParameters<typeof actual.MutationObserver>[1],
+    ) => {
+      const observer = new actual.MutationObserver(state.qc, options);
+      return { mutateAsync: (variables: unknown) => observer.mutate(variables) };
+    },
+  };
+});
 
 vi.mock("@/lib/use-ws-subscriptions", () => ({
   useWSSubscriptions: (setup: SubscriptionSetup) => {
     state.subscriptionSetups.push(setup);
   },
+}));
+
+vi.mock("@/data/api", () => ({
+  api: { createComment: vi.fn() },
+}));
+
+// useCreateComment reads the sender and the workspace; only the in-flight
+// optimistic row they produce matters here.
+vi.mock("@/data/auth-store", () => ({
+  useAuthStore: (
+    selector: (s: { user: { id: string } | null }) => unknown,
+  ) => selector({ user: { id: "user-1" } }),
+}));
+
+vi.mock("@/data/workspace-store", () => ({
+  useWorkspaceStore: (
+    selector: (s: { currentWorkspaceId: string }) => unknown,
+  ) => selector({ currentWorkspaceId: wsId }),
 }));
 
 const wsId = "workspace-1";
@@ -125,5 +160,107 @@ describe("useIssueRealtime owner issue revision on comment deletes", () => {
     for (const key of [detailKey, myKey, issueKeys.list(wsId)]) {
       expect(state.qc.getQueryState(key)?.isInvalidated).toBe(true);
     }
+  });
+});
+
+// The server broadcasts `comment:created` before it answers the POST, so the
+// author's own event finds that send still cached as an `optimistic-*` row.
+describe("useIssueRealtime comment:created over an in-flight send", () => {
+  const timelineKey = issueKeys.timeline(wsId, issueId);
+  const earlier: TimelineEntry = {
+    type: "comment",
+    id: "comment-1",
+    actor_type: "member",
+    actor_id: "user-1",
+    created_at: "2026-09-11T07:00:00Z",
+    content: "earlier comment",
+    parent_id: null,
+  };
+  const confirmed: Comment = {
+    id: "comment-2",
+    issue_id: issueId,
+    author_type: "member",
+    author_id: "user-1",
+    content: "sent just now",
+    type: "comment",
+    parent_id: null,
+    reactions: [],
+    attachments: [],
+    created_at: "2026-09-11T08:00:00Z",
+    updated_at: "2026-09-11T08:00:00Z",
+    resolved_at: null,
+    resolved_by_type: null,
+    resolved_by_id: null,
+    revision: 1,
+    issue_revision: 2,
+  };
+  const rows = () =>
+    state.qc.getQueryData<TimelineEntry[]>(timelineKey)?.map((e) => e.id);
+
+  beforeEach(() => {
+    state.qc = new QueryClient();
+    state.subscriptionSetups.length = 0;
+    useFailedCommentsStore.setState({ failed: {} });
+  });
+
+  it("replaces the in-flight optimistic row with the broadcast comment", () => {
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [
+      earlier,
+      {
+        ...earlier,
+        id: "optimistic-1",
+        content: confirmed.content,
+        created_at: "2026-09-11T07:30:00Z",
+      },
+    ]);
+    useIssueRealtime(issueId);
+    const emit = connect();
+
+    emit("comment:created", { comment: confirmed, issue_revision: confirmed.issue_revision });
+
+    expect(rows()).toEqual(["comment-1", "comment-2"]);
+  });
+
+  it("shows the author's own comment once when the broadcast arrives before the POST is answered", async () => {
+    state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    let saved = false;
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [earlier]);
+    // Mounted as on the issue screen, so the success invalidation refetches.
+    const view = new QueryObserver(state.qc, {
+      queryKey: timelineKey,
+      staleTime: Infinity,
+      queryFn: async () =>
+        saved ? [earlier, commentToTimelineEntry(confirmed)] : [earlier],
+    });
+    const stopWatching = view.subscribe(() => {});
+    let answer!: (comment: Comment) => void;
+    vi.mocked(api.createComment).mockReturnValue(
+      new Promise<Comment>((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    useIssueRealtime(issueId);
+    const emit = connect();
+    const sending = useCreateComment(issueId).mutateAsync({
+      content: confirmed.content,
+    });
+    await vi.waitFor(() => expect(api.createComment).toHaveBeenCalledOnce());
+    expect(rows()).toEqual(["comment-1", expect.stringMatching(/^optimistic-/)]);
+
+    // The server saves the comment, broadcasts, and only then answers.
+    saved = true;
+    emit("comment:created", { comment: confirmed, issue_revision: confirmed.issue_revision });
+    expect(rows()).toEqual(["comment-1", "comment-2"]);
+
+    answer(confirmed);
+    await sending;
+    await vi.waitFor(() =>
+      expect(state.qc.isFetching({ queryKey: timelineKey })).toBe(0),
+    );
+    expect(rows()).toEqual(["comment-1", "comment-2"]);
+
+    stopWatching();
+    state.qc.clear();
   });
 });
