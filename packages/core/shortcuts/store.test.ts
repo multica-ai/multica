@@ -5,6 +5,7 @@ import {
   findShortcutConflict,
   getShortcut,
   migrateShortcutState,
+  resolveShortcut,
   sanitizeShortcutOverrides,
   useShortcutStore,
 } from "./store";
@@ -187,6 +188,27 @@ describe("shortcut store", () => {
 
 describe("shortcut sequences in the store", () => {
   const seq = (first: string, then: string) => createShortcutSequence(first, createShortcutChord(then));
+
+  it("keeps legacy single-key overrides ahead of newly introduced defaults", () => {
+    const custom = createShortcutChord("G");
+    const stored = migrateShortcutState({ overrides: { goSettings: custom } }, 2);
+
+    expect(resolveShortcut(stored.overrides, "goSettings")).toEqual(custom);
+    expect(resolveShortcut(stored.overrides, "goInbox")).toBeNull();
+    expect(resolveShortcut(stored.overrides, "goProjects")).toBeNull();
+    expect(resolveShortcut({}, "goInbox")).toEqual(seq("G", "I"));
+  });
+
+  it("preserves explicit sequences and ignores disabled or unrelated overrides", () => {
+    expect(resolveShortcut({ goSettings: null }, "goInbox")).toEqual(seq("G", "I"));
+    expect(resolveShortcut({ goSettings: createShortcutChord("Z") }, "goInbox")).toEqual(seq("G", "I"));
+    expect(resolveShortcut({ goSettings: seq("G", "S") }, "goInbox")).toEqual(seq("G", "I"));
+    expect(resolveShortcut({ goSettings: createShortcutChord("G"), goInbox: seq("G", "N") }, "goInbox"))
+      .toEqual(seq("G", "N"));
+    expect(resolveShortcut({ goSettings: createShortcutChord("G"), goInbox: null }, "goInbox")).toBeNull();
+    expect(resolveShortcut({ goSettings: createShortcutChord("G") }, "createIssue"))
+      .toEqual(createShortcutChord("C"));
+  });
 
   it("keeps a stored sequence, and drops a malformed or longer one", () => {
     expect(sanitizeShortcutOverrides({ goSettings: seq("G", "S") })).toEqual({ goSettings: seq("G", "S") });

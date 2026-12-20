@@ -164,9 +164,21 @@ export function resolveShortcut(
   overrides: ShortcutOverrides,
   actionId: ShortcutActionId,
 ): ShortcutChord | null {
-  return Object.prototype.hasOwnProperty.call(overrides, actionId)
-    ? overrides[actionId] ?? null
-    : SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
+  if (Object.prototype.hasOwnProperty.call(overrides, actionId)) {
+    return overrides[actionId] ?? null;
+  }
+
+  const shortcut = SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
+  if (shortcut?.then) {
+    const first = shortcutFirstStep(shortcut);
+    // New default sequences must not consume a previously saved single key.
+    if (Object.values(overrides).some((override) =>
+      override != null && !override.then && shortcutChordEquals(override, first),
+    )) {
+      return null;
+    }
+  }
+  return shortcut;
 }
 
 export function useShortcut(actionId: ShortcutActionId): ShortcutChord | null {
