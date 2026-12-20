@@ -43,7 +43,7 @@ func createChatSessionWithProjectForTest(t *testing.T, agentID, projectID string
 		t.Fatalf("create chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 	return sessionID
 }
@@ -73,7 +73,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("decode response: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, response.ID)
+			testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, response.ID)
 		})
 		if response.ProjectID == nil || *response.ProjectID != projectID {
 			t.Fatalf("project_id = %v, want %s", response.ProjectID, projectID)
@@ -164,7 +164,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("decode response: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, response.ID)
+			testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, response.ID)
 		})
 		if response.ProjectID != nil {
 			t.Fatalf("project_id = %v, want null", response.ProjectID)

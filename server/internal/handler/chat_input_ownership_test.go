@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -26,7 +27,7 @@ func setupDirectChatSession(t *testing.T, ctx context.Context, title string) (ag
 	`, testWorkspaceID, agentID, testUserID, title).Scan(&sessionID); err != nil {
 		t.Fatalf("setup: create chat session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, sessionID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID) })
 	return agentID, sessionID, runtimeID, daemonID
 }
 
