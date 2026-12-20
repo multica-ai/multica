@@ -1582,4 +1582,20 @@ describe("steering replies in the full log", () => {
       screen.getAllByTestId("rich-content").every((node) => node.getAttribute("data-phase") === "settled"),
     ).toBe(true);
   });
+
+  it("treats prose before a trailing tool_result as settled in both chronological and newest_first order", () => {
+    const items: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", callId: "call-1", input: { command: "ls" }, created_at: "2026-06-08T08:00:01Z" },
+      { seq: 2, type: "text", content: "```html\n<div>unclosed before result", created_at: "2026-06-08T08:00:03Z" },
+      { seq: 3, type: "tool_result", tool: "Bash", callId: "call-1", output: "ok", created_at: "2026-06-08T08:00:05Z" },
+    ];
+
+    for (const sortDirection of ["chronological", "newest_first"] as const) {
+      useTranscriptViewStore.setState({ sortDirection });
+      const view = renderDialog(items, { task: liveTask, isLive: true });
+      const node = screen.getByTestId("rich-content");
+      expect(node.getAttribute("data-phase"), sortDirection).toBe("settled");
+      view.unmount();
+    }
+  });
 });

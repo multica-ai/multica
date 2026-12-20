@@ -48,6 +48,7 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { isImeComposing } from "@multica/core/utils";
+import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { CodeBlockStatic } from "./code-block-static";
@@ -162,6 +163,12 @@ interface DynamicBlockProps {
    * once the closing fence arrives (MUL-11654).
    */
   generating?: boolean;
+  /**
+   * True once the rendered preview has measured its real height after a
+   * `generating` → preview handoff, allowing the frame to ease monotonically
+   * from the generating height to the finished size without intermediate jumps.
+   */
+  previewReady?: boolean;
   /** Set inside the editor. */
   editing?: DynamicBlockEditing;
   className?: string;
@@ -179,6 +186,7 @@ export function DynamicBlock({
   preview,
   bodyHeight,
   generating = false,
+  previewReady = true,
   editing,
   className,
 }: DynamicBlockProps) {
@@ -187,6 +195,8 @@ export function DynamicBlock({
   const view = editing?.view ?? ownView;
   usePreviewReady(view === "source" || !!error);
   const setView = editing?.onViewChange ?? setOwnView;
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
   const [copied, setCopied] = useState(false);
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -300,7 +310,7 @@ export function DynamicBlock({
             aria-label={t(($) => $.dynamic_block.view)}
             className={cn(
               "shrink-0 gap-0.5 rounded-md p-0.5 group-data-horizontal/tabs:h-[26px]",
-              !generating && "@min-[500px]/dynamic:mr-1",
+              (!generating || (view === "source" && source.length > 0)) && "@min-[500px]/dynamic:mr-1",
             )}
           >
             {(["preview", "source"] as const).map((value) => {
@@ -361,7 +371,7 @@ export function DynamicBlock({
               <Maximize2 />
             </IconButton>
           )}
-          {!generating && (
+          {(!generating || (view === "source" && source.length > 0)) && (
             <IconButton
               type="button"
               variant="ghost"
@@ -399,6 +409,11 @@ export function DynamicBlock({
                 collapsed={collapsed}
                 onExpand={() => setExpanded(true)}
                 measureRef={bodyHeight == null ? measuredBodyRef : undefined}
+                animateFromHeightPx={
+                  fromGenerating && view === "preview" && !error && previewReady
+                    ? DYNAMIC_BLOCK_GENERATING_BODY_PX
+                    : null
+                }
               >
                 {preview({ active: view === "preview" && !error, collapsed })}
               </CollapsibleBody>
@@ -558,15 +573,23 @@ function CollapsibleBody({
   collapsed,
   onExpand,
   measureRef,
+  animateFromHeightPx = null,
   children,
 }: {
   collapsed: boolean;
   onExpand: () => void;
   /** Overflow measurement target for previews the frame must measure itself. */
   measureRef?: Ref<HTMLDivElement>;
+  /**
+   * When set on the first settled render after a `generating` state, plays a
+   * single monotonic WAAPI height ease from this height to the measured preview
+   * height (skipped under reduced motion).
+   */
+  animateFromHeightPx?: number | null;
   children: ReactNode;
 }) {
   const { t } = useT("editor");
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const setInnerRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -577,9 +600,36 @@ function CollapsibleBody({
     [measureRef],
   );
   const expandProps = useSmoothExpandStyle(collapsed, innerRef);
+  const settledHandoffRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (animateFromHeightPx == null || settledHandoffRef.current) return;
+    settledHandoffRef.current = true;
+    if (prefersReducedMotion()) return;
+    const container = containerRef.current;
+    const inner = innerRef.current;
+    if (!container || !inner || typeof container.animate !== "function") return;
+    const rawTarget = inner.offsetHeight || inner.scrollHeight;
+    if (rawTarget <= 0) return;
+    const targetHeight = collapsed
+      ? Math.min(rawTarget, DYNAMIC_BLOCK_COLLAPSE_AT_PX)
+      : rawTarget;
+    if (Math.abs(targetHeight - animateFromHeightPx) < 1) return;
+    const anim = container.animate(
+      [{ height: `${animateFromHeightPx}px` }, { height: `${targetHeight}px` }],
+      {
+        duration: UI_MOTION_DURATION.standard * 1000,
+        easing: UI_EASE_OUT_CSS,
+      },
+    );
+    return () => {
+      anim.cancel();
+    };
+  }, [animateFromHeightPx, collapsed]);
 
   return (
     <div
+      ref={containerRef}
       className="relative overflow-hidden transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none"
       data-collapsed={collapsed ? "" : undefined}
       style={expandProps.style}

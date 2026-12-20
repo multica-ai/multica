@@ -154,4 +154,13 @@ describe("extractCopyText", () => {
   it("returns empty text for an attachment-only row", () => {
     expect(extractCopyText(message(""), [])).toBe("");
   });
+
+  it("prefers preserved streamed timeline text over a synthetic Stopped. row", () => {
+    expect(
+      extractCopyText(message("Stopped."), [
+        text(1, "```html\n<div>partial"),
+      ]),
+    ).toBe("```html\n<div>partial");
+    expect(extractCopyText(message("Stopped."), [])).toBe("Stopped.");
+  });
 });

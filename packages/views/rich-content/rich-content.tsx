@@ -83,6 +83,7 @@ import {
   CodeBlockShell,
   RichFenceBlock,
   StaticCodeBody,
+  extractFenceLanguage,
   isRichFenceLanguage,
   resolveRichFenceMode,
 } from "./rich-code-block";
@@ -401,6 +402,13 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
   return position != null && position.start.line !== position.end.line;
 }
 
+/** Normalize a react-markdown `<code>` child into plain text (`undefined` → `""`). */
+function codeChildrenToText(children: ReactNode): string {
+  if (children == null || typeof children === "boolean") return "";
+  if (Array.isArray(children)) return children.map(codeChildrenToText).join("");
+  return String(children);
+}
+
 /**
  * `code` renderer. Returns the rich leaf directly for an upgraded fence and
  * relies on the `pre` renderer below to unwrap it — react-markdown otherwise
@@ -408,7 +416,7 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
  * diagram or preview iframe.
  */
 function RichCode({ className, children, node, ...props }: RichCodeProps) {
-  const language = /language-(\w+)/.exec(className || "")?.[1];
+  const language = extractFenceLanguage(className);
   const { fence, phase } = useFenceGate(nodeStartOffset(node));
   // CommonMark `code` nodes exist in `fences` even for an empty just-opened
   // fence (` ```html\n `), whereas inline code never enters `fences`.
@@ -419,7 +427,7 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return (
       <RichFenceBlock
         language={language}
-        body={String(children).replace(/\n$/, "")}
+        body={codeChildrenToText(children).replace(/\n$/, "")}
         title={fence?.title}
         generating={mode === "generating"}
       />
@@ -431,7 +439,7 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return <code {...props}>{children}</code>;
   }
 
-  return <StaticCodeBody language={language} body={String(children)} />;
+  return <StaticCodeBody language={language} body={codeChildrenToText(children)} />;
 }
 
 /**
@@ -446,8 +454,7 @@ function readFencedCodeChild(children: ReactNode): {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
-    // Whole class token only: `language-htmlbars` must not read as `html`.
-    language: /(?:^|\s)language-(\w+)(?:\s|$)/.exec(child.props.className ?? "")?.[1],
+    language: extractFenceLanguage(child.props.className),
     offset: nodeStartOffset(child.props.node),
   };
 }

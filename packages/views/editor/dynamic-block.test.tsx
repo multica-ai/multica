@@ -170,9 +170,12 @@ describe("DynamicBlock", () => {
     expect(screen.queryByRole("button", { name: "Fullscreen" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
 
-    // Opt-in source peek shows the streaming source on demand.
+    // Opt-in source peek shows the streaming source and offers one-click copy.
+    copyTextMock.mockResolvedValue(true);
     fireEvent.click(screen.getByRole("tab", { name: "Source" }));
     await waitFor(() => expect(container.textContent).toContain("streaming..."));
+    fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("<div>streaming..."));
     fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
 
     // Transitioning out of generating upgrades the exact same frame in place.
@@ -194,5 +197,21 @@ describe("DynamicBlock", () => {
     expect(screen.getByTestId("content")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Fullscreen" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy source" })).toBeTruthy();
+  });
+
+  it("hides copy in Source view while generating with an empty body", async () => {
+    render(
+      <DynamicBlock
+        kind="html"
+        title="Empty"
+        source=""
+        generating
+        preview={() => null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
+    });
   });
 });

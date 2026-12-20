@@ -45,6 +45,32 @@ describe("computeClosedFences", () => {
     expect(isClosed("````mermaid\ngraph TD\n```\n")).toBe(false);
   });
 
+  it("rejects mixed-character closers like ``~ or ~~`", () => {
+    expect(isClosed("```html\n<b>x</b>\n``~")).toBe(false);
+    expect(isClosed("~~~html\n<b>x</b>\n~~`")).toBe(false);
+  });
+
+  it("handles closed and open fences inside blockquotes and nested lists", () => {
+    const bqClosed = "> ```html\n> <b>x</b>\n> ```";
+    expect(isClosed(bqClosed, bqClosed.indexOf("```"))).toBe(true);
+
+    const bqOpen = "> ```html\n> <b>x</b>\n";
+    expect(isClosed(bqOpen, bqOpen.indexOf("```"))).toBe(false);
+
+    const nestedBqClosed = "> > ```html\n> > <b>x</b>\n> > ```";
+    expect(isClosed(nestedBqClosed, nestedBqClosed.indexOf("```"))).toBe(true);
+
+    const nestedListClosed = "- a\n  - b\n\n    ```html\n    <b>x</b>\n    ```";
+    expect(isClosed(nestedListClosed, nestedListClosed.indexOf("```"))).toBe(true);
+
+    const nestedListOpen = "- a\n  - b\n\n    ```html\n    <b>x</b>\n";
+    expect(isClosed(nestedListOpen, nestedListOpen.indexOf("```"))).toBe(false);
+
+    // Over-indented fence-like line inside a top-level fence is content, not a closer.
+    const overIndented = "```html\n<b>x</b>\n    ```";
+    expect(isClosed(overIndented, 0)).toBe(false);
+  });
+
   it("accepts a longer closer than the opener", () => {
     expect(isClosed("```mermaid\ngraph TD\n`````\n")).toBe(true);
   });
@@ -124,11 +150,25 @@ describe("fence titles", () => {
 });
 
 describe("trimTrailingPendingFenceOpener", () => {
-  it("holds back bare fence openers while streaming", () => {
+  it("holds back 1, 2, or 3+ bare fence markers while streaming", () => {
+    expect(trimTrailingPendingFenceOpener("Intro\n\n`")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("Intro\n\n``")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("Intro\n\n~")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("Intro\n\n~~")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("`")).toBe("");
+    expect(trimTrailingPendingFenceOpener("``")).toBe("");
     expect(trimTrailingPendingFenceOpener("Intro\n\n```")).toBe("Intro");
     expect(trimTrailingPendingFenceOpener("Intro\n\n```   ")).toBe("Intro");
     expect(trimTrailingPendingFenceOpener("Intro\n\n~~~")).toBe("Intro");
     expect(trimTrailingPendingFenceOpener("```")).toBe("");
+  });
+
+  it("does not hold back inline backticks or partial markers inside an open code block", () => {
+    expect(trimTrailingPendingFenceOpener("Use `inline")).toBe("Use `inline");
+    const openCode = "```ts\nconst x = \n`";
+    expect(trimTrailingPendingFenceOpener(openCode)).toBe(openCode);
+    const openHtml = "```html\n<b>x</b>\n``";
+    expect(trimTrailingPendingFenceOpener(openHtml)).toBe(openHtml);
   });
 
   it("holds back partial rich-fence language prefixes and unfinished titles", () => {
@@ -159,6 +199,7 @@ describe("trimTrailingPendingFenceOpener", () => {
       "Intro\n\n```ts",
       "Intro\n\n```python",
       "Intro\n\n```htmlbars",
+      "Intro\n\n```html-template",
       "Intro\n\n```mermaidx",
     ]) {
       expect(trimTrailingPendingFenceOpener(src), src).toBe(src);

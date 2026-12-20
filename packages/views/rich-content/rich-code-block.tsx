@@ -53,6 +53,19 @@ import { LazyRichBlock } from "./lazy-rich-block";
  */
 export type RichFenceLanguage = "mermaid" | "html";
 
+/**
+ * Extract the full language identifier from a hast `language-*` class token
+ * (including hyphens/punctuation, e.g. `language-html-template` → `html-template`).
+ * Shared by both `RichPre` and `RichCode` so the two renderers can never
+ * disagree on hyphenated or suffixed language names.
+ */
+export function extractFenceLanguage(
+  className: string | undefined,
+): string | undefined {
+  if (!className) return undefined;
+  return /(?:^|\s)language-([^\s]+)/.exec(className)?.[1];
+}
+
 export function isRichFenceLanguage(
   language: string | undefined,
 ): language is RichFenceLanguage {
@@ -239,7 +252,9 @@ export function RichFenceBlock({
   /** True while this fence is still open in a streaming response. */
   generating?: boolean;
 }) {
-  const reservedHeightPx = useReservedHeightPx(language, body, generating);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
+  const reservedHeightPx = useReservedHeightPx(language, body, generating, fromGenerating);
   return (
     <LazyRichBlock
       reservedHeightPx={reservedHeightPx}
@@ -266,8 +281,10 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
 
 /**
  * Reserved height for a block: the default on the first frame, then the
- * session-cached real height once mounted. While `generating` is true, holds
- * the generating frame height without hitting sessionStorage on every chunk.
+ * session-cached real height once mounted. While `generating` is true — and
+ * while loading immediately after a `generating` → closed handoff — holds the
+ * generating frame height (`194px`) so Mermaid never jumps to `318px` and HTML
+ * never dips to `158px` before the real preview measures.
  *
  * The cache lives in sessionStorage, which the server does not have. Reading it
  * during render therefore produces the default on the server and the cached
@@ -280,12 +297,14 @@ function useReservedHeightPx(
   language: RichFenceLanguage,
   body: string,
   generating: boolean,
+  fromGenerating: boolean,
 ): number {
+  const holdGeneratingHeight = generating || fromGenerating;
   const [height, setHeight] = useState(
-    generating ? GENERATING_RESERVED_PX : DEFAULT_RESERVED_PX[language],
+    holdGeneratingHeight ? GENERATING_RESERVED_PX : DEFAULT_RESERVED_PX[language],
   );
   useEffect(() => {
-    if (generating) {
+    if (holdGeneratingHeight) {
       setHeight((current) =>
         current === GENERATING_RESERVED_PX ? current : GENERATING_RESERVED_PX,
       );
@@ -293,6 +312,6 @@ function useReservedHeightPx(
     }
     const cached = cachedReservedPx[language](body);
     setHeight((current) => (current === cached ? current : cached));
-  }, [language, body, generating]);
+  }, [language, body, holdGeneratingHeight]);
   return height;
 }

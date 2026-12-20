@@ -33,6 +33,7 @@ import { CodeBlockIframe } from "./code-block-iframe";
 import {
   DYNAMIC_BLOCK_CHROME_PX,
   DYNAMIC_BLOCK_COLLAPSE_AT_PX,
+  DYNAMIC_BLOCK_GENERATING_BODY_PX,
   DYNAMIC_BLOCK_MIN_BODY_PX,
   DynamicBlock,
   DynamicBlockSkeleton,
@@ -135,6 +136,9 @@ export function HtmlBlockPreview({
   // turns it into the collapse decision in the same paint the height lands
   // (see the flicker note in the file header).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
   const frameTitle = t(($) => $.code_block.html_preview);
   // While the editor shows the source, edits wait for the preview to be shown
   // (or enlarged) instead of reloading a hidden frame on every pause.
@@ -175,6 +179,7 @@ export function HtmlBlockPreview({
         title={title}
         source={source}
         generating={generating}
+        previewReady={previewReady}
         error={generating ? null : error}
         fullscreen={generating ? false : fullscreen}
         onFullscreen={generating ? undefined : () => setFullscreen(true)}
@@ -194,9 +199,11 @@ export function HtmlBlockPreview({
             fullscreen={fullscreen}
             collapsed={collapsed}
             reloadKey={reloadKey}
+            initialBodyHeightPx={fromGenerating ? DYNAMIC_BLOCK_GENERATING_BODY_PX : undefined}
             onReload={reload}
             onFullscreenChange={setFullscreen}
             onBodyHeightChange={setBodyHeight}
+            onReadyChange={setPreviewReady}
             onError={setError}
           />
         )}
@@ -213,9 +220,11 @@ function HtmlBlockBody({
   fullscreen,
   collapsed,
   reloadKey,
+  initialBodyHeightPx,
   onReload,
   onFullscreenChange,
   onBodyHeightChange,
+  onReadyChange,
   onError,
 }: {
   html: string;
@@ -226,9 +235,12 @@ function HtmlBlockBody({
   /** The frame is clipping the inline body at the collapse point. */
   collapsed: boolean;
   reloadKey: number;
+  /** Height held during iframe load when upgrading from a generating block. */
+  initialBodyHeightPx?: number;
   onReload: () => void;
   onFullscreenChange: (open: boolean) => void;
   onBodyHeightChange: (height: number) => void;
+  onReadyChange: (ready: boolean) => void;
   onError: (error: DynamicBlockError) => void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -299,20 +311,31 @@ function HtmlBlockBody({
 
   const ready = height != null || timedOut;
   usePreviewReady(ready);
+  const pendingBodyHeight = initialBodyHeightPx ?? DYNAMIC_BLOCK_MIN_BODY_PX;
   const bodyHeight = bodyHeightPx(
-    height ?? (timedOut ? UNMEASURED_HEIGHT_PX : (cachedHeight ?? DYNAMIC_BLOCK_MIN_BODY_PX)),
+    height ??
+      (timedOut
+        ? UNMEASURED_HEIGHT_PX
+        : initialBodyHeightPx != null
+          ? initialBodyHeightPx
+          : (cachedHeight ?? pendingBodyHeight)),
   );
 
   // Hand the laid-out height up to the frame so its collapse clip applies in
   // the same paint the height lands — a layout effect keeps any intermediate
   // (unclipped) frame from painting. See the flicker note in the file header.
   const onBodyHeightChangeRef = useRef(onBodyHeightChange);
+  const onReadyChangeRef = useRef(onReadyChange);
   useLayoutEffect(() => {
     onBodyHeightChangeRef.current = onBodyHeightChange;
+    onReadyChangeRef.current = onReadyChange;
   });
   useLayoutEffect(() => {
     onBodyHeightChangeRef.current(bodyHeight);
   }, [bodyHeight]);
+  useLayoutEffect(() => {
+    onReadyChangeRef.current(ready);
+  }, [ready]);
 
   return (
     <HtmlPreviewSurface

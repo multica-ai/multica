@@ -85,11 +85,12 @@ export function extractCopyText(
   transformContent?: (content: string) => string,
 ): string {
   const canonical = canonicalAnswerText(message, transformContent);
-  if (canonical.trim()) return canonical;
+  if (canonical.trim() && canonical.trim() !== "Stopped.") return canonical;
 
   const { preface, final } = splitTimeline(timeline);
-  return [...preface, ...final]
+  const timelineText = [...preface, ...final]
     .map((item) => item.content ?? "")
     .filter((content) => content.length > 0)
     .join("\n\n");
+  return timelineText || canonical;
 }

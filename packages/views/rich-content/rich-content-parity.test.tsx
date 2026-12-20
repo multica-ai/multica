@@ -540,6 +540,172 @@ describe("streaming fence gate in Chat", () => {
     });
     expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
   });
+
+  it("renders an empty body (not literal undefined) when Source is opened right after the opener line", async () => {
+    const client = makeClient();
+    seedTimeline(client, '```html title="Chart"\n');
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-dynamic-block="html"][data-dynamic-block-generating]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(container.querySelector("pre")).not.toBeNull();
+    });
+    expect(container.textContent).not.toContain("undefined");
+  });
+
+  it("treats hyphenated html-template as ordinary code, rejects ``~ closers, and closes fences inside blockquotes and nested lists", async () => {
+    const client = makeClient();
+    // 1. Hyphenated language must stay ordinary code (not html dynamic block).
+    seedTimeline(client, "```html-template\n<div>{{name}}</div>\n```");
+    const { container, rerender } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => expect(container.querySelector("code.hljs")).not.toBeNull());
+    expect(container.querySelector("[data-dynamic-block]")).toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+
+    // 2. Two backticks + tilde (``~) must NOT close an HTML block early.
+    seedTimeline(client, "```html\n<b>draft</b>\n``~");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-dynamic-block="html"][data-dynamic-block-generating]')).not.toBeNull();
+    });
+    expect(container.querySelector("iframe")).toBeNull();
+
+    // 3. Valid closed fences inside blockquotes and nested lists must render previews, not stay generating.
+    seedTimeline(
+      client,
+      [
+        "> ```html",
+        "> <b>quoted</b>",
+        "> ```",
+        "",
+        "- outer",
+        "  - inner",
+        "",
+        "    ```html",
+        "    <b>listed</b>",
+        "    ```",
+      ].join("\n"),
+    );
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe").length).toBe(2);
+    });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
+  });
+
+  it("preserves an unclosed streaming block as copyable source when stopped (persisted Stopped. row)", async () => {
+    const client = makeClient();
+    const partial = 'Intro line:\n\n```html title="Draft"\n<div>partial html content';
+    seedTimeline(client, partial);
+
+    // Simulate reload / persisted cancel: server wrote assistant content "Stopped."
+    // while task_message retains the streamed draft.
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[assistantMessage("Stopped.")] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("code.hljs")).not.toBeNull();
+    });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
+    expect(container.textContent).toContain("partial html content");
+    expect(container.textContent).toContain("Stopped.");
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+  });
+
+  it("holds the generating height while Mermaid renders after closing instead of jumping to 280px", async () => {
+    let resolveMermaid!: (value: { svg: string }) => void;
+    mermaidRenderMock.mockImplementation(
+      () => new Promise<{ svg: string }>((resolve) => { resolveMermaid = resolve; }),
+    );
+    const client = makeClient();
+    seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n");
+    const { container, rerender } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector("[data-dynamic-block-generating]")).not.toBeNull();
+    });
+
+    // Closing fence arrives while Mermaid render is still pending.
+    seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n```");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      const diagram = container.querySelector<HTMLElement>(".mermaid-diagram");
+      expect(diagram).not.toBeNull();
+      // Must hold the generating body height (156px), NOT jump to 280px.
+      expect(diagram?.style.minHeight).toBe("156px");
+    });
+
+    resolveMermaid({ svg: '<svg viewBox="0 0 120 40"><g><text>done</text></g></svg>' });
+    await waitFor(() => {
+      const frame = mermaidLeaf(container)?.querySelector<HTMLIFrameElement>(".mermaid-diagram-frame");
+      expect(frame?.srcdoc).toContain("<svg");
+    });
+  });
 });
 
 describe("live → persisted row identity", () => {

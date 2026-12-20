@@ -1375,8 +1375,16 @@ function TimelineView({
   sourceId?: string;
 }) {
   if (phase === "settled" && settledContent !== undefined) {
-    const { preface, middle } = splitTimeline(items);
+    const { preface, middle, final } = splitTimeline(items);
     const processItems = [...preface, ...middle];
+    const finalText = final.map((t) => t.content ?? "").join("");
+    // When a user clicks Stop mid-stream, the server persists a synthetic
+    // `"Stopped."` assistant row while the streamed draft remains in
+    // `task_message`. Keep that trailing draft visible (as settled content, so
+    // an unclosed Dynamic block falls back to copyable source) instead of
+    // wiping it out with bare `"Stopped."` (MUL-11654).
+    const preserveStoppedDraft =
+      settledContent.trim() === "Stopped." && finalText.trim().length > 0;
     return (
       <>
         {processItems.length > 0 && (
@@ -1391,13 +1399,16 @@ function TimelineView({
         )}
         <div key="answer" data-comment-content={sourceId}>
           <RichContent
-            content={settledContent}
+            content={preserveStoppedDraft ? finalText : settledContent}
             attachments={attachments}
             density="compact"
             phase="settled"
             className="leading-relaxed"
           />
         </div>
+        {preserveStoppedDraft && (
+          <div className="text-caption text-muted-foreground">{settledContent}</div>
+        )}
       </>
     );
   }
