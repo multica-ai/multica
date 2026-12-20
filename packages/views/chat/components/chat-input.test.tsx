@@ -2,6 +2,7 @@ import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { useCommentComposerStore } from "@multica/core/issues/stores";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import enCommon from "../../locales/en/common.json";
@@ -382,6 +383,7 @@ beforeEach(() => {
   });
   mockApiUploadFile.mockReset();
   mockToastInfo.mockClear();
+  useCommentComposerStore.setState({ runningAgentReply: "steer" });
   mockApiUploadFile.mockImplementation(async () =>
     makeUpload({ id: "att-1", link: "https://cdn.example/att-1.png", filename: "img.png" }),
   );
@@ -1049,17 +1051,93 @@ describe("ChatInput project context", () => {
     expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), []);
   });
 
-  it("shows whether a draft will join the current run", () => {
+  it("shows bottom-left Steer | Queue toggle during a steerable run and read-only Queue when locked", () => {
     const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
     const { rerender } = renderInput(props);
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByTestId("editor"), { target: { value: "also check this" } });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    const steerRadio = screen.getByRole("radio", { name: "Steer" });
+    const queueRadio = screen.getByRole("radio", { name: "Queue" });
+    expect(steerRadio).toHaveAttribute("aria-checked", "true");
+    expect(queueRadio).toHaveAttribute("aria-checked", "false");
+
     rerender(element({ ...props, canSteerWhileRunning: false }));
-    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Queue");
+
     rerender(element({ ...props, canSteerWhileRunning: undefined }));
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("honors the global runningAgentReply preference and resets per-message overrides after send", async () => {
+    useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
+    const editor = screen.getByTestId("editor");
+    fireEvent.change(editor, { target: { value: "queued by default" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "queued by default",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true },
+    );
+
+    // Override a single message to Steer without changing the global preference.
+    fireEvent.click(screen.getByRole("radio", { name: "Steer" }));
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+
+    fireEvent.change(editor, { target: { value: "urgent correction" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "urgent correction",
+      undefined,
+      expect.any(Function),
+      [],
+    );
+
+    // After an accepted send, the toggle reverts to the global default.
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+  });
+
+  it("keeps a per-message mode override if sending fails", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => false);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "keep queued on failure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("radio", { name: "Queue" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("sends the opposite mode via onAlternateSubmit without mutating toggle or preference", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "one-shot queue via shortcut" } });
+    const onAlternateSubmit = editorProps.last?.onAlternateSubmit as (() => void) | undefined;
+    expect(onAlternateSubmit).toBeTypeOf("function");
+
+    await act(async () => {
+      onAlternateSubmit?.();
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "one-shot queue via shortcut",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true },
+    );
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("steer");
   });
 
   it("shows queuing for a selected skill and restores steering when it is removed", async () => {
@@ -1070,14 +1148,16 @@ describe("ChatInput project context", () => {
     const content = "[/release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000) Write release notes";
 
     fireEvent.change(editor, { target: { value: content } });
-    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), []));
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Queue");
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), [], { queue: true }),
+    );
 
     fireEvent.change(editor, { target: { value: "Write release notes" } });
     rerender(element(props));
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("keeps steering when a skill link is only inside a blockquote or inline code", () => {
@@ -1088,13 +1168,12 @@ describe("ChatInput project context", () => {
     fireEvent.change(editor, {
       target: { value: "> [$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)\n\nPlease ignore the quote" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
-    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
 
     fireEvent.change(editor, {
       target: { value: "Mentioned `[$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)` in code" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("keeps Stop available while content is uploading", async () => {
@@ -1109,7 +1188,7 @@ describe("ChatInput project context", () => {
       target: { value: "follow-up with attachment" },
     });
     expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
 
     await act(async () => {
       dropHandlers.onDrop?.([
@@ -1152,7 +1231,7 @@ describe("ChatInput project context", () => {
     fireEvent.change(screen.getByTestId("editor"), {
       target: { value: "check ![shot](/api/attachments/att-1/download)" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));

@@ -48,7 +48,14 @@
     "change_project_context": "Changer le contexte de projet",
     "remove_project_context": "Retirer le contexte de projet",
     "no_projects": "Aucun projet pour l'instant",
-    "project_context_unsupported": "La description du projet ne s'appliquera pas — le daemon de cet agent doit être mis à jour"
+    "project_context_unsupported": "La description du projet ne s'appliquera pas — le daemon de cet agent doit être mis à jour",
+    "queue_send_tooltip": "Mettre en file",
+    "run_mode_aria": "Mode d’envoi pendant l’exécution",
+    "run_mode_steer": "Guider",
+    "run_mode_steer_desc": "Lu après l’étape en cours sans arrêter l’exécution.",
+    "run_mode_queue": "File",
+    "run_mode_queue_reason_skill": "Les messages incluant une skill explicite s’exécutent dans un nouveau tour.",
+    "run_mode_queue_reason_unsupported": "Cette exécution ne prend pas en charge le guidage en cours ; le message démarrera ensuite."
   },
   "queue": {
     "title_one": "{{count}} message en file d'attente",

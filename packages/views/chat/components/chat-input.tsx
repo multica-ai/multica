@@ -5,8 +5,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import { Scan, TriangleAlert, X } from "@multica/ui/icons";
+import { ListEnd, Scan, TriangleAlert, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import {
@@ -48,7 +53,8 @@ import {
   VoiceStrip,
   type ComposerVoice,
 } from "../../voice";
-import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { alternateSubmitShortcut } from "../../editor/extensions/submit-shortcut";
+import { useCommentDraftStore, useCommentComposerStore, type RunningAgentReply } from "@multica/core/issues/stores";
 import { composeAnnotatedReply, EMPTY_REPLY_ANNOTATIONS, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { ReplyAnnotations } from "../../issues/components/reply-annotations";
 import type { ChatAnnotations } from "./use-chat-annotations";
@@ -83,6 +89,7 @@ interface ChatInputProps {
     attachmentIds: string[] | undefined,
     commitInput: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
     draftAttachments: Attachment[],
+    options?: { queue?: boolean },
   ) => void | boolean | Promise<void | boolean>;
   restoreDraftRequest?: {
     id: string;
@@ -232,6 +239,10 @@ export function ChatInput({
   const { t: tEditor } = useT("editor");
   const { t: tIssues } = useT("issues");
   const sendShortcut = useShortcut("send");
+  const altSendShortcut = useMemo(() => alternateSubmitShortcut(sendShortcut), [sendShortcut]);
+  const defaultRunReply = useCommentComposerStore((s) => s.runningAgentReply);
+  const [runModeOverride, setRunModeOverride] = useState<RunningAgentReply | null>(null);
+  const submitModeOverrideRef = useRef<RunningAgentReply | null>(null);
   const editorRef = useRef<ContentEditorRef>(null);
   const editorAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -293,6 +304,15 @@ export function ChatInput({
   const appliedConversationStarterIdRef = useRef<number | null>(null);
   const appliedDraftInsertIdRef = useRef<number | null>(null);
   const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
+
+  // Reset any per-message run-mode override when leaving the active run or
+  // switching sessions so temporary choices never bleed across turns/chats.
+  const runModeScope = isRunning ? draftKey : null;
+  const [shownRunModeScope, setShownRunModeScope] = useState<string | null>(runModeScope);
+  if (shownRunModeScope !== runModeScope) {
+    setShownRunModeScope(runModeScope);
+    setRunModeOverride(null);
+  }
 
   // Leaving the page drops what was attached to it, so coming back later
   // starts without it.
@@ -574,6 +594,8 @@ export function ChatInput({
       return hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
     },
     onSubmit: async (content: string): Promise<boolean> => {
+      const forcedMode = submitModeOverrideRef.current;
+      submitModeOverrideRef.current = null;
       editorScrubbedRef.current = false;
       // Same tick as `normalize`, so this is exactly what `content` quotes.
       const annotationKeyAtSend = annotationDraftKey;
@@ -692,11 +714,21 @@ export function ChatInput({
         commitInput,
         draftAttachments.filter((attachment) => uniqueActiveIds.includes(attachment.id)),
       ] as const;
-      const accepted = await onSend(...sendArgs);
+      const shouldQueue =
+        !!isRunning &&
+        !!allowSubmitWhileRunning &&
+        canSteerWhileRunning !== undefined &&
+        (!canSteerWhileRunning ||
+          hasActiveSkillRef(content) ||
+          (forcedMode ?? runModeOverride ?? defaultRunReply) === "after_run");
+      const accepted = shouldQueue
+        ? await onSend(...sendArgs, { queue: true })
+        : await onSend(...sendArgs);
       // Owner rejected the send (or threw, which useComposerSubmit also treats
       // as a rejection): the draft was never committed, so it stays put for
       // retry. Only a commit — here or by the owner — clears it.
       if (accepted === false) return false;
+      setRunModeOverride(null);
       if (!committed) commitInput();
       return true;
     },
@@ -811,11 +843,27 @@ export function ChatInput({
     !isProjectUpdating;
   const selectedProject = projects.find((project) => project.id === projectId);
   const canSubmitNow = !disabled && !noAgent && (!isRunning || !!allowSubmitWhileRunning);
-  const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
-    && !hasNothingToSend && !disabled && !noAgent;
+  const hasSkillRef = hasActiveSkillRef(inputDraft);
+  const showRunModeControl =
+    !!isRunning &&
+    !!allowSubmitWhileRunning &&
+    canSteerWhileRunning !== undefined &&
+    !disabled &&
+    !noAgent;
   // Attachments ride the running turn (the server inlines their references);
   // only an active member skill capsule (outside quotes/code) needs its own turn.
-  const willSteer = canSteerWhileRunning && !hasActiveSkillRef(inputDraft);
+  const canChooseRunMode = showRunModeControl && canSteerWhileRunning === true && !hasSkillRef;
+  const effectiveRunMode: RunningAgentReply = canChooseRunMode
+    ? (runModeOverride ?? defaultRunReply)
+    : "after_run";
+  const willSteer = effectiveRunMode === "steer";
+  const submitAlternate = useCallback(() => {
+    if (!canChooseRunMode) return;
+    submitModeOverrideRef.current = effectiveRunMode === "steer" ? "after_run" : "steer";
+    void submit().finally(() => {
+      submitModeOverrideRef.current = null;
+    });
+  }, [canChooseRunMode, effectiveRunMode, submit]);
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canSubmitNow ? () => void submit() : undefined,
@@ -892,13 +940,6 @@ export function ChatInput({
           togglePageContext();
         }}
       >
-        {showRunHint && (
-          <p role="status" className={cn("px-3 pt-2 text-caption", willSteer ? "text-brand" : "text-muted-foreground")}>
-            {willSteer
-              ? tIssues(($) => $.comment.recipient_steer)
-              : tIssues(($) => $.comment.recipient_after_run)}
-          </p>
-        )}
         {annotationDraftKey && annotations.length > 0 && (
           <div className="px-3 pt-2">
             <ReplyAnnotations draftKey={annotationDraftKey} annotations={annotations} disabled={submitting}
@@ -975,6 +1016,7 @@ export function ChatInput({
               commitDraft(editorDraftKeyRef.current, md);
             }}
             onSubmit={submit}
+            onAlternateSubmit={canChooseRunMode ? submitAlternate : undefined}
             onUploadFile={uploadEnabled ? handleUpload : undefined}
             pasteAsFileThreshold={PASTE_AS_FILE_THRESHOLD}
             onUploadingChange={uploadGate.onUploadingChange}
@@ -1013,7 +1055,7 @@ export function ChatInput({
           />
         )}
         <ChatInputVoiceOverlay voice={voice} />
-        {(uploadEnabled || projectSelectionEnabled || leftAdornment) && (
+        {(uploadEnabled || projectSelectionEnabled || leftAdornment || showRunModeControl) && (
           <div
             aria-hidden={voice.showStrip || undefined}
             inert={voice.showStrip}
@@ -1034,6 +1076,101 @@ export function ChatInput({
               />
             )}
             {leftAdornment}
+            {showRunModeControl && (
+              canChooseRunMode ? (
+                <div
+                  role="radiogroup"
+                  aria-label={t(($) => $.input.run_mode_aria)}
+                  className="inline-flex items-center rounded-md bg-muted/75 p-0.5"
+                >
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={willSteer}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => setRunModeOverride("steer")}
+                          className={cn(
+                            "inline-flex h-5.5 cursor-pointer items-center rounded-[4px] px-2 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            willSteer
+                              ? "bg-background text-brand shadow-xs dark:bg-brand/16 dark:text-brand"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {t(($) => $.input.run_mode_steer)}
+                        </button>
+                      }
+                    />
+                    <TooltipContent side="top" className="max-w-64">
+                      <div className="flex items-center justify-between gap-2 font-medium">
+                        <span>{tIssues(($) => $.comment.recipient_steer)}</span>
+                        {(willSteer ? sendShortcut : altSendShortcut) && (
+                          <ShortcutKeycaps shortcut={(willSteer ? sendShortcut : altSendShortcut)!} decorative />
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-micro opacity-80">
+                        {t(($) => $.input.run_mode_steer_desc)}
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={!willSteer}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => setRunModeOverride("after_run")}
+                          className={cn(
+                            "inline-flex h-5.5 cursor-pointer items-center rounded-[4px] px-2 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            !willSteer
+                              ? "bg-background text-foreground shadow-xs dark:bg-surface-raised"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {t(($) => $.input.run_mode_queue)}
+                        </button>
+                      }
+                    />
+                    <TooltipContent side="top" className="max-w-64">
+                      <div className="flex items-center justify-between gap-2 font-medium">
+                        <span>{tIssues(($) => $.comment.recipient_after_run)}</span>
+                        {(!willSteer ? sendShortcut : altSendShortcut) && (
+                          <ShortcutKeycaps shortcut={(!willSteer ? sendShortcut : altSendShortcut)!} decorative />
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-micro opacity-80">
+                        {tIssues(($) => $.comment.recipient_after_run_desc)}
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        role="status"
+                        className="inline-flex h-6 cursor-default items-center rounded-md px-1.5 text-caption text-muted-foreground"
+                      >
+                        {t(($) => $.input.run_mode_queue)}
+                      </span>
+                    }
+                  />
+                  <TooltipContent side="top" className="max-w-64">
+                    <div className="font-medium">{tIssues(($) => $.comment.recipient_after_run)}</div>
+                    <p className="mt-0.5 text-micro opacity-80">
+                      {hasSkillRef
+                        ? t(($) => $.input.run_mode_queue_reason_skill)
+                        : t(($) => $.input.run_mode_queue_reason_unsupported)}
+                    </p>
+                  </TooltipContent>
+                </Tooltip>
+              )
+            )}
           </div>
         )}
         <div
@@ -1062,6 +1199,8 @@ export function ChatInput({
             disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
             loading={submitting}
             busy={gate.uploading}
+            variant={showRunModeControl && willSteer ? "brand" : "default"}
+            sendIcon={showRunModeControl && !willSteer ? <ListEnd /> : undefined}
             // Queue-capable runs reuse this one action slot: an empty composer
             // offers Stop, while live content swaps it to Send. Older
             // servers cannot accept follow-ups, so they remain stop-only. An
@@ -1079,19 +1218,24 @@ export function ChatInput({
               : disabled || noAgent
                 ? placeholder
                 : undefined}
-            tooltip={isRunning
-              ? t(($) => $.input.send_tooltip)
-              : sendShortcut
-                ? (
-                  <>
-                    {t(($) => $.input.send_tooltip)}
-                    <ShortcutKeycaps shortcut={sendShortcut} decorative />
-                  </>
-                )
-                : t(($) => $.input.send_tooltip)}
+            tooltip={(() => {
+              const label = showRunModeControl
+                ? (willSteer
+                    ? tIssues(($) => $.comment.recipient_steer)
+                    : tIssues(($) => $.comment.recipient_after_run))
+                : t(($) => $.input.send_tooltip);
+              return sendShortcut ? (
+                <>
+                  {label}
+                  <ShortcutKeycaps shortcut={sendShortcut} decorative />
+                </>
+              ) : label;
+            })()}
             ariaLabel={gate.uploading
               ? tEditor(($) => $.upload.in_progress)
-              : t(($) => $.input.send_tooltip)}
+              : showRunModeControl && !willSteer
+                ? t(($) => $.input.queue_send_tooltip)
+                : t(($) => $.input.send_tooltip)}
             stopTooltip={t(($) => $.input.stop_tooltip)}
             stopAriaLabel={t(($) => $.input.stop_tooltip)}
           />
