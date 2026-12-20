@@ -182,11 +182,34 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			return err
 		}
 
-		// Do not pile up check-ins while a previous check-in or chat turn is still running.
+		// Lock chat_session BEFORE agent and BEFORE checking session busyness so
+		// this transaction follows the global lock order (project -> chat_session
+		// -> agent -> agent_task_queue) shared with SendDirectChatMessage,
+		// preventing 40P01 deadlocks and serializing the busy check cleanly.
+		session, err := qtx.LockChatSessionForEnqueue(ctx, proj.ChatSessionID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID || session.ProjectID != proj.ID)) {
+			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+				ID:                   proj.ID,
+				CheckinEnabled:       false,
+				CheckinPausedReason:  pgtype.Text{String: "session_archived", Valid: true},
+				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
+				CheckinLastOutcome:   pgtype.Text{String: "paused_closed", Valid: true},
+				CheckinLastNote:      pgtype.Text{String: "Project chat session is inactive", Valid: true},
+				CheckinNextAt:        pgtype.Timestamptz{},
+			})
+			shouldBroadcast = err == nil
+			return err
+		}
+		if err != nil {
+			return err
+		}
+
+		// Re-check busyness under the chat_session lock so a concurrent user send
+		// never races past the busy check.
 		var activeChatTasks int64
 		if err := tx.QueryRow(ctx, `
 			SELECT COUNT(*) FROM agent_task_queue
-			WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')`,
+			WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')`,
 			proj.ChatSessionID,
 		).Scan(&activeChatTasks); err != nil {
 			return err
@@ -233,23 +256,17 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			}
 		}
 
-		// Verify session, agent invocation permission, and private-project scope
-		// BEFORE reading any project issues/comments/resources into a prompt.
-		session, err := qtx.GetChatSession(ctx, proj.ChatSessionID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID)) {
+		if session.AgentID != proj.LeadAgentID {
 			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
 				ID:                   proj.ID,
 				CheckinEnabled:       false,
-				CheckinPausedReason:  pgtype.Text{String: "session_archived", Valid: true},
+				CheckinPausedReason:  pgtype.Text{String: "project_closed", Valid: true},
 				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
 				CheckinLastOutcome:   pgtype.Text{String: "paused_closed", Valid: true},
-				CheckinLastNote:      pgtype.Text{String: "Project chat session is inactive", Valid: true},
+				CheckinLastNote:      pgtype.Text{String: "Project Lead Agent binding out of sync", Valid: true},
 				CheckinNextAt:        pgtype.Timestamptz{},
 			})
 			shouldBroadcast = err == nil
-			return err
-		}
-		if err != nil {
 			return err
 		}
 

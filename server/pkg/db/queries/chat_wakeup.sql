@@ -205,6 +205,12 @@ LIMIT 1;
 DELETE FROM chat_message
 WHERE id = $1 AND message_kind IN ('wakeup', 'project_checkin');
 
+-- name: DeleteHiddenSystemChatInputsForTask :exec
+DELETE FROM chat_message
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff');
+
 -- name: GetChatWakeupTaskStatus :one
 -- The status of a wakeup turn, following its auto-retries: they share the
 -- turn's input owner, and the newest one is the turn's current state.

@@ -16,6 +16,12 @@ UPDATE project SET
     archived_at = now(),
     archived_by_type = $3,
     archived_by_id = $4,
+    checkin_enabled = FALSE,
+    checkin_next_at = NULL,
+    checkin_paused_reason = CASE
+        WHEN checkin_enabled THEN 'project_closed'
+        ELSE checkin_paused_reason
+    END,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
 RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
@@ -30,6 +36,8 @@ type ArchiveProjectParams struct {
 
 // Guarded on archived_at IS NULL so a repeated archive keeps the first
 // actor and time; no row means it was already archived (or is gone).
+// Also turns off proactive check-in and clears its next schedule so restoring
+// the project requires explicitly re-enabling proactive check-in.
 func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) (Project, error) {
 	row := q.db.QueryRow(ctx, archiveProject,
 		arg.ID,

@@ -2033,7 +2033,60 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE queued.chat_session_id = $1
   AND queued.status = 'queued'
   AND queued.id IS DISTINCT FROM (SELECT id FROM head)
+  AND queued.autopilot_run_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.task_id = queued.id
+      AND m.role = 'user'
+      AND m.message_kind IN ('project_checkin', 'project_kickoff')
+  )
 RETURNING queued.*;
+
+-- name: ListQueuedTasksForSessionByAgent :many
+SELECT t.*,
+       COALESCE(
+         (SELECT m.message_kind FROM chat_message m
+          WHERE m.task_id = t.id AND m.role = 'user'
+          ORDER BY m.created_at ASC, m.id ASC LIMIT 1),
+         ''
+       )::text AS message_kind
+FROM agent_task_queue t
+WHERE t.chat_session_id = $1
+  AND t.agent_id = $2
+  AND t.status = 'queued'
+ORDER BY t.priority DESC, t.created_at ASC, t.id ASC
+FOR UPDATE OF t;
+
+-- name: ReassignQueuedChatTaskToAgent :one
+UPDATE agent_task_queue
+SET agent_id = sqlc.arg('agent_id'),
+    runtime_id = sqlc.arg('runtime_id'),
+    accountable_user_id = sqlc.narg('accountable_user_id'),
+    runtime_mcp_overlay = sqlc.arg('runtime_mcp_overlay'),
+    runtime_connected_apps = sqlc.arg('runtime_connected_apps'),
+    originator_source = sqlc.narg('originator_source'),
+    trigger_evidence_kind = sqlc.narg('trigger_evidence_kind'),
+    trigger_evidence_ref_id = sqlc.narg('trigger_evidence_ref_id')
+WHERE id = sqlc.arg('id')
+  AND status = 'queued'
+RETURNING *;
+
+-- name: CancelPendingProjectCheckinTasksForSession :many
+UPDATE agent_task_queue t
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+WHERE t.chat_session_id = $1
+  AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  AND (
+    t.autopilot_run_id IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message m
+      WHERE m.task_id = t.id
+        AND m.role = 'user'
+        AND m.message_kind = 'project_checkin'
+    )
+  )
+RETURNING t.*;
 
 -- name: MarkChatFinalizeDeferred :one
 -- Arms the deferred chat-finalize marker for a cancelled chat task whose

@@ -2164,6 +2164,14 @@ var ErrChatQuickActionsBusy = errors.New("chat quick actions: session busy")
 // a race with archiving the session and therefore must not persist a new turn.
 var ErrChatSessionArchived = errors.New("chat task: session archived")
 
+// ErrChatSessionAgentChanged signals that a chat send lost the race against a
+// Project Lead Agent hot-swap on the same session.
+var ErrChatSessionAgentChanged = errors.New("chat task: session agent changed")
+
+// ErrProjectLeadInactive signals that a Project main chat's project is archived
+// or no longer has an active bound Lead Agent.
+var ErrProjectLeadInactive = errors.New("chat task: project has no active Lead Agent")
+
 // PreparedChatTaskEnqueue is an opaque, side-effect-free input snapshot built
 // before a caller opens a task-enqueue transaction.
 type PreparedChatTaskEnqueue struct {
@@ -2234,6 +2242,27 @@ func (s *TaskService) PrepareChatTaskEnqueue(
 		attrSource:      attrSource, attrEvidenceKind: attrEvidenceKind,
 		runtimeOverlay: runtimeOverlay,
 	}, nil
+}
+
+// ReassignQueuedChatTaskTx migrates a still-queued chat task to a newly swapped
+// Lead Agent using freshly prepared attribution and runtime overlay.
+func (s *TaskService) ReassignQueuedChatTaskTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	taskID, sessionID, newAgentID, newRuntimeID pgtype.UUID,
+	prepared PreparedChatTaskEnqueue,
+) (db.AgentTaskQueue, error) {
+	return qtx.ReassignQueuedChatTaskToAgent(ctx, db.ReassignQueuedChatTaskToAgentParams{
+		ID:                   taskID,
+		AgentID:              newAgentID,
+		RuntimeID:            newRuntimeID,
+		AccountableUserID:    prepared.accountableUser,
+		RuntimeMcpOverlay:    prepared.runtimeOverlay.Overlay,
+		RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps,
+		OriginatorSource:     prepared.attrSource,
+		TriggerEvidenceKind:  prepared.attrEvidenceKind,
+		TriggerEvidenceRefID: sessionID,
+	})
 }
 
 // EnqueueChatTask creates a Direct Chat task. If the Chat also has a channel
@@ -2741,7 +2770,29 @@ func (s *TaskService) sendDirectChatMessage(
 		if currentSession.Status != "active" {
 			return ErrChatSessionArchived
 		}
-		carrier, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
+		if currentSession.AgentID != agent.ID {
+			return ErrChatSessionAgentChanged
+		}
+		if currentSession.IsProjectMain {
+			if !currentSession.ProjectID.Valid {
+				return ErrProjectLeadInactive
+			}
+			proj, projErr := qtx.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+				ID:          currentSession.ProjectID,
+				WorkspaceID: currentSession.WorkspaceID,
+			})
+			if errors.Is(projErr, pgx.ErrNoRows) {
+				return ErrProjectLeadInactive
+			}
+			if projErr != nil {
+				return fmt.Errorf("reload project for chat send: %w", projErr)
+			}
+			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
+				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
+				return ErrProjectLeadInactive
+			}
+		}
+		carrier, err := qtx.GetAgentForClaimUpdate(ctx, currentSession.AgentID)
 		if err != nil {
 			return fmt.Errorf("reload chat agent: %w", err)
 		}
@@ -2777,7 +2828,12 @@ func (s *TaskService) sendDirectChatMessage(
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
 			}
-			out.Steered = err == nil
+			// Never steer a message into an outgoing Lead Agent's in-flight run
+			// after a Lead hot-swap.
+			out.Steered = err == nil && task.AgentID == currentSession.AgentID
+			if err == nil && !out.Steered {
+				task = db.AgentTaskQueue{}
+			}
 		}
 		if out.Steered {
 			out.Queued = false

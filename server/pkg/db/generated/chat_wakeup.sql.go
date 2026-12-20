@@ -241,6 +241,18 @@ func (q *Queries) DeleteChatWakeupsBySystemRuntimeAgents(ctx context.Context, ru
 	return err
 }
 
+const deleteHiddenSystemChatInputsForTask = `-- name: DeleteHiddenSystemChatInputsForTask :exec
+DELETE FROM chat_message
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff')
+`
+
+func (q *Queries) DeleteHiddenSystemChatInputsForTask(ctx context.Context, taskID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteHiddenSystemChatInputsForTask, taskID)
+	return err
+}
+
 const endActiveChatWakeupsForRequester = `-- name: EndActiveChatWakeupsForRequester :execrows
 UPDATE chat_wakeup
 SET status = 'cancelled',

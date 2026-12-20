@@ -159,23 +159,29 @@ func (h *Handler) validateProjectLeadAgent(
 }
 
 type projectWorkbenchBindingResult struct {
-	Project        db.Project
-	Session        *db.ChatSession
-	SessionCreated bool
-	SessionUpdated bool
-	NoticeMessage  *db.ChatMessage
+	Project         db.Project
+	Session         *db.ChatSession
+	SessionCreated  bool
+	SessionUpdated  bool
+	NoticeMessage   *db.ChatMessage
+	ReassignedTasks []db.AgentTaskQueue
+	CancelledTasks  []db.AgentTaskQueue
 }
 
 // bindOrSwapProjectLeadAgentTx attaches or hot-swaps a Project's Lead Agent
 // inside the caller's transaction while isolating CLI resume pointers per
 // (chat_session_id, agent_id) so the new Lead never resumes the previous Lead's
-// provider session.
+// provider session. Queued human follow-up tasks on the outgoing Lead are
+// re-authorized and reassigned to the incoming Lead (or restored to draft when
+// the incoming Lead has no runtime), while stale queued system tasks are
+// cancelled so the outgoing Lead can never claim them after the swap.
 func (h *Handler) bindOrSwapProjectLeadAgentTx(
 	ctx context.Context,
 	qtx *db.Queries,
 	project db.Project,
 	agent db.Agent,
 	creatorUserID pgtype.UUID,
+	preparedSwap ...service.PreparedChatTaskEnqueue,
 ) (projectWorkbenchBindingResult, error) {
 	var out projectWorkbenchBindingResult
 
@@ -242,11 +248,27 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 	}
 
 	if session.AgentID != agent.ID {
+		oldAgentID := session.AgentID
+		// Lock old and new agent rows in canonical UUID order AFTER chat_session
+		// (project -> chat_session -> agent -> agent_task_queue) to serialize
+		// queued task reassignment/cancellation with daemon claim and prevent
+		// deadlocks under concurrent reverse swaps.
+		firstAgent, secondAgent := oldAgentID, agent.ID
+		if uuidToString(secondAgent) < uuidToString(firstAgent) {
+			firstAgent, secondAgent = secondAgent, firstAgent
+		}
+		if _, err := qtx.GetAgentForClaimUpdate(ctx, firstAgent); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("lock agent for lead swap: %w", err)
+		}
+		if _, err := qtx.GetAgentForClaimUpdate(ctx, secondAgent); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, fmt.Errorf("lock target agent for lead swap: %w", err)
+		}
+
 		// Persist the outgoing agent's resume pointer before clearing/restoring
 		// for the incoming agent.
 		if err := qtx.UpsertChatSessionAgentState(ctx, db.UpsertChatSessionAgentStateParams{
 			ChatSessionID: session.ID,
-			AgentID:       session.AgentID,
+			AgentID:       oldAgentID,
 			RuntimeID:     session.RuntimeID,
 			SessionID:     session.SessionID,
 			WorkDir:       session.WorkDir,
@@ -283,6 +305,95 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		session = updatedSession
 		out.SessionUpdated = true
 
+		// Handle queued tasks left on the outgoing Lead so it can never claim
+		// them after the swap: human follow-ups are re-authorized and migrated
+		// to the incoming Lead (or safely returned to chat_draft_restore if the
+		// incoming Lead has no runtime); queued system turns are cancelled.
+		queuedOld, err := qtx.ListQueuedTasksForSessionByAgent(ctx, db.ListQueuedTasksForSessionByAgentParams{
+			ChatSessionID: session.ID,
+			AgentID:       oldAgentID,
+		})
+		if err != nil {
+			return out, fmt.Errorf("list queued tasks for outgoing lead: %w", err)
+		}
+		hasPrepared := len(preparedSwap) > 0
+		for _, qTask := range queuedOld {
+			isHumanFollowup := qTask.MessageKind == protocol.ChatMessageKindMessage && !qTask.AutopilotRunID.Valid
+			if isHumanFollowup && agent.RuntimeID.Valid && hasPrepared && h.TaskService != nil {
+				reassigned, err := h.TaskService.ReassignQueuedChatTaskTx(
+					ctx,
+					qtx,
+					qTask.ID,
+					session.ID,
+					agent.ID,
+					agent.RuntimeID,
+					preparedSwap[0],
+				)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return out, fmt.Errorf("reassign queued follow-up to new lead: %w", err)
+				}
+				if err == nil {
+					out.ReassignedTasks = append(out.ReassignedTasks, reassigned)
+					continue
+				}
+			}
+			cancelled, err := qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
+				ID:              qTask.ID,
+				ChatSessionID:   session.ID,
+				CancelledByType: pgtype.Text{String: "system", Valid: true},
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return out, fmt.Errorf("cancel stale queued task during lead swap: %w", err)
+			}
+			if isHumanFollowup {
+				// Preserve the unprocessed human input as a durable draft
+				// restore so the user's message is never silently lost.
+				detached, detachErr := qtx.DetachAttachmentsFromUserChatMessageByTask(ctx, cancelled.ID)
+				if detachErr != nil {
+					return out, fmt.Errorf("detach attachments for draft restore: %w", detachErr)
+				}
+				attIDs := make([]pgtype.UUID, 0, len(detached))
+				for _, a := range detached {
+					attIDs = append(attIDs, a.ID)
+				}
+				msgs, msgErr := qtx.LockUserChatInputByTask(ctx, cancelled.ID)
+				if msgErr != nil {
+					return out, fmt.Errorf("load queued user input for draft restore: %w", msgErr)
+				}
+				if len(msgs) > 0 {
+					var parts []string
+					delIDs := make([]pgtype.UUID, 0, len(msgs))
+					for _, m := range msgs {
+						if m.Content != "" {
+							parts = append(parts, m.Content)
+						}
+						delIDs = append(delIDs, m.ID)
+					}
+					if _, drErr := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
+						ID:            msgs[0].ID,
+						ChatSessionID: session.ID,
+						TaskID:        cancelled.ID,
+						Content:       strings.Join(parts, "\n\n"),
+						AttachmentIds: attIDs,
+					}); drErr != nil {
+						return out, fmt.Errorf("persist draft restore during lead swap: %w", drErr)
+					}
+					if delErr := qtx.DeleteChatMessagesByID(ctx, delIDs); delErr != nil {
+						return out, fmt.Errorf("remove restored queued input message: %w", delErr)
+					}
+				}
+			} else {
+				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, cancelled.ID)
+			}
+			if err := service.SettleTerminalTaskState(ctx, qtx, cancelled); err != nil {
+				return out, fmt.Errorf("settle cancelled swap task: %w", err)
+			}
+			out.CancelledTasks = append(out.CancelledTasks, cancelled)
+		}
+
 		noticeText := fmt.Sprintf("Switched Lead Agent to %s. Chat history and Overview remain intact.", agent.Name)
 		notice, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 			ChatSessionID: session.ID,
@@ -315,7 +426,17 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 		return
 	}
 	if res.SessionUpdated && h.TaskService != nil {
-		if err := (&service.ChatWakeupService{Tasks: h.TaskService}).ReauthorizeForAgentSwap(context.Background(), res.Session.ID); err != nil {
+		bgCtx := context.Background()
+		for _, t := range res.ReassignedTasks {
+			h.TaskService.FinalizeAutomatedChatTurnEnqueue(bgCtx, t)
+		}
+		for _, t := range res.CancelledTasks {
+			h.TaskService.ReconcileAgentStatus(bgCtx, t.AgentID)
+			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
+				"task_id": uuidToString(t.ID),
+			})
+		}
+		if err := (&service.ChatWakeupService{Tasks: h.TaskService}).ReauthorizeForAgentSwap(bgCtx, res.Session.ID); err != nil {
 			slog.Warn("reauthorize chat wakeups after lead agent swap failed",
 				"chat_session_id", uuidToString(res.Session.ID),
 				"error", err,

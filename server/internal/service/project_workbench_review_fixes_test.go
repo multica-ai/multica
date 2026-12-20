@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -515,6 +516,7 @@ func TestChatWakeup_PrivateProjectProgressAndClaimGuards(t *testing.T) {
 		"project_id":      privProjectID,
 		"is_project_main": true,
 	})
+	fx.Exec(t, `UPDATE project SET lead_agent_id = $2, chat_session_id = $3 WHERE id = $1`, privProjectID, agent, sessionID)
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, sessionID)
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
@@ -750,5 +752,234 @@ func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
 	runPriv := fx.dispatch(t, apID, triggerID)
 	if runPriv.Status != "skipped" {
 		t.Fatalf("unauthorized actual Lead status = %q, want skipped", runPriv.Status)
+	}
+}
+
+// TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat verifies
+// Round-2 Must-fix #2:
+//   - Turning project_workbench_v0 off blocks due Tick, WakeNow, and CheckClaim
+//     for wakeups on a Project main chat (no early return bypassing the flag).
+//   - Ordinary non-project Agent Chat wakeups continue to fire, WakeNow, and
+//     pass CheckClaim normally when project_workbench_v0 is off.
+func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *testing.T) {
+	ctx := context.Background()
+	pool := sharedTestPool(t)
+	q := db.New(pool)
+	fx := testutil.New(pool, "", "")
+	suffix := fmt.Sprint(time.Now().UnixNano())
+
+	owner := fx.User(t, "Flag Wakeup Owner", "flag-wk-"+suffix+"@example.test")
+	ws := fx.Workspace(t, "Flag Wakeup WS", "flag-wk-"+suffix, testutil.Cols{"issue_prefix": "FW"})
+	fx.UserID, fx.WorkspaceID = owner, ws
+	fx.Member(t, ws, owner, "owner")
+	rt := fx.Runtime(t, "Flag Wakeup RT", testutil.Cols{"owner_id": owner, "status": "online"})
+	agent := fx.Agent(t, "Flag Wakeup Lead", rt, testutil.Cols{"owner_id": owner})
+
+	projectID := fx.Project(t, "Flag Wakeup Project")
+	projSessionID := fx.ChatSession(t, agent, testutil.Cols{
+		"creator_id":      owner,
+		"project_id":      projectID,
+		"is_project_main": true,
+	})
+	fx.Exec(t, `UPDATE project SET lead_agent_id = $2, chat_session_id = $3 WHERE id = $1`, projectID, agent, projSessionID)
+
+	ordinarySessionID := fx.ChatSession(t, agent, testutil.Cols{
+		"creator_id":      owner,
+		"is_project_main": false,
+	})
+	t.Cleanup(func() {
+		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
+		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
+		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
+	})
+
+	dueAt := time.Now().UTC().Add(-time.Minute)
+	projWakeupID := fx.Insert(t, "chat_wakeup", testutil.Cols{
+		"id":              uuid.NewString(),
+		"workspace_id":    ws,
+		"chat_session_id": projSessionID,
+		"agent_id":        agent,
+		"requester_id":    owner,
+		"title":           "Project wakeup due",
+		"instruction":     "Report project status",
+		"kind":            "at",
+		"fire_at":         dueAt,
+		"next_eval_at":    dueAt,
+		"expires_at":      dueAt,
+	})
+	ordinaryWakeupID := fx.Insert(t, "chat_wakeup", testutil.Cols{
+		"id":              uuid.NewString(),
+		"workspace_id":    ws,
+		"chat_session_id": ordinarySessionID,
+		"agent_id":        agent,
+		"requester_id":    owner,
+		"title":           "Ordinary chat wakeup due",
+		"instruction":     "Report ordinary chat status",
+		"kind":            "at",
+		"fire_at":         dueAt,
+		"next_eval_at":    dueAt,
+		"expires_at":      dueAt,
+	})
+
+	// Seed pre-existing queued wakeup tasks to test CheckClaim directly too.
+	projQueuedTaskID := fx.Task(t, agent, testutil.Cols{"runtime_id": rt, "chat_session_id": projSessionID, "status": "queued"})
+	fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, projQueuedTaskID)
+	fx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": projSessionID,
+		"role":            "user",
+		"content":         "Queued project wakeup",
+		"task_id":         projQueuedTaskID,
+		"message_kind":    protocol.ChatMessageKindWakeup,
+		"wakeup_id":       projWakeupID,
+	})
+
+	// Turn project_workbench_v0 OFF for this workspace.
+	disabledFlags := projectWorkbenchFlags()
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: disabledFlags}
+	wkSvc := &ChatWakeupService{Tasks: taskSvc}
+
+	// 1. Due process() on project main wakeup -> defers without firing or enqueuing.
+	if err := wkSvc.process(ctx, util.MustParseUUID(projWakeupID)); err != nil {
+		t.Fatalf("process(project wakeup, flag off): %v", err)
+	}
+	pw, err := q.GetChatWakeup(ctx, util.MustParseUUID(projWakeupID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pw.Status != "active" || pw.LastTaskID.Valid {
+		t.Fatalf("flag-off project wakeup fired: status=%q last_task_id.Valid=%v", pw.Status, pw.LastTaskID.Valid)
+	}
+	if !pw.NextEvalAt.Time.After(time.Now()) {
+		t.Fatalf("flag-off project wakeup did not defer next_eval_at: %v", pw.NextEvalAt.Time)
+	}
+
+	// 2. WakeNow() on project main wakeup -> ErrChatWakeupFeatureDisabled.
+	if _, err := wkSvc.WakeNow(ctx, util.MustParseUUID(projSessionID), util.MustParseUUID(projWakeupID), util.MustParseUUID(owner)); !errors.Is(err, ErrChatWakeupFeatureDisabled) {
+		t.Fatalf("WakeNow(project wakeup, flag off) = %v, want ErrChatWakeupFeatureDisabled", err)
+	}
+
+	// 3. CheckClaim() on queued project main wakeup task -> ErrChatWakeupClaimForbidden.
+	projTask, err := q.GetAgentTask(ctx, util.MustParseUUID(projQueuedTaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wkSvc.CheckClaim(ctx, projTask); !errors.Is(err, ErrChatWakeupClaimForbidden) {
+		t.Fatalf("CheckClaim(project wakeup, flag off) = %v, want ErrChatWakeupClaimForbidden", err)
+	}
+
+	// 4. Ordinary Agent Chat wakeup still fires AND passes CheckClaim with flag off.
+	if err := wkSvc.process(ctx, util.MustParseUUID(ordinaryWakeupID)); err != nil {
+		t.Fatalf("process(ordinary wakeup, flag off): %v", err)
+	}
+	ow, err := q.GetChatWakeup(ctx, util.MustParseUUID(ordinaryWakeupID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ow.Status != "fired" || !ow.LastTaskID.Valid {
+		t.Fatalf("ordinary chat wakeup should still fire with workbench flag off: status=%q last_task_id.Valid=%v", ow.Status, ow.LastTaskID.Valid)
+	}
+	ordTask, err := q.GetAgentTask(ctx, ow.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wkSvc.CheckClaim(ctx, ordTask); err != nil {
+		t.Fatalf("CheckClaim(ordinary wakeup, flag off) = %v, want nil", err)
+	}
+}
+
+// TestProjectCheckin_ConcurrentWithSendDirectChatMessageNoDeadlock verifies
+// Round-2 Must-fix #3: racing ProjectCheckinService.Tick() against
+// TaskService.SendDirectChatMessage() on the same project main session must
+// never hit PostgreSQL deadlock 40P01 because both lock chat_session before agent.
+func TestProjectCheckin_ConcurrentWithSendDirectChatMessageNoDeadlock(t *testing.T) {
+	ctx := context.Background()
+	pool := sharedTestPool(t)
+	q := db.New(pool)
+	fx := testutil.New(pool, "", "")
+	suffix := fmt.Sprint(time.Now().UnixNano())
+
+	owner := fx.User(t, "Deadlock Owner", "dl-owner-"+suffix+"@example.test")
+	ws := fx.Workspace(t, "Deadlock WS", "dl-ws-"+suffix, testutil.Cols{"issue_prefix": "DL"})
+	fx.UserID, fx.WorkspaceID = owner, ws
+	fx.Member(t, ws, owner, "owner")
+	rt := fx.Runtime(t, "Deadlock RT", testutil.Cols{"owner_id": owner, "status": "online"})
+	agentID := fx.Agent(t, "Deadlock Lead", rt, testutil.Cols{"owner_id": owner})
+
+	projectID := fx.Project(t, "Concurrent Checkin Project", testutil.Cols{"description": "Overview v0"})
+	sessionID := fx.ChatSession(t, agentID, testutil.Cols{
+		"creator_id":      owner,
+		"project_id":      projectID,
+		"is_project_main": true,
+	})
+	fx.Exec(t, `
+		UPDATE project
+		SET lead_agent_id = $2,
+		    chat_session_id = $3,
+		    checkin_enabled = true,
+		    checkin_interval_seconds = 3600
+		WHERE id = $1`, projectID, agentID, sessionID)
+	t.Cleanup(func() {
+		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
+		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+	})
+
+	flags := projectWorkbenchFlags(ws)
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: flags}
+	checkinSvc := &ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags}
+
+	sess, err := q.GetChatSession(ctx, util.MustParseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := q.GetAgent(ctx, util.MustParseUUID(agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for round := 0; round < 10; round++ {
+		// Reset idle state and introduce an Overview change + due check-in.
+		fx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1 AND status IN ('queued','dispatched','running','deferred')`, sessionID)
+		fx.Exec(t, `
+			UPDATE project
+			SET description = $2,
+			    overview_updated_at = now(),
+			    checkin_enabled = true,
+			    checkin_next_at = now() - interval '1 minute',
+			    checkin_last_checked_at = now() - interval '10 minutes'
+			WHERE id = $1`, projectID, fmt.Sprintf("Overview round %d", round))
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var checkinErr, sendErr error
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			checkinErr = checkinSvc.processProject(ctx, util.MustParseUUID(projectID))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, sendErr = taskSvc.SendDirectChatMessage(
+				ctx,
+				sess,
+				ag,
+				util.MustParseUUID(owner),
+				fmt.Sprintf("Concurrent user message round %d", round),
+				nil,
+				"member",
+				util.MustParseUUID(owner),
+			)
+		}()
+		close(start)
+		wg.Wait()
+
+		if checkinErr != nil {
+			t.Fatalf("round %d: concurrent tickProject failed (possible 40P01 deadlock): %v", round, checkinErr)
+		}
+		if sendErr != nil {
+			t.Fatalf("round %d: concurrent SendDirectChatMessage failed (possible 40P01 deadlock): %v", round, sendErr)
+		}
 	}
 }

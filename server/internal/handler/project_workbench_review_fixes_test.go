@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -36,10 +38,12 @@ func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
 	h := *testHandler
 	h.Bus = bus
 	h.FeatureFlags = flags
-	ts := *testHandler.TaskService
-	ts.Bus = bus
-	ts.FeatureFlags = flags
-	h.TaskService = &ts
+	h.TaskService = &service.TaskService{
+		Queries:      testHandler.Queries,
+		TxStarter:    testHandler.TxStarter,
+		Bus:          bus,
+		FeatureFlags: flags,
+	}
 	return &h, bus
 }
 
@@ -441,4 +445,244 @@ func TestProjectWorkbench_CheckinMessageMaskAndAutopilotValidation(t *testing.T)
 		t.Fatalf("GetProject chat_session_owner_id = %v, want %s", gotProj.ChatSessionOwnerID, testUserID)
 	}
 	_ = json.Marshal
+}
+
+// TestProjectWorkbench_LeadSwapQueuedFollowupAndClearLead verifies Round-2 Must-fix #1:
+//   - Lead A running kickoff + queued human follow-up -> swap to Lead B (with runtime):
+//     queued follow-up is reassigned to B, stale A claim is rejected, B claim succeeds.
+//   - Swap to Lead C (no runtime): queued human follow-up is cancelled and preserved in
+//     chat_draft_restore so unprocessed input is never lost or claimed by old Lead.
+//   - Clear Lead (lead_agent_id: null): pending tasks are cancelled, main chat is
+//     archived, active wakeups are cancelled, and sending to old chat fails.
+func TestProjectWorkbench_LeadSwapQueuedFollowupAndClearLead(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	h, _ := newWorkbenchHandler(t, true)
+	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'online' WHERE id = $1`, testRuntimeID)
+
+	agentA := createHandlerTestAgent(t, "SwapQueueLeadA", []byte("[]"))
+	agentB := createHandlerTestAgent(t, "SwapQueueLeadB", []byte("[]"))
+	agentNoRT := dbfx.Agent(t, "SwapQueueLeadNoRT", "", testutil.Cols{
+		"owner_id":        testUserID,
+		"runtime_id":      nil,
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	dbfx.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": agentNoRT, "target_type": "workspace", "target_id": testWorkspaceID})
+
+	var proj ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":                "Swap Queue Project",
+		"lead_agent_id":        agentA,
+		"trigger_lead_kickoff": true,
+	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+	if proj.ChatSessionID == nil {
+		t.Fatal("expected chat_session_id on created workbench project")
+	}
+	sessionID := *proj.ChatSessionID
+	cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, sessionID)
+	})
+
+	// Mark A's opening kickoff as running, then send a queued follow-up message.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE chat_session_id = $1 AND agent_id = $2`, sessionID, agentA)
+	var sent SendChatMessageResponse
+	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+		"content": "Follow-up meant for Lead B after swap",
+	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent)
+	if !sent.Queued {
+		t.Fatal("expected follow-up to be queued behind running kickoff")
+	}
+
+	// Swap Lead A -> Lead B (online runtime).
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": agentB,
+	}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+	// Queued follow-up MUST now belong to Lead B (never A) and pass CheckClaim for B.
+	migratedTask, err := h.Queries.GetAgentTask(ctx, parseUUID(sent.TaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uuidToString(migratedTask.AgentID) != agentB || migratedTask.Status != "queued" {
+		t.Fatalf("migrated follow-up = agent:%s status:%q, want agent:%s queued",
+			uuidToString(migratedTask.AgentID), migratedTask.Status, agentB)
+	}
+	wkSvc := &service.ChatWakeupService{Tasks: h.TaskService}
+	if err := wkSvc.CheckClaim(ctx, migratedTask); err != nil {
+		t.Fatalf("CheckClaim(migrated follow-up for B) = %v, want nil", err)
+	}
+	// Any hypothetical stale queued task still stamped with old Lead A MUST be rejected at claim.
+	staleTask := migratedTask
+	staleTask.AgentID = parseUUID(agentA)
+	if err := wkSvc.CheckClaim(ctx, staleTask); !errors.Is(err, service.ErrChatWakeupClaimForbidden) {
+		t.Fatalf("CheckClaim(stale A follow-up) = %v, want ErrChatWakeupClaimForbidden", err)
+	}
+
+	// Swap Lead B -> Lead without runtime: queued human follow-up returns to chat_draft_restore.
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": agentNoRT,
+	}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+	cancelledTask, err := h.Queries.GetAgentTask(ctx, parseUUID(sent.TaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelledTask.Status != "cancelled" {
+		t.Fatalf("follow-up after swap to no-runtime agent status = %q, want cancelled", cancelledTask.Status)
+	}
+	restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restores) != 1 || restores[0].Content != "Follow-up meant for Lead B after swap" {
+		t.Fatalf("draft restores = %+v, want 1 row preserving follow-up text", restores)
+	}
+
+	// Swap back to A, add an active wakeup + queued kickoff, then CLEAR lead_agent_id: null.
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": agentA,
+	}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+	queuedForClear := dbfx.Task(t, agentA, testutil.Cols{"runtime_id": testRuntimeID, "chat_session_id": sessionID, "status": "queued"})
+	wakeupID := seedChatWakeup(t, sessionID, agentA, testUserID)
+
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": nil,
+	}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+	clearedTask, err := h.Queries.GetAgentTask(ctx, parseUUID(queuedForClear))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clearedTask.Status != "cancelled" {
+		t.Fatalf("task status after clearing lead_agent_id = %q, want cancelled", clearedTask.Status)
+	}
+	clearedWakeup, err := h.Queries.GetChatWakeup(ctx, parseUUID(wakeupID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clearedWakeup.Status != "cancelled" {
+		t.Fatalf("wakeup status after clearing lead_agent_id = %q, want cancelled", clearedWakeup.Status)
+	}
+	clearedSess, err := h.Queries.GetChatSession(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clearedSess.Status != "archived" {
+		t.Fatalf("chat session status after clearing lead_agent_id = %q, want archived", clearedSess.Status)
+	}
+}
+
+// TestProjectWorkbench_CreateCheckinConfigAndArchiveRestore verifies Round-2 Must-fix #4:
+//   - POST /api/projects honors checkin_enabled=true & checkin_interval_seconds=3600
+//     and populates checkin_next_at.
+//   - Archiving disables check-in, clears checkin_next_at, and cancels pending check-ins.
+//   - Restoring keeps check-in disabled until explicitly re-enabled.
+func TestProjectWorkbench_CreateCheckinConfigAndArchiveRestore(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	h, _ := newWorkbenchHandler(t, true)
+	agentID := createHandlerTestAgent(t, "CreateCheckinAgent", []byte("[]"))
+
+	var created ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":                    "Checkin On Create",
+		"lead_agent_id":            agentID,
+		"checkin_enabled":          true,
+		"checkin_interval_seconds": 3600,
+	}), testUserID)).Want(http.StatusCreated).JSON(&created)
+	cleanupCreatedProject(t, created.ID, created.ChatSessionID)
+
+	if !created.CheckinEnabled || created.CheckinIntervalSeconds != 3600 || created.CheckinNextAt == nil {
+		t.Fatalf("create check-in config ignored: enabled=%v interval=%d next_at=%v",
+			created.CheckinEnabled, created.CheckinIntervalSeconds, created.CheckinNextAt)
+	}
+	sessionID := *created.ChatSessionID
+
+	// Seed a queued project_checkin task and make project due, then Archive -> Restore.
+	checkinTaskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "chat_session_id": sessionID, "status": "queued"})
+	dbfx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": sessionID,
+		"role":            "user",
+		"content":         "[PROJECT CHECK-IN] stale pre-archive check-in",
+		"task_id":         checkinTaskID,
+		"message_kind":    protocol.ChatMessageKindProjectCheckin,
+	})
+	dbfx.Exec(t, `UPDATE project SET checkin_next_at = now() - interval '1 minute' WHERE id = $1`, created.ID)
+
+	var archResp ArchiveProjectResponse
+	testutil.Call(t, h.ArchiveProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/"+created.ID+"/archive", nil), testUserID), "id", created.ID)).Want(http.StatusOK).JSON(&archResp)
+	if archResp.CheckinEnabled || archResp.CheckinNextAt != nil {
+		t.Fatalf("archive did not disable/clear check-in: enabled=%v next_at=%v", archResp.CheckinEnabled, archResp.CheckinNextAt)
+	}
+	cancelledCheckin, err := h.Queries.GetAgentTask(ctx, parseUUID(checkinTaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelledCheckin.Status != "cancelled" {
+		t.Fatalf("pending check-in task after archive = %q, want cancelled", cancelledCheckin.Status)
+	}
+
+	var restored ProjectResponse
+	testutil.Call(t, h.RestoreProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/"+created.ID+"/restore", nil), testUserID), "id", created.ID)).Want(http.StatusOK).JSON(&restored)
+	if restored.CheckinEnabled || restored.CheckinNextAt != nil {
+		t.Fatalf("restore re-enabled check-in unexpectedly: enabled=%v next_at=%v", restored.CheckinEnabled, restored.CheckinNextAt)
+	}
+}
+
+// TestProjectWorkbench_QueuedCheckinExcludedFromEditableQueueAndClear verifies
+// Round-2 Must-fix #5: queued project_checkin turns never appear in queuedChatPreviews
+// and are never cancelled when the user clears queued human follow-ups.
+func TestProjectWorkbench_QueuedCheckinExcludedFromEditableQueueAndClear(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	h, _ := newWorkbenchHandler(t, true)
+	agentID := createHandlerTestAgent(t, "QueueCheckinFilterAgent", []byte("[]"))
+
+	var proj ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":         "Queue Filter Project",
+		"lead_agent_id": agentID,
+	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+	cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+	sessionID := *proj.ChatSessionID
+
+	headTaskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "chat_session_id": sessionID, "status": "running"})
+	dbfx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": sessionID, "role": "user", "content": "Active turn", "task_id": headTaskID, "message_kind": protocol.ChatMessageKindMessage,
+	})
+	humanQueuedID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "chat_session_id": sessionID, "status": "queued"})
+	dbfx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": sessionID, "role": "user", "content": "Human follow-up", "task_id": humanQueuedID, "message_kind": protocol.ChatMessageKindMessage,
+	})
+	checkinQueuedID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "chat_session_id": sessionID, "status": "queued"})
+	dbfx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": sessionID, "role": "user", "content": "[PROJECT CHECK-IN] Automated digest", "task_id": checkinQueuedID, "message_kind": protocol.ChatMessageKindProjectCheckin,
+	})
+
+	// Pending endpoint must expose ONLY the human follow-up in queued_tasks, never project_checkin.
+	var pending PendingChatTaskResponse
+	testutil.Call(t, h.GetPendingChatTask, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodGet, "/api/chat/sessions/"+sessionID+"/pending-task", nil), testUserID), "sessionId", sessionID)).Want(http.StatusOK).JSON(&pending)
+	if len(pending.QueuedTasks) != 1 || pending.QueuedTasks[0].TaskID != humanQueuedID || pending.QueuedTasks[0].MessageKind != protocol.ChatMessageKindMessage {
+		t.Fatalf("pending.QueuedTasks = %+v, want only human follow-up %s", pending.QueuedTasks, humanQueuedID)
+	}
+
+	// Clearing the human queue cancels ONLY humanQueuedID and leaves checkinQueuedID queued.
+	testutil.Call(t, h.ClearQueuedChatTasks, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodDelete, "/api/chat/sessions/"+sessionID+"/queued-tasks", nil), testUserID), "sessionId", sessionID)).Want(http.StatusNoContent)
+
+	humanAfter, _ := h.Queries.GetAgentTask(ctx, parseUUID(humanQueuedID))
+	checkinAfter, _ := h.Queries.GetAgentTask(ctx, parseUUID(checkinQueuedID))
+	if humanAfter.Status != "cancelled" {
+		t.Fatalf("human follow-up after clear = %q, want cancelled", humanAfter.Status)
+	}
+	if checkinAfter.Status != "queued" {
+		t.Fatalf("automated project_checkin after human queue clear = %q, want queued", checkinAfter.Status)
+	}
 }

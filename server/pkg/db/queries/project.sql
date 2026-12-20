@@ -9,10 +9,18 @@ ORDER BY created_at DESC;
 -- name: ArchiveProject :one
 -- Guarded on archived_at IS NULL so a repeated archive keeps the first
 -- actor and time; no row means it was already archived (or is gone).
+-- Also turns off proactive check-in and clears its next schedule so restoring
+-- the project requires explicitly re-enabling proactive check-in.
 UPDATE project SET
     archived_at = now(),
     archived_by_type = sqlc.narg('archived_by_type'),
     archived_by_id = sqlc.narg('archived_by_id'),
+    checkin_enabled = FALSE,
+    checkin_next_at = NULL,
+    checkin_paused_reason = CASE
+        WHEN checkin_enabled THEN 'project_closed'
+        ELSE checkin_paused_reason
+    END,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
 RETURNING *;
