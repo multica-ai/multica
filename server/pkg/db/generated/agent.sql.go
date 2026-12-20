@@ -2286,6 +2286,28 @@ func (q *Queries) CountRunsTakingComment(ctx context.Context, arg CountRunsTakin
 	return count, err
 }
 
+const countSquadsLedByAgents = `-- name: CountSquadsLedByAgents :one
+SELECT COALESCE(sum((
+    SELECT count(*) FROM squad s
+    WHERE s.workspace_id = a.workspace_id AND s.leader_id = a.id
+)), 0)::bigint AS led
+FROM agent a
+WHERE a.id = ANY($1::uuid[])
+`
+
+// Stands in for squad.leader_id's ON DELETE RESTRICT (MUL-11575): an agent a
+// squad still names as its leader is not deleted. A leader is always an agent
+// of the squad's own workspace (CreateSquad and UpdateSquad resolve it there),
+// so each agent is looked up through the squad workspace index. The lookup is
+// a subquery per agent on purpose: as a join, an array of unknown size makes
+// the generic plan hash the whole squad table.
+func (q *Queries) CountSquadsLedByAgents(ctx context.Context, agentIds []pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSquadsLedByAgents, agentIds)
+	var led int64
+	err := row.Scan(&led)
+	return led, err
+}
+
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
@@ -3228,6 +3250,7 @@ WHERE p.id = $1
             ))
       ELSE FALSE
   END
+FOR KEY SHARE OF p
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
@@ -3274,6 +3297,10 @@ type CreateRetryTaskParams struct {
 // after the owner rows (the CASE fixes that order; a comment delete holds the
 // issue before the comment), and is not written once either is gone. Their
 // deletes clear these columns on the parent, so that only happens in a race.
+// parent_task_id has none either (MUL-11575): FOR KEY SHARE OF p locks the
+// parent after those checks, as every task delete locks the owner rows before
+// the task, and a parent deleted meanwhile (a committed purge page, which does
+// not lock the owner) yields no row.
 func (q *Queries) CreateRetryTask(ctx context.Context, arg CreateRetryTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createRetryTask,
 		arg.ID,
@@ -3453,16 +3480,31 @@ func (q *Queries) CreateSystemUserAgent(ctx context.Context, arg CreateSystemUse
 	return i, err
 }
 
-const deleteSystemAgentByID = `-- name: DeleteSystemAgentByID :exec
-DELETE FROM agent
-WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
+const deleteSystemAgents = `-- name: DeleteSystemAgents :exec
+WITH doomed AS MATERIALIZED (
+    SELECT id FROM agent WHERE id = ANY($1::uuid[]) AND kind = 'system'
+),
+deleted_agent_skills AS (
+    DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_daemon_connections AS (
+    DELETE FROM daemon_connection WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_task_tokens AS (
+    DELETE FROM task_token WHERE agent_id IN (SELECT id FROM doomed)
+)
+DELETE FROM agent WHERE id IN (SELECT id FROM doomed)
 `
 
-// Builder sessions own their hidden execution agent. Deleting the session
-// removes that carrier and its task rows; the kind guard prevents this cleanup
-// path from ever deleting a user-authored agent.
-func (q *Queries) DeleteSystemAgentByID(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSystemAgentByID, id)
+// Deletes system agents with the rows that name them directly; the caller has
+// already deleted their chat sessions and tasks (deleteSystemAgents). These
+// were the agent_skill, daemon_connection and task_token foreign keys' ON
+// DELETE CASCADE (MUL-11575). task_token is also swept by task_id with the
+// tasks; this arm catches a token whose task belongs elsewhere. Every arm uses
+// the index that leads with agent_id. The kind guard keeps a user agent and its
+// rows out of this statement whatever the caller passes.
+func (q *Queries) DeleteSystemAgents(ctx context.Context, agentIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSystemAgents, agentIds)
 	return err
 }
 
@@ -7859,6 +7901,23 @@ func (q *Queries) ListWorkspaceWorkingAgents(ctx context.Context, arg ListWorksp
 	return items, nil
 }
 
+const lockAgentBuilderCarrierForDelete = `-- name: LockAgentBuilderCarrierForDelete :one
+SELECT id FROM agent
+WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
+FOR UPDATE
+`
+
+// Builder sessions own their hidden execution agent. Deleting the session
+// removes that carrier with everything keyed by it (deleteSystemAgents); the
+// kind guard prevents this cleanup path from ever deleting a user-authored
+// agent. No row means the session's agent is not a carrier.
+func (q *Queries) LockAgentBuilderCarrierForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAgentBuilderCarrierForDelete, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const lockAgentForAutopilotAssignment = `-- name: LockAgentForAutopilotAssignment :one
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
@@ -9313,7 +9372,7 @@ type RebindAgentBuilderRuntimeParams struct {
 // UPDATE is the only thing that actually moves subsequent replies; the live-draft
 // picker alone never did. model is reset wholesale because model ids are
 // per-runtime — the new runtime resolves its own default instead of inheriting an
-// id it may not serve. The kind/system_key guard mirrors DeleteSystemAgentByID so
+// id it may not serve. The kind/system_key guard mirrors LockAgentBuilderCarrierForDelete so
 // this path can never touch a user-authored agent.
 //
 // Callers MUST hold LockChatSessionForRuntimeBind on the owning chat_session for
