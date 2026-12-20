@@ -428,6 +428,10 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
+	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
+	// notice when the hourly circuit breaker is tripped).
+	ChatMessageKindProjectNotice = "project_notice"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat

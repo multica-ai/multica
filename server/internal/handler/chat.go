@@ -2035,6 +2035,9 @@ type ChatSessionResponse struct {
 	// Pinned marks a chat the user has stuck to the top of the list. Populated
 	// by list endpoints and by the pin/unpin + single-session responses.
 	Pinned bool `json:"pinned"`
+	// IsProjectMain marks the canonical 1:1 Lead Agent chat attached to a
+	// Project workbench (MUL-11612).
+	IsProjectMain bool `json:"is_project_main,omitempty"`
 	// ChannelSource is present only for Chats created from an external channel.
 	// IsCurrentChannelRoute distinguishes the active route generation from an
 	// older Chat that remains readable and writable in Multica.
@@ -2198,11 +2201,12 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		AgentID:     uuidToString(s.AgentID),
 		CreatorID:   uuidToString(s.CreatorID),
 		ProjectID:   uuidToPtr(s.ProjectID),
-		Title:       s.Title,
-		Status:      s.Status,
-		Pinned:      s.PinnedAt.Valid,
-		CreatedAt:   timestampToString(s.CreatedAt),
-		UpdatedAt:   timestampToString(s.UpdatedAt),
+		Title:         s.Title,
+		Status:        s.Status,
+		Pinned:        s.PinnedAt.Valid,
+		IsProjectMain: s.IsProjectMain,
+		CreatedAt:     timestampToString(s.CreatedAt),
+		UpdatedAt:     timestampToString(s.UpdatedAt),
 	}
 }
 
@@ -2273,6 +2277,8 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindOnboardingOpening
 	case protocol.ChatMessageKindWakeup:
 		return protocol.ChatMessageKindWakeup
+	case protocol.ChatMessageKindProjectNotice:
+		return protocol.ChatMessageKindProjectNotice
 	default:
 		return protocol.ChatMessageKindMessage
 	}

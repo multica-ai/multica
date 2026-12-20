@@ -66,6 +66,13 @@ type ProjectResponse struct {
 	ArchivedAt     *string `json:"archived_at"`
 	ArchivedByType *string `json:"archived_by_type"`
 	ArchivedByID   *string `json:"archived_by_id"`
+	// Project Workbench V0 (MUL-11612): LeadAgentID is orthogonal to the
+	// human project owner (LeadType/LeadID). ChatSessionID binds the Project's
+	// canonical 1:1 Lead Agent chat. DescriptionRevision enables optimistic
+	// concurrency control and partial edits for Overview/Brief co-editing.
+	LeadAgentID         *string `json:"lead_agent_id"`
+	ChatSessionID       *string `json:"chat_session_id"`
+	DescriptionRevision int64   `json:"description_revision"`
 }
 
 func projectToResponse(p db.Project) ProjectResponse {
@@ -91,9 +98,12 @@ func projectToResponse(p db.Project) ProjectResponse {
 		Visibility:     projectVisibilityOrDefault(p.Visibility),
 		Progress:       newProjectProgress(0, 0, 0, 0),
 
-		ArchivedAt:     timestampToPtr(p.ArchivedAt),
-		ArchivedByType: textToPtr(p.ArchivedByType),
-		ArchivedByID:   uuidToPtr(p.ArchivedByID),
+		ArchivedAt:          timestampToPtr(p.ArchivedAt),
+		ArchivedByType:      textToPtr(p.ArchivedByType),
+		ArchivedByID:        uuidToPtr(p.ArchivedByID),
+		LeadAgentID:         uuidToPtr(p.LeadAgentID),
+		ChatSessionID:       uuidToPtr(p.ChatSessionID),
+		DescriptionRevision: p.DescriptionRevision,
 	}
 }
 
@@ -251,6 +261,9 @@ type CreateProjectRequest struct {
 	// uses the workspace Default workflow. A new project has no issues, so no
 	// status mapping is involved. (MUL-7420)
 	WorkflowID *string `json:"workflow_id,omitempty"`
+	// LeadAgentID binds an initial Lead Agent and creates the Project's main
+	// 1:1 workbench chat session atomically (MUL-11612).
+	LeadAgentID *string `json:"lead_agent_id,omitempty"`
 }
 
 // CreateProjectResourceRequestPayload mirrors CreateProjectResourceRequest but
@@ -278,6 +291,12 @@ type UpdateProjectRequest struct {
 	// "private"; see prepareProjectAccessUpdate.
 	Visibility *string  `json:"visibility"`
 	MemberIDs  []string `json:"member_ids,omitempty"`
+	// LeadAgentID attaches, hot-swaps, or clears the Project workbench's Lead
+	// Agent (MUL-11612).
+	LeadAgentID *string `json:"lead_agent_id"`
+	// ExpectedDescriptionRevision, when supplied with description, rejects the
+	// write with 409 Conflict if another human or agent edited Overview first.
+	ExpectedDescriptionRevision *int64 `json:"expected_description_revision,omitempty"`
 }
 
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -602,8 +621,17 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
-	// Without resources, keep the simple non-tx path.
-	if len(req.Resources) == 0 && !private {
+	var leadAgent *db.Agent
+	if req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "" {
+		a, ok := h.validateProjectLeadAgent(w, r, wsUUID, workspaceID, userID, *req.LeadAgentID)
+		if !ok {
+			return
+		}
+		leadAgent = &a
+	}
+
+	// Without resources, privacy, or a Lead Agent workbench binding, keep the simple non-tx path.
+	if len(req.Resources) == 0 && !private && leadAgent == nil {
 		project, err := h.Queries.CreateProject(r.Context(), createParams)
 		if err != nil {
 			h.writeProjectWriteError(w, r, err, "create")
@@ -655,6 +683,17 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	creator, _ := h.parseUserUUIDOrZero(userID)
+	var bindingRes projectWorkbenchBindingResult
+	if leadAgent != nil {
+		var bindErr error
+		bindingRes, bindErr = h.bindOrSwapProjectLeadAgentTx(r.Context(), qtx, project, *leadAgent, creator)
+		if bindErr != nil {
+			slog.Error("bind project lead agent on create failed", append(logger.RequestAttrs(r), "error", bindErr)...)
+			writeError(w, http.StatusInternalServerError, "failed to bind lead agent")
+			return
+		}
+		project = bindingRes.Project
+	}
 	resourceRows := make([]db.ProjectResource, 0, len(req.Resources))
 	for i, res := range req.Resources {
 		var label pgtype.Text
@@ -698,6 +737,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	resp := projectToResponse(project)
 	resp.ResourceCount = int64(len(resourceResp))
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": resp})
+	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	for _, rr := range resourceResp {
 		h.publish(protocol.EventProjectResourceCreated, workspaceID, "member", userID, map[string]any{
 			"resource":   rr,
@@ -864,9 +904,112 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project, ok := h.writeProjectUpdate(w, r, params, access, userID)
-	if !ok {
+	_, leadAgentSet := rawFields["lead_agent_id"]
+	var newLeadAgent *db.Agent
+	if leadAgentSet && req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "" {
+		a, ok := h.validateProjectLeadAgent(w, r, wsUUID, workspaceID, userID, *req.LeadAgentID)
+		if !ok {
+			return
+		}
+		newLeadAgent = &a
+	}
+	if req.ExpectedDescriptionRevision != nil && *req.ExpectedDescriptionRevision < 0 {
+		writeError(w, http.StatusBadRequest, "expected_description_revision must be non-negative")
 		return
+	}
+	var project db.Project
+	var bindingRes projectWorkbenchBindingResult
+	needsWorkbenchTx := leadAgentSet || (params.DescriptionSet && req.ExpectedDescriptionRevision != nil)
+	if !needsWorkbenchTx {
+		project, ok = h.writeProjectUpdate(w, r, params, access, userID)
+		if !ok {
+			return
+		}
+	} else {
+		tx, err := h.TxStarter.Begin(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to start transaction")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		qtx := h.Queries.WithTx(tx)
+
+		locked, err := qtx.LockProjectForDescriptionUpdate(r.Context(), db.LockProjectForDescriptionUpdateParams{
+			ID:          prevProject.ID,
+			WorkspaceID: prevProject.WorkspaceID,
+		})
+		if err != nil {
+			if isNotFound(err) {
+				writeError(w, http.StatusNotFound, "project not found")
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to lock project")
+			}
+			return
+		}
+		if params.DescriptionSet && req.ExpectedDescriptionRevision != nil && locked.DescriptionRevision != *req.ExpectedDescriptionRevision {
+			writeProjectDescriptionConflict(w, *req.ExpectedDescriptionRevision, locked.DescriptionRevision, locked.Description.String)
+			return
+		}
+		updated, err := qtx.UpdateProject(r.Context(), params)
+		if err != nil {
+			h.writeProjectWriteError(w, r, err, "update")
+			return
+		}
+		if len(access.addIDs) > 0 {
+			inserted, err := qtx.AddProjectMembers(r.Context(), db.AddProjectMembersParams{
+				ProjectID:   updated.ID,
+				WorkspaceID: updated.WorkspaceID,
+				UserIds:     access.addIDs,
+				AddedBy:     parseUUIDOrInvalid(userID),
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to add project members")
+				return
+			}
+			if !h.allProjectMembersExist(w, r, qtx, updated, access.addIDs, inserted) {
+				return
+			}
+		}
+		if access.visibility != "" {
+			updated, err = qtx.UpdateProjectVisibility(r.Context(), db.UpdateProjectVisibilityParams{
+				ID:          updated.ID,
+				WorkspaceID: updated.WorkspaceID,
+				Visibility:  access.visibility,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update project visibility")
+				return
+			}
+		}
+		if leadAgentSet {
+			if newLeadAgent != nil {
+				creatorUUID, _ := h.parseUserUUIDOrZero(userID)
+				var bindErr error
+				bindingRes, bindErr = h.bindOrSwapProjectLeadAgentTx(r.Context(), qtx, updated, *newLeadAgent, creatorUUID)
+				if bindErr != nil {
+					slog.Error("bind or swap project lead agent failed", append(logger.RequestAttrs(r), "error", bindErr)...)
+					writeError(w, http.StatusInternalServerError, "failed to update lead agent")
+					return
+				}
+				updated = bindingRes.Project
+			} else {
+				updated, err = qtx.SetProjectLeadAgentAndChatSession(r.Context(), db.SetProjectLeadAgentAndChatSessionParams{
+					ID:            updated.ID,
+					WorkspaceID:   updated.WorkspaceID,
+					LeadAgentID:   pgtype.UUID{Valid: false},
+					ChatSessionID: pgtype.UUID{Valid: false},
+				})
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to clear lead agent")
+					return
+				}
+			}
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to commit project update")
+			return
+		}
+		project = updated
 	}
 	admission.admitted(r.Context())
 	guestAdmission.admitted(r.Context())
@@ -874,6 +1017,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	h.fillProjectIssueStats(r.Context(), &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
 	h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{"project": resp})
+	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	writeJSON(w, http.StatusOK, resp)
 }
 

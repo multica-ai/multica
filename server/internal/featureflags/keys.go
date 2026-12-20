@@ -43,6 +43,11 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
+	// ProjectWorkbenchV0 gates the dual-pane Project workbench (1:1 Lead Agent
+	// chat + right-hand Issues / Overview / Resources tabs + auto-flowback)
+	// behind a workspace-scoped flag so internal dogfood workspaces can use it
+	// on main without affecting external users (MUL-11612). Off by default.
+	ProjectWorkbenchV0 = "project_workbench_v0"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -96,6 +101,20 @@ func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service
 
 func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
+func ProjectWorkbenchV0Enabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, ProjectWorkbenchV0, false)
+}
+
+// EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
+// workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
+// so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
+// exposing internal rollout rules on the unauthenticated /api/config endpoint.
+func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
+	return map[string]bool{
+		ProjectWorkbenchV0: ProjectWorkbenchV0Enabled(ctx, flags),
+	}
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

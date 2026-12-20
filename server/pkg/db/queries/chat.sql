@@ -14,6 +14,52 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
 
+-- name: CreateProjectMainChatSession :one
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, is_project_main, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), FALSE, $5, TRUE, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
+RETURNING *;
+
+-- name: UpdateChatSessionAgent :one
+UPDATE chat_session
+SET agent_id = $2,
+    runtime_id = sqlc.narg('runtime_id'),
+    session_id = sqlc.narg('session_id'),
+    work_dir = sqlc.narg('work_dir'),
+    updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: UpsertChatSessionAgentState :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+VALUES ($1, $2, sqlc.narg('runtime_id'), sqlc.narg('session_id'), sqlc.narg('work_dir'), now())
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = EXCLUDED.runtime_id,
+    session_id = EXCLUDED.session_id,
+    work_dir = EXCLUDED.work_dir,
+    updated_at = now();
+
+-- name: GetChatSessionAgentState :one
+SELECT * FROM chat_session_agent_state
+WHERE chat_session_id = $1 AND agent_id = $2;
+
+-- name: HasActiveChatTaskInSession :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('dispatched', 'running', 'waiting_local_directory')
+)::boolean;
+
+-- name: ListRecentChatMessagesForHandoff :many
+SELECT id, role, content, message_kind, created_at
+FROM chat_message
+WHERE chat_session_id = $1
+  AND message_kind IN ('message', 'project_notice')
+ORDER BY created_at DESC, id DESC
+LIMIT $2;
+
 -- name: ClearChatSessionProjectByProject :exec
 -- Project references are intentionally soft (no database FK). Keep chat
 -- history while removing the context selection when a project is deleted.
@@ -1381,6 +1427,10 @@ WITH retired_sessions AS (
         t.completed_at
     FROM agent_task_queue t
     WHERE t.chat_session_id = sqlc.arg('chat_session_id')
+      AND (
+        sqlc.narg('agent_id')::uuid IS NULL
+        OR t.agent_id = sqlc.narg('agent_id')::uuid
+      )
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint

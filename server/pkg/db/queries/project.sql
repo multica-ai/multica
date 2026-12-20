@@ -62,6 +62,7 @@ RETURNING *;
 UPDATE project SET
     title = COALESCE(sqlc.narg('title'), title),
     description = CASE WHEN sqlc.arg('description_set')::boolean THEN sqlc.narg('description') ELSE description END,
+    description_revision = CASE WHEN sqlc.arg('description_set')::boolean THEN description_revision + 1 ELSE description_revision END,
     icon = CASE WHEN sqlc.arg('icon_set')::boolean THEN sqlc.narg('icon') ELSE icon END,
     status = COALESCE(sqlc.narg('status'), status),
     priority = COALESCE(sqlc.narg('priority'), priority),
@@ -72,6 +73,31 @@ UPDATE project SET
     updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: LockProjectForDescriptionUpdate :one
+SELECT * FROM project
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE;
+
+-- name: UpdateProjectDescription :one
+UPDATE project SET
+    description = sqlc.narg('description'),
+    description_revision = description_revision + 1,
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: SetProjectLeadAgentAndChatSession :one
+UPDATE project SET
+    lead_agent_id = sqlc.narg('lead_agent_id'),
+    chat_session_id = COALESCE(sqlc.narg('chat_session_id'), chat_session_id),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: GetProjectByChatSessionID :one
+SELECT * FROM project
+WHERE workspace_id = $1 AND chat_session_id = $2;
 
 -- name: DeleteProject :exec
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
