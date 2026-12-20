@@ -4897,9 +4897,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	runReq, cancelRun := committedHandoffRequest(r, handoff)
+	defer cancelRun()
+
 	// Determine actor identity: agent (via X-Agent-ID header) or member.
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
+	actorType, actorID := h.resolveActor(runReq, userID, workspaceID)
+	h.advanceRunStep(runReq.Context(), callerRun, prevIssue, issue)
 	if liveClient != nil && issue.Description != prevIssue.Description {
 		h.syncIssueDescriptionCollab(r, liveClient, prevIssue, issue, actorType, actorID)
 	}
@@ -4941,13 +4944,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// its own run is decided. A handoff into the owner's step moves them in
 	// its own admission instead, so one can cover it.
 	if assigneeChanged || statusChanged {
-		h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+		h.reconcileUnclaimedRuns(runReq.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 	}
 	if afterUnclaimedRunsReconciledHook != nil {
 		afterUnclaimedRunsReconciledHook(r.Context())
 	}
-	runActor := h.issueRunActor(r, actorType, actorID)
-	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
+	runActor := h.issueRunActor(runReq, actorType, actorID)
+	trigger, willRun := h.IssueService.WillEnqueueRun(runReq.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
 			PrevStatus:         prevIssue.Status,
@@ -4955,9 +4958,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			StatusChanged:      statusChanged,
 			EnteredHandoffStep: handoff != nil,
 		},
-		h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
+		h.issueTriggerWriteProbe(runReq, actorType, actorID, runActor, workspaceID, issue),
 	)
-	logDeclinedIssueRun(r.Context(), issue, trigger)
+	logDeclinedIssueRun(runReq.Context(), issue, trigger)
 	runDecided := willRun
 	willRun = willRun && !req.SuppressRun
 
@@ -5001,7 +5004,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		updatedPayload["blockers_removed"] = blockers.appliedRemoved
 	}
 	if handoff != nil {
-		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
+		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(runReq.Context(), issue, handoff), willRun)
 	}
 	h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, updatedPayload)
 	if attachmentsChanged {
@@ -5036,14 +5039,14 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// handler already owns the issue: entering the step is the handler's cue
 	// to work on it, with the step's brief as the handoff note. (MUL-7420)
 	if handoff != nil && req.StopPreviousAssigneeRuns {
-		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
+		h.stopPreviousAssigneeRuns(runReq.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, runActor, workspaceID, handoffNote)
+	resp.RunOutcome = h.resolveIssueRun(runReq, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, runActor, workspaceID, handoffNote)
 	if handoff != nil {
-		h.followHandoffStep(r.Context(), prevIssue, issue)
+		h.followHandoffStep(runReq.Context(), prevIssue, issue)
 	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
-		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, issue.UpdatedAt)
+		h.archiveActorInboxOnAgentTrigger(runReq.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, issue.UpdatedAt)
 	}
 
 	// Sub-issue rules on the parent (the child_done system rule and sub-issue
@@ -5946,11 +5949,12 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		actorType, actorID := h.resolveActor(r, userID, workspaceID)
+		runReq, cancelRun := committedHandoffRequest(r, handoff)
+		actorType, actorID := h.resolveActor(runReq, userID, workspaceID)
 		var runOutcome *IssueRunOutcome
 		if hasFieldUpdate {
 			resp := issueToResponse(issue, prefix)
-			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
+			h.advanceRunStep(runReq.Context(), callerRun, prevIssue, issue)
 
 			fillBatch(&resp)
 			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
@@ -5973,10 +5977,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchHandoffNote := req.Updates.HandoffNote
 			// Mirrors UpdateIssue: unclaimed runs follow the write first.
 			if assigneeChanged || statusChanged {
-				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+				h.reconcileUnclaimedRuns(runReq.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 			}
-			runActor := h.issueRunActor(r, actorType, actorID)
-			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
+			runActor := h.issueRunActor(runReq, actorType, actorID)
+			trigger, willRun := h.IssueService.WillEnqueueRun(runReq.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
 					PrevStatus:         prevIssue.Status,
@@ -5984,9 +5988,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					StatusChanged:      statusChanged,
 					EnteredHandoffStep: handoff != nil,
 				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
+				h.issueTriggerWriteProbe(runReq, actorType, actorID, runActor, workspaceID, issue),
 			)
-			logDeclinedIssueRun(r.Context(), issue, trigger)
+			logDeclinedIssueRun(runReq.Context(), issue, trigger)
 			runDecided := willRun
 			willRun = willRun && !req.Updates.SuppressRun
 			batchPayload := map[string]any{
@@ -6023,7 +6027,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				batchPayload["blockers_removed"] = itemBlockers.appliedRemoved
 			}
 			if handoff != nil {
-				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
+				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(runReq.Context(), issue, handoff), willRun)
 			}
 			h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
 
@@ -6034,14 +6038,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// copy of the enqueue rule (the historical source of four-entry-point
 			// drift, MUL-3375). suppress_run applies batch-wide.
 			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
-				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
+				h.stopPreviousAssigneeRuns(runReq.Context(), prevIssue, issue, actorType, actorID)
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
+			runOutcome = h.resolveIssueRun(runReq, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
 			if handoff != nil {
-				h.followHandoffStep(r.Context(), prevIssue, issue)
+				h.followHandoffStep(runReq.Context(), prevIssue, issue)
 			}
 			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
+				h.archiveActorInboxOnAgentTrigger(runReq.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,
@@ -6051,6 +6055,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				changedParents = append(changedParents, issue.ParentIssueID, prevIssue.ParentIssueID)
 			}
 		}
+		cancelRun()
+
 		if labelsChanged {
 			if labels, ok := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID); ok {
 				h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{

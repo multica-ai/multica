@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -38,6 +39,18 @@ type workflowHandoff struct {
 	def     issueworkflow.Definition
 	step    issueworkflow.Step
 	project db.Project
+}
+
+// Once the step and assignee have committed, a client disconnect must not
+// interrupt the handoff between checking the handler and queuing its run.
+// Keep the caller's identity and headers, but give only this handoff its own
+// deadline. The next write in a batch still uses the original request.
+func committedHandoffRequest(r *http.Request, handoff *workflowHandoff) (*http.Request, context.CancelFunc) {
+	if handoff == nil {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
+	return r.WithContext(ctx), cancel
 }
 
 // applyIssueWorkflow enforces prev's (possibly new) project workflow on one
