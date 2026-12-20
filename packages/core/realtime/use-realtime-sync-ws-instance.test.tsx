@@ -15,6 +15,8 @@ import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
+import { docKeys } from "../docs/queries";
+import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
@@ -1831,7 +1833,7 @@ describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace 
       { name: "issueWorkflows", key: ["issue-workflows", "ws-1", "list"] as const },
       { name: "issueViews", key: issueViewKeys.all("ws-1") },
       { name: "issueViewPrefs", key: issueViewPrefKeys.all("ws-1") },
-      { name: "docs", key: ["docs", "ws-1", "list"] as const },
+      { name: "docs", key: docKeys.tree("ws-1") },
     ].map((entry) => {
       const fn = vi.fn(async () => []);
       qc.setQueryData(entry.key, []);
@@ -1871,6 +1873,76 @@ describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace 
       }
     } finally {
       entries.forEach((entry) => entry.unsubscribe());
+    }
+  });
+
+  it("lets a caller awaiting a first load across a reconnect get its answer", async () => {
+    // A CSV export awaits the property and member lists with fetchQuery. If
+    // their first load straddles a reconnect, the coalesced refresh must not
+    // cancel that request out from under the export.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const pending = [workspaceKeys.members("ws-1"), ["properties", "ws-1", "list"] as const].map((queryKey) => {
+      let resolve!: (value: string[]) => void;
+      const fn = vi.fn(() => new Promise<string[]>((r) => { resolve = r; }));
+      const result = qc.fetchQuery({ queryKey, queryFn: fn });
+      return { fn, result, resolve: (value: string[]) => resolve(value) };
+    });
+
+    act(() => {
+      reconnect();
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+    pending.forEach((p, i) => p.resolve([`row-${i}`]));
+
+    await expect(pending[0]!.result).resolves.toEqual(["row-0"]);
+    await expect(pending[1]!.result).resolves.toEqual(["row-1"]);
+    for (const p of pending) expect(p.fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cancel a schedule check in flight, and leaves cached cron previews alone", async () => {
+    // Saving an autopilot validates its cron through the preview endpoint and
+    // only blocks on a 400. A reconnect must not turn that 400 into a
+    // cancellation, which the save would treat as "accepted".
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const rejection = Object.assign(new Error("invalid cron"), { status: 400 });
+    let reject!: (err: unknown) => void;
+    const check = qc.fetchQuery({
+      queryKey: autopilotKeys.cronPreview("ws-1", "bad", "UTC"),
+      queryFn: () => new Promise((_, r) => { reject = r; }),
+    });
+    const checkSettled = check.then(() => "resolved", (err: unknown) => err);
+
+    // A preview already on screen depends only on its own expression, so no
+    // missed event can change it; the autopilot list beside it still refreshes.
+    const previewKey = autopilotKeys.cronPreview("ws-1", "0 9 * * *", "UTC");
+    const listKey = autopilotKeys.list("ws-1");
+    const previewFn = vi.fn(async () => ({ next_runs: [] }));
+    const listFn = vi.fn(async () => []);
+    qc.setQueryData(previewKey, { next_runs: [] });
+    qc.setQueryData(listKey, []);
+    const observers = [
+      new QueryObserver(qc, { queryKey: previewKey, queryFn: previewFn }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: listKey, queryFn: listFn }).subscribe(() => {}),
+    ];
+
+    try {
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      reject(rejection);
+
+      await expect(checkSettled).resolves.toBe(rejection);
+      expect(previewFn).not.toHaveBeenCalled();
+      expect(listFn).toHaveBeenCalledTimes(1);
+    } finally {
+      observers.forEach((unsubscribe) => unsubscribe());
     }
   });
 });

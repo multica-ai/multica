@@ -7,7 +7,7 @@ import { weixinKeys } from "../weixin/queries";
 
 import { useEffect, useRef } from "react";
 import { forgetLocalSearchIndex } from "../search-index/instance";
-import { focusManager, useQueryClient, type InfiniteData, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import { focusManager, useQueryClient, type InfiniteData, type Query, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
 import {
   holdSyncCauses,
@@ -729,6 +729,23 @@ export function createChatReplyNotifier(
   };
 }
 
+/** No data yet and a request on the wire: a caller may be awaiting it. */
+function isFirstLoad(query: Query): boolean {
+  return query.state.data === undefined && query.state.fetchStatus === "fetching";
+}
+
+/**
+ * The schedule editor's cron preview depends only on its expression and
+ * timezone, so no event missed while disconnected can change it. It stays out
+ * of the reconnect refresh: a save validates through it, and cancelling that
+ * check would let an invalid schedule through.
+ */
+function isCronPreview(query: Query): boolean {
+  const [scope, , kind] = query.queryKey;
+  const [previewScope, , previewKind] = autopilotKeys.cronPreview("", "", "");
+  return scope === previewScope && kind === previewKind;
+}
+
 /**
  * Invalidates workspace and account caches. Used after reconnect and when a
  * new WSClient instance is detected (workspace switch) to recover events
@@ -744,11 +761,11 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // can land during the list's first load, and a plain invalidate would be
     // answered by the request already on the wire (see refreshInboxQuery).
     void onInboxInvalidate(qc, wsId);
-    // Workspace catalog, list, and aggregate queries stay mounted across tabs
-    // without refetchOnWindowFocus, so on reconnect a hidden page holds them
-    // in the coalesced refresh instead of firing a burst of refetches in the
-    // background (matching agents/runtimes from #12821).
-    markForCoalescedRefresh(qc, wsId, [
+    // Workspace catalog, list, and aggregate queries: every open tab
+    // reconnects at once, so they go through the coalesced refresh (at most
+    // one refetch per window while shown, none while hidden, one when shown
+    // again) instead of all refetching in every background tab (#12821).
+    const catalogFilters: QueryFilters[] = [
       { queryKey: workspaceKeys.members(wsId) },
       { queryKey: workspaceKeys.squads(wsId) },
       { queryKey: workspaceKeys.skills(wsId) },
@@ -769,7 +786,24 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: issueViewKeys.all(wsId) },
       { queryKey: issueViewPrefKeys.all(wsId) },
       { queryKey: docKeys.all(wsId) },
-    ]);
+    ];
+    // A coalesced refresh cancels a request that began before its mark. On a
+    // query that is still on its first load, that request is what a caller
+    // awaiting fetchQuery holds (a CSV export reading members and properties,
+    // a save validating its schedule), and cancelling it rejects that caller.
+    // A plain invalidate joins the request instead, as before.
+    const firstLoads = new Set(
+      catalogFilters.flatMap((filter) => qc.getQueryCache().findAll({ ...filter, predicate: isFirstLoad })),
+    );
+    if (firstLoads.size > 0) qc.invalidateQueries({ predicate: (query) => firstLoads.has(query) });
+    markForCoalescedRefresh(
+      qc,
+      wsId,
+      catalogFilters.map((filter) => ({
+        ...filter,
+        predicate: (query: Query) => !isFirstLoad(query) && !isCronPreview(query),
+      })),
+    );
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
     // focus once it is shown, and neither refetches on `online` while hidden.
