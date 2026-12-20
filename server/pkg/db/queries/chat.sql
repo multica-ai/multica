@@ -909,6 +909,7 @@ SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
   AND message.message_kind <> 'onboarding_kickoff'
+  AND message.message_kind <> 'project_kickoff'
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
@@ -1168,6 +1169,7 @@ WITH latest_visible AS (
       -- rows would then share one timestamp, their order falls to random UUIDs
       -- (MUL-5827).
       AND claimed_input.message_kind <> 'onboarding_kickoff'
+      AND claimed_input.message_kind <> 'project_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -1197,6 +1199,7 @@ WHERE queued_input.chat_session_id = $1
   -- kickoff has no visible position to fix, and moving it would put the
   -- product's context after the member's message inside one input batch.
   AND queued_input.message_kind <> 'onboarding_kickoff'
+  AND queued_input.message_kind <> 'project_kickoff'
   AND queued_input.created_at <= sqlc.arg('assistant_created_at')::timestamptz
   AND EXISTS (
     SELECT 1

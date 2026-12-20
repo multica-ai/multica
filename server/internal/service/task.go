@@ -6137,16 +6137,21 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(t)); err != nil {
 				return fmt.Errorf("release onboarding kickoff: %w", err)
 			}
-			if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
-				ID:            dbid.NewV7(),
-				ChatSessionID: t.ChatSessionID,
-				Role:          "assistant",
-				Content:       redact.Text(errMsg),
-				TaskID:        t.ID,
-				FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
-				ElapsedMs:     computeChatElapsedMs(t),
-			}); err != nil {
-				return fmt.Errorf("write chat failure outcome: %w", err)
+			// A proactive Project Lead kickoff degrades silently to the clean
+			// empty workbench if it fails — never pollute a brand-new project
+			// conversation with a red failure bubble (MUL-11612).
+			if !IsProjectKickoffTask(t) {
+				if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
+					ID:            dbid.NewV7(),
+					ChatSessionID: t.ChatSessionID,
+					Role:          "assistant",
+					Content:       redact.Text(errMsg),
+					TaskID:        t.ID,
+					FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
+					ElapsedMs:     computeChatElapsedMs(t),
+				}); err != nil {
+					return fmt.Errorf("write chat failure outcome: %w", err)
+				}
 			}
 		}
 		return nil
@@ -6412,11 +6417,25 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 // it has its own recovery. Re-triaging reads the entry as it stands now, which
 // a human may have edited in the meantime, so replaying the failed attempt is
 // never what the workspace wants.
+// IsProjectKickoffTask reports whether a task is a proactive Project Lead Agent
+// opening turn. Kickoff tasks never auto-retry (to avoid stale delayed greetings)
+// and degrade silently on failure without writing a failure bubble.
+func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
+	if len(t.Context) == 0 {
+		return false
+	}
+	var meta struct {
+		ProjectKickoff bool `json:"project_kickoff"`
+	}
+	return json.Unmarshal(t.Context, &meta) == nil && meta.ProjectKickoff
+}
+
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
 	return retryableReasons[failureReason] &&
 		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
 		!IsTriageTask(t) &&
+		!IsProjectKickoffTask(t) &&
 		(t.IssueID.Valid || t.ChatSessionID.Valid || t.DocID.Valid || isSourceContextQuickCreateTask(t))
 }
 

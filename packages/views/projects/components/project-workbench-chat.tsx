@@ -305,23 +305,25 @@ export function ProjectWorkbenchChat({
               <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
             </DropdownMenu>
           )}
-          {!rightPanelOpen && onToggleRightPanel && (
+          {onToggleRightPanel && (
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    variant="ghost"
+                    variant={rightPanelOpen ? "secondary" : "ghost"}
                     size="icon-sm"
                     data-testid="project-workbench-toggle-right-btn"
-                    aria-label="Show project panel"
-                    className="text-muted-foreground"
+                    aria-label={rightPanelOpen ? "Hide project panel" : "Show project panel"}
+                    className={rightPanelOpen ? "" : "text-muted-foreground"}
                     onClick={onToggleRightPanel}
                   >
                     <PanelRight />
                   </Button>
                 }
               />
-              <TooltipContent side="bottom">Show project panel</TooltipContent>
+              <TooltipContent side="bottom">
+                {rightPanelOpen ? "Hide project panel" : "Show project panel"}
+              </TooltipContent>
             </Tooltip>
           )}
         </div>

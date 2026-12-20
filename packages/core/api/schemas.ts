@@ -1168,7 +1168,7 @@ export const ChatMessageSchema = z.object({
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "project_notice"])
+    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "project_notice", "project_kickoff"])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion
@@ -2842,6 +2842,8 @@ const ChatLastMessageSchema = z.object({
     "onboarding_kickoff",
     "onboarding_opening",
     "wakeup",
+    "project_notice",
+    "project_kickoff",
   ]).optional().catch(undefined),
 }).loose();
 

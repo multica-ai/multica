@@ -190,6 +190,8 @@ export interface CreateProjectRequest {
   workflow_id?: string | null;
   /** Lead Agent for the Project dual-pane workbench (MUL-11612). */
   lead_agent_id?: string | null;
+  /** Ask the server to trigger a single proactive opening turn by the Lead Agent (UI flows only). */
+  trigger_lead_kickoff?: boolean;
   // Resources to attach in the same transaction as the project. Server returns
   // 4xx (and rolls back) if any one is invalid or duplicate.
   resources?: CreateProjectResourceRequest[];
@@ -210,6 +212,7 @@ export interface UpdateProjectRequest {
   due_date?: string | null;
   lead_agent_id?: string | null;
   expected_description_revision?: number;
+  trigger_lead_kickoff?: boolean;
 }
 
 export interface EditProjectDescriptionRequest {

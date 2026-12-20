@@ -589,7 +589,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <ProjectWorkbenchLeadPicker
           variant="activate"
           leadAgentId={project.lead_agent_id}
-          onSelect={(agentId) => handleUpdateField({ lead_agent_id: agentId })}
+          onSelect={(agentId) =>
+            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true })
+          }
         />
       )}
       <Tooltip>

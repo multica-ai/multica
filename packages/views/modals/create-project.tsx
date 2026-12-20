@@ -484,7 +484,9 @@ export function CreateProjectModal({
         start_date: startDate || undefined,
         due_date: dueDate || undefined,
         ...(workflowId ? { workflow_id: workflowId } : {}),
-        ...(workbenchEnabled && leadAgentId ? { lead_agent_id: leadAgentId } : {}),
+        ...(workbenchEnabled && leadAgentId
+          ? { lead_agent_id: leadAgentId, trigger_lead_kickoff: true }
+          : {}),
         // Server attaches these in the same transaction as the project.
         resources,
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),

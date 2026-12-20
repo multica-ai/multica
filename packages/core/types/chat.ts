@@ -25,7 +25,8 @@ export type ChatMessageKind =
   | "onboarding_kickoff"
   | "onboarding_opening"
   | "wakeup"
-  | "project_notice";
+  | "project_notice"
+  | "project_kickoff";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in

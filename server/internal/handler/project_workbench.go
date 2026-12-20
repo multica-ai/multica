@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -412,5 +413,199 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		b.WriteString(line)
 	}
 	b.WriteString("[End Handoff Context]")
+	return b.String()
+}
+
+type projectKickoffTaskContext struct {
+	ProjectKickoff bool   `json:"project_kickoff"`
+	ProjectID      string `json:"project_id"`
+}
+
+// tryEnqueueProjectLeadKickoff best-effort enqueues a single, hidden,
+// context-aware opening turn for a Project's newly bound Lead Agent (MUL-11612).
+// Runs in its own short transaction after project commit so kickoff eligibility
+// or transient errors can never fail or roll back project creation.
+func (h *Handler) tryEnqueueProjectLeadKickoff(
+	ctx context.Context,
+	project db.Project,
+	leadAgent db.Agent,
+	session db.ChatSession,
+	createdResources []db.ProjectResource,
+	isLegacyAdoption bool,
+) {
+	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
+		return
+	}
+	// Online-only gate: if the Lead Agent's runtime is offline, silently skip
+	// kickoff so the workbench stays clean and no stale greeting fires hours later.
+	rt, err := h.Queries.GetAgentRuntime(ctx, leadAgent.RuntimeID)
+	if err != nil || rt.Status != "online" {
+		return
+	}
+
+	resources := createdResources
+	if isLegacyAdoption && len(resources) == 0 {
+		if loaded, rerr := h.Queries.ListProjectResources(ctx, project.ID); rerr == nil {
+			resources = loaded
+		}
+	}
+
+	var existingIssues []db.ListIssuesRow
+	issuePrefix := ""
+	if isLegacyAdoption {
+		if ws, werr := h.Queries.GetWorkspace(ctx, project.WorkspaceID); werr == nil {
+			issuePrefix = ws.IssuePrefix
+		}
+		if issues, ierr := h.Queries.ListIssues(ctx, db.ListIssuesParams{
+			WorkspaceID: project.WorkspaceID,
+			ProjectID:   project.ID,
+			Limit:       15,
+		}); ierr == nil {
+			existingIssues = issues
+		}
+	}
+
+	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption)
+	ctxJSON, _ := json.Marshal(projectKickoffTaskContext{
+		ProjectKickoff: true,
+		ProjectID:      uuidToString(project.ID),
+	})
+
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		slog.Warn("project lead kickoff: failed to begin tx", "project_id", uuidToString(project.ID), "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	// Defense-in-depth single-shot check: never enqueue if a human message or
+	// active turn already exists on this session.
+	hasUserMsg, err := qtx.ChatSessionHasUserMessage(ctx, session.ID)
+	if err != nil || hasUserMsg {
+		return
+	}
+	hasActive, err := qtx.HasActiveChatTaskInSession(ctx, session.ID)
+	if err != nil || hasActive {
+		return
+	}
+
+	task, err := h.TaskService.EnqueueAutomatedChatTurnTx(ctx, qtx, service.AutomatedChatTurnParams{
+		ChatSessionID: session.ID,
+		RequesterID:   session.CreatorID,
+		Content:       prompt,
+		MessageKind:   protocol.ChatMessageKindProjectKickoff,
+		TaskContext:   ctxJSON,
+		Priority:      1,
+	})
+	if err != nil {
+		slog.Warn("project lead kickoff skipped", "project_id", uuidToString(project.ID), "error", err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Warn("project lead kickoff commit failed", "project_id", uuidToString(project.ID), "error", err)
+		return
+	}
+	h.TaskService.FinalizeAutomatedChatTurnEnqueue(ctx, task)
+}
+
+func formatProjectResourceSummary(res db.ProjectResource) string {
+	var ref map[string]any
+	_ = json.Unmarshal(res.ResourceRef, &ref)
+	label := strings.TrimSpace(res.Label.String)
+	switch res.ResourceType {
+	case "github_repo":
+		url, _ := ref["url"].(string)
+		branch, _ := ref["ref"].(string)
+		if label != "" && url != "" {
+			if branch != "" {
+				return fmt.Sprintf("GitHub repo: %s (%s, ref: %s)", label, url, branch)
+			}
+			return fmt.Sprintf("GitHub repo: %s (%s)", label, url)
+		}
+		if url != "" {
+			if branch != "" {
+				return fmt.Sprintf("GitHub repo: %s (ref: %s)", url, branch)
+			}
+			return fmt.Sprintf("GitHub repo: %s", url)
+		}
+	case "local_directory":
+		localPath, _ := ref["path"].(string)
+		if label != "" && localPath != "" {
+			return fmt.Sprintf("Local directory: %s (%s)", label, localPath)
+		}
+		if localPath != "" {
+			return fmt.Sprintf("Local directory: %s", localPath)
+		}
+	}
+	if label != "" {
+		return fmt.Sprintf("%s: %s", res.ResourceType, label)
+	}
+	return res.ResourceType
+}
+
+// buildProjectLeadKickoffPrompt constructs a context-aware opening instruction
+// covering all three scenarios:
+//   - Legacy project first-time adoption with existing issues (status brief)
+//   - New project with initial description and/or attached resources
+//   - Title-only new project (ultra-concise warm icebreaker, Option A1)
+func buildProjectLeadKickoffPrompt(
+	project db.Project,
+	resources []db.ProjectResource,
+	existingIssues []db.ListIssuesRow,
+	issuePrefix string,
+	isLegacyAdoption bool,
+) string {
+	desc := strings.TrimSpace(project.Description.String)
+	hasDesc := desc != ""
+	hasResources := len(resources) > 0
+	hasIssues := len(existingIssues) > 0
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Project Lead Kickoff — %q]\n", project.Title)
+	b.WriteString("You have just been assigned as the Lead Agent for this Project. Speak first to welcome the user proactively.\n\n")
+
+	b.WriteString("Project Snapshot:\n")
+	fmt.Fprintf(&b, "- Title: %s\n", project.Title)
+	if hasDesc {
+		clipped := desc
+		if len(clipped) > 2000 {
+			clipped = clipped[:2000] + "..."
+		}
+		fmt.Fprintf(&b, "- Initial Overview / Context:\n%s\n", clipped)
+	} else {
+		b.WriteString("- Initial Overview / Context: (none provided yet)\n")
+	}
+	if hasResources {
+		b.WriteString("- Attached Resources:\n")
+		for _, res := range resources {
+			fmt.Fprintf(&b, "  - %s\n", formatProjectResourceSummary(res))
+		}
+	}
+	if hasIssues {
+		fmt.Fprintf(&b, "- Existing Issues (%d shown):\n", len(existingIssues))
+		for _, iss := range existingIssues {
+			ident := fmt.Sprintf("#%d", iss.Number)
+			if issuePrefix != "" {
+				ident = fmt.Sprintf("%s-%d", issuePrefix, iss.Number)
+			}
+			fmt.Fprintf(&b, "  - [%s](mention://issue/%s) %s [%s]\n",
+				ident, uuidToString(iss.ID), iss.Title, iss.Status)
+		}
+	}
+
+	b.WriteString("\nOpening Discipline (strictly follow):\n")
+	b.WriteString("1. Respond in the same language as the project title/context (e.g. Chinese if the project uses Chinese, otherwise English).\n")
+	b.WriteString("2. READ-ONLY opening turn: do NOT create, update, or dispatch any issues, and do NOT modify the Project Overview yet. Wait for the user to confirm before taking write actions.\n")
+	b.WriteString("3. Stay fast and lightweight: do NOT run deep repository scans or heavy shell commands during this opening greeting.\n")
+
+	switch {
+	case isLegacyAdoption && hasIssues:
+		b.WriteString("4. Scenario (Existing Project Handover): Deliver a crisp status brief summarizing the current issues (in-progress, pending, or blocked — linking key issues via `[ID](mention://issue/<id>)`) and propose 2-3 prioritized next steps. Keep it scannable and concise.\n")
+	case hasDesc || hasResources:
+		b.WriteString("4. Scenario (New Project With Context): (a) Briefly reflect your understanding of the goal in 1-2 sentences; (b) propose 2-3 concrete next-step options (e.g. refining the Overview, breaking down the first batch of issues, or inspecting the attached repository); (c) ask at most 1 sharp clarifying question if a key prerequisite is unclear. Keep it crisp and natural — no boilerplate.\n")
+	default:
+		b.WriteString("4. Scenario (Title-Only New Project): Keep it ultra-concise (2-3 sentences max). Do NOT invent requirements or deliver generic capability lists. Anchor briefly on the project title and ask 1 focused opening question (e.g. the main outcome they want to achieve, or whether there is a repo/context to attach).\n")
+	}
 	return b.String()
 }

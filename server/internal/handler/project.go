@@ -264,6 +264,10 @@ type CreateProjectRequest struct {
 	// LeadAgentID binds an initial Lead Agent and creates the Project's main
 	// 1:1 workbench chat session atomically (MUL-11612).
 	LeadAgentID *string `json:"lead_agent_id,omitempty"`
+	// TriggerLeadKickoff asks the server to enqueue a single proactive opening
+	// turn by the Lead Agent when its main chat session is first created. Sent
+	// only by interactive UI flows; CLI/API bulk calls leave this false.
+	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
 }
 
 // CreateProjectResourceRequestPayload mirrors CreateProjectResourceRequest but
@@ -297,6 +301,10 @@ type UpdateProjectRequest struct {
 	// ExpectedDescriptionRevision, when supplied with description, rejects the
 	// write with 409 Conflict if another human or agent edited Overview first.
 	ExpectedDescriptionRevision *int64 `json:"expected_description_revision,omitempty"`
+	// TriggerLeadKickoff enqueues a single proactive opening turn when a legacy
+	// project binds a Lead Agent (and creates its main chat session) for the first
+	// time from interactive UI. Ignored on hot-swaps where a session already exists.
+	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
 }
 
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -738,6 +746,9 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	resp.ResourceCount = int64(len(resourceResp))
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": resp})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
+	if req.TriggerLeadKickoff && leadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false)
+	}
 	for _, rr := range resourceResp {
 		h.publish(protocol.EventProjectResourceCreated, workspaceID, "member", userID, map[string]any{
 			"resource":   rr,
@@ -1018,6 +1029,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
 	h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{"project": resp})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
+	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, true)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

@@ -432,6 +432,11 @@ const (
 	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
 	// notice when the hourly circuit breaker is tripped).
 	ChatMessageKindProjectNotice = "project_notice"
+	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
+	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
+	// of user-facing APIs and clients while kept in ListChatInputMessages so the
+	// runtime receives the immutable opening context cleanly.
+	ChatMessageKindProjectKickoff = "project_kickoff"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat

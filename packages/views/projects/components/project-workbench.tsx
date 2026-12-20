@@ -10,7 +10,6 @@ import {
   FileText,
   FolderGit2,
   Layers,
-  PanelRight,
   Plus,
   RefreshCw,
   Search,
@@ -220,40 +219,22 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               </button>
             }
             trailingActions={
-              <div className="flex items-center gap-0.5">
-                {selectedIssue && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <AppLink
-                          href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                          aria-label="Open full page"
-                          className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                        >
-                          <ArrowUpRight className="size-3.5" />
-                        </AppLink>
-                      }
-                    />
-                    <TooltipContent side="bottom">Open full page</TooltipContent>
-                  </Tooltip>
-                )}
+              selectedIssue ? (
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <Button
-                        variant="secondary"
-                        size="icon-sm"
-                        data-testid="project-workbench-toggle-right-btn"
-                        aria-label="Hide project panel"
-                        onClick={() => setRightPanelOpen(false)}
+                      <AppLink
+                        href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
+                        aria-label="Open full page"
+                        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                       >
-                        <PanelRight />
-                      </Button>
+                        <ArrowUpRight className="size-3.5" />
+                      </AppLink>
                     }
                   />
-                  <TooltipContent side="bottom">Hide project panel</TooltipContent>
+                  <TooltipContent side="bottom">Open full page</TooltipContent>
                 </Tooltip>
-              </div>
+              ) : undefined
             }
           />
         </div>
@@ -310,23 +291,6 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                 </button>
               )}
             </div>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="secondary"
-                    size="icon-sm"
-                    data-testid="project-workbench-toggle-right-btn"
-                    aria-label="Hide project panel"
-                    onClick={() => setRightPanelOpen(false)}
-                  >
-                    <PanelRight />
-                  </Button>
-                }
-              />
-              <TooltipContent side="bottom">Hide project panel</TooltipContent>
-            </Tooltip>
           </header>
 
           {/* TAB 1: ISSUES (default) */}

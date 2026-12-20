@@ -159,6 +159,7 @@ type AutomatedChatTurnParams struct {
 	ChatSessionID  pgtype.UUID
 	RequesterID    pgtype.UUID
 	Content        string
+	MessageKind    string
 	TaskContext    []byte
 	AutopilotRunID pgtype.UUID
 	Priority       int32
@@ -230,13 +231,17 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("set automated chat input owner: %w", err)
 	}
+	msgKind := params.MessageKind
+	if msgKind == "" {
+		msgKind = protocol.ChatMessageKindWakeup
+	}
 	if _, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 		ID:            dbid.NewV7(),
 		ChatSessionID: session.ID,
 		Role:          "user",
 		Content:       params.Content,
 		TaskID:        task.ID,
-		MessageKind:   pgtype.Text{String: protocol.ChatMessageKindWakeup, Valid: true},
+		MessageKind:   pgtype.Text{String: msgKind, Valid: true},
 	}); err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create automated chat input: %w", err)
 	}

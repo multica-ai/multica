@@ -2274,7 +2274,9 @@ export function useRealtimeSync(
       // unlike workspace-wide `task:completed`. Count only real completed replies.
       const chatWsId = payload.notification?.workspace_id ?? getCurrentWsId();
       const isMeaningfulReply =
-        payload.message_kind !== "no_response" && payload.message_kind !== "onboarding_kickoff";
+        payload.message_kind !== "no_response" &&
+        payload.message_kind !== "onboarding_kickoff" &&
+        payload.message_kind !== "project_kickoff";
       if (chatWsId && payload.task_id && isMeaningfulReply) {
         useStarPromptStore.getState().reportTaskCompleted({
           wsId: chatWsId,
