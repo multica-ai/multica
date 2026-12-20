@@ -387,12 +387,10 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
 		return 0, false
 	}
+	if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, taskDir) {
+		return 0, false
+	}
 	if rc.dryRun {
-		if d.cfg.GCRequirePushed {
-			if reason, err := taskGitWorkRetentionReason(ctx, taskDir); reason != "" || err != nil {
-				return 0, false
-			}
-		}
 		size, err := dirSizeContext(ctx, taskDir)
 		if err != nil {
 			return 0, false
@@ -412,11 +410,6 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	if d.cfg.GCRequirePushed {
-		if reason, err := taskGitWorkRetentionReason(ctx, taskDir); reason != "" || err != nil {
-			return 0, false
-		}
-	}
 	bytes, removed := d.cleanTaskDir(taskDir)
 	if !removed {
 		return 0, false
@@ -528,6 +521,9 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		}
 		size, sizeErr := dirSizeContext(ctx, absCheckout)
 		if sizeErr != nil {
+			continue
+		}
+		if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, absCheckout) {
 			continue
 		}
 		if rc.dryRun {

@@ -8,13 +8,24 @@ import (
 	"strings"
 )
 
+// Check the exact directory slated for removal. A task can be retained while
+// one of its individual checkouts is still eligible for TTL or quota cleanup.
+func (d *Daemon) retainForGitWork(ctx context.Context, dir string) bool {
+	reason, err := taskGitWorkRetentionReason(ctx, dir)
+	if reason == "" && err == nil {
+		return false
+	}
+	d.logger.Info("gc: directory retained to preserve git work", "dir", dir, "reason", reason, "error", err)
+	return true
+}
+
 // Inspect every checkout, including linked worktrees and nested repositories.
 // WalkDir does not follow symlinks: full cleanup removes those links, not their
 // external targets. Remote-tracking refs are an offline, conservative proof;
 // this never fetches or changes repository state.
-func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, error) {
+func taskGitWorkRetentionReason(ctx context.Context, removalRoot string) (string, error) {
 	var checkouts []string
-	err := filepath.WalkDir(taskDir, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(removalRoot, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -40,6 +51,18 @@ func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, er
 		if status != "" {
 			return "uncommitted work", nil
 		}
+		// During a paused rebase, an autostash can exist only in the
+		// worktree's own Git directory, with clean status and no refs/stash.
+		gitDir, err := runGitGCReadOnlyCommandContext(ctx, checkout, "rev-parse", "--git-dir")
+		if err != nil {
+			return "repository metadata unavailable", fmt.Errorf("inspect %s: %w", checkout, err)
+		}
+		if gitDir == "" {
+			return "repository metadata unavailable", fmt.Errorf("empty Git directory")
+		}
+		if checkoutHasActiveOperationOrLock(absGitPath(checkout, gitDir)) {
+			return "active Git operation or lock", nil
+		}
 		stash, err := runGitGCCommandContext(ctx, checkout, "for-each-ref", "--format=%(objectname)", "refs/stash")
 		if err != nil {
 			return "repository stash unavailable", fmt.Errorf("inspect %s: %w", checkout, err)
@@ -54,7 +77,7 @@ func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, er
 		if unpushed != "" {
 			return "unpushed commits", nil
 		}
-		if reason, err := taskGitWorktreeRetentionReason(ctx, checkout, taskDir); reason != "" || err != nil {
+		if reason, err := taskGitWorktreeRetentionReason(ctx, checkout, removalRoot); reason != "" || err != nil {
 			return reason, err
 		}
 	}
@@ -63,9 +86,9 @@ func taskGitWorkRetentionReason(ctx context.Context, taskDir string) (string, er
 
 // Removing a primary checkout also removes the shared Git metadata of its
 // linked worktrees. Their detached HEADs need not appear in local branch refs.
-// A checkout whose common directory is outside this task does not own that
+// A checkout whose common directory is outside the removal root does not own that
 // metadata and can still be removed under the existing work-preservation rules.
-func taskGitWorktreeRetentionReason(ctx context.Context, checkout, taskDir string) (string, error) {
+func taskGitWorktreeRetentionReason(ctx context.Context, checkout, removalRoot string) (string, error) {
 	commonDir, err := runGitGCReadOnlyCommandContext(ctx, checkout, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return "repository worktrees unavailable", fmt.Errorf("resolve common Git directory: %w", err)
@@ -80,7 +103,7 @@ func taskGitWorktreeRetentionReason(ctx context.Context, checkout, taskDir strin
 	if err != nil {
 		return "repository worktrees unavailable", err
 	}
-	root, err := filepath.EvalSymlinks(taskDir)
+	root, err := filepath.EvalSymlinks(removalRoot)
 	if err != nil {
 		return "repository worktrees unavailable", err
 	}

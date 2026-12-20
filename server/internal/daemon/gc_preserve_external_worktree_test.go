@@ -53,6 +53,12 @@ func TestGCRequirePushedPreservesLinkedWorktreeHistory(t *testing.T) {
 
 func externalWorktreeGCFixture(t *testing.T, terminal bool) (*Daemon, string, string) {
 	t.Helper()
+	d, taskDir := worktreeGCTask(t, terminal)
+	return d, taskDir, newPushedGCTestCheckout(t, taskDir, "workdir")
+}
+
+func worktreeGCTask(t *testing.T, terminal bool) (*Daemon, string) {
+	t.Helper()
 	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		issue := map[string]any{"id": "issue1", "found": true, "status": "in_progress", "category": "started"}
@@ -68,8 +74,62 @@ func externalWorktreeGCFixture(t *testing.T, terminal bool) (*Daemon, string, st
 	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
 		Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour),
 	})
-	repo := newPushedGCTestCheckout(t, taskDir, "workdir")
-	return d, taskDir, repo
+	return d, taskDir
+}
+
+func TestGCRequirePushedProtectsIndividualCheckouts(t *testing.T) {
+	for _, mode := range []string{"unchanged TTL", "quota"} {
+		t.Run(mode, func(t *testing.T) {
+			configureGCPreservationTestEnvironment(t)
+			d, taskDir := worktreeGCTask(t, mode == "quota")
+			d.cfg.GCCompletedTaskTTL = 0
+			options := ManualGCOptions{DryRun: true}
+			if mode == "quota" {
+				options.HasMaxBytes, options.MaxBytes = true, 1
+			} else {
+				d.cfg.GCUnchangedCheckoutTTL = time.Hour
+			}
+			workdir := filepath.Join(taskDir, "workdir")
+			if err := os.Mkdir(workdir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			remote := createGCGitRepo(t)
+			repo, sibling := filepath.Join(workdir, "repo"), filepath.Join(workdir, "unused")
+			for _, dir := range []string{repo, sibling} {
+				runGitForGC(t, "", "clone", "--no-hardlinks", remote, dir)
+			}
+			linked := filepath.Join(t.TempDir(), "linked")
+			runGitForGC(t, repo, "worktree", "add", "--detach", linked)
+			runGitForGC(t, linked, "commit", "--allow-empty", "-m", "unpublished")
+			head := runGitForGC(t, linked, "rev-parse", "HEAD")
+
+			var reclaimSibling bool
+			for _, item := range d.RunManualGC(t.Context(), options).Items {
+				if item.Path == taskDir && item.Action == "remove_task_dir" || item.Path == repo && item.Action == "remove_checkout" {
+					t.Errorf("preview would remove shared Git metadata: %+v", item)
+				}
+				if item.Path == sibling && item.Action == "remove_checkout" {
+					reclaimSibling = true
+				}
+			}
+			if !reclaimSibling {
+				t.Error("preview did not select the unused sibling")
+			}
+			options.DryRun = false
+			d.RunManualGC(t.Context(), options)
+			if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+				t.Errorf("unused sibling was not reclaimed: %v", err)
+			}
+			if got := runGitForGC(t, linked, "rev-parse", "--verify", "HEAD^{commit}"); got != head {
+				t.Fatalf("linked worktree lost commit %s: got %s", head, got)
+			}
+			runGitForGC(t, repo, "worktree", "remove", linked)
+			d.RunManualGC(t.Context(), options)
+			if _, err := os.Stat(repo); !os.IsNotExist(err) {
+				t.Errorf("unused checkout was not reclaimed: %v", err)
+			}
+		})
+	}
 }
 
 func TestGCRequirePushedRetainsExternalWorktreeRegistration(t *testing.T) {

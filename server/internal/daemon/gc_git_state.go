@@ -685,6 +685,9 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 		if sizeErr != nil {
 			continue
 		}
+		if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, absCheckout) {
+			continue
+		}
 		if !dryRun {
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: remove workdir checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)

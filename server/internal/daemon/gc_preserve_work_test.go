@@ -112,6 +112,42 @@ func TestRunGCRequirePushedRetainsStashedWork(t *testing.T) {
 	}
 }
 
+func TestRunGCRequirePushedRetainsRebaseAutostash(t *testing.T) {
+	configureGCPreservationTestEnvironment(t)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	d, taskDir, repo := externalWorktreeGCFixture(t, false)
+	runGitForGC(t, repo, "commit", "--allow-empty", "-m", "second pushed commit")
+	runGitForGC(t, repo, "push", "origin", "main")
+	file := filepath.Join(repo, "README.md")
+	const work = "saved only by the paused rebase\n"
+	if err := os.WriteFile(file, []byte(work), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stop before the first pick, with both HEAD and main already published.
+	head := runGitForGC(t, repo, "rev-parse", "HEAD")
+	t.Setenv("GIT_SEQUENCE_EDITOR", fmt.Sprintf(`printf 'break\npick %s\n' >`, head))
+	runGitForGC(t, repo, "rebase", "-i", "--autostash", "HEAD~1")
+	if status := runGitForGC(t, repo, "status", "--porcelain"); status != "" {
+		t.Fatalf("expected a clean checkout during rebase, got %q", status)
+	}
+	if stash := runGitForGC(t, repo, "for-each-ref", "refs/stash"); stash != "" {
+		t.Fatalf("expected no ordinary stash, got %q", stash)
+	}
+
+	for _, item := range d.RunManualGC(t.Context(), ManualGCOptions{DryRun: true}).Items {
+		if item.Path == taskDir && item.Action == "remove_task_dir" {
+			t.Error("preview selected a task with a paused rebase")
+		}
+	}
+	d.runGC(t.Context())
+	runGitForGC(t, repo, "rebase", "--abort")
+	if got, err := os.ReadFile(file); err != nil || string(got) != work {
+		t.Fatalf("aborting the rebase did not restore the autostash: %q (%v)", got, err)
+	}
+}
+
 func TestRunGCSupersededTTLRequiresPushedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name                                             string
@@ -312,6 +348,19 @@ func TestTaskGitWorkRetentionChecksLinkedWorktrees(t *testing.T) {
 	runGitForGC(t, main, "worktree", "add", "-b", "linked-work", linked)
 	if reason, err := taskGitWorkRetentionReason(context.Background(), root); reason != "" || err != nil {
 		t.Fatalf("pushed linked checkout retained: %q, %v", reason, err)
+	}
+	gitDir := runGitForGC(t, linked, "rev-parse", "--absolute-git-dir")
+	for _, name := range []string{"index.lock", "HEAD.lock"} {
+		lock := filepath.Join(gitDir, name)
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if reason, err := taskGitWorkRetentionReason(t.Context(), root); reason != "active Git operation or lock" || err != nil {
+			t.Fatalf("linked checkout with %s was not protected: %q, %v", name, reason, err)
+		}
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
+		}
 	}
 	runGitForGC(t, linked, "commit", "--allow-empty", "-m", "unpublished linked work")
 	if reason, err := taskGitWorkRetentionReason(context.Background(), root); reason != "unpushed commits" || err != nil {

@@ -561,13 +561,11 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 	}
 	bytesBefore := stats.bytesReclaimed
 	removedBefore := stats.artifactRemoved
-	if (action == gcActionClean || action == gcActionOrphan) && (d.cfg.GCRequirePushed || removal.requirePushed) {
-		if reason, err := taskGitWorkRetentionReason(ctx, taskDir); reason != "" || err != nil {
-			d.logger.Info("gc: task directory retained to preserve git work", "dir", taskDir, "reason", reason, "error", err)
-			action = gcActionSkip
-			if checkedMeta != nil && d.cfg.GCArtifactTTL > 0 && !checkedMeta.CompletedAt.IsZero() && time.Since(checkedMeta.CompletedAt) > d.cfg.GCArtifactTTL {
-				action = gcActionCleanArtifacts
-			}
+	if (action == gcActionClean || action == gcActionOrphan) &&
+		(d.cfg.GCRequirePushed || removal.requirePushed) && d.retainForGitWork(ctx, taskDir) {
+		action = gcActionSkip
+		if checkedMeta != nil && d.cfg.GCArtifactTTL > 0 && !checkedMeta.CompletedAt.IsZero() && time.Since(checkedMeta.CompletedAt) > d.cfg.GCArtifactTTL {
+			action = gcActionCleanArtifacts
 		}
 	}
 	switch action {
