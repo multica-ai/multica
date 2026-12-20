@@ -182,12 +182,14 @@ type PeekIssue = Pick<Issue, "id" | "identifier">;
  */
 export function useIssuePeekClick() {
   const peek = useIssuePeekActions();
+  const preferPlainClick = useIssuePeekPreferPlainClick();
   const openMode = useIssueOpeningStore((s) => s.openMode);
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
   return useCallback((issue: PeekIssue, event?: React.MouseEvent) => {
     if (!peek || event?.defaultPrevented) return false;
-    const target = event ? resolveIssueClick(event, openMode) : openMode;
+    const effectiveMode = preferPlainClick ? "peek" : openMode;
+    const target = event ? resolveIssueClick(event, effectiveMode) : effectiveMode;
     if (target === "peek") {
       event?.preventDefault();
       // A plain click opens (or keeps open) the issue. Shift+Click is the
@@ -204,7 +206,7 @@ export function useIssuePeekClick() {
       return true;
     }
     return false;
-  }, [peek, openMode, push, paths]);
+  }, [peek, preferPlainClick, openMode, push, paths]);
 }
 
 /** Empty outside a peek host, so other issue links retain normal navigation. */

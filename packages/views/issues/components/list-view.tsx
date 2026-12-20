@@ -87,6 +87,7 @@ function ListViewImpl({
   projectMap,
   statusPagination,
   projectId,
+  compact = false,
   onMoveIssue,
   onCreateIssue,
 }: {
@@ -96,6 +97,7 @@ function ListViewImpl({
   projectMap?: Map<string, Project>;
   statusPagination: IssueStatusPagination;
   projectId?: string;
+  compact?: boolean;
   onMoveIssue?: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
 }) {
@@ -410,34 +412,46 @@ function ListViewImpl({
           }
         }}
       >
-        {visibleStatuses.map((status) => {
-          const isExpanded = expandedStatuses.includes(status);
-          return (
-            <StatusAccordionItem
-              key={status}
-              status={status}
-              issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
-              issueMap={issueMapRef.current}
-              childProgressMap={childProgressMap}
-              projectMap={projectMap}
-              page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
-              projectId={projectId}
-              onCreateIssue={onCreateIssue}
-              dragEnabled={dragEnabled}
-              isExpanded={isExpanded}
-              disableSorting={disableSorting}
-              scrollParent={scrollEl}
-              rowHeight={rowHeight}
-            />
-          );
-        })}
+        {visibleStatuses
+          .filter((status) => {
+            if (!compact) return true;
+            const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
+            const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
+            return ids.length > 0 || page.isLoading || page.isError;
+          })
+          .map((status) => {
+            const isExpanded = expandedStatuses.includes(status);
+            return (
+              <StatusAccordionItem
+                key={status}
+                status={status}
+                issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
+                issueMap={issueMapRef.current}
+                childProgressMap={childProgressMap}
+                projectMap={projectMap}
+                page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
+                projectId={projectId}
+                compact={compact}
+                onCreateIssue={onCreateIssue}
+                dragEnabled={dragEnabled}
+                isExpanded={isExpanded}
+                disableSorting={disableSorting}
+                scrollParent={scrollEl}
+                rowHeight={rowHeight}
+              />
+            );
+          })}
       </Accordion>
     </>
   );
 
   if (!dragEnabled) {
     return (
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0">
+      <div
+        ref={attachScroller}
+        data-tab-scroll-root="list"
+        className={`flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0 ${compact ? "@container/workbench-list" : ""}`}
+      >
         {content}
       </div>
     );
@@ -452,7 +466,11 @@ function ListViewImpl({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0">
+      <div
+        ref={attachScroller}
+        data-tab-scroll-root="list"
+        className={`flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0 ${compact ? "@container/workbench-list" : ""}`}
+      >
         {content}
       </div>
 
@@ -476,6 +494,7 @@ function StatusAccordionItem({
   projectMap,
   page,
   projectId,
+  compact = false,
   onCreateIssue,
   dragEnabled,
   isExpanded,
@@ -490,6 +509,7 @@ function StatusAccordionItem({
   projectMap?: Map<string, Project>;
   page: IssueStatusPageState;
   projectId?: string;
+  compact?: boolean;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
   dragEnabled: boolean;
   isExpanded: boolean;
@@ -559,6 +579,7 @@ function StatusAccordionItem({
             : undefined
         }
         hideProjectSlot={!!projectId}
+        compact={compact}
         disableSorting={disableSorting}
       />
     ) : (
@@ -572,6 +593,7 @@ function StatusAccordionItem({
             : undefined
         }
         hideProjectSlot={!!projectId}
+        compact={compact}
       />
     );
 
