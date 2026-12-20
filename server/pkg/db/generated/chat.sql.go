@@ -1329,6 +1329,7 @@ WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
   AND status = 'active'
+  AND is_project_main = FALSE
 ORDER BY created_at ASC
 LIMIT 1
 `
@@ -1585,6 +1586,7 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    AND cs.is_project_main = FALSE
     AND cs.workspace_id = $1
     AND cs.creator_id = $2
     AND cs.agent_id = ANY($3::uuid[])
@@ -1928,6 +1930,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -2649,6 +2652,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -2746,6 +2750,7 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  AND cs.is_project_main = FALSE
   AND cs.workspace_id = $1
   AND cs.creator_id = $2
 ORDER BY atq.created_at DESC

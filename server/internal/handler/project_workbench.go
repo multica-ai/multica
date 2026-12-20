@@ -218,15 +218,10 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 	if ownerID == "" {
 		ownerID = userID
 	}
-	if res.SessionCreated {
-		h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", ownerID, sessResp.ID, map[string]any{
-			"session": sessResp,
-		})
-	} else if res.SessionUpdated {
-		h.publishChat(protocol.EventChatSessionUpdated, workspaceID, "member", ownerID, sessResp.ID, map[string]any{
-			"session": sessResp,
-		})
-	}
+	// Project main chats are isolated from the regular Agent Chat list, so we
+	// deliberately do NOT broadcast EventChatSessionCreated / EventChatSessionUpdated
+	// into the global chat sidebar cache. Only emit the in-thread notice message
+	// so open Project Workbench views render lead-swap notices live.
 	if res.NoticeMessage != nil {
 		msgResp := chatMessageToResponse(*res.NoticeMessage, nil)
 		h.publishChat(protocol.EventChatMessage, workspaceID, "agent", ownerID, sessResp.ID, map[string]any{

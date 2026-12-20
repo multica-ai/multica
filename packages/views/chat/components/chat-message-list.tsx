@@ -664,6 +664,23 @@ const MessageBubble = memo(function MessageBubble({
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
   }
 
+  // System notices written into a Project main chat (e.g. Lead Agent swap or
+  // flowback rate-limit degradation) render as a subtle centered divider.
+  if (message.message_kind === "project_notice") {
+    return (
+      <div
+        data-testid="project-chat-notice"
+        className="flex items-center gap-3 py-1 text-caption text-muted-foreground"
+      >
+        <div className="h-px flex-1 bg-border/70" />
+        <div className="max-w-[85%] text-center">
+          <RichContent content={message.content} density="compact" phase="settled" />
+        </div>
+        <div className="h-px flex-1 bg-border/70" />
+      </div>
+    );
+  }
+
   if (message.role === "user") {
     return (
       <div className="flex justify-end">

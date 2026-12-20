@@ -1,30 +1,50 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Loader2, MoreHorizontal, Sparkles, Square } from "@multica/ui/icons";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { toast } from "sonner";
-import { api } from "@multica/core/api";
+import { api, dispatchReasonCode } from "@multica/core/api";
+import {
+  isAgentRuntimeBound,
+  useAgentPresenceDetail,
+} from "@multica/core/agents";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import {
   chatKeys,
-  chatMessagesPageOptions,
+  chatQuickActionsPendingOptions,
   pendingChatTaskOptions,
   usePendingChatTurnPolling,
-  useTaskMessages,
 } from "@multica/core/chat/queries";
-import type { ChatMessage, ChatMessagesPage, Project } from "@multica/core/types";
-import type { InfiniteData } from "@tanstack/react-query";
-import { RichContent } from "../../rich-content";
+import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
+import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
+import type { Attachment, ChatMessage, Project } from "@multica/core/types";
+import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
+import { ChatInput } from "../../chat/components/chat-input";
+import { ChatQueue } from "../../chat/components/chat-queue";
+import { ChatWakeupStrip, useChatWakeups } from "../../chat/components/chat-wakeups";
+import { CollapsibleSlot } from "../../chat/components/collapsible-slot";
+import { OfflineBanner } from "../../chat/components/offline-banner";
+import { ArchivedAgentBanner } from "../../chat/components/archived-agent-banner";
+import { RuntimeRequiredBanner } from "../../chat/components/runtime-required-banner";
+import { useChatContextItems } from "../../chat/components/use-chat-context-items";
+import { useChatTaskActions } from "../../chat/components/use-chat-task-actions";
+import { useQuickActionsFailureToast } from "../../chat/components/use-quick-actions-failure-toast";
+import { seedAcceptedPendingTask } from "../../chat/components/use-chat-controller";
+import { ChatAppRequests } from "../../common/app-requests";
+import { usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { cn } from "@multica/ui/lib/utils";
 
 interface ProjectWorkbenchChatProps {
   project: Project;
@@ -32,6 +52,8 @@ interface ProjectWorkbenchChatProps {
   onSwapLeadAgent: (agentId: string) => void;
   swappingLead?: boolean;
   menu?: ReactNode;
+  rightPanelOpen?: boolean;
+  onToggleRightPanel?: () => void;
 }
 
 function projectTagline(project: Project): string {
@@ -54,9 +76,11 @@ function projectTagline(project: Project): string {
 
 /**
  * Left pane of the dual-pane Project workbench (MUL-11612):
- * Clean 1:1 conversation with the Project's Lead Agent inspired by Cursor
- * Project's calm breathing room, backed by Multica's native chat session,
- * streaming task timeline, and realtime WebSocket sync.
+ * 1:1 conversation with the Project's Lead Agent built directly on Multica's
+ * shared ChatWindowMessages, ChatQueue, and ChatInput components (rich
+ * multiline editor, attachments, @mentions, /skills, streaming tool timeline,
+ * follow-up queues) while isolating its draft and session identity from the
+ * global Agent Chat surface.
  */
 export function ProjectWorkbenchChat({
   project,
@@ -64,21 +88,43 @@ export function ProjectWorkbenchChat({
   onSwapLeadAgent,
   swappingLead = false,
   menu,
+  rightPanelOpen = true,
+  onToggleRightPanel,
 }: ProjectWorkbenchChatProps) {
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const titleBar = usePageHeaderTitleBar();
+
+  const [conversationStarterRequest, setConversationStarterRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const [draftInsertRequest, setDraftInsertRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const [restoreDraftRequest, setRestoreDraftRequest] = useState<{
+    id: string;
+    content: string;
+    attachments?: Attachment[];
+    sessionId?: string;
+  } | null>(null);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const leadAgent = useMemo(
     () => agents.find((a) => a.id === project.lead_agent_id) ?? null,
     [agents, project.lead_agent_id],
   );
+  const isAgentArchived = Boolean(leadAgent?.archived_at);
+  const runtimeBound = leadAgent ? isAgentRuntimeBound(leadAgent) : false;
+  const presence = useAgentPresenceDetail(wsId, leadAgent?.id);
+  const availability = presence === "loading" ? undefined : presence.availability;
 
-  const messagesQuery = useInfiniteQuery(chatMessagesPageOptions(sessionId));
+  const slashSkills = useMemo(
+    () => (leadAgent?.skills ?? []).filter(isSlashPickableSkill),
+    [leadAgent?.skills],
+  );
+
   const pendingQuery = useQuery(pendingChatTaskOptions(sessionId));
   const pendingTask = pendingQuery.data ?? null;
   const pendingTaskId = pendingTask?.task_id ?? null;
@@ -90,118 +136,147 @@ export function ProjectWorkbenchChat({
       pendingTask?.status === "waiting_local_directory");
 
   usePendingChatTurnPolling(wsId, sessionId, isRunning ? pendingTaskId : null);
-  const liveTaskMessagesQuery = useTaskMessages(pendingTaskId ?? "", isRunning, isRunning);
-  const liveTaskMessages = liveTaskMessagesQuery.data ?? [];
 
-  const messages = useMemo<ChatMessage[]>(() => {
-    const pages = messagesQuery.data?.pages ?? [];
-    // Pages come newest-page-first; reverse pages and keep each page chronological.
-    const flat: ChatMessage[] = [];
-    const seen = new Set<string>();
-    for (let i = pages.length - 1; i >= 0; i--) {
-      const page = pages[i];
-      if (!page) continue;
-      for (const msg of page.messages) {
-        if (seen.has(msg.id)) continue;
-        if (msg.message_kind === "onboarding_kickoff") continue;
-        seen.add(msg.id);
-        flat.push(msg);
-      }
-    }
-    return flat;
-  }, [messagesQuery.data]);
+  const { data: quickActionsPending = null } = useQuery(
+    chatQuickActionsPendingOptions(sessionId),
+  );
+  useQuickActionsPendingTimeout(sessionId || null, quickActionsPending);
+  useQuickActionsFailureToast(sessionId || null);
 
-  const liveStreamText = useMemo(() => {
-    if (!isRunning || liveTaskMessages.length === 0) return "";
-    // Show the latest assistant output / tool summary while the Lead is running.
-    for (let i = liveTaskMessages.length - 1; i >= 0; i--) {
-      const item = liveTaskMessages[i];
-      if (item && (item.type === "text" || item.type === "thinking") && item.content?.trim()) {
-        return item.content.trim();
-      }
-    }
-    return "";
-  }, [isRunning, liveTaskMessages]);
+  const wakeups = useChatWakeups(sessionId || null);
+  const hasActiveWakeup = Boolean(sessionId) && wakeups.some((w) => w.status === "active");
+  const contextItems = useChatContextItems(wsId);
+  const queuedTasks = pendingTask?.queued_tasks ?? [];
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, isRunning, liveStreamText]);
+  const insertIntoDraft = useCallback((content: string) => {
+    setDraftInsertRequest((prev) => ({ id: (prev?.id ?? 0) + 1, content }));
+  }, []);
 
-  const sendMessage = useCallback(
-    async (rawText: string) => {
-      const content = rawText.trim();
-      if (!content || sending || !sessionId) return;
-      setSending(true);
-      setDraft("");
-      try {
-        const res = await api.sendChatMessage(sessionId, content);
-        if (res.message_id) {
-          const optimisticMsg: ChatMessage = {
-            id: res.message_id,
-            chat_session_id: sessionId,
-            role: "user",
-            content,
-            task_id: res.message_task_id ?? res.task_id,
-            created_at: res.message_created_at ?? new Date().toISOString(),
-            message_kind: "message",
-          };
-          qc.setQueryData<InfiniteData<ChatMessagesPage>>(
-            chatKeys.messagesPage(sessionId),
-            (old) => {
-              if (!old || old.pages.length === 0) {
-                return {
-                  pages: [{ messages: [optimisticMsg], limit: 50, has_more: false, next_cursor: null }],
-                  pageParams: [null],
-                };
-              }
-              const first = old.pages[0]!;
-              if (first.messages.some((m) => m.id === optimisticMsg.id)) return old;
-              return {
-                ...old,
-                pages: [
-                  { ...first, messages: [...first.messages, optimisticMsg] },
-                  ...old.pages.slice(1),
-                ],
-              };
-            },
-          );
-        }
-        qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
-      } catch (err) {
-        setDraft(content);
-        toast.error(err instanceof Error ? err.message : "Failed to send message");
-      } finally {
-        setSending(false);
-      }
+  const triggerStarter = useCallback((content: string) => {
+    setConversationStarterRequest((prev) => ({ id: (prev?.id ?? 0) + 1, content }));
+  }, []);
+
+  const enqueueLocalRestore = useCallback(
+    (restore: {
+      id: string;
+      content: string;
+      attachments?: Attachment[];
+      sessionId: string;
+    }) => {
+      setRestoreDraftRequest(restore);
     },
-    [qc, sending, sessionId],
+    [],
   );
 
-  const handleStop = useCallback(async () => {
-    if (!pendingTaskId || cancelling) return;
-    setCancelling(true);
-    try {
-      await api.cancelTaskById(pendingTaskId);
-      qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to stop run");
-    } finally {
-      setCancelling(false);
-    }
-  }, [cancelling, pendingTaskId, qc, sessionId]);
+  const {
+    cancelChatTask,
+    handleSendQueuedTaskNow,
+    handleEditQueuedTask,
+    handleRemoveQueuedTask,
+    handleClearQueuedTasks,
+  } = useChatTaskActions(sessionId || null, enqueueLocalRestore);
 
-  const leadName = leadAgent?.name ?? "Lead Agent";
-  const isEmpty = !messagesQuery.isLoading && messages.length === 0;
+  const handleSend = useCallback(
+    async (
+      content: string,
+      attachmentIds?: string[],
+      commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
+      draftAttachments: Attachment[] = [],
+    ): Promise<boolean> => {
+      if (!sessionId || !leadAgent) return false;
+      if (isAgentArchived || !runtimeBound) return false;
+      if (pendingTaskId && pendingTask?.supports_queue !== true) return false;
+
+      let result;
+      try {
+        result = await api.sendChatMessage(sessionId, content, attachmentIds, {
+          workspace: { workspaceId: wsId },
+        });
+      } catch (err) {
+        const reason = dispatchReasonCode(err);
+        toast.error(
+          reason === "invocation_not_allowed"
+            ? "You do not have permission to invoke this Lead Agent"
+            : reason === "agent_runtime_required"
+              ? "Lead Agent needs an online runtime before it can reply"
+              : err instanceof Error && err.message
+                ? err.message
+                : "Failed to send message",
+        );
+        return false;
+      }
+
+      const sent: ChatMessage = {
+        id: result.message_id,
+        chat_session_id: sessionId,
+        role: "user",
+        content,
+        task_id: result.message_task_id ?? result.task_id,
+        created_at: result.message_created_at ?? result.created_at,
+        attachments: draftAttachments,
+      };
+      upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
+      if (result.steered !== true) {
+        seedAcceptedPendingTask(qc, sessionId, {
+          task_id: result.task_id,
+          created_at: result.created_at,
+          message_id: result.message_id,
+          content,
+          supports_queue: result.supports_queue,
+          queued: result.queued,
+        });
+      }
+      commitInput?.({ clearEditor: true });
+      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      return true;
+    },
+    [
+      isAgentArchived,
+      leadAgent,
+      pendingTask?.supports_queue,
+      pendingTaskId,
+      qc,
+      runtimeBound,
+      sessionId,
+      wsId,
+    ],
+  );
+
+  const handleStop = useCallback(() => {
+    if (!pendingTaskId || !sessionId) return;
+    void cancelChatTask(pendingTaskId, sessionId, {
+      restoreDraftToInput: false,
+      source: "project-workbench-stop",
+    });
+  }, [cancelChatTask, pendingTaskId, sessionId]);
+
   const isArchived = Boolean(project.archived_at);
+  const inputDisabled = isArchived || isAgentArchived || !leadAgent || !runtimeBound;
+  const draftKey = `project-workbench:${project.id}`;
+
+  const statusBanner = isAgentArchived ? (
+    <ArchivedAgentBanner agentName={leadAgent?.name} />
+  ) : !runtimeBound && leadAgent ? (
+    <RuntimeRequiredBanner agentId={leadAgent.id} agentName={leadAgent.name} />
+  ) : availability === "offline" || availability === "unstable" ? (
+    <OfflineBanner agentName={leadAgent?.name} availability={availability} />
+  ) : null;
 
   return (
     <section
       aria-label="Project Lead Agent chat"
       data-testid="project-workbench-chat"
-      className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas @container"
     >
-      {/* Minimal 44px Header */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-border/60 px-4">
+      {/* 48px Header — aligned pixel-for-pixel with PageHeader & IssueDetail peek */}
+      <header
+        className={cn(
+          "flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4",
+          titleBar.className,
+        )}
+        style={titleBar.style}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <ProjectIcon project={project} size="md" className="text-muted-foreground" />
           <span className="truncate text-label font-medium text-foreground">{project.title}</span>
@@ -230,15 +305,43 @@ export function ProjectWorkbenchChat({
               <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
             </DropdownMenu>
           )}
+          {!rightPanelOpen && onToggleRightPanel && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid="project-workbench-toggle-right-btn"
+                    aria-label="Show project panel"
+                    className="text-muted-foreground"
+                    onClick={onToggleRightPanel}
+                  >
+                    <PanelRight />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">Show project panel</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </header>
 
-      {/* Airy Scrollable Conversation Feed */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-xl flex-col">
-          {/* Centered Project Emblem & Calm Intro */}
-          <div className="flex flex-col items-center pt-3 pb-6 text-center">
-            <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+      {/* Shared Multica Message Feed + Streaming Task Timeline */}
+      <ChatWindowMessages
+        sessionId={sessionId || null}
+        pendingTask={pendingTask}
+        pendingTaskLoading={pendingQuery.isLoading}
+        availability={availability}
+        onQuickAction={(action) => void handleSend(action.prompt)}
+        onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
+        quickActionsDisabled={Boolean(pendingTaskId) || inputDisabled}
+        quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+      >
+        {/* Calm brand-new Project opening */}
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-8">
+          <div className="w-full max-w-xl text-center">
+            <div className="mx-auto flex size-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
               {project.icon ? (
                 <ProjectIcon project={project} size="lg" />
               ) : (
@@ -248,196 +351,77 @@ export function ProjectWorkbenchChat({
             <h1 className="mt-3 text-title-sm font-semibold tracking-tight text-foreground">
               {project.title}
             </h1>
-            <p className="mt-1 max-w-sm text-caption leading-relaxed text-muted-foreground">
+            <p className="mx-auto mt-1.5 max-w-md text-caption leading-relaxed text-muted-foreground">
               {projectTagline(project)}
             </p>
-          </div>
-
-          <div className="mb-5 flex items-center gap-3">
-            <div className="h-px flex-1 bg-border/70" />
-            <span className="text-micro text-faint-foreground">{leadName}</span>
-            <div className="h-px flex-1 bg-border/70" />
-          </div>
-
-          {messagesQuery.hasNextPage && (
-            <div className="mb-4 flex justify-center">
-              <button
-                type="button"
-                disabled={messagesQuery.isFetchingNextPage}
-                onClick={() => messagesQuery.fetchNextPage()}
-                className="rounded-md px-2.5 py-1 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-              >
-                {messagesQuery.isFetchingNextPage ? "Loading..." : "Load earlier messages"}
-              </button>
-            </div>
-          )}
-
-          {/* Brand-new Project calm opening */}
-          {isEmpty && (
-            <div className="space-y-4">
-              <p className="text-body leading-relaxed text-foreground/95">
-                Hi! Tell me what you want to move forward on <span className="font-medium">{project.title}</span> — I can break work into issues, coordinate execution, and keep the Overview updated as results come back.
-              </p>
-              {!isArchived && (
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    "Help me clarify the Overview and plan the first batch of issues",
-                    "Review current issues in this project and suggest next steps",
-                  ].map((starter, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      data-testid={`project-chat-starter-${idx}`}
-                      onClick={() => void sendMessage(starter)}
-                      className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                    >
-                      {starter}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Message List */}
-          <div className="space-y-5">
-            {messages.map((msg) => {
-              if (msg.message_kind === "project_notice") {
-                return (
-                  <div
-                    key={msg.id}
-                    data-testid="project-chat-notice"
-                    className="flex items-center gap-3 py-1 text-caption text-muted-foreground"
+            {!inputDisabled && (
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {[
+                  "Help me clarify the Overview and plan the first batch of issues",
+                  "Review current issues in this project and suggest next steps",
+                ].map((starter, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    data-testid={`project-chat-starter-${idx}`}
+                    onClick={() => triggerStarter(starter)}
+                    className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                   >
-                    <div className="h-px flex-1 bg-border/70" />
-                    <div className="max-w-[85%] text-center">
-                      <RichContent content={msg.content} />
-                    </div>
-                    <div className="h-px flex-1 bg-border/70" />
-                  </div>
-                );
-              }
-
-              if (msg.message_kind === "wakeup") {
-                return (
-                  <div
-                    key={msg.id}
-                    data-testid="project-chat-wakeup-divider"
-                    className="flex items-center gap-3 py-1 text-micro text-faint-foreground"
-                  >
-                    <div className="h-px flex-1 bg-border/70" />
-                    <span>Auto update</span>
-                    <div className="h-px flex-1 bg-border/70" />
-                  </div>
-                );
-              }
-
-              if (msg.message_kind === "no_response") {
-                return null;
-              }
-
-              if (msg.role === "user") {
-                return (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-muted/70 px-3.5 py-2 text-body leading-relaxed text-foreground">
-                      <RichContent content={msg.content} />
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <div key={msg.id} className="space-y-1.5">
-                  <div className="text-body leading-relaxed text-foreground/95">
-                    <RichContent content={msg.content} />
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Live Running Indicator / Streaming Preview */}
-            {isRunning && (
-              <div
-                data-testid="project-chat-running"
-                className="space-y-2 rounded-lg border border-border/70 bg-surface/60 px-3.5 py-2.5"
-              >
-                <div className="flex items-center gap-2 text-caption text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  <span>{leadName} is working...</span>
-                </div>
-                {liveStreamText && (
-                  <div className="line-clamp-4 text-caption text-muted-foreground">
-                    {liveStreamText}
-                  </div>
-                )}
+                    {starter}
+                  </button>
+                ))}
               </div>
             )}
           </div>
-
-          <div ref={bottomRef} />
         </div>
+      </ChatWindowMessages>
+
+      <CollapsibleSlot slotKey="project-chat-status-banner" visible={statusBanner !== null}>
+        {statusBanner}
+      </CollapsibleSlot>
+
+      <div className="px-4">
+        <ChatAppRequests sessionId={sessionId || null} />
       </div>
 
-      {/* Cursor-inspired Airy Pill Composer */}
-      <div className="shrink-0 px-4 pt-2 pb-3">
-        <div className="mx-auto max-w-xl">
-          <div className="flex items-end gap-2 rounded-2xl border border-border bg-surface px-3 py-2 shadow-xs transition-colors focus-within:border-foreground/25">
-            <textarea
-              rows={1}
-              value={draft}
-              disabled={isArchived}
-              data-testid="project-workbench-chat-input"
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void sendMessage(draft);
-                }
-              }}
-              placeholder={
-                isArchived
-                  ? "This project is archived"
-                  : `Message ${leadName} about ${project.title}...`
-              }
-              className="max-h-36 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent py-1 text-body text-foreground placeholder:text-faint-foreground focus:outline-none disabled:opacity-50"
-            />
+      <CollapsibleSlot slotKey="project-chat-wakeup-slot" visible={hasActiveWakeup}>
+        <ChatWakeupStrip sessionId={sessionId || null} wakeups={wakeups} />
+      </CollapsibleSlot>
 
-            {isRunning && !draft.trim() ? (
-              <button
-                type="button"
-                disabled={cancelling}
-                data-testid="project-workbench-chat-stop"
-                onClick={() => void handleStop()}
-                aria-label="Stop"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                <Square className="size-3 fill-current" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!draft.trim() || sending || isArchived}
-                data-testid="project-workbench-chat-send"
-                onClick={() => void sendMessage(draft)}
-                aria-label="Send"
-                className={cn(
-                  "inline-flex size-7 shrink-0 items-center justify-center rounded-full transition-colors",
-                  draft.trim() && !sending && !isArchived
-                    ? "bg-foreground text-background hover:opacity-90"
-                    : "bg-muted text-faint-foreground",
-                )}
-              >
-                <ArrowUp className="size-3.5" />
-              </button>
-            )}
-          </div>
+      <ChatQueue
+        tasks={queuedTasks}
+        wakeups={wakeups}
+        headStatus={pendingTask?.status}
+        onSendNow={handleSendQueuedTaskNow}
+        onEdit={handleEditQueuedTask}
+        onRemove={handleRemoveQueuedTask}
+        onClear={handleClearQueuedTasks}
+      />
 
-          <div className="mt-1.5 flex items-center justify-between px-2 text-micro text-faint-foreground">
-            <span className="truncate">{leadName}</span>
-            <span>Child issue updates flow back automatically</span>
-          </div>
-        </div>
-      </div>
+      {/* Shared Multica ChatInput — rich multiline editor, attachments, @mentions, /skills */}
+      <ChatInput
+        onSend={handleSend}
+        restoreDraftRequest={restoreDraftRequest}
+        onRestoreDraftApplied={() => setRestoreDraftRequest(null)}
+        conversationStarterRequest={conversationStarterRequest}
+        onConversationStarterApplied={() => setConversationStarterRequest(null)}
+        draftInsertRequest={draftInsertRequest}
+        onDraftInsertApplied={() => setDraftInsertRequest(null)}
+        uploadEnabled={!inputDisabled}
+        onStop={handleStop}
+        isRunning={Boolean(pendingTaskId)}
+        allowSubmitWhileRunning={pendingTask?.supports_queue === true}
+        canSteerWhileRunning={pendingTask?.can_supplement}
+        disabled={inputDisabled}
+        noAgent={!leadAgent}
+        agentArchived={isAgentArchived}
+        agentRuntimeRequired={Boolean(leadAgent && !runtimeBound)}
+        agentName={leadAgent?.name}
+        slashSkills={slashSkills}
+        contextItems={contextItems}
+        draftKeyOverride={draftKey}
+        editorKeyOverride={draftKey}
+      />
     </section>
   );
 }

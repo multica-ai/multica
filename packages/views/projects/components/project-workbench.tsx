@@ -10,14 +10,14 @@ import {
   FileText,
   FolderGit2,
   Layers,
-  Maximize2,
-  Minimize2,
+  PanelRight,
   Plus,
   RefreshCw,
   Search,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -71,7 +71,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
 
   const [rightTab, setRightTab] = useState<WorkbenchRightTab>("issues");
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
-  const [rightExpanded, setRightExpanded] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [issueSearch, setIssueSearch] = useState("");
   const [issueFilter, setIssueFilter] = useState<"all" | "active" | "done">("all");
   const [swappingLead, setSwappingLead] = useState(false);
@@ -124,8 +124,14 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
 
   const peekActions = useMemo<IssuePeekActions>(
     () => ({
-      open: (issueId) => setSelectedIssueId(issueId),
-      toggle: (issueId) => setSelectedIssueId((prev) => (prev === issueId ? null : issueId)),
+      open: (issueId) => {
+        setRightPanelOpen(true);
+        setSelectedIssueId(issueId);
+      },
+      toggle: (issueId) => {
+        setRightPanelOpen(true);
+        setSelectedIssueId((prev) => (prev === issueId ? null : issueId));
+      },
       close: () => setSelectedIssueId(null),
       publishColumns: () => {},
     }),
@@ -186,7 +192,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
     <section
       aria-label="Project workspace tabs"
       data-testid="project-workbench-right"
-      className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas"
+      className="flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-page-canvas"
     >
       {selectedIssueId ? (
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-testid="project-workbench-issue-detail">
@@ -214,22 +220,47 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               </button>
             }
             trailingActions={
-              selectedIssue ? (
-                <AppLink
-                  href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                  title="Open full page"
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                >
-                  <ArrowUpRight className="size-3.5" />
-                </AppLink>
-              ) : undefined
+              <div className="flex items-center gap-0.5">
+                {selectedIssue && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <AppLink
+                          href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
+                          aria-label="Open full page"
+                          className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                        >
+                          <ArrowUpRight className="size-3.5" />
+                        </AppLink>
+                      }
+                    />
+                    <TooltipContent side="bottom">Open full page</TooltipContent>
+                  </Tooltip>
+                )}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="secondary"
+                        size="icon-sm"
+                        data-testid="project-workbench-toggle-right-btn"
+                        aria-label="Hide project panel"
+                        onClick={() => setRightPanelOpen(false)}
+                      >
+                        <PanelRight />
+                      </Button>
+                    }
+                  />
+                  <TooltipContent side="bottom">Hide project panel</TooltipContent>
+                </Tooltip>
+              </div>
             }
           />
         </div>
       ) : (
         <>
-          {/* Cursor Project-style Soft Pill Tab Header */}
-          <header className="flex h-11 shrink-0 items-center justify-between border-b border-border/60 px-3">
+          {/* 48px Header — aligned pixel-for-pixel with left chat & IssueDetail peek */}
+          <header className="flex h-12 shrink-0 items-center justify-between border-b px-3">
             <div className="flex items-center gap-1">
               {(
                 [
@@ -252,7 +283,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                     data-testid={`project-workbench-tab-${tab.id}`}
                     onClick={() => setRightTab(tab.id)}
                     className={cn(
-                      "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors",
+                      "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors cursor-pointer",
                       active
                         ? "bg-surface-selected font-medium text-foreground"
                         : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -273,22 +304,29 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                   title="New issue"
                   data-testid="project-workbench-new-issue-btn"
                   onClick={() => openModal("create-issue", { projectId: project.id })}
-                  className="ml-0.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                  className="ml-0.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                 >
                   <Plus className="size-3.5" />
                 </button>
               )}
             </div>
 
-            <button
-              type="button"
-              title={rightExpanded ? "Restore split view" : "Expand panel"}
-              data-testid="project-workbench-expand-btn"
-              onClick={() => setRightExpanded((v) => !v)}
-              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-            >
-              {rightExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-            </button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    data-testid="project-workbench-toggle-right-btn"
+                    aria-label="Hide project panel"
+                    onClick={() => setRightPanelOpen(false)}
+                  >
+                    <PanelRight />
+                  </Button>
+                }
+              />
+              <TooltipContent side="bottom">Hide project panel</TooltipContent>
+            </Tooltip>
           </header>
 
           {/* TAB 1: ISSUES (default) */}
@@ -467,30 +505,32 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
             data-testid="project-workbench"
             className="flex h-full min-h-0 min-w-0 flex-1"
           >
-            {rightExpanded ? (
-              <div className="flex min-h-0 min-w-0 flex-1">{rightPane}</div>
-            ) : (
-              <ResizablePanelGroup
-                orientation="horizontal"
-                className="min-h-0 flex-1"
-                defaultLayout={defaultLayout}
-                onLayoutChanged={onLayoutChanged}
-              >
-                <ResizablePanel id="chat" defaultSize={48} minSize={32}>
-                  <ProjectWorkbenchChat
-                    project={project}
-                    sessionId={sessionId}
-                    onSwapLeadAgent={handleSwapLeadAgent}
-                    swappingLead={swappingLead}
-                    menu={menu}
-                  />
-                </ResizablePanel>
-                <ResizableHandle />
-                <ResizablePanel id="workspace" defaultSize={52} minSize={32}>
-                  {rightPane}
-                </ResizablePanel>
-              </ResizablePanelGroup>
-            )}
+            <ResizablePanelGroup
+              orientation="horizontal"
+              className="min-h-0 flex-1"
+              defaultLayout={rightPanelOpen ? defaultLayout : undefined}
+              onLayoutChanged={rightPanelOpen ? onLayoutChanged : undefined}
+            >
+              <ResizablePanel id="chat" defaultSize={rightPanelOpen ? 48 : 100} minSize={32}>
+                <ProjectWorkbenchChat
+                  project={project}
+                  sessionId={sessionId}
+                  onSwapLeadAgent={handleSwapLeadAgent}
+                  swappingLead={swappingLead}
+                  menu={menu}
+                  rightPanelOpen={rightPanelOpen}
+                  onToggleRightPanel={() => setRightPanelOpen((v) => !v)}
+                />
+              </ResizablePanel>
+              {rightPanelOpen && (
+                <>
+                  <ResizableHandle />
+                  <ResizablePanel id="workspace" defaultSize={52} minSize={30}>
+                    {rightPane}
+                  </ResizablePanel>
+                </>
+              )}
+            </ResizablePanelGroup>
           </div>
         </IssuePeekPreferPlainClickContext.Provider>
       </IssuePeekIdContext.Provider>
