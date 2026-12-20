@@ -402,8 +402,8 @@
     "more_properties": "更多属性",
     "view_breakdown": "查看拆解",
     "hide_breakdown": "收起拆解",
-    "expand_project": "放大项目",
-    "expand_project_tooltip": "放大到完整项目视图",
+    "expand_project": "放大",
+    "expand_project_tooltip": "放大到完整 Issues 视图",
     "restore_split": "还原双栏",
     "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图"
   }

@@ -871,12 +871,12 @@ export function CreateProjectModal({
           {pickingLeadAgent ? (
             <>
               <div className="flex items-center justify-between border-b border-border/70 px-4 py-3 shrink-0">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     data-testid="create-project-lead-picker-back"
                     onClick={() => setPickingLeadAgent(false)}
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                    className="-ml-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                     aria-label={t(($) => $.common.back)}
                   >
                     <ArrowLeft className="size-4" />
@@ -1024,7 +1024,7 @@ export function CreateProjectModal({
                               actorType="agent"
                               actorId={selectedLeadOption.agent.id}
                               size="sm"
-                              showStatusDot
+                              showStatusDot={false}
                             />
                             <div className="flex min-w-0 flex-1 items-baseline gap-2">
                               <span className="shrink-0 text-label font-medium text-foreground">

@@ -4,7 +4,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { projectProgressOptions } from "@multica/core/projects/queries";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, Project } from "@multica/core/types";
+import type { Agent, AgentRuntime, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
@@ -149,8 +149,8 @@ describe("Project Workbench 4-block redesign", () => {
     const agents = [makeAgent(1), makeAgent(2)];
     qc.setQueryData(agentListOptions("ws-1").queryKey, agents);
     qc.setQueryData(runtimeListOptions("ws-1").queryKey, [
-      { id: "rt-1", status: "online", provider: "claude" },
-      { id: "rt-2", status: "offline", provider: "codex" },
+      { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
+      { id: "rt-2", status: "offline", provider: "codex" } as unknown as AgentRuntime,
     ]);
     const onSelect = vi.fn();
 
@@ -207,10 +207,20 @@ describe("Project Workbench 4-block redesign", () => {
       archived_at: null,
     } as unknown as Project;
     qc.setQueryData(projectProgressOptions("ws-1", "proj-1").queryKey, {
-      progress: { scope: 4, completed: 1, started: 2, unstarted: 1, cancelled: 0, percent: 25 },
+      progress: {
+        unit: "issues",
+        scope: 4,
+        completed: 1,
+        started: 2,
+        unstarted: 1,
+        cancelled: 0,
+        percent: 25,
+      },
       history: [],
       forecast: null,
-      by_assignee: [{ assignee_type: "member", assignee_id: "user-1", completed: 1, scope: 4 }],
+      by_assignee: [
+        { assignee_type: "member", assignee_id: "user-1", completed: 1, started: 2, scope: 4 },
+      ],
       by_label: [],
     });
 

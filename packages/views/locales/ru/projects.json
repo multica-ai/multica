@@ -432,8 +432,8 @@
     "more_properties": "Другие свойства",
     "view_breakdown": "Показать разбивку",
     "hide_breakdown": "Скрыть разбивку",
-    "expand_project": "Развернуть проект",
-    "expand_project_tooltip": "Развернуть в полный вид проекта",
+    "expand_project": "Развернуть",
+    "expand_project_tooltip": "Развернуть задачи на весь экран",
     "restore_split": "Вернуть две колонки",
     "restore_split_tooltip": "Вернуться к двухколоночному виду с чатом Lead Agent"
   }

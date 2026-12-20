@@ -412,8 +412,8 @@
     "more_properties": "Plus de propriétés",
     "view_breakdown": "Voir le détail",
     "hide_breakdown": "Masquer le détail",
-    "expand_project": "Agrandir le projet",
-    "expand_project_tooltip": "Afficher la vue projet complète",
+    "expand_project": "Agrandir",
+    "expand_project_tooltip": "Afficher les tickets en plein écran",
     "restore_split": "Rétablir la vue scindée",
     "restore_split_tooltip": "Revenir à la vue scindée avec le chat du Lead Agent"
   }

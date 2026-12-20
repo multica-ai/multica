@@ -142,7 +142,7 @@ export function LeadAgentSelectorList({
           onSelect(item.agent.id);
         }}
         className={cn(
-          "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer",
+          "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors cursor-pointer",
           selected ? "bg-surface-selected" : "hover:bg-surface-hover",
         )}
       >
@@ -160,9 +160,9 @@ export function LeadAgentSelectorList({
 
   return (
     <div className="flex flex-col">
-      <div className="border-b border-border/70 px-3 py-2">
+      <div className="border-b border-border/70 px-4 py-2">
         <div className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-1.5 size-3.5 text-faint-foreground" />
+          <Search className="pointer-events-none absolute left-0 size-3.5 text-faint-foreground" />
           <input
             type="text"
             autoFocus={autoFocusSearch}
@@ -170,27 +170,27 @@ export function LeadAgentSelectorList({
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t(($) => $.workbench.lead_picker_search)}
             data-testid="lead-agent-picker-search"
-            className="h-7 w-full bg-transparent pl-7 pr-2 text-caption text-foreground placeholder:text-faint-foreground focus:outline-none"
+            className="h-7 w-full bg-transparent pl-6 pr-2 text-caption text-foreground placeholder:text-faint-foreground focus:outline-none"
           />
         </div>
       </div>
 
       <div className={cn("overflow-y-auto px-2 py-2", listMaxHeightClassName)}>
         {filtered.length === 0 ? (
-          <div className="px-3 py-6 text-center text-caption text-muted-foreground">
+          <div className="px-2 py-6 text-center text-caption text-muted-foreground">
             {t(($) => $.workbench.lead_picker_empty)}
           </div>
         ) : recentOptions.length > 0 ? (
           <div className="space-y-3">
             <div className="space-y-0.5">
-              <div className="px-2.5 pb-1 text-micro font-medium text-muted-foreground">
+              <div className="px-2 pb-1 text-micro font-medium text-muted-foreground">
                 {t(($) => $.workbench.lead_picker_recent)}
               </div>
               {recentOptions.map(renderRow)}
             </div>
             {otherOptions.length > 0 && (
               <div className="space-y-0.5">
-                <div className="px-2.5 pb-1 text-micro font-medium text-muted-foreground">
+                <div className="px-2 pb-1 text-micro font-medium text-muted-foreground">
                   {t(($) => $.workbench.lead_picker_others)}
                 </div>
                 {otherOptions.map(renderRow)}
@@ -203,7 +203,7 @@ export function LeadAgentSelectorList({
       </div>
 
       {(onCreateAgent || options.length > 0) && (
-        <div className="flex items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-t border-border/70 px-4 py-2.5">
           {onCreateAgent ? (
             <button
               type="button"

@@ -402,8 +402,8 @@
     "more_properties": "更多屬性",
     "view_breakdown": "檢視拆解",
     "hide_breakdown": "收起拆解",
-    "expand_project": "放大專案",
-    "expand_project_tooltip": "放大至完整專案檢視",
+    "expand_project": "放大",
+    "expand_project_tooltip": "放大至完整 Issues 檢視",
     "restore_split": "還原雙欄",
     "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視"
   }

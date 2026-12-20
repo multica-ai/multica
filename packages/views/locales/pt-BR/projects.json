@@ -412,8 +412,8 @@
     "more_properties": "Mais propriedades",
     "view_breakdown": "Ver detalhamento",
     "hide_breakdown": "Ocultar detalhamento",
-    "expand_project": "Expandir projeto",
-    "expand_project_tooltip": "Expandir para a visualização completa do projeto",
+    "expand_project": "Expandir",
+    "expand_project_tooltip": "Expandir issues para a visualização completa",
     "restore_split": "Restaurar divisão",
     "restore_split_tooltip": "Voltar para a visualização dividida com o chat do Lead Agent"
   }

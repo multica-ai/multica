@@ -120,13 +120,13 @@ export function ProjectWorkbenchLeadPicker({
         >
           {pickingInAdopt ? (
             <>
-              <div className="flex items-center gap-2 border-b border-border/70 px-3 py-2.5">
+              <div className="flex items-center gap-2 border-b border-border/70 px-4 py-2.5">
                 <button
                   type="button"
                   data-testid="adopt-lead-picker-back"
                   onClick={() => setPickingInAdopt(false)}
                   aria-label={t(($) => $.workbench.lead_picker_back)}
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                  className="-ml-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                 >
                   <ArrowLeft className="size-3.5" />
                 </button>
@@ -167,7 +167,7 @@ export function ProjectWorkbenchLeadPicker({
                       actorType="agent"
                       actorId={selectedAdoptOption.agent.id}
                       size="sm"
-                      showStatusDot
+                      showStatusDot={false}
                     />
                     <span className="truncate text-label font-medium text-foreground">
                       {selectedAdoptOption.agent.name}
@@ -287,7 +287,7 @@ export function ProjectWorkbenchLeadPicker({
         <ChevronDown className="size-3 text-faint-foreground" />
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="w-[320px] gap-0 overflow-hidden p-0">
-        <div className="border-b border-border/70 px-3 py-2 text-micro font-medium text-muted-foreground">
+        <div className="border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
           {t(($) => $.workbench.lead_swap_hint)}
         </div>
         <LeadAgentSelectorList

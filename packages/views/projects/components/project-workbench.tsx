@@ -18,8 +18,6 @@ import {
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
-import { Separator } from "@multica/ui/components/ui/separator";
-import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import {
   ResizableHandle,
@@ -66,7 +64,6 @@ import { PAGE_GUTTER } from "../../layout/page-header";
 import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
-import { ProjectOverviewHeader } from "./project-overview";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
@@ -83,7 +80,6 @@ export const PROJECT_WORKBENCH_LAYOUT_ID = "multica_project_workbench_layout";
 const WORKBENCH_HIDDEN_FILTER_FIELDS: readonly NegatableFilterDimension[] = ["project"];
 const WORKBENCH_ISSUE_BASELINE = baselineFromQuery({});
 const FULL_PROJECT_MODES = ["list", "board", "table", "swimlane", "gantt"] as const;
-const FULL_TAB_TRIGGER_CLASS = "h-full rounded-none px-2.5";
 
 function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
   return createScopedIssueViewStore({
@@ -232,11 +228,11 @@ function WorkbenchIssuesToolbar({
 }
 
 /**
- * Dual-pane Project Workbench V0 (MUL-11612) with Expand Project ↔ Restore split:
+ * Dual-pane Project Workbench V0 (MUL-11612) with Issues-only Expand ↔ Restore split:
  * - Default dual-pane: Left 1:1 Lead Agent chat | Right Overview + compact List-only Issues
- * - Expanded full mode: Hides chat pane, restores full native Project view
- *   (Overview with inline properties + Progress, or Issues with List/Board/Table/Swimlane/Gantt),
- *   remembering each project's full-view mode preference and offering Restore split in-place.
+ * - Expanded full mode (Issues only): Hides chat pane, restores full native Project Issues
+ *   (List / Board / Table / Swimlane / Gantt), remembering each project's view mode preference
+ *   and offering Restore split in-place to return to dual-pane.
  */
 export function ProjectWorkbench({
   project,
@@ -297,7 +293,7 @@ export function ProjectWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
-  const handleExpandProject = useCallback(() => {
+  const handleExpandIssues = useCallback(() => {
     const hasPersistedSurface = Boolean(
       getIssueSurfaceViewStateRegistrySnapshot()[fullScopeKey],
     );
@@ -307,6 +303,8 @@ export function ProjectWorkbench({
       hasPersistedSurface ? filters : { ...filters, viewMode: "list" },
     );
     setSelectedIssueId(null);
+    setRightTab("issues");
+    saveWorkbenchTab(project.id, "issues");
     setExpanded(true);
     saveWorkbenchExpanded(project.id, true);
   }, [fullScopeKey, project.id, workbenchIssueStore]);
@@ -314,6 +312,8 @@ export function ProjectWorkbench({
   const handleRestoreSplit = useCallback(() => {
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
     workbenchIssueStore.setState(extractFilterSnapshot(fullStore.getState()));
+    setRightTab("issues");
+    saveWorkbenchTab(project.id, "issues");
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
@@ -447,39 +447,8 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
-  // Expanded full-width mode: hides chat pane, preserves workspace nav, offers Restore split in-place.
+  // Expanded full-width mode: Issues-only native surface (no Overview tab), with Restore split in-place.
   if (expanded) {
-    const fullProjectTabs = (
-      <Tabs
-        value={rightTab}
-        onValueChange={(value) => handleSelectTab(value as WorkbenchRightTab)}
-        className="min-w-0 self-stretch"
-      >
-        <TabsList
-          variant="line"
-          className="min-w-0 max-w-full justify-start gap-0 overflow-x-auto p-0 group-data-horizontal/tabs:h-full"
-        >
-          <TabsTrigger
-            value="overview"
-            data-testid="project-workbench-tab-overview"
-            className={FULL_TAB_TRIGGER_CLASS}
-          >
-            {t(($) => $.workbench.tab_overview)}
-          </TabsTrigger>
-          <TabsTrigger
-            value="issues"
-            data-testid="project-workbench-tab-issues"
-            className={FULL_TAB_TRIGGER_CLASS}
-          >
-            {t(($) => $.workbench.tab_issues)}
-            {totalIssueCount > 0 && (
-              <span className="tabular-nums text-muted-foreground">{totalIssueCount}</span>
-            )}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-    );
-
     const restoreSplitButton = (
       <Tooltip>
         <TooltipTrigger
@@ -523,78 +492,34 @@ export function ProjectWorkbench({
         data-testid="project-workbench-expanded"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-page-canvas"
       >
-        {rightTab === "overview" ? (
-          <>
-            <ProjectOverviewHeader
-              project={project}
-              tabs={fullProjectTabs}
-              menu={menu}
-              badge={isArchived ? <ArchivedProjectTag /> : undefined}
-              trailing={
-                <div className="flex items-center gap-1.5">
-                  {!isArchived && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-testid="project-workbench-new-issue-btn"
-                      onClick={() => openModal("create-issue", { project_id: project.id })}
-                      className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
-                    >
-                      <Plus className="size-3.5" />
-                      <span>{t(($) => $.workbench.new_issue)}</span>
-                    </Button>
-                  )}
-                  <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-center" />
-                  {restoreSplitButton}
-                </div>
-              }
-            />
-            {isArchived && (
-              <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                <ArchivedProjectNotice project={project} />
-              </div>
-            )}
-            <ProjectWorkbenchOverview
-              project={project}
-              onUpdate={onUpdate}
-              onStatusChange={onStatusChange}
-              onOpenWorkflow={onOpenWorkflow}
-              onBreakdownFilter={handleBreakdownFilter}
-              expanded
-            />
-          </>
-        ) : (
-          <IssueSurface
-            scope={issueScope}
-            modes={[...FULL_PROJECT_MODES]}
-            allowCreate={!isArchived}
-            search={issueSearch}
-            renderHeader={({ controller }) => (
-              <>
-                <IssueViewHeader
-                  controller={controller}
-                  base={{ kind: "project", project }}
-                  baseBadge={isArchived ? <ArchivedProjectTag /> : undefined}
-                  hideCreate={isArchived}
-                  afterTitle={fullProjectTabs}
-                  baseMenu={menu}
-                  trailing={
-                    <div className="flex items-center gap-1.5">
-                      {searchChip}
-                      {restoreSplitButton}
-                    </div>
-                  }
-                />
-                {isArchived && (
-                  <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                    <ArchivedProjectNotice project={project} />
+        <IssueSurface
+          scope={issueScope}
+          modes={[...FULL_PROJECT_MODES]}
+          allowCreate={!isArchived}
+          search={issueSearch}
+          renderHeader={({ controller }) => (
+            <>
+              <IssueViewHeader
+                controller={controller}
+                base={{ kind: "project", project }}
+                baseBadge={isArchived ? <ArchivedProjectTag /> : undefined}
+                hideCreate={isArchived}
+                baseMenu={menu}
+                trailing={
+                  <div className="flex items-center gap-1.5">
+                    {searchChip}
+                    {restoreSplitButton}
                   </div>
-                )}
-              </>
-            )}
-          />
-        )}
+                }
+              />
+              {isArchived && (
+                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+                  <ArchivedProjectNotice project={project} />
+                </div>
+              )}
+            </>
+          )}
+        />
       </div>
     );
   }
@@ -661,7 +586,7 @@ export function ProjectWorkbench({
         inert={Boolean(selectedIssueId) || undefined}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        {/* 48px Header — Overview + Issues | + New issue + Expand project */}
+        {/* 48px Header — Overview + Issues | + New issue (+ Expand on Issues tab only) */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
           <div className="flex min-w-0 items-center gap-1">
             {(
@@ -727,29 +652,31 @@ export function ProjectWorkbench({
               </Tooltip>
             )}
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    data-testid="project-workbench-expand-btn"
-                    aria-label={t(($) => $.workbench.expand_project)}
-                    onClick={handleExpandProject}
-                    className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
-                  >
-                    <Maximize2 className="size-3.5" />
-                    <span className="hidden @min-[480px]/workbench-right:inline">
-                      {t(($) => $.workbench.expand_project)}
-                    </span>
-                  </Button>
-                }
-              />
-              <TooltipContent side="bottom">
-                {t(($) => $.workbench.expand_project_tooltip)}
-              </TooltipContent>
-            </Tooltip>
+            {rightTab === "issues" && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="project-workbench-expand-btn"
+                      aria-label={t(($) => $.workbench.expand_project)}
+                      onClick={handleExpandIssues}
+                      className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
+                    >
+                      <Maximize2 className="size-3.5" />
+                      <span className="hidden @min-[480px]/workbench-right:inline">
+                        {t(($) => $.workbench.expand_project)}
+                      </span>
+                    </Button>
+                  }
+                />
+                <TooltipContent side="bottom">
+                  {t(($) => $.workbench.expand_project_tooltip)}
+                </TooltipContent>
+              </Tooltip>
+            )}
           </div>
         </header>
 

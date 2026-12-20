@@ -6,8 +6,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   RefreshCw,
+  User,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -35,6 +35,7 @@ import type {
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ContentEditor, type ContentEditorRef } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
+import { ObjectSection } from "../../layout/object-page";
 import { ProjectWorkflowControl } from "../../workflows/project-workflow-row";
 import { useT } from "../../i18n";
 import {
@@ -54,11 +55,13 @@ import {
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
+/** Shared trigger style for all inline core properties so font size, height, and hover match pixel-for-pixel. */
 const INLINE_PROPERTY_TRIGGER =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-caption text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
 
+/** Shared trigger style for properties inside the collapsible More properties 2-column grid. */
 const GRID_PROPERTY_TRIGGER =
-  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption text-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "-ml-1.5 inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
 
 interface ProjectWorkbenchOverviewProps {
   project: Project;
@@ -66,17 +69,15 @@ interface ProjectWorkbenchOverviewProps {
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
   onBreakdownFilter: (filter: BreakdownFilter) => void;
-  /** Full-width expanded view allows a slightly wider reading column. */
-  expanded?: boolean;
 }
 
 /**
- * Unified Project Overview shared by dual-pane and expanded full-width modes:
- * - Title + inline core properties (Status, Project Lead, Due date)
- * - Collapsible "More properties" 2-column grid (Priority, Start date, Access, Workflow)
+ * Project Overview in the workbench right pane:
+ * - Title + flush-left inline core properties (Status, Project Lead, Due date) + More properties toggle
+ * - Collapsible More properties 2-column grid (Priority, Start date, Access, Workflow)
  * - Living Markdown Overview editor with optimistic-concurrency conflict guard
- * - Bottom Resources + Progress sections (with inline "View breakdown >" toggle)
- * - No persistent properties sidebar and no "Recent activity" block.
+ * - Bottom Resources + Progress sections (both using native ObjectSection for identical heading/chevron rhythm)
+ * - No persistent properties sidebar and no Recent activity block.
  */
 export function ProjectWorkbenchOverview({
   project,
@@ -84,7 +85,6 @@ export function ProjectWorkbenchOverview({
   onStatusChange,
   onOpenWorkflow,
   onBreakdownFilter,
-  expanded = false,
 }: ProjectWorkbenchOverviewProps) {
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
@@ -96,7 +96,6 @@ export function ProjectWorkbenchOverview({
   const formatRelativeDate = useFormatRelativeDate();
 
   const [morePropertiesOpen, setMorePropertiesOpen] = useState(false);
-  const [progressOpen, setProgressOpen] = useState(true);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [overviewConflict, setOverviewConflict] = useState<{
     currentRevision: number;
@@ -143,113 +142,119 @@ export function ProjectWorkbenchOverview({
   return (
     <div
       data-testid="project-workbench-overview"
-      className="@container/workbench-overview min-h-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-gutter:stable_both-edges]"
+      className="@container/workbench-overview min-h-0 flex-1 overflow-y-auto px-6 py-6 [scrollbar-gutter:stable_both-edges]"
     >
-      <div className={cn("mx-auto space-y-5", expanded ? "max-w-3xl" : "max-w-2xl")}>
-        {/* Title + Inline Core Properties */}
-        <div className="space-y-2.5">
+      <div className="mx-auto max-w-2xl space-y-6">
+        {/* Title + Flush-Left Core Properties Strip */}
+        <div className="space-y-2 border-b border-border/60 pb-4">
           <h2 className="text-title font-semibold tracking-tight text-foreground">
             {project.title}
           </h2>
 
+          {/* -mx-1.5 aligns the inner text/glyph of both the first item and any
+              wrapped More properties toggle flush with the project title above. */}
           <div
             data-testid="project-overview-core-properties"
-            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border/60 pb-3"
+            className="-mx-1.5 flex flex-wrap items-center gap-x-1 gap-y-1"
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {/* Status */}
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid="project-overview-status-trigger"
-                      className={INLINE_PROPERTY_TRIGGER}
-                    >
-                      <span
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          PROJECT_STATUS_CONFIG[project.status].dotColor,
-                        )}
-                      />
-                      <span className="truncate font-medium">
-                        {statusLabels[project.status]}
-                      </span>
-                    </button>
-                  }
-                />
-                <DropdownMenuContent align="start" className="w-44">
-                  {PROJECT_STATUS_ORDER.map((s) => (
-                    <DropdownMenuItem
-                      key={s}
-                      onClick={() => onStatusChange(s as ProjectStatus)}
-                    >
-                      <span
-                        className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)}
-                      />
-                      <span>{statusLabels[s]}</span>
-                      {s === project.status && <Check className="ml-auto h-3.5 w-3.5" />}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <span className="text-border select-none" aria-hidden="true">
-                ·
-              </span>
-
-              {/* Project Lead (independent of Lead Agent) */}
-              <ProjectLeadPicker
-                project={project}
-                handleUpdate={onUpdate}
-                renderTrigger={(leadName) => (
+            {/* Status */}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
                   <button
                     type="button"
-                    data-testid="project-overview-lead-trigger"
+                    data-testid="project-overview-status-trigger"
                     className={INLINE_PROPERTY_TRIGGER}
                   >
-                    {project.lead_type && project.lead_id ? (
-                      <>
-                        <ActorAvatar
-                          actorType={project.lead_type}
-                          actorId={project.lead_id}
-                          size="xs"
-                          showStatusDot
-                        />
-                        <span className="max-w-[140px] truncate">{leadName}</span>
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        {t(($) => $.lead.no_lead)}
-                      </span>
-                    )}
+                    <span
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        PROJECT_STATUS_CONFIG[project.status].dotColor,
+                      )}
+                    />
+                    <span className="truncate font-medium">
+                      {statusLabels[project.status]}
+                    </span>
                   </button>
-                )}
+                }
               />
+              <DropdownMenuContent align="start" className="w-44">
+                {PROJECT_STATUS_ORDER.map((s) => (
+                  <DropdownMenuItem
+                    key={s}
+                    onClick={() => onStatusChange(s as ProjectStatus)}
+                  >
+                    <span
+                      className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)}
+                    />
+                    <span>{statusLabels[s]}</span>
+                    {s === project.status && <Check className="ml-auto h-3.5 w-3.5" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-              <span className="text-border select-none" aria-hidden="true">
-                ·
-              </span>
+            {/* Project Lead (independent of Lead Agent) */}
+            <ProjectLeadPicker
+              project={project}
+              handleUpdate={onUpdate}
+              renderTrigger={(leadName) => (
+                <button
+                  type="button"
+                  data-testid="project-overview-lead-trigger"
+                  className={INLINE_PROPERTY_TRIGGER}
+                >
+                  {project.lead_type && project.lead_id ? (
+                    <>
+                      <ActorAvatar
+                        actorType={project.lead_type}
+                        actorId={project.lead_id}
+                        size="xs"
+                        showStatusDot
+                      />
+                      <span className="max-w-[140px] truncate">{leadName}</span>
+                    </>
+                  ) : (
+                    <>
+                      <User className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="text-muted-foreground">{t(($) => $.lead.no_lead)}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            />
 
-              {/* Due date */}
-              <div className="inline-flex h-7 items-center rounded-md px-1.5 hover:bg-surface-hover">
-                <ProjectDueDatePicker dueDate={project.due_date} onUpdate={onUpdate} />
-              </div>
-            </div>
+            {/* Due date — triggerRender enforces identical text-caption + h-7 rhythm */}
+            <ProjectDueDatePicker
+              dueDate={project.due_date}
+              onUpdate={onUpdate}
+              triggerRender={
+                <button
+                  type="button"
+                  data-testid="project-overview-due-date-trigger"
+                  className={INLINE_PROPERTY_TRIGGER}
+                />
+              }
+            />
 
             <button
               type="button"
               data-testid="project-overview-more-properties-toggle"
               aria-expanded={morePropertiesOpen}
               onClick={() => setMorePropertiesOpen((prev) => !prev)}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              className={cn(
+                INLINE_PROPERTY_TRIGGER,
+                "ml-auto shrink-0 text-muted-foreground hover:text-foreground",
+              )}
             >
               <span>{t(($) => $.workbench.more_properties)}</span>
-              {morePropertiesOpen ? (
-                <ChevronUp className="size-3.5" />
-              ) : (
-                <ChevronDown className="size-3.5" />
-              )}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  morePropertiesOpen && "rotate-180",
+                )}
+              />
             </button>
           </div>
 
@@ -257,74 +262,80 @@ export function ProjectWorkbenchOverview({
           {morePropertiesOpen && (
             <div
               data-testid="project-overview-more-properties-panel"
-              className="grid grid-cols-1 gap-x-6 gap-y-2.5 rounded-lg border border-border/70 bg-surface/50 px-3.5 py-3 @min-[480px]/workbench-overview:grid-cols-2"
+              className="mt-1 grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
             >
               {/* Priority */}
-              <div className="flex min-h-7 items-center gap-3">
-                <span className="w-20 shrink-0 text-caption text-muted-foreground">
+              <div className="flex min-h-8 items-center gap-3 text-caption">
+                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
                   {t(($) => $.table.priority)}
                 </span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <button type="button" className={GRID_PROPERTY_TRIGGER}>
-                        <PriorityIcon priority={project.priority} />
-                        <span className="truncate">{priorityLabels[project.priority]}</span>
-                      </button>
-                    }
-                  />
-                  <DropdownMenuContent align="start" className="w-44">
-                    {PROJECT_PRIORITY_ORDER.map((p) => (
-                      <DropdownMenuItem
-                        key={p}
-                        onClick={() => onUpdate({ priority: p as ProjectPriority })}
-                      >
-                        <PriorityIcon priority={p} />
-                        <span>{priorityLabels[p]}</span>
-                        {p === project.priority && <Check className="ml-auto h-3.5 w-3.5" />}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <div className="flex min-w-0 flex-1 items-center">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button type="button" className={GRID_PROPERTY_TRIGGER}>
+                          <PriorityIcon priority={project.priority} />
+                          <span className="truncate">{priorityLabels[project.priority]}</span>
+                        </button>
+                      }
+                    />
+                    <DropdownMenuContent align="start" className="w-44">
+                      {PROJECT_PRIORITY_ORDER.map((p) => (
+                        <DropdownMenuItem
+                          key={p}
+                          onClick={() => onUpdate({ priority: p as ProjectPriority })}
+                        >
+                          <PriorityIcon priority={p} />
+                          <span>{priorityLabels[p]}</span>
+                          {p === project.priority && <Check className="ml-auto h-3.5 w-3.5" />}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
 
               {/* Start date */}
-              <div className="flex min-h-7 items-center gap-3">
-                <span className="w-20 shrink-0 text-caption text-muted-foreground">
+              <div className="flex min-h-8 items-center gap-3 text-caption">
+                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
                   {t(($) => $.detail.prop_start_date)}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <ProjectStartDatePicker startDate={project.start_date} onUpdate={onUpdate} />
+                <div className="flex min-w-0 flex-1 items-center">
+                  <ProjectStartDatePicker
+                    startDate={project.start_date}
+                    onUpdate={onUpdate}
+                    triggerRender={<button type="button" className={GRID_PROPERTY_TRIGGER} />}
+                  />
                 </div>
               </div>
 
               {/* Access */}
-              <div className="flex min-h-7 items-center gap-3">
-                <span className="w-20 shrink-0 text-caption text-muted-foreground">
+              <div className="flex min-h-8 items-center gap-3 text-caption">
+                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
                   {t(($) => $.access.label)}
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 items-center">
                   <ProjectAccessControl project={project} />
                 </div>
               </div>
 
               {/* Workflow */}
-              <div className="flex min-h-7 items-center gap-3">
-                <span className="w-20 shrink-0 text-caption text-muted-foreground">
+              <div className="flex min-h-8 items-center gap-3 text-caption">
+                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
                   {tIssues(($) => $.workflows.project.label)}
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 items-center">
                   <ProjectWorkflowControl project={project} onOpen={onOpenWorkflow} />
                 </div>
               </div>
 
               {/* Archived (when applicable) */}
               {project.archived_at && (
-                <div className="flex min-h-7 items-center gap-3 @min-[480px]/workbench-overview:col-span-2">
-                  <span className="w-20 shrink-0 text-caption text-muted-foreground">
+                <div className="flex min-h-8 items-center gap-3 text-caption @min-[460px]/workbench-overview:col-span-2">
+                  <span className="w-[72px] shrink-0 truncate text-muted-foreground">
                     {t(($) => $.archive.prop_label)}
                   </span>
-                  <div className="flex min-w-0 items-center gap-1.5 text-caption text-foreground">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
                     <span className="tabular-nums">
                       {formatRelativeDate(project.archived_at)}
                     </span>
@@ -404,8 +415,8 @@ export function ProjectWorkbenchOverview({
           </div>
         </div>
 
-        {/* Bottom Section 1: Resources */}
-        <div className="border-t border-border/60 pt-4">
+        {/* Bottom Section 1: Resources (native ObjectSection) */}
+        <div className="border-t border-border/60 pt-5">
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
@@ -413,49 +424,40 @@ export function ProjectWorkbenchOverview({
           />
         </div>
 
-        {/* Bottom Section 2: Progress + View breakdown */}
+        {/* Bottom Section 2: Progress + View breakdown (native ObjectSection — pixel-identical heading to Resources) */}
         <div
           data-testid="project-overview-progress-section"
-          className="border-t border-border/60 pt-4 space-y-3"
+          className="border-t border-border/60 pt-5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              aria-expanded={progressOpen}
-              onClick={() => setProgressOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-label font-medium text-foreground transition-colors hover:text-foreground/80 cursor-pointer"
-            >
-              {progressOpen ? (
-                <ChevronDown className="size-3.5 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-              )}
-              <span>{t(($) => $.detail.section_progress)}</span>
-            </button>
-
-            {progressOpen && progress.scope > 0 && (
-              <button
-                type="button"
-                data-testid="project-overview-breakdown-toggle"
-                aria-expanded={breakdownOpen}
-                onClick={() => setBreakdownOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-caption text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
-              >
-                <span>
-                  {breakdownOpen
-                    ? t(($) => $.workbench.hide_breakdown)
-                    : t(($) => $.workbench.view_breakdown)}
-                </span>
-                {breakdownOpen ? (
-                  <ChevronDown className="size-3.5" />
-                ) : (
-                  <ChevronRight className="size-3.5" />
-                )}
-              </button>
-            )}
-          </div>
-
-          {progressOpen && (
+          <ObjectSection
+            collapsible
+            defaultOpen
+            title={t(($) => $.detail.section_progress)}
+            action={
+              progress.scope > 0 ? (
+                <button
+                  type="button"
+                  data-testid="project-overview-breakdown-toggle"
+                  aria-expanded={breakdownOpen}
+                  onClick={() => setBreakdownOpen((prev) => !prev)}
+                  className="-mr-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground cursor-pointer"
+                >
+                  <span>
+                    {breakdownOpen
+                      ? t(($) => $.workbench.hide_breakdown)
+                      : t(($) => $.workbench.view_breakdown)}
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn(
+                      "!size-3 shrink-0 stroke-[2.5] transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                      breakdownOpen && "rotate-90",
+                    )}
+                  />
+                </button>
+              ) : undefined
+            }
+          >
             <div className="space-y-4">
               <ProjectProgressSection project={project} readOnly={isArchived} />
               {breakdownOpen && (
@@ -467,7 +469,7 @@ export function ProjectWorkbenchOverview({
                 </div>
               )}
             </div>
-          )}
+          </ObjectSection>
         </div>
       </div>
     </div>

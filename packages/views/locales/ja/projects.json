@@ -402,8 +402,8 @@
     "more_properties": "その他のプロパティ",
     "view_breakdown": "内訳を表示",
     "hide_breakdown": "内訳を隠す",
-    "expand_project": "プロジェクトを拡大",
-    "expand_project_tooltip": "フルプロジェクトビューに拡大",
+    "expand_project": "拡大",
+    "expand_project_tooltip": "Issues をフルビューに拡大",
     "restore_split": "分割表示に戻す",
     "restore_split_tooltip": "Lead Agent チャットとの分割表示に戻る"
   }

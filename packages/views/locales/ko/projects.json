@@ -402,8 +402,8 @@
     "more_properties": "추가 속성",
     "view_breakdown": "세부 내역 보기",
     "hide_breakdown": "세부 내역 숨기기",
-    "expand_project": "프로젝트 확대",
-    "expand_project_tooltip": "전체 프로젝트 보기로 확대",
+    "expand_project": "확대",
+    "expand_project_tooltip": "이슈를 전체 보기로 확대",
     "restore_split": "분할 보기 복원",
     "restore_split_tooltip": "Lead Agent 채팅과의 분할 보기로 돌아가기"
   }
