@@ -237,6 +237,7 @@ import type {
   PluginPreviewRequest,
   PluginInstallRequest,
   PluginConfigRequest,
+  GitHubPullRequestDiffPage,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
   IssueEnvironmentAction,
@@ -614,6 +615,7 @@ import {
   EMPTY_LIST_PROPERTIES_RESPONSE,
   EMPTY_ISSUE_PROPERTIES_RESPONSE,
   EMPTY_ISSUE_PULL_REQUESTS_RESPONSE,
+  GitHubPullRequestDiffPageSchema,
   IssuePullRequestsResponseSchema,
   EMPTY_ISSUE_ENVIRONMENTS_RESPONSE,
   IssueEnvironmentsResponseSchema,
@@ -6426,6 +6428,31 @@ export class ApiClient {
       EMPTY_ISSUE_PULL_REQUESTS_RESPONSE,
       { endpoint: "GET /api/issues/:id/pull-requests" },
     );
+  }
+
+  async listIssuePullRequestFiles(
+    workspaceId: string,
+    issueId: string,
+    pullRequestId: string,
+    options: { page: number; headSha: string; baseSha?: string; signal?: AbortSignal },
+  ): Promise<GitHubPullRequestDiffPage> {
+    const search = new URLSearchParams({ page: String(options.page), head_sha: options.headSha });
+    if (options.baseSha) search.set("base_sha", options.baseSha);
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${issueId}/pull-requests/${pullRequestId}/files?${search}`,
+      {
+        headers: workspaceHeader({ workspaceId }),
+        signal: options.signal,
+      },
+    );
+    const parsed = parseWithFallback<GitHubPullRequestDiffPage | null>(
+      raw,
+      GitHubPullRequestDiffPageSchema,
+      null,
+      { endpoint: "GET /api/issues/:id/pull-requests/:prId/files" },
+    );
+    if (!parsed) throw new Error("Could not load pull request changes");
+    return parsed;
   }
 
   /** Environments the issue's runs started, live ones plus recently ended. */

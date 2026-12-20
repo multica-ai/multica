@@ -23,6 +23,7 @@ vi.mock("@multica/core/github/queries", async () => {
 });
 
 const apiMock = vi.hoisted(() => ({
+  listIssuePullRequestFiles: vi.fn(),
   unlinkIssuePullRequest: vi.fn(),
   linkIssuePullRequest: vi.fn(),
   setIssuePRAutoComplete: vi.fn(),
@@ -104,6 +105,28 @@ async function waitForRender() {
 describe("PullRequestList sidebar rows", () => {
   beforeEach(() => {
     mockAutoComplete = null;
+  });
+
+  it("loads changes only after opening a supported GitHub PR, keeping the external link", async () => {
+    mockPRs = [
+      makePR({ diff_head_sha: "revision" }),
+      makePR({ id: "old-server" }),
+      makePR({ id: "other", provider: "gitlab", diff_head_sha: "revision" }),
+    ];
+    apiMock.listIssuePullRequestFiles.mockResolvedValue({
+      base_sha: "base", base_ref: "main", head_sha: "revision", head_ref: "feat/x",
+      files: [{ filename: "logo.png", status: "added", additions: 0, deletions: 0 }],
+    });
+    renderList();
+    const open = await screen.findByRole("button", { name: "View changes" });
+    expect(apiMock.listIssuePullRequestFiles).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("pull-request-row")[0]).toHaveAttribute("href", "https://example.test/pr/1");
+    fireEvent.click(open);
+    expect(await screen.findByText(/No text patch available/)).toBeInTheDocument();
+    expect(apiMock.listIssuePullRequestFiles).toHaveBeenCalledWith(
+      "ws-1", "issue-1", "pr-1", expect.objectContaining({ page: 1, headSha: "revision" }),
+    );
+    expect(screen.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://example.test/pr/1");
   });
 
   const verdict = () => screen.getByTestId("pull-request-verdict");

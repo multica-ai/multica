@@ -168,6 +168,27 @@ export interface GitHubPullRequest {
   additions?: number;
   deletions?: number;
   changed_files?: number;
+  /** GitHub head revision available to the file diff endpoint. */
+  diff_head_sha?: string;
+}
+
+export interface GitHubDiffFile {
+  filename: string;
+  previous_filename?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
+
+export interface GitHubPullRequestDiffPage {
+  base_sha: string;
+  base_ref: string;
+  head_sha: string;
+  head_ref: string;
+  files: GitHubDiffFile[];
+  next_page?: number;
+  truncated?: boolean;
 }
 
 /** One issue -> PR link as issue cards, list rows and table cells render it.

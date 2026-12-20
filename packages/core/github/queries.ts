@@ -8,6 +8,8 @@ export const githubKeys = {
   repositories: (wsId: string, installationId: string) =>
     [...githubKeys.all(wsId), "installations", installationId, "repositories"] as const,
   pullRequests: (issueId: string) => ["github", "pull-requests", issueId] as const,
+  pullRequestDiff: (wsId: string, issueId: string, prId: string, headSha: string) =>
+    [...githubKeys.all(wsId), "pull-request-diff", issueId, prId, headSha] as const,
   /** Shares the `pullRequests` prefix; realtime sync and link/unlink refresh
    *  it by its own key. */
   pullRequestSummaries: (wsId: string) => ["github", "pull-requests", "summaries", wsId] as const,
@@ -64,4 +66,26 @@ export const issuePullRequestsOptions = (issueId: string) =>
     queryKey: githubKeys.pullRequests(issueId),
     queryFn: () => api.listIssuePullRequests(issueId),
     enabled: !!issueId,
+  });
+
+export const pullRequestDiffOptions = (
+  wsId: string,
+  issueId: string,
+  prId: string,
+  headSha: string,
+) =>
+  infiniteQueryOptions({
+    queryKey: githubKeys.pullRequestDiff(wsId, issueId, prId, headSha),
+    queryFn: ({ pageParam, signal }) =>
+      api.listIssuePullRequestFiles(wsId, issueId, prId, { ...pageParam, headSha, signal }),
+    initialPageParam: { page: 1 } as { page: number; baseSha?: string },
+    getNextPageParam: (lastPage, _pages, lastPageParam) =>
+      lastPage.next_page !== undefined && lastPage.next_page > lastPageParam.page
+        ? { page: lastPage.next_page, baseSha: lastPage.base_sha }
+        : undefined,
+    enabled: !!wsId && !!issueId && !!prId && !!headSha,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    meta: { persist: false },
   });

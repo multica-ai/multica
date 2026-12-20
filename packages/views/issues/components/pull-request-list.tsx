@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -10,6 +10,7 @@ import {
   CircleSlash,
   Clock,
   GitMerge,
+  FileCode,
   LoaderCircle,
   MoreHorizontal,
   Unlink,
@@ -36,6 +37,8 @@ import type {
   GitHubPullRequest,
   PRAutoComplete,
 } from "@multica/core/types";
+import { Button } from "@multica/ui/components/ui/button";
+import { Dialog, DialogContent, DialogTrigger } from "@multica/ui/components/ui/dialog";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import {
@@ -52,6 +55,8 @@ import { useT, useTimeAgo } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { StatusIcon } from "./status-icon";
 import { PULL_REQUEST_STATE_ICON } from "./pull-request-chips";
+
+const PullRequestDiff = lazy(() => import("./pull-request-diff"));
 
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
 
@@ -110,6 +115,7 @@ export function PullRequestList({
       {expandedHead.map((pr) => (
         <PullRequestRow
           key={pr.id}
+          issueId={issueId}
           pr={pr}
           identifier={identifier}
           showRepo={showRepo}
@@ -121,7 +127,7 @@ export function PullRequestList({
         <div className="space-y-1">
           {expanded
             ? collapsedTail.map((pr) => (
-                <PullRequestRow key={pr.id} pr={pr} identifier={identifier} showRepo={showRepo} actions={rowActions} />
+                <PullRequestRow key={pr.id} issueId={issueId} pr={pr} identifier={identifier} showRepo={showRepo} actions={rowActions} />
               ))
             : null}
           <button
@@ -386,12 +392,14 @@ interface VerdictPillConfig {
  * title and the diff size live in the row's tooltip.
  */
 function PullRequestRow({
+  issueId,
   pr,
   identifier,
   showRepo,
   actions,
   mergeTarget: onMergeTarget,
 }: {
+  issueId: string;
   pr: GitHubPullRequest;
   identifier: string;
   showRepo: boolean;
@@ -508,6 +516,25 @@ function PullRequestRow({
           ) : null}
         </TooltipContent>
       </Tooltip>
+      {pr.provider === "github" && pr.diff_head_sha ? (
+        <Dialog>
+          <DialogTrigger render={<Button variant="ghost" size="xs" className="mb-1 ms-6 text-muted-foreground" />}>
+            <FileCode />
+            {t(($) => $.pr_diff.open)}
+          </DialogTrigger>
+          <DialogContent className="flex h-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(90rem,calc(100%-2rem))]">
+            <Suspense fallback={<Spinner className="m-auto" />}>
+              <PullRequestDiff
+                key={pr.diff_head_sha}
+                issueId={issueId}
+                pr={pr}
+                headSha={pr.diff_head_sha}
+                verdict={pill ? <VerdictPill pill={pill} stale={stale} title={staleTitle} /> : null}
+              />
+            </Suspense>
+          </DialogContent>
+        </Dialog>
+      ) : null}
       {actions ? <PullRequestRowMenu pr={pr} actions={actions} /> : null}
     </div>
   );
