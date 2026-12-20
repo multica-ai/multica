@@ -36,7 +36,7 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import type { Attachment, ChatMessage, ChatPendingTask, Project } from "@multica/core/types";
+import type { Attachment, ChatMessage, ChatPendingTask, Project, UpdateProjectRequest } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatInput } from "../../chat/components/chat-input";
@@ -56,6 +56,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { ChatAppRequests } from "../../common/app-requests";
 import { usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
+import { ProjectCheckinHeaderButton } from "./project-checkin-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
@@ -63,6 +64,9 @@ interface ProjectWorkbenchChatProps {
   project: Project;
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
+  onUpdateProject: (data: UpdateProjectRequest) => void;
+  /** Compact status signature of project issues so active wakeup progress refreshes live. */
+  projectIssueStatusKey?: string;
   swappingLead?: boolean;
   menu?: ReactNode;
   rightPanelOpen?: boolean;
@@ -225,6 +229,8 @@ export function ProjectWorkbenchChat({
   project,
   sessionId,
   onSwapLeadAgent,
+  onUpdateProject,
+  projectIssueStatusKey,
   swappingLead = false,
   menu,
   rightPanelOpen = true,
@@ -288,6 +294,14 @@ export function ProjectWorkbenchChat({
 
   const wakeups = useChatWakeups(sessionId || null);
   const hasActiveWakeup = Boolean(sessionId) && wakeups.some((w) => w.status === "active");
+  const prevStatusKeyRef = useRef(projectIssueStatusKey);
+  useEffect(() => {
+    if (prevStatusKeyRef.current === projectIssueStatusKey) return;
+    prevStatusKeyRef.current = projectIssueStatusKey;
+    if (hasActiveWakeup && sessionId) {
+      void qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+    }
+  }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
   const contextItems = useChatContextItems(wsId);
   const queuedTasks = pendingTask?.queued_tasks ?? [];
 
@@ -432,6 +446,12 @@ export function ProjectWorkbenchChat({
             disabled={swappingLead || isArchived}
             variant="swap"
           />
+          <ProjectCheckinHeaderButton
+            project={project}
+            leadAgentName={leadAgent?.name}
+            disabled={isArchived}
+            onUpdate={onUpdateProject}
+          />
           {menu && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -559,9 +579,7 @@ export function ProjectWorkbenchChat({
         <ChatAppRequests sessionId={sessionId || null} />
       </div>
 
-      <CollapsibleSlot slotKey="project-chat-wakeup-slot" visible={hasActiveWakeup}>
-        <ChatWakeupStrip sessionId={sessionId || null} wakeups={wakeups} />
-      </CollapsibleSlot>
+      <ChatWakeupStrip sessionId={sessionId || null} wakeups={wakeups} />
 
       <ChatQueue
         tasks={queuedTasks}

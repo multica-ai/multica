@@ -267,6 +267,10 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
     () => allIssues.filter((i) => i.project_id === project.id),
     [allIssues, project.id],
   );
+  const projectIssueStatusKey = useMemo(
+    () => projectIssues.map((i) => `${i.id}:${i.status}`).join("|"),
+    [projectIssues],
+  );
 
   const totalIssueCount = Math.max(projectIssues.length, project.issue_count ?? 0);
 
@@ -612,6 +616,8 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                   project={project}
                   sessionId={sessionId}
                   onSwapLeadAgent={handleSwapLeadAgent}
+                  onUpdateProject={onUpdate}
+                  projectIssueStatusKey={projectIssueStatusKey}
                   swappingLead={swappingLead}
                   menu={menu}
                   rightPanelOpen={rightPanelOpen}

@@ -5202,6 +5202,12 @@ export class ApiClient {
     });
   }
 
+  async fireChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/fire`, {
+      method: "POST",
+    });
+  }
+
   async listMyChatWakeups(): Promise<ChatWakeup[]> {
     let raw: unknown;
     try {

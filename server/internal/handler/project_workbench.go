@@ -346,6 +346,37 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// RecordProjectCheckinSilent lets a Lead Agent running a scheduled proactive
+// project check-in exit silently when nothing needs the user's attention.
+func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Request) {
+	task, ok := h.chatTurnTask(w, r)
+	if !ok {
+		return
+	}
+	projectID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	svc := &service.ProjectCheckinService{Tasks: h.TaskService}
+	updated, err := svc.RecordSilentCheckin(r.Context(), task, projectID, body.Note)
+	if err != nil {
+		if errors.Is(err, service.ErrProjectCheckinInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to record silent project check-in")
+		return
+	}
+	writeJSON(w, http.StatusOK, projectToResponse(updated))
+}
+
 const (
 	projectLeadHandoffMessageLimit = 12
 	projectLeadHandoffMaxChars     = 6000

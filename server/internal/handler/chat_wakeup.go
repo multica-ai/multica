@@ -22,9 +22,10 @@ type ChatWakeupResponse struct {
 	AgentID          string          `json:"agent_id"`
 	Title            string          `json:"title"`
 	Instruction      string          `json:"instruction"`
-	Kind             string          `json:"kind"`
-	Condition        json.RawMessage `json:"condition,omitempty"`
-	IntervalSeconds  *int64          `json:"interval_seconds"`
+	Kind             string                      `json:"kind"`
+	Condition        json.RawMessage             `json:"condition,omitempty"`
+	Progress         *service.ChatWakeupProgress `json:"progress,omitempty"`
+	IntervalSeconds  *int64                      `json:"interval_seconds"`
 	FireAt           *string         `json:"fire_at"`
 	NextEvalAt       string          `json:"next_eval_at"`
 	ExpiresAt        string          `json:"expires_at"`
@@ -147,6 +148,11 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 			LastFiredAt: row.LastFiredAt, LastError: row.LastError, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		})
 		item.LastTaskStatus = row.LastTaskStatus
+		if row.Status == "active" && row.Kind == "condition" && len(row.Condition) > 0 {
+			if progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), row.WorkspaceID, row.Condition); err == nil && progress != nil {
+				item.Progress = progress
+			}
+		}
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -382,6 +388,20 @@ func (h *Handler) RetryChatSessionWakeup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, chatWakeupToResponse(retried))
+}
+
+// FireChatSessionWakeup wakes the agent immediately for an active wakeup ("Wake now").
+func (h *Handler) FireChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
+	sessionID, id, ok := h.chatSessionWakeupForUser(w, r)
+	if !ok {
+		return
+	}
+	fired, err := h.chatWakeups().WakeNow(r.Context(), sessionID, id)
+	if err != nil {
+		chatWakeupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chatWakeupToResponse(fired))
 }
 
 // ListMyChatWakeups lists the wakeups across the caller's conversations in

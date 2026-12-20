@@ -163,10 +163,17 @@ export interface Project {
   archived_at?: string | null;
   archived_by_type?: "member" | "agent" | null;
   archived_by_id?: string | null;
-  /** Project Workbench V0 (MUL-11612): Lead Agent + canonical 1:1 chat + Overview OCC. */
+  /** Project Workbench V0 (MUL-11612): Lead Agent + canonical 1:1 chat + Overview OCC + proactive check-in. */
   lead_agent_id?: string | null;
   chat_session_id?: string | null;
   description_revision?: number;
+  checkin_enabled?: boolean;
+  checkin_interval_seconds?: number;
+  checkin_paused_reason?: string | null;
+  checkin_last_checked_at?: string | null;
+  checkin_last_outcome?: string | null;
+  checkin_last_note?: string | null;
+  checkin_next_at?: string | null;
 }
 
 export interface ArchiveProjectResponse extends Project {
@@ -213,6 +220,8 @@ export interface UpdateProjectRequest {
   lead_agent_id?: string | null;
   expected_description_revision?: number;
   trigger_lead_kickoff?: boolean;
+  checkin_enabled?: boolean;
+  checkin_interval_seconds?: number;
 }
 
 export interface EditProjectDescriptionRequest {

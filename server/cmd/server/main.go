@@ -809,14 +809,6 @@ func main() {
 	// claim until the cache TTL expires.
 	taskSvc, autopilotSvc := backgroundServices(h)
 	registerAutopilotListeners(bus, autopilotSvc)
-	projectFlowbackSvc := &service.ProjectFlowbackService{
-		Queries:      queries,
-		TxStarter:    pool,
-		TaskSvc:      taskSvc,
-		Bus:          bus,
-		FeatureFlags: h.FeatureFlags,
-	}
-	registerProjectFlowbackListeners(sweepCtx, bus, projectFlowbackSvc)
 
 	// Construct a LivenessStore that mirrors the one wired into the HTTP
 	// handler. Both the heartbeat write path (handler) and the sweeper read
@@ -962,6 +954,9 @@ func main() {
 	}
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
+	}
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc})); err != nil {
+		slog.Error("scheduler: register project checkins", "error", err)
 	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
 	// they do not all start in the same tick. Off (0) by default.

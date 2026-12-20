@@ -350,6 +350,21 @@ export type ChatWakeupStatus =
   | "cancelled"
   | "failed";
 
+export interface ChatWakeupIssueProgress {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  status: string;
+  satisfied: boolean;
+  blocked?: boolean;
+}
+
+export interface ChatWakeupProgress {
+  ready: number;
+  total: number;
+  items: ChatWakeupIssueProgress[];
+}
+
 /**
  * A promise an agent made in a chat to come back and report: when a condition
  * holds ("condition"), at a time ("at"), or on periodic checks ("check"). Every
@@ -366,6 +381,7 @@ export interface ChatWakeup {
   instruction: string;
   kind: ChatWakeupKind;
   condition?: Record<string, unknown> | null;
+  progress?: ChatWakeupProgress | null;
   interval_seconds: number | null;
   fire_at: string | null;
   next_eval_at: string;

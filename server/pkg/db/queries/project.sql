@@ -177,3 +177,79 @@ LIMIT sqlc.arg('row_limit');
 SELECT archived_at FROM project
 WHERE id = $1 AND workspace_id = $2
 FOR SHARE;
+
+-- name: UpdateProjectCheckinConfig :one
+UPDATE project SET
+    checkin_enabled = $3,
+    checkin_interval_seconds = $4,
+    checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
+    checkin_next_at = sqlc.narg('checkin_next_at'),
+    checkin_last_activity_at = COALESCE(sqlc.narg('checkin_last_activity_at'), checkin_last_activity_at),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: ListDueProjectCheckinIDs :many
+SELECT id FROM project
+WHERE checkin_enabled = TRUE
+  AND archived_at IS NULL
+  AND lead_agent_id IS NOT NULL
+  AND chat_session_id IS NOT NULL
+  AND checkin_next_at IS NOT NULL
+  AND checkin_next_at <= now()
+ORDER BY checkin_next_at ASC
+LIMIT $1;
+
+-- name: LockProjectForCheckin :one
+SELECT * FROM project
+WHERE id = $1
+FOR UPDATE;
+
+-- name: RecordProjectCheckinResult :one
+UPDATE project SET
+    checkin_enabled = $2,
+    checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
+    checkin_last_checked_at = $3,
+    checkin_last_outcome = sqlc.narg('checkin_last_outcome'),
+    checkin_last_note = sqlc.narg('checkin_last_note'),
+    checkin_last_task_id = COALESCE(sqlc.narg('checkin_last_task_id'), checkin_last_task_id),
+    checkin_next_at = sqlc.narg('checkin_next_at'),
+    updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: RecordProjectCheckinSilent :one
+UPDATE project SET
+    checkin_last_outcome = 'checked_in_silent',
+    checkin_last_note = $3,
+    checkin_last_silent_task_id = $4,
+    checkin_last_checked_at = now(),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: TouchProjectCheckinActivityByChatSession :one
+UPDATE project SET
+    checkin_last_activity_at = now(),
+    checkin_enabled = CASE
+        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN TRUE
+        ELSE checkin_enabled
+    END,
+    checkin_paused_reason = CASE
+        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN NULL
+        ELSE checkin_paused_reason
+    END,
+    checkin_next_at = CASE
+        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL
+            THEN now() + make_interval(secs => checkin_interval_seconds)
+        ELSE checkin_next_at
+    END
+WHERE workspace_id = $1 AND chat_session_id = $2
+RETURNING *;
+
+-- name: IsProjectCheckinSilentTask :one
+SELECT EXISTS(
+    SELECT 1 FROM project
+    WHERE chat_session_id = $1
+      AND checkin_last_silent_task_id = ANY($2::uuid[])
+) AS is_silent;

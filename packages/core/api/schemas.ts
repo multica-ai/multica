@@ -1978,6 +1978,13 @@ export const ProjectSchema = z.object({
   lead_agent_id: z.string().nullable().optional().catch(null),
   chat_session_id: z.string().nullable().optional().catch(null),
   description_revision: z.number().optional().catch(0),
+  checkin_enabled: z.boolean().optional().catch(false),
+  checkin_interval_seconds: z.number().optional().catch(14400),
+  checkin_paused_reason: z.string().nullable().optional().catch(null),
+  checkin_last_checked_at: z.string().nullable().optional().catch(null),
+  checkin_last_outcome: z.string().nullable().optional().catch(null),
+  checkin_last_note: z.string().nullable().optional().catch(null),
+  checkin_next_at: z.string().nullable().optional().catch(null),
 }).loose();
 
 export const ArchiveProjectResponseSchema = ProjectSchema.extend({
@@ -2949,6 +2956,25 @@ const ChatWakeupSchema: z.ZodType<ChatWakeup> = z.object({
   instruction: z.string().default(""),
   kind: z.enum(["condition", "at", "check"]),
   condition: z.record(z.string(), z.unknown()).nullish().catch(undefined),
+  progress: z
+    .object({
+      ready: z.number().default(0),
+      total: z.number().default(0),
+      items: z
+        .array(
+          z.object({
+            issue_id: z.string(),
+            identifier: z.string(),
+            title: z.string().default(""),
+            status: z.string().default(""),
+            satisfied: z.boolean().default(false),
+            blocked: z.boolean().optional(),
+          }),
+        )
+        .default([]),
+    })
+    .nullish()
+    .catch(undefined),
   interval_seconds: z.number().nullable().default(null),
   fire_at: z.string().nullable().default(null),
   next_eval_at: z.string().default(""),

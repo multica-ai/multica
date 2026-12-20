@@ -1042,6 +1042,19 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:     timestampToString(msg.CreatedAt),
 	})
 
+	// Project proactive check-in Guardrail 3: human activity in a Project's main
+	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
+	if session.IsProjectMain {
+		if resumed, touchErr := h.Queries.TouchProjectCheckinActivityByChatSession(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
+			WorkspaceID:   session.WorkspaceID,
+			ChatSessionID: session.ID,
+		}); touchErr == nil {
+			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
+				"project_id": uuidToString(resumed.ID),
+			})
+		}
+	}
+
 	// First user message → kick off best-effort LLM auto-titling (MUL-4295).
 	// Fire-and-forget and non-blocking: the response below is written whether
 	// or not a title is ever generated, and a disabled/failing LLM layer

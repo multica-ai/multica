@@ -533,8 +533,7 @@ var concurrentIndexCleanups = map[string]string{
 	"484_issue_triage_state_index":                              "idx_issue_triage_state",
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
 	"952_project_chat_session_index":                            "idx_project_chat_session",
-	"953_project_flowback_pending_index":                        "idx_project_flowback_pending",
-	"954_project_flowback_recent_index":                         "idx_project_flowback_recent",
+	"953_project_checkin_due_index":                             "idx_project_checkin_due",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

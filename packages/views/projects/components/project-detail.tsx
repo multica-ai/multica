@@ -89,6 +89,7 @@ import {
 } from "./project-archive";
 import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 import { OBJECT_PAGE_BODY } from "../../layout/object-page";
+import { ProjectCheckinMenuItem } from "./project-checkin-control";
 
 export const PROJECT_DETAIL_LAYOUT_ID = "multica_project_detail_layout";
 
@@ -555,6 +556,13 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
+          {workbenchEnabled && (
+            <ProjectCheckinMenuItem
+              project={project}
+              disabled={archived}
+              onUpdate={handleUpdateField}
+            />
+          )}
           <DropdownMenuSeparator />
           {archived ? (
             <DropdownMenuItem onClick={() => restore(project)}>

@@ -56,6 +56,7 @@ const (
 	ChatWakeupReasonTime      = "time"
 	ChatWakeupReasonCheck     = "check"
 	ChatWakeupReasonExpired   = "expired"
+	ChatWakeupReasonManual    = "manual"
 )
 
 // ChatWakeupService schedules chat wakeups: an agent in a chat turn records
@@ -918,6 +919,50 @@ func (s *ChatWakeupService) fail(ctx context.Context, w db.ChatWakeup, reason st
 	return nil
 }
 
+// WakeNow triggers an active wakeup immediately at the user's request ("立即唤醒"),
+// capturing the latest condition snapshot so the agent can report current progress.
+func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UUID) (db.ChatWakeup, error) {
+	var decision *chatWakeupDecision
+	err := s.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
+		w, err := qtx.LockChatWakeupInSession(ctx, db.LockChatWakeupInSessionParams{ID: id, ChatSessionID: sessionID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if w.Status != "active" {
+			return ErrChatWakeupEnded
+		}
+		var observed map[string]any
+		if w.Kind == "condition" {
+			if _, _, obs, evalErr := s.evaluateChatCondition(ctx, tx, qtx, w); evalErr == nil {
+				observed = obs
+			}
+		}
+		decision = &chatWakeupDecision{
+			reason:   ChatWakeupReasonManual,
+			observed: observed,
+			snapshot: w,
+		}
+		return nil
+	})
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if decision == nil {
+		return db.ChatWakeup{}, ErrChatWakeupNotFound
+	}
+	fired, err := s.fire(ctx, *decision)
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if !fired.ID.Valid {
+		return s.Tasks.Queries.GetChatWakeup(ctx, id)
+	}
+	return fired, nil
+}
+
 // Retry re-runs the turn of an ended wakeup whose turn failed or was
 // stopped, so a report lost to a runtime problem is not lost for good. The
 // wakeup's checks run again: the person must still be able to run the agent.
@@ -984,6 +1029,8 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 		}
 	case ChatWakeupReasonExpired:
 		fmt.Fprintf(&b, "Why you are awake: the deadline (%s) passed before it happened. This is the wakeup's last turn.\n", w.ExpiresAt.Time.UTC().Format(time.RFC3339))
+	case ChatWakeupReasonManual:
+		b.WriteString("Why you are awake: the user manually triggered this wakeup early to hear where things stand right now.\n")
 	}
 	if retry {
 		b.WriteString("This turn retries that report: the earlier turn failed or was stopped before the user got it.\n")

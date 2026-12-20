@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -70,9 +72,16 @@ type ProjectResponse struct {
 	// human project owner (LeadType/LeadID). ChatSessionID binds the Project's
 	// canonical 1:1 Lead Agent chat. DescriptionRevision enables optimistic
 	// concurrency control and partial edits for Overview/Brief co-editing.
-	LeadAgentID         *string `json:"lead_agent_id"`
-	ChatSessionID       *string `json:"chat_session_id"`
-	DescriptionRevision int64   `json:"description_revision"`
+	LeadAgentID            *string `json:"lead_agent_id"`
+	ChatSessionID          *string `json:"chat_session_id"`
+	DescriptionRevision    int64   `json:"description_revision"`
+	CheckinEnabled         bool    `json:"checkin_enabled"`
+	CheckinIntervalSeconds int32   `json:"checkin_interval_seconds"`
+	CheckinPausedReason    *string `json:"checkin_paused_reason"`
+	CheckinLastCheckedAt   *string `json:"checkin_last_checked_at"`
+	CheckinLastOutcome     *string `json:"checkin_last_outcome"`
+	CheckinLastNote        *string `json:"checkin_last_note"`
+	CheckinNextAt          *string `json:"checkin_next_at"`
 }
 
 func projectToResponse(p db.Project) ProjectResponse {
@@ -101,10 +110,24 @@ func projectToResponse(p db.Project) ProjectResponse {
 		ArchivedAt:          timestampToPtr(p.ArchivedAt),
 		ArchivedByType:      textToPtr(p.ArchivedByType),
 		ArchivedByID:        uuidToPtr(p.ArchivedByID),
-		LeadAgentID:         uuidToPtr(p.LeadAgentID),
-		ChatSessionID:       uuidToPtr(p.ChatSessionID),
-		DescriptionRevision: p.DescriptionRevision,
+		LeadAgentID:            uuidToPtr(p.LeadAgentID),
+		ChatSessionID:          uuidToPtr(p.ChatSessionID),
+		DescriptionRevision:    p.DescriptionRevision,
+		CheckinEnabled:         p.CheckinEnabled,
+		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(p.CheckinIntervalSeconds),
+		CheckinPausedReason:    textToPtr(p.CheckinPausedReason),
+		CheckinLastCheckedAt:   timestampToPtr(p.CheckinLastCheckedAt),
+		CheckinLastOutcome:     textToPtr(p.CheckinLastOutcome),
+		CheckinLastNote:        textToPtr(p.CheckinLastNote),
+		CheckinNextAt:          timestampToPtr(p.CheckinNextAt),
 	}
+}
+
+func projectCheckinIntervalOrDefault(v int32) int32 {
+	if v <= 0 {
+		return service.ProjectCheckinDefaultInterval
+	}
+	return v
 }
 
 // projectVisibilityOrDefault keeps responses on the documented enum for a
@@ -268,6 +291,9 @@ type CreateProjectRequest struct {
 	// turn by the Lead Agent when its main chat session is first created. Sent
 	// only by interactive UI flows; CLI/API bulk calls leave this false.
 	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
+	// Proactive periodic check-in settings (MUL-11612).
+	CheckinEnabled         *bool  `json:"checkin_enabled,omitempty"`
+	CheckinIntervalSeconds *int32 `json:"checkin_interval_seconds,omitempty"`
 }
 
 // CreateProjectResourceRequestPayload mirrors CreateProjectResourceRequest but
@@ -305,6 +331,9 @@ type UpdateProjectRequest struct {
 	// project binds a Lead Agent (and creates its main chat session) for the first
 	// time from interactive UI. Ignored on hot-swaps where a session already exists.
 	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
+	// Proactive periodic check-in settings (MUL-11612).
+	CheckinEnabled         *bool  `json:"checkin_enabled,omitempty"`
+	CheckinIntervalSeconds *int32 `json:"checkin_interval_seconds,omitempty"`
 }
 
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -928,9 +957,17 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "expected_description_revision must be non-negative")
 		return
 	}
+	_, checkinEnabledSet := rawFields["checkin_enabled"]
+	_, checkinIntervalSet := rawFields["checkin_interval_seconds"]
+	if checkinIntervalSet {
+		if req.CheckinIntervalSeconds == nil || !service.IsValidProjectCheckinInterval(*req.CheckinIntervalSeconds) {
+			writeError(w, http.StatusBadRequest, "checkin_interval_seconds must be one of 1800, 3600, 14400, or 86400")
+			return
+		}
+	}
 	var project db.Project
 	var bindingRes projectWorkbenchBindingResult
-	needsWorkbenchTx := leadAgentSet || (params.DescriptionSet && req.ExpectedDescriptionRevision != nil)
+	needsWorkbenchTx := leadAgentSet || checkinEnabledSet || checkinIntervalSet || (params.DescriptionSet && req.ExpectedDescriptionRevision != nil)
 	if !needsWorkbenchTx {
 		project, ok = h.writeProjectUpdate(w, r, params, access, userID)
 		if !ok {
@@ -1014,6 +1051,41 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusInternalServerError, "failed to clear lead agent")
 					return
 				}
+			}
+		}
+		if checkinEnabledSet || checkinIntervalSet {
+			nextEnabled := updated.CheckinEnabled
+			if checkinEnabledSet && req.CheckinEnabled != nil {
+				nextEnabled = *req.CheckinEnabled
+			}
+			nextInterval := projectCheckinIntervalOrDefault(updated.CheckinIntervalSeconds)
+			if checkinIntervalSet && req.CheckinIntervalSeconds != nil {
+				nextInterval = *req.CheckinIntervalSeconds
+			}
+			now := time.Now().UTC()
+			var nextAt pgtype.Timestamptz
+			if nextEnabled {
+				if !updated.LeadAgentID.Valid || !updated.ChatSessionID.Valid {
+					writeError(w, http.StatusBadRequest, "assign a Lead Agent before enabling proactive check-in")
+					return
+				}
+				nextAt = pgtype.Timestamptz{
+					Time:  now.Add(time.Duration(nextInterval) * time.Second),
+					Valid: true,
+				}
+			}
+			updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
+				ID:                     updated.ID,
+				WorkspaceID:            updated.WorkspaceID,
+				CheckinEnabled:         nextEnabled,
+				CheckinIntervalSeconds: nextInterval,
+				CheckinPausedReason:    pgtype.Text{},
+				CheckinNextAt:          nextAt,
+				CheckinLastActivityAt:  pgtype.Timestamptz{Time: now, Valid: true},
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update project check-in settings")
+				return
 			}
 		}
 		if err := tx.Commit(r.Context()); err != nil {
