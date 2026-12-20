@@ -1298,7 +1298,7 @@
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
       "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
     },
-    "feature_co_author_bot_description": "マネージド Bot モードではエージェントが主作成者となり、トリガーした人を Co-authored-by に追記します（未連携や自動実行時は省略）。"
+    "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。"
   },
   "vcs": {
     "section_title": "セルフホスト Git",

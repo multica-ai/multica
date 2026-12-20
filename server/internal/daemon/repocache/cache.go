@@ -1215,7 +1215,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 			return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
 		}
-		c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+		c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 		if err := ctx.Err(); err != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1251,7 +1251,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		// must actively remove it when disabled — otherwise a previously
 		// installed hook keeps appending the trailer to every commit even
 		// after the user toggles the setting off.
-		c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+		c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 		if err := ctx.Err(); err != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1281,7 +1281,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// Reconcile the Co-authored-by hook and the workspace's recorded setting.
 	// See the existing-worktree branch above for why removal is required when
 	// the setting is disabled.
-	c.applyCoAuthoredBySettingContext(ctx, worktreePath, params)
+	c.applyCoAuthoredBySettingContext(ctx, barePath, worktreePath, params)
 	if err := ctx.Err(); err != nil {
 		return nil, context.Cause(ctx)
 	}
@@ -2461,24 +2461,76 @@ func (c *Cache) WriteCoAuthoredByState(workspaceID string, enabled bool) error {
 	return nil
 }
 
-// applyCoAuthoredBySettingContext reconciles this checkout's hook file with the
-// workspace setting.
-//
-// It deliberately does NOT publish the state file. params.CoAuthoredByEnabled
-// is a snapshot the handler took before fetch and lock waits, so a checkout can
-// finish long after the value it captured stopped being true; writing that
-// snapshot to the workspace-wide state file would let a slow checkout resurrect
-// a trailer the user has since turned off. The daemon is the only publisher —
-// it holds the ordering between settings updates — and this reads what the
-// daemon published, falling back to the snapshot only when nothing has been
-// published yet (a cache driven without a daemon, or a state file removed under
-// us).
-func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, worktreePath string, params WorktreeParams) {
-	enabled := params.CoAuthoredByEnabled
-	if published, ok := c.readCoAuthoredByState(params.WorkspaceID); ok {
-		enabled = published
+// writeCoAuthoredByStateIfMissing atomically creates the state file only when
+// absent (via temp file + os.Link) so a Managed Bot checkout installing the
+// hook on a workspace with non-managed Co-authored-by disabled never lets a
+// sibling host worktree fall back to the missing-state "enabled" default, while
+// never overwriting a state already published by the daemon.
+func (c *Cache) writeCoAuthoredByStateIfMissing(workspaceID string, enabled bool) error {
+	path := c.CoAuthoredByStatePath(workspaceID)
+	if path == "" {
+		return nil
 	}
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	value := coAuthoredByStateDisabled
 	if enabled {
+		value = coAuthoredByStateEnabled
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create workspace cache dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, coAuthoredByStateFile+".*")
+	if err != nil {
+		return fmt.Errorf("create co-authored-by state temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.WriteString(value + "\n"); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write co-authored-by state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write co-authored-by state: %w", err)
+	}
+	if err := os.Link(tmpName, path); err != nil && !os.IsExist(err) {
+		return fmt.Errorf("seed co-authored-by state: %w", err)
+	}
+	return nil
+}
+
+// applyCoAuthoredBySettingContext reconciles this checkout's hook file with the
+// workspace setting and any active Managed Bot triggerer trailer.
+//
+// In Managed Bot mode (MUL-11664), the human triggerer's Co-authored-by trailer
+// is governed by the user's personal Git identity rather than the workspace's
+// non-managed `multica-agent` toggle. Keep the hook installed whenever either
+// non-managed Co-authored-by is enabled OR this checkout (or a live sibling
+// linked worktree sharing barePath) has an active Managed Bot triggerer trailer.
+//
+// It deliberately does NOT overwrite a daemon-published state file.
+// params.CoAuthoredByEnabled is a snapshot captured before fetch and lock
+// waits; the daemon is the only authoritative publisher, and this reads what
+// the daemon published, falling back to the snapshot only when nothing has
+// been published yet.
+func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, barePath, worktreePath string, params WorktreeParams) {
+	nonManagedEnabled := params.CoAuthoredByEnabled
+	published, hasPublished := c.readCoAuthoredByState(params.WorkspaceID)
+	if hasPublished {
+		nonManagedEnabled = published
+	}
+	needsManagedHook := hasActiveManagedCommitTrailer(params.GitIdentity)
+	if !needsManagedHook && !params.IsolatedGitMetadata {
+		needsManagedHook = bareHasManagedCommitTrailer(barePath)
+	}
+	if nonManagedEnabled || needsManagedHook {
+		if !nonManagedEnabled && !hasPublished {
+			if err := c.writeCoAuthoredByStateIfMissing(params.WorkspaceID, false); err != nil {
+				c.logger.Warn("repo checkout: seed co-authored-by state failed (non-fatal)", "error", err)
+			}
+		}
 		if err := installCoAuthoredByHookContext(ctx, worktreePath, c.CoAuthoredByStatePath(params.WorkspaceID)); err != nil {
 			c.logger.Warn("repo checkout: install co-authored-by hook failed (non-fatal)", "error", err)
 		}
@@ -2546,7 +2598,7 @@ func (c *Cache) ReconcileCoAuthoredByHooks(workspaceID string, enabled bool) err
 		if !isBareRepo(barePath) {
 			continue
 		}
-		if err := c.reconcileHookAt(filepath.Join(barePath, "hooks"), workspaceID, enabled); err != nil && firstErr == nil {
+		if err := c.reconcileHookAt(filepath.Join(barePath, "hooks"), workspaceID, enabled, bareHasManagedCommitTrailer(barePath)); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -2570,13 +2622,15 @@ func (c *Cache) ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID st
 	if err != nil || !info.IsDir() {
 		return nil
 	}
-	return c.reconcileHookAt(filepath.Join(gitDir, "hooks"), workspaceID, enabled)
+	return c.reconcileHookAt(filepath.Join(gitDir, "hooks"), workspaceID, enabled, gitDirHasManagedCommitTrailer(gitDir))
 }
 
 // reconcileHookAt applies the workspace setting to one hooks directory. It
-// leaves a hook the daemon did not install alone, and never creates a hooks
-// directory it did not find.
-func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled bool) error {
+// leaves a hook the daemon did not install alone, and preserves (upgrading in
+// place when needed) daemon-installed hooks whenever preserveForManaged is true
+// so Managed Bot triggerer trailers stay independent of the workspace's
+// non-managed multica-agent toggle.
+func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled, preserveForManaged bool) error {
 	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
 	current, err := os.ReadFile(hookPath)
 	switch {
@@ -2587,7 +2641,7 @@ func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled bool) erro
 	}
 	exists := err == nil
 
-	if !enabled {
+	if !enabled && !preserveForManaged {
 		if !exists {
 			return nil
 		}
@@ -2611,30 +2665,28 @@ func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled bool) erro
 }
 
 // prepareCommitMsgHook builds the prepare-commit-msg hook script that appends
-// a Co-authored-by trailer for the Multica Agent to every commit message.
+// a Co-authored-by trailer to agent commits:
+//   - In Managed Bot worktrees (<gitDir>/multica-commit-trailer exists): uses
+//     the human triggerer's personal Git identity trailer (or omits it cleanly
+//     for "__NONE__"), independent of the workspace's non-managed toggle.
+//   - In non-managed / host worktrees: checks statePath on every commit ("0"
+//     means off) and appends `Co-authored-by: multica-agent <github@multica.ai>`
+//     when enabled.
 //
-// The script re-reads statePath on every commit instead of trusting its own
-// presence on disk: the hook is installed in the git common directory and
-// outlives the checkout that created it, so a workspace toggled off after the
-// checkout must still stop the trailer at the very next commit — including
-// commits the daemon never sees, and `git commit --no-verify`, which bypasses
-// pre-commit and commit-msg but not prepare-commit-msg.
-//
-// A missing or unreadable state file keeps the trailer: the hook only exists
-// because a checkout ran with the setting enabled, so "no state recorded" must
-// mean the same thing it meant before the state file existed.
+// A missing or unreadable state file keeps the non-managed trailer: the hook
+// only exists without a state file on legacy checkouts created before state
+// files existed.
 func prepareCommitMsgHook(statePath string) string {
-	var gate string
+	var nonManagedGate string
 	if statePath != "" {
-		gate = fmt.Sprintf(`# Current workspace setting, refreshed by the daemon. "0" means the
-# Co-authored-by toggle is off — leave the message alone.
-STATE_FILE=%s
-if [ -f "$STATE_FILE" ]; then
-  case "$(cat "$STATE_FILE" 2>/dev/null)" in
-    0) exit 0 ;;
-  esac
-fi
-
+		nonManagedGate = fmt.Sprintf(`  # Current workspace setting for non-managed repos, refreshed by the daemon.
+  # "0" means the multica-agent Co-authored-by toggle is off — leave the message alone.
+  STATE_FILE=%s
+  if [ -f "$STATE_FILE" ]; then
+    case "$(cat "$STATE_FILE" 2>/dev/null)" in
+      0) exit 0 ;;
+    esac
+  fi
 `, shellSingleQuoted(filepath.ToSlash(statePath)))
 	}
 	return `#!/bin/sh
@@ -2650,11 +2702,10 @@ case "$COMMIT_SOURCE" in
   merge|squash) exit 0 ;;
 esac
 
-` + gate + `TRAILER="Co-authored-by: multica-agent <github@multica.ai>"
-
-# Per-worktree trailer override (MUL-10855): in Managed Bot mode the agent is
-# already the commit author, so the trailer attributes the human triggerer (or
-# "__NONE__" when omitted for unlinked users / unattended autopilot runs).
+# Per-worktree trailer override (Managed Bot mode, MUL-10855 / MUL-11664):
+# The agent is already the commit author, so the trailer attributes the human
+# triggerer (or "__NONE__" when omitted for unlinked users / unattended runs)
+# independently of the workspace's non-managed multica-agent toggle.
 WORKTREE_GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
 if [ -n "$WORKTREE_GIT_DIR" ] && [ -f "$WORKTREE_GIT_DIR/multica-commit-trailer" ]; then
   CUSTOM_TRAILER="$(head -n 1 "$WORKTREE_GIT_DIR/multica-commit-trailer" 2>/dev/null)"
@@ -2662,6 +2713,8 @@ if [ -n "$WORKTREE_GIT_DIR" ] && [ -f "$WORKTREE_GIT_DIR/multica-commit-trailer"
     ""|__NONE__) exit 0 ;;
     *) TRAILER="$CUSTOM_TRAILER" ;;
   esac
+else
+` + nonManagedGate + `  TRAILER="Co-authored-by: multica-agent <github@multica.ai>"
 fi
 
 # Don't add if already present.

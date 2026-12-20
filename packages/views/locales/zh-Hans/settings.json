@@ -1298,7 +1298,7 @@
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
       "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
     },
-    "feature_co_author_bot_description": "托管 Bot 模式下智能体作为 commit 主作者，自动追加触发者的 Co-authored-by 署名（未绑定身份或无人值守任务时自动省略）。"
+    "feature_co_author_bot_description": "托管 Bot 模式下，此开关仅作用于非托管仓库（未连接 GitHub App 或自托管 Git）；已连接 GitHub 仓库独立使用成员在设置 → 个人资料中配置的触发者身份。"
   },
   "vcs": {
     "section_title": "自托管 Git",
