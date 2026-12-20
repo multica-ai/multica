@@ -642,7 +642,7 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
 export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; wakeup: ChatWakeup | undefined }) {
   const { t } = useT("chat");
   const { t: projects } = useT("projects");
-  const isProjectCheckin = !wakeup && message.content.startsWith("[PROJECT CHECK-IN]");
+  const isProjectCheckin = message.message_kind === "project_checkin";
   let reason = isProjectCheckin ? projects(($) => $.wakeup.project) : t(($) => $.wakeup.divider.generic);
   let suffix = "";
   if (wakeup) {

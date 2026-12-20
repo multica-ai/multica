@@ -500,13 +500,19 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </div>
   );
 
+  const hasProjectChat =
+    Boolean(project.lead_agent_id) && Boolean(project.chat_session_id);
+  const isProjectChatOwner =
+    !project.chat_session_owner_id ||
+    (Boolean(userId) && project.chat_session_owner_id === userId);
+  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+
   const showWorkbench =
     workbenchEnabled &&
     !guest &&
     breakpointReady &&
     !isMobile &&
-    Boolean(project.lead_agent_id) &&
-    Boolean(project.chat_session_id);
+    canUseProjectChat;
 
   const projectMenu = (
     <>
@@ -566,7 +572,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
-          {workbenchEnabled && !showWorkbench && (
+          {workbenchEnabled && !showWorkbench && canUseProjectChat && (
             <ProjectCheckinMenuItem
               project={project}
               disabled={archived}
@@ -603,7 +609,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const sidebarToggle = (
     <div className="flex items-center gap-1.5">
-      {workbenchEnabled && !guest && !archived && (!project.lead_agent_id || !project.chat_session_id) && (
+      {workbenchEnabled && !guest && !archived && !hasProjectChat && (
         <ProjectWorkbenchLeadPicker
           variant="activate"
           leadAgentId={project.lead_agent_id}

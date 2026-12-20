@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { ArrowLeft, CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Lock, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
+import { ArrowLeft, CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Lock, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, Workflow, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -55,7 +55,11 @@ import { EmojiPicker } from "@multica/ui/components/common/emoji-picker";
 import { ContentEditor, type ContentEditorRef, TitleEditor } from "../editor";
 import { PriorityIcon } from "../issues/components/priority-icon";
 import { ActorAvatar } from "../common/actor-avatar";
-import { useNavigation } from "../navigation";
+import { currentPath, useNavigation } from "../navigation";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  createPathWithParams,
+} from "../agents/create/squad-param";
 import { useT } from "../i18n";
 import { matchesPinyin } from "../editor/extensions/pinyin-match";
 import {
@@ -167,6 +171,7 @@ export function CreateProjectModal({
   // The execution-mode copy lives in the projects namespace alongside the
   // resource panel's, so both entry points describe the choice identically.
   const { t: tProjects } = useT("projects");
+  const { t: tIssues } = useT("issues");
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
   const workbenchEnabled = workspace?.feature_flags?.[PROJECT_WORKBENCH_V0_FLAG] === true;
@@ -196,7 +201,21 @@ export function CreateProjectModal({
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
   const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
-  const [leadAgentId, setLeadAgentId] = useState<string | null>(null);
+  const [leadAgentId, setLeadAgentId] = useState<string | null>(() =>
+    typeof data?.leadAgentId === "string"
+      ? data.leadAgentId
+      : (draft.leadAgentId ?? null),
+  );
+  const updateLeadAgentId = (next: string | null) => {
+    setLeadAgentId(next);
+    setDraft({ leadAgentId: next });
+  };
+  useEffect(() => {
+    if (typeof data?.leadAgentId === "string" && data.leadAgentId) {
+      setLeadAgentId(data.leadAgentId);
+      setDraft({ leadAgentId: data.leadAgentId });
+    }
+  }, [data?.leadAgentId, setDraft]);
   const [pickingLeadAgent, setPickingLeadAgent] = useState(false);
   const leadRow = useRef<HTMLButtonElement>(null);
   const returnToForm = () => setPickingLeadAgent(false);
@@ -225,17 +244,18 @@ export function CreateProjectModal({
   // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
+  const [workflowPickerOpen, setWorkflowPickerOpen] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   // Repos selected to attach as github_repo resources after the project is
   // created. Stored as URLs (not full ProjectResource rows) — they're not
   // persisted until handleSubmit fires the createProjectResource calls.
-  const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
+  const [selectedRepos, setSelectedRepos] = useState<string[]>(() => draft.selectedRepos ?? []);
   // Checkout ref per selected repo URL, absent when the repo starts from its
   // default branch. Keyed by URL rather than folded into selectedRepos so
   // toggling a repo off and on again does not silently drop the ref.
-  const [repoRefs, setRepoRefs] = useState<Record<string, string>>({});
+  const [repoRefs, setRepoRefs] = useState<Record<string, string>>(() => draft.repoRefs ?? {});
   const [repoPopoverOpen, setRepoPopoverOpen] = useState(false);
   const [repoSearch, setRepoSearch] = useState("");
   const [customRepoUrl, setCustomRepoUrl] = useState("");
@@ -255,9 +275,9 @@ export function CreateProjectModal({
   // is hidden entirely on web (no daemon to bind the path to).
   const desktop = isDesktopShell();
   const daemonStatus = useLocalDaemonStatus();
-  const [sourceMode, setSourceMode] = useState<"repos" | "local">("repos");
-  const [selectedLocalPath, setSelectedLocalPath] = useState<string | null>(null);
-  const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(null);
+  const [sourceMode, setSourceMode] = useState<"repos" | "local">(() => draft.sourceMode ?? "repos");
+  const [selectedLocalPath, setSelectedLocalPath] = useState<string | null>(() => draft.selectedLocalPath ?? null);
+  const [selectedLocalLabel, setSelectedLocalLabel] = useState<string | null>(() => draft.selectedLocalLabel ?? null);
   const [localPickError, setLocalPickError] = useState<string | null>(null);
   const [localPicking, setLocalPicking] = useState(false);
   // Execution mode is chosen here rather than after creation: it decides
@@ -267,10 +287,10 @@ export function CreateProjectModal({
   // null means "the user has not picked one" — distinct from an explicit
   // in_place. Only then does the folder-derived preselection apply, so an
   // explicit choice is never overridden by a later folder change.
-  const [localMode, setLocalMode] = useState<LocalDirectoryExecutionMode | null>(null);
+  const [localMode, setLocalMode] = useState<LocalDirectoryExecutionMode | null>(() => draft.localMode ?? null);
   // undefined = could not check (older desktop build); the daemon re-checks
   // authoritatively, so unknown stays permissive.
-  const [localIsGitRepo, setLocalIsGitRepo] = useState<boolean | undefined>(undefined);
+  const [localIsGitRepo, setLocalIsGitRepo] = useState<boolean | undefined>(() => draft.localIsGitRepo);
   const [localModeOpen, setLocalModeOpen] = useState(false);
 
   // Worktree mode needs a daemon new enough to implement it; the server refuses
@@ -364,11 +384,15 @@ export function CreateProjectModal({
     setLocalMode(null);
   };
 
-  const [workflowId, setWorkflowId] = useState<string | null>(null);
+  const [workflowId, setWorkflowId] = useState<string | null>(() => draft.workflowId ?? null);
+  const updateWorkflowId = (next: string | null) => {
+    setWorkflowId(next);
+    setDraft({ workflowId: next });
+  };
   const folders = useProjectFolders(wsId);
   const FolderField = getProjectFoldersExtension()?.CreateProjectField;
   const [folderId, setFolderId] = useState<string | null>(
-    typeof data?.folderId === "string" ? data.folderId : null,
+    typeof data?.folderId === "string" ? data.folderId : (draft.folderId ?? null),
   );
 
   // Sync field changes to draft store
@@ -862,8 +886,39 @@ export function CreateProjectModal({
 
   if (workbenchEnabled) {
     const handleCreateAgentForProject = () => {
+      // Flush all current form state (including any un-debounced Goal text and
+      // optional settings) into the durable draft store so returning after
+      // creating the agent restores the form untouched with the new agent picked.
+      setDraft({
+        title: titleRef.current,
+        description: descEditorRef.current?.getMarkdown() ?? draft.description,
+        icon,
+        status,
+        priority,
+        leadType,
+        leadId,
+        leadAgentId,
+        startDate: startDate || undefined,
+        dueDate: dueDate || undefined,
+        visibility,
+        memberIds,
+        workflowId,
+        folderId,
+        selectedRepos,
+        repoRefs,
+        sourceMode,
+        selectedLocalPath,
+        selectedLocalLabel,
+        localMode,
+        localIsGitRepo,
+      });
       onClose();
-      router.push(wsPaths.newAgent());
+      router.push(
+        createPathWithParams(wsPaths.newAgent(), {
+          from: CREATE_PROJECT_RETURN_ORIGIN,
+          returnTo: currentPath(router),
+        }),
+      );
     };
 
     return (
@@ -931,7 +986,7 @@ export function CreateProjectModal({
                 selectedId={leadAgentId}
                 autoFocusSearch
                 onSelect={(id) => {
-                  setLeadAgentId(id);
+                  updateLeadAgentId(id);
                   returnToForm();
                 }}
                 onCreateAgent={handleCreateAgentForProject}
@@ -1157,7 +1212,14 @@ export function CreateProjectModal({
                   />
 
                   {FolderField && folderId && <FolderField value={folderId} onChange={setFolderId} />}
-                  {workflowId && <WorkflowPill value={workflowId} onChange={setWorkflowId} />}
+                  {(workflowId || workflowPickerOpen) && (
+                    <WorkflowPill
+                      value={workflowId}
+                      onChange={updateWorkflowId}
+                      open={workflowPickerOpen}
+                      onOpenChange={setWorkflowPickerOpen}
+                    />
+                  )}
                   {(startDate || startDatePickerOpen) && (
                     <ProjectStartDatePicker
                       startDate={startDate || null}
@@ -1198,6 +1260,15 @@ export function CreateProjectModal({
                           {status === s && <Check className="size-3.5" />}
                         </DropdownMenuItem>
                       ))}
+                      {!workflowId && (
+                        <DropdownMenuItem
+                          data-testid="create-project-more-workflow"
+                          onClick={() => setWorkflowPickerOpen(true)}
+                        >
+                          <Workflow className="size-3.5" />
+                          {tIssues(($) => $.workflows.project.label)}
+                        </DropdownMenuItem>
+                      )}
                       {!startDate && (
                         <DropdownMenuItem onClick={() => setStartDatePickerOpen(true)}>
                           <CalendarClock className="size-3.5" />

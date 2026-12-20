@@ -688,8 +688,8 @@ const MessageBubble = memo(function MessageBubble({
 
   const { message } = item;
 
-  // A wakeup turn's input is the runtime's, not something the person wrote.
-  if (message.message_kind === "wakeup") {
+  // A wakeup or project check-in turn's input is the runtime's, not something the person wrote.
+  if (message.message_kind === "wakeup" || message.message_kind === "project_checkin") {
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
   }
 
