@@ -192,7 +192,7 @@
     "lead_chat_private_note": "Chat is private to you",
     "create_agent_cta": "Create agent",
     "choose_lead_agent_placeholder": "Choose a Lead Agent...",
-    "lead_agent_offline_hint": "Currently offline — will reply once back online."
+    "lead_agent_offline_hint": "Offline. You can leave a message."
   },
   "create_issue": {
     "sr_manual": "New Issue",

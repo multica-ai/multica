@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -27,10 +28,13 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import type { Attachment, ChatMessage, Project } from "@multica/core/types";
+import type { Attachment, ChatDraftRestore, ChatMessage, ChatQueuedTask, Project } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatInput } from "../../chat/components/chat-input";
+import { useChatStore } from "@multica/core/chat";
+import { useChatDraftRestore } from "../../chat/components/use-chat-draft-restore";
+import { useAppForeground } from "../../common/use-app-foreground";
 import { ChatQueue } from "../../chat/components/chat-queue";
 import { useChatWakeups } from "../../chat/components/chat-wakeups";
 import { CollapsibleSlot } from "../../chat/components/collapsible-slot";
@@ -58,7 +62,9 @@ interface ProjectWorkbenchChatProps {
   projectIssueStatusKey?: string;
   swappingLead?: boolean;
   menu?: ReactNode;
+  visible?: boolean;
   rightPanelOpen?: boolean;
+  toggleRef?: Ref<HTMLButtonElement>;
   onToggleRightPanel?: () => void;
 }
 
@@ -132,7 +138,7 @@ function ProjectConversationHeader({
                 <span className="font-medium text-foreground">{leadAgentName}</span>{" "}
                 {t(($) => $.workbench.chat_origin_active_suffix)}
               </p>
-              <p>{t(($) => $.workbench.chat_origin_type_now)}</p>
+              <p>{t(($) => $.workbench.adopt_private_note)}</p>
             </>
           )
         ) : (
@@ -158,7 +164,9 @@ export function ProjectWorkbenchChat({
   projectIssueStatusKey,
   swappingLead = false,
   menu,
+  visible = true,
   rightPanelOpen = true,
+  toggleRef,
   onToggleRightPanel,
 }: ProjectWorkbenchChatProps) {
   const wsId = useWorkspaceId();
@@ -177,12 +185,12 @@ export function ProjectWorkbenchChat({
     id: number;
     content: string;
   } | null>(null);
-  const [restoreDraftRequest, setRestoreDraftRequest] = useState<{
-    id: string;
-    content: string;
-    attachments?: Attachment[];
-    sessionId?: string;
-  } | null>(null);
+  const draftKey = `project-workbench:${project.id}`;
+  const foreground = useAppForeground();
+  const present = useIsPresent();
+  const [editing, setEditing] = useState<(ChatQueuedTask & { confirmed?: ChatDraftRestore }) | null>(null);
+  const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
+    useChatDraftRestore(sessionId, visible && present && foreground && !project.archived_at, editing?.confirmed);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const leadAgent = useMemo(
@@ -211,9 +219,9 @@ export function ProjectWorkbenchChat({
 
   usePendingChatTurnPolling(wsId, sessionId, isRunning ? pendingTaskId : null);
   const hasOverview = Boolean(project.description?.trim());
-  const isLeadOffline =
-    Boolean(leadAgent) &&
-    (isAgentArchived || !runtimeBound || availability === "offline");
+  // A recently disconnected runtime is "unstable" in presence, but the
+  // online-only opening turn is already skipped. A bound Lead can take mail.
+  const isLeadOffline = availability === "offline" || availability === "unstable";
   const kickoffStatusLabels = useMemo(
     () =>
       leadAgent
@@ -251,7 +259,11 @@ export function ProjectWorkbenchChat({
     }
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
   const contextItems = useChatContextItems(wsId);
-  const queuedTasks = pendingTask?.queued_tasks ?? [];
+  // Kickoff never enters queued_tasks. Wakeups have their own control and
+  // must not be removed when clearing the human follow-ups shown here.
+  const queuedTasks = (pendingTask?.queued_tasks ?? []).filter(
+    (task) => task.message_id && !task.wakeup_id,
+  );
 
   const insertIntoDraft = useCallback((content: string) => {
     setDraftInsertRequest((prev) => ({ id: (prev?.id ?? 0) + 1, content }));
@@ -261,25 +273,46 @@ export function ProjectWorkbenchChat({
     setConversationStarterRequest((prev) => ({ id: (prev?.id ?? 0) + 1, content }));
   }, []);
 
-  const enqueueLocalRestore = useCallback(
-    (restore: {
-      id: string;
-      content: string;
-      attachments?: Attachment[];
-      sessionId: string;
-    }) => {
-      setRestoreDraftRequest(restore);
-    },
-    [],
-  );
-
   const {
     cancelChatTask,
     handleSendQueuedTaskNow,
-    handleEditQueuedTask,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
   } = useChatTaskActions(sessionId || null, enqueueLocalRestore);
+
+  // The queue edit is a durable hand-off. Keep its preview until the
+  // composer confirms the restore, including across the cancellation refetch.
+  const editQueuedTask = async (taskId: string) => {
+    const item = queuedTasks.find((task) => task.task_id === taskId);
+    if (!item || editing) return;
+    const drafts = useChatStore.getState();
+    if (drafts.inputDrafts[draftKey]?.trim() || drafts.inputDraftAttachments[draftKey]?.length) {
+      toast.info(t(($) => $.workbench.finish_draft));
+      return;
+    }
+    setEditing(item);
+    const result = await cancelChatTask(taskId, sessionId, {
+      source: "queued-message-edit",
+      restoreDraftToInput: true,
+      queuedAction: "edit",
+    });
+    const restored = result?.cancelled_chat_message;
+    if (!restored?.restore_to_input || restored.chat_session_id !== sessionId || restored.message_id !== item.message_id) {
+      setEditing(null);
+      toast.error(chat(($) => $.queue.action_failed_toast));
+      return;
+    }
+    // The realtime restore may already have won the race.
+    setEditing((current) => current?.task_id === taskId ? {
+      ...current,
+      confirmed: {
+        id: restored.message_id,
+        chat_session_id: sessionId,
+        content: restored.content,
+        attachments: restored.attachments,
+      },
+    } : current);
+  };
 
   const handleSend = useCallback(
     async (
@@ -359,8 +392,6 @@ export function ProjectWorkbenchChat({
 
   const isArchived = Boolean(project.archived_at);
   const inputDisabled = isArchived || isAgentArchived || !leadAgent || !runtimeBound;
-  const draftKey = `project-workbench:${project.id}`;
-
   const statusBanner = isAgentArchived ? (
     <ArchivedAgentBanner agentName={leadAgent?.name} />
   ) : !runtimeBound && leadAgent ? (
@@ -427,6 +458,7 @@ export function ProjectWorkbenchChat({
                   <Button
                     variant={rightPanelOpen ? "secondary" : "ghost"}
                     size="icon-sm"
+                    ref={toggleRef}
                     data-testid="project-workbench-toggle-right-btn"
                     aria-label={t(($) => $.detail.sidebar_tooltip)}
                     aria-pressed={rightPanelOpen}
@@ -478,7 +510,7 @@ export function ProjectWorkbenchChat({
               project={project}
               leadAgentId={leadAgent?.id ?? null}
               leadAgentName={leadAgent?.name ?? null}
-              mode={isLeadOffline ? "offline" : "static"}
+              mode={isLeadOffline && !inputDisabled ? "offline" : "static"}
             />
             {!inputDisabled && (
               <div className="flex flex-col items-start gap-2">
@@ -508,21 +540,37 @@ export function ProjectWorkbenchChat({
       </div>
 
       <ChatQueue
-        tasks={queuedTasks}
+        tasks={editing && !queuedTasks.some((item) => item.task_id === editing.task_id)
+          ? [editing, ...queuedTasks] : queuedTasks}
+        restoring={!!editing}
         wakeups={wakeups}
         headStatus={pendingTask?.status}
         onSendNow={handleSendQueuedTaskNow}
-        onEdit={handleEditQueuedTask}
+        onEdit={editQueuedTask}
         onRemove={handleRemoveQueuedTask}
-        onClear={handleClearQueuedTasks}
+        onClear={async () => {
+          if (queuedTasks.length === pendingTask?.queued_tasks?.length) {
+            await handleClearQueuedTasks();
+          } else {
+            for (const item of queuedTasks) await handleRemoveQueuedTask(item.task_id);
+          }
+        }}
       />
 
       {/* Shared Multica ChatInput — rich multiline editor, attachments, @mentions, /skills */}
       <ChatInput
         focusRequest={focusRequest}
         onSend={handleSend}
-        restoreDraftRequest={restoreDraftRequest}
-        onRestoreDraftApplied={() => setRestoreDraftRequest(null)}
+        restoreDraftRequest={restoreDraftRequest?.sessionId === sessionId
+          ? { ...restoreDraftRequest, sessionId: draftKey }
+          : null}
+        onRestoreDraftApplied={() => {
+          handleRestoreDraftApplied();
+          if (editing && restoreDraftRequest?.id === editing.message_id) {
+            setEditing(null);
+            setFocusRequest((n) => n + 1);
+          }
+        }}
         conversationStarterRequest={conversationStarterRequest}
         onConversationStarterApplied={() => setConversationStarterRequest(null)}
         draftInsertRequest={draftInsertRequest}

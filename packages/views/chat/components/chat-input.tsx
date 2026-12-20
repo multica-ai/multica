@@ -516,7 +516,8 @@ export function ChatInput({
     // pending and this effect re-runs on every draft change, so the restore
     // lands as soon as the user sends or clears what they were typing. Marking
     // it done here would strand it for the rest of this composer's life.
-    if (inputDraft.trim() || draftUploads.length > 0) {
+    if (inputDraft.trim() || draftUploads.length > 0 ||
+      (draftKeyOverride && editorRef.current?.getMarkdown().trim())) {
       logger.debug("input.restore waiting: draft has content", {
         draftKey,
         restoreId: restoreDraftRequest.id,
@@ -536,6 +537,7 @@ export function ChatInput({
     draftKey,
     inputDraft,
     draftUploads,
+    draftKeyOverride,
     onRestoreDraftApplied,
     restoreDraftRequest,
     setInputDraft,

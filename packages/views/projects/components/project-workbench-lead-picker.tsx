@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { isImeComposing } from "@multica/core/utils";
 import {
   ArrowLeft,
   ChevronDown,
@@ -69,23 +70,23 @@ export function ProjectWorkbenchLeadPicker({
     [options, leadAgentId],
   );
 
-  // Seed adopt draft with existing lead, single candidate, or most recent pick.
-  useEffect(() => {
-    if (!open || variant !== "activate") return;
+  // Only seed on open. A presence update can re-order options during a
+  // search and must not dismiss the picker or replace a deliberate choice.
+  const adoptTrigger = useRef<HTMLButtonElement>(null);
+  function openAdoption(next: boolean) {
+    setOpen(next);
+    if (!next) return;
     setPickingInAdopt(false);
-    if (leadAgentId && options.some((item) => item.agent.id === leadAgentId)) {
-      setDraftAgentId(leadAgentId);
-      return;
-    }
-    if (options.length === 1) {
-      setDraftAgentId(options[0]!.agent.id);
-      return;
-    }
     const recent = readRecentLeadAgentIds(wsId).find((id) =>
       options.some((item) => item.agent.id === id),
     );
-    setDraftAgentId(recent ?? null);
-  }, [leadAgentId, open, options, variant, wsId]);
+    setDraftAgentId(currentOption?.agent.id ?? (options.length === 1 ? options[0]!.agent.id : recent ?? null));
+  }
+
+  function returnToAdoption() {
+    setPickingInAdopt(false);
+    requestAnimationFrame(() => adoptTrigger.current?.focus({ preventScroll: true }));
+  }
 
   const selectedAdoptOption = useMemo(
     () => options.find((item) => item.agent.id === draftAgentId) ?? null,
@@ -101,7 +102,7 @@ export function ProjectWorkbenchLeadPicker({
 
   if (variant === "activate") {
     return (
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={openAdoption}>
         <PopoverTrigger
           disabled={disabled}
           data-testid="activate-project-workbench-btn"
@@ -116,6 +117,12 @@ export function ProjectWorkbenchLeadPicker({
           align="end"
           sideOffset={6}
           data-testid="adopt-project-workbench-popover"
+          onKeyDownCapture={(event) => {
+            if (!pickingInAdopt || event.key !== "Escape" || isImeComposing(event)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            returnToAdoption();
+          }}
           className="w-[360px] gap-0 overflow-hidden p-0"
         >
           {pickingInAdopt ? (
@@ -124,7 +131,7 @@ export function ProjectWorkbenchLeadPicker({
                 <button
                   type="button"
                   data-testid="adopt-lead-picker-back"
-                  onClick={() => setPickingInAdopt(false)}
+                  onClick={returnToAdoption}
                   aria-label={t(($) => $.workbench.lead_picker_back)}
                   className="-ml-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                 >
@@ -142,7 +149,7 @@ export function ProjectWorkbenchLeadPicker({
                 listMaxHeightClassName="max-h-[240px]"
                 onSelect={(id) => {
                   setDraftAgentId(id);
-                  setPickingInAdopt(false);
+                  returnToAdoption();
                 }}
                 onCreateAgent={handleCreateAgent}
               />
@@ -157,6 +164,7 @@ export function ProjectWorkbenchLeadPicker({
 
               <button
                 type="button"
+                ref={adoptTrigger}
                 data-testid="adopt-select-agent-row"
                 onClick={() => setPickingInAdopt(true)}
                 className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer"
@@ -231,12 +239,12 @@ export function ProjectWorkbenchLeadPicker({
                   type="button"
                   size="sm"
                   data-testid="adopt-confirm-btn"
-                  disabled={!draftAgentId}
+                  disabled={!selectedAdoptOption}
                   onClick={() => {
-                    if (!draftAgentId) return;
-                    recordRecentLeadAgentId(wsId, draftAgentId);
+                    if (!selectedAdoptOption) return;
+                    recordRecentLeadAgentId(wsId, selectedAdoptOption.agent.id);
                     setOpen(false);
-                    onSelect(draftAgentId);
+                    onSelect(selectedAdoptOption.agent.id);
                   }}
                 >
                   {t(($) => $.workbench.adopt_confirm)}

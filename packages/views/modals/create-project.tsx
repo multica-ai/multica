@@ -21,6 +21,7 @@ function GithubIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useCreateProject } from "@multica/core/projects/mutations";
 import { useProjectDraftStore } from "@multica/core/projects";
@@ -197,6 +198,25 @@ export function CreateProjectModal({
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
   const [leadAgentId, setLeadAgentId] = useState<string | null>(null);
   const [pickingLeadAgent, setPickingLeadAgent] = useState(false);
+  const leadRow = useRef<HTMLButtonElement>(null);
+  const returnToForm = () => setPickingLeadAgent(false);
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    const returning = wasPicking.current && !pickingLeadAgent;
+    wasPicking.current = pickingLeadAgent;
+    if (!returning) return;
+    // The dialog first moves focus off the removed search input. Restore
+    // the trigger after that pass unless the user has already moved on.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const button = leadRow.current;
+        if (button?.closest('[role="dialog"]') === document.activeElement) {
+          button.focus({ preventScroll: true });
+        }
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pickingLeadAgent]);
   const [icon, setIcon] = useState<string | undefined>(draft.icon);
   const [startDate, setStartDate] = useState<string>(draft.startDate ?? "");
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
@@ -413,7 +433,7 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
-    if (workbenchEnabled && !leadAgentId) return;
+    if (workbenchEnabled && (!selectedLeadOption || pickingLeadAgent)) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -860,6 +880,13 @@ export function CreateProjectModal({
         <DialogContent
           showCloseButton={false}
           data-testid="create-project-workbench-modal"
+          onKeyDownCapture={(event) => {
+            if (pickingLeadAgent && event.key === "Escape" && !isImeComposing(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              returnToForm();
+            }
+          }}
           className="p-0 gap-0 flex flex-col overflow-hidden !top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2 !max-w-[540px] !w-full max-h-[85%]"
         >
           <DialogTitle className="sr-only">
@@ -868,14 +895,14 @@ export function CreateProjectModal({
               : t(($) => $.create_project.title)}
           </DialogTitle>
 
-          {pickingLeadAgent ? (
+          {pickingLeadAgent && (
             <>
               <div className="flex items-center justify-between border-b border-border/70 px-4 py-3 shrink-0">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     data-testid="create-project-lead-picker-back"
-                    onClick={() => setPickingLeadAgent(false)}
+                    onClick={returnToForm}
                     className="-ml-1.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
                     aria-label={t(($) => $.common.back)}
                   >
@@ -905,13 +932,14 @@ export function CreateProjectModal({
                 autoFocusSearch
                 onSelect={(id) => {
                   setLeadAgentId(id);
-                  setPickingLeadAgent(false);
+                  returnToForm();
                 }}
                 onCreateAgent={handleCreateAgentForProject}
               />
             </>
-          ) : (
-            <>
+          )}
+          {/* Keep both live editors and their pending input when drilling into the picker. */}
+          <div className={pickingLeadAgent ? "hidden" : "contents"} inert={pickingLeadAgent}>
               {/* Clean Header — no star/sparkles icon */}
               <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5 shrink-0">
                 <span className="text-body font-semibold text-foreground">
@@ -1014,6 +1042,7 @@ export function CreateProjectModal({
                     <>
                       <button
                         type="button"
+                        ref={leadRow}
                         data-testid="create-project-lead-agent-row"
                         onClick={() => setPickingLeadAgent(true)}
                         className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer"
@@ -1197,7 +1226,7 @@ export function CreateProjectModal({
                   onClick={handleSubmit}
                   disabled={
                     !hasTitle ||
-                    !leadAgentId ||
+                    !selectedLeadOption ||
                     submitting ||
                     (sourceMode === "repos" && hasRejectedRepoRef)
                   }
@@ -1207,8 +1236,7 @@ export function CreateProjectModal({
                     : t(($) => $.create_project.submit)}
                 </Button>
               </div>
-            </>
-          )}
+          </div>
         </DialogContent>
       </Dialog>
     );

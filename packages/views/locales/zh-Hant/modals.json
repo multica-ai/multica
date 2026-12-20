@@ -191,7 +191,7 @@
     "lead_chat_private_note": "對話僅你可見",
     "create_agent_cta": "建立 Agent",
     "choose_lead_agent_placeholder": "選擇 Lead Agent...",
-    "lead_agent_offline_hint": "目前離線 — 上線後會自動回覆。"
+    "lead_agent_offline_hint": "目前離線，可以先留言。"
   },
   "create_issue": {
     "sr_manual": "新建任務",

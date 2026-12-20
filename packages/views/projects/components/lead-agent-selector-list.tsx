@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -97,6 +98,9 @@ export function LeadAgentSelectorList({
 }: LeadAgentSelectorListProps) {
   const { t } = useT("projects");
   const [search, setSearch] = useState("");
+  const listId = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
   const recentIds = useMemo(() => readRecentLeadAgentIds(wsId), [wsId]);
 
   const query = search.trim().toLowerCase();
@@ -129,6 +133,13 @@ export function LeadAgentSelectorList({
     return { recentOptions: recent, otherOptions: others };
   }, [filtered, query, recentIds]);
 
+  const ordered = [...recentOptions, ...otherOptions];
+  const activeIndex = ordered.findIndex(({ agent }) => agent.id === highlighted);
+  const choose = (id: string) => {
+    recordRecentLeadAgentId(wsId, id);
+    onSelect(id);
+  };
+
   const renderRow = (item: WorkbenchLeadAgentOption) => {
     const selected = item.agent.id === selectedId;
     return (
@@ -136,19 +147,21 @@ export function LeadAgentSelectorList({
         key={item.agent.id}
         type="button"
         data-testid={`lead-agent-option-${item.agent.id}`}
-        aria-pressed={selected}
-        onClick={() => {
-          recordRecentLeadAgentId(wsId, item.agent.id);
-          onSelect(item.agent.id);
-        }}
+        id={listId + item.agent.id}
+        role="option"
+        aria-selected={selected}
+        tabIndex={-1}
+        onMouseMove={() => setHighlighted(item.agent.id)}
+        onClick={() => choose(item.agent.id)}
         className={cn(
           "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors cursor-pointer",
-          selected ? "bg-surface-selected" : "hover:bg-surface-hover",
+          selected && "bg-surface-selected",
+          highlighted === item.agent.id && "bg-surface-hover",
         )}
       >
         <ActorAvatar actorType="agent" actorId={item.agent.id} size="sm" showStatusDot />
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="shrink-0 text-label font-medium text-foreground">{item.agent.name}</span>
+          <span className="max-w-full shrink-0 truncate text-label font-medium text-foreground">{item.agent.name}</span>
           {item.subtitle && (
             <span className="min-w-0 truncate text-caption text-muted-foreground">{item.subtitle}</span>
           )}
@@ -159,7 +172,7 @@ export function LeadAgentSelectorList({
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-h-0 flex-col">
       <div className="border-b border-border/70 px-4 py-2">
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-0 size-3.5 text-faint-foreground" />
@@ -167,7 +180,34 @@ export function LeadAgentSelectorList({
             type="text"
             autoFocus={autoFocusSearch}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            role="combobox"
+            aria-label={t(($) => $.workbench.lead_picker_search)}
+            aria-autocomplete="list"
+            aria-expanded
+            aria-controls={listId}
+            aria-activedescendant={activeIndex < 0 ? undefined : listId + highlighted}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setHighlighted(null);
+              if (list.current) list.current.scrollTop = 0;
+            }}
+            onKeyDown={(event) => {
+              if (isImeComposing(event) || !ordered.length) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                choose(ordered[Math.max(activeIndex, 0)]!.agent.id);
+              } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                event.stopPropagation();
+                const next = event.key === "ArrowDown"
+                  ? (activeIndex + 1) % ordered.length
+                  : (activeIndex <= 0 ? ordered.length : activeIndex) - 1;
+                const id = ordered[next]!.agent.id;
+                setHighlighted(id);
+                document.getElementById(listId + id)?.scrollIntoView?.({ block: "nearest" });
+              }
+            }}
             placeholder={t(($) => $.workbench.lead_picker_search)}
             data-testid="lead-agent-picker-search"
             className="h-7 w-full bg-transparent pl-6 pr-2 text-caption text-foreground placeholder:text-faint-foreground focus:outline-none"
@@ -175,7 +215,13 @@ export function LeadAgentSelectorList({
         </div>
       </div>
 
-      <div className={cn("overflow-y-auto px-2 py-2", listMaxHeightClassName)}>
+      <div
+        ref={list}
+        id={listId}
+        role="listbox"
+        aria-label={t(($) => $.workbench.lead_picker_choose_title)}
+        className={cn("overflow-y-auto px-2 py-2", options.length > 6 && "h-[268px]", listMaxHeightClassName)}
+      >
         {filtered.length === 0 ? (
           <div className="px-2 py-6 text-center text-caption text-muted-foreground">
             {t(($) => $.workbench.lead_picker_empty)}
