@@ -244,6 +244,25 @@ func TestPreviewAttachmentLinksSatisfiesLocalPathLint(t *testing.T) {
 	if err := guardLocalPathLinks(previewAttachmentLinks(body, nil), "comment body", "hint"); err == nil {
 		t.Error("unattached workdir path should still fail the lint")
 	}
+
+	// The form agents actually write (#5557): a bare absolute destination. It is
+	// only valid Markdown when the path has no spaces.
+	t.Run("bare absolute destination", func(t *testing.T) {
+		if strings.ContainsAny(shot, " \t") {
+			t.Skip("bare Markdown destinations cannot contain spaces; temp path is " + shot)
+		}
+		bare := "Screenshot: [点我](" + shot + ")"
+		if err := guardLocalPathLinks(previewAttachmentLinks(bare, nil), "comment body", "hint"); err == nil {
+			t.Error("unattached bare workdir path should fail the lint")
+		}
+		preview := previewAttachmentLinks(bare, []string{"shot.png"})
+		if want := "Screenshot: [点我](https://attachment.invalid/0)"; preview != want {
+			t.Errorf("preview =\n%q\nwant\n%q", preview, want)
+		}
+		if err := guardLocalPathLinks(preview, "comment body", "hint"); err != nil {
+			t.Errorf("attached bare path should pass the lint, got: %v", err)
+		}
+	})
 }
 
 func TestRunIssueCommentAddRewritesInlineAttachmentLinks(t *testing.T) {
