@@ -2,7 +2,7 @@
 -- person's message was filed there. Assistant replies take their turn's topic.
 --
 -- The CHECK is added NOT VALID so this file holds ACCESS EXCLUSIVE on
--- chat_message only briefly; 854 validates it under SHARE UPDATE EXCLUSIVE.
+-- chat_message only briefly; 965 validates it under SHARE UPDATE EXCLUSIVE.
 -- Every existing row has a NULL topic_filed_by, so the validation cannot fail.
 ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS topic_id UUID;
 ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS topic_filed_by TEXT;
