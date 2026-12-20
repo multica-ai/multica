@@ -22,8 +22,10 @@ SELECT * FROM issue_label
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: CreateLabel :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO issue_label (workspace_id, resource_type, name, description, color)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateLabel :one
@@ -110,6 +112,9 @@ WHERE EXISTS (SELECT 1 FROM touched_issue)
 ON CONFLICT DO NOTHING;
 
 -- name: AttachLabelToIssue :one
+-- FOR KEY SHARE is the lock the issue_to_label.issue_id foreign key used to
+-- take (MUL-11573): a label attached while the issue is being deleted waits for
+-- the delete and then attaches nothing.
 WITH inserted AS (
     INSERT INTO issue_to_label (issue_id, label_id)
     SELECT sqlc.arg('issue_id')::uuid, sqlc.arg('label_id')::uuid
@@ -117,6 +122,7 @@ WITH inserted AS (
         SELECT 1 FROM issue i
         WHERE i.id = sqlc.arg('issue_id')::uuid
           AND i.workspace_id = sqlc.arg('workspace_id')::uuid
+        FOR KEY SHARE
     )
       AND EXISTS (
         SELECT 1 FROM issue_label l

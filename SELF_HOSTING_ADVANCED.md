@@ -47,13 +47,14 @@ Use this option when your deployment cannot reach the public internet or you alr
 |----------|-------------|----------|
 | `SMTP_HOST` | SMTP relay hostname (setting this activates SMTP mode) | - |
 | `SMTP_PORT` | SMTP port | `25` |
+| `SMTP_FROM_EMAIL` | Sender for both the SMTP envelope and the `From` header. Sending fails if both sender variables are empty. | `RESEND_FROM_EMAIL` (the self-hosted Compose file sets it to `noreply@multica.ai` by default) |
 | `SMTP_USERNAME` | SMTP username (leave empty for unauthenticated relay) | - |
 | `SMTP_PASSWORD` | SMTP password | - |
-| `SMTP_TLS` | TLS mode. `implicit` (aliases `smtps`, `ssl`) forces SMTPS on connect; port `465` auto-enables it. Unset / `starttls` upgrades via STARTTLS | `starttls` |
+| `SMTP_TLS` | `implicit` (aliases `smtps`, `ssl`) starts TLS on connect. `starttls` upgrades if the relay advertises STARTTLS, even on port `465`. | `implicit` on port `465`, `starttls` otherwise |
 | `SMTP_TLS_INSECURE` | Set `true` to skip TLS certificate verification (self-signed / private CA certs) | `false` |
 | `SMTP_EHLO_NAME` | EHLO/HELO name announced to the relay. Set a real FQDN when a strict relay (e.g. Google Workspace) rejects the default greeting from a public IP | machine hostname |
 
-STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / implicit TLS) is supported and auto-enables implicit TLS; set `SMTP_TLS=implicit` (aliases `smtps`, `ssl`) to force it on a non-standard port.
+For authenticated relays outside localhost, use TLS. If the relay advertises `LOGIN` but not `PLAIN`, Multica uses `LOGIN` directly. Otherwise it tries `PLAIN` first and reconnects with `LOGIN` only if the relay advertises it and rejects `PLAIN` as unsupported, not for an incorrect password.
 
 > **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
@@ -132,6 +133,12 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 
 Uploads and attachments are written to local disk by default. Set `S3_BUCKET` to
 use S3-compatible object storage instead.
+
+`MULTICA_MAX_PREVIEW_SIZE` limits the stored file size for text and HTML
+previews (default `2MiB`, maximum `16MiB`) with either storage backend.
+Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
+`16MiB` preview limit. A value below `2MiB` lowers both limits to that
+value. Restart the API to apply changes.
 
 #### Local disk (default)
 
@@ -247,7 +254,7 @@ backend:
 
 ### Live Doc Co-editing (Optional)
 
-Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Docs over 65,536 characters still use the revision-checked API, up to the storage limit of 262,144 characters. Editors never connect to `collab` directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|
@@ -418,7 +425,7 @@ These are configured on each user's machine, not on the server:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MULTICA_SERVER_URL` | `ws://localhost:8080/ws` | WebSocket URL for daemon → server connection |
-| `MULTICA_APP_URL` | `http://localhost:3000` | Frontend URL for CLI login flow |
+| `MULTICA_APP_URL` | `FRONTEND_ORIGIN`, then the profile’s `app_url` | Web address for browser sign-in. If none is set, run `multica setup self-host` first. Local setup defaults to `http://localhost:3000`. |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Catch-up poll for tasks; WebSocket wake signals normally deliver work sooner |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
@@ -431,8 +438,9 @@ strictly parsed RFC 1918 IPv4 literals) and run
 selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
 stops before opening the browser. When the browser and CLI run on the same
 machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
-can use token login (`multica login --token`) or the printed SSH tunnel
-instructions. The login page reports invalid callback links instead of treating
+can use `multica login --remote` (open the printed URL on any device and paste
+back the code it shows), token login (`multica login --token`), or the printed
+SSH tunnel instructions. The login page reports invalid callback links instead of treating
 them as ordinary web sign-ins.
 
 Agent-specific overrides:
@@ -443,6 +451,7 @@ Agent-specific overrides:
 | `MULTICA_CLAUDE_MODEL` | Override the Claude model used |
 | `MULTICA_CODEX_PATH` | Custom path to the `codex` binary |
 | `MULTICA_CODEX_MODEL` | Override the Codex model used |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | Set `1` or `0` to override the daemon profile’s [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) setting (off by default). Restart the daemon after changes. Enabling it lets runs started by other members on shared runtimes trigger your hooks. |
 | `MULTICA_COPILOT_PATH` | Custom path to the `copilot` (GitHub Copilot CLI) binary |
 | `MULTICA_COPILOT_MODEL` | Override the Copilot model used (note: GitHub Copilot routes models through your account entitlement, so this may not be honoured) |
 | `MULTICA_OPENCODE_PATH` | Custom path to the `opencode` binary |
@@ -615,6 +624,28 @@ REMOTE_API_URL=http://localhost:8080 pnpm start
 
 In production, put a reverse proxy in front of both the backend and frontend to handle TLS and routing.
 
+### Auth rate limiting behind a proxy
+
+The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
+using an in-memory limiter. By default it uses the connecting peer's address,
+so clients behind the same proxy share a limit.
+
+On a single domain, the frontend normally forwards auth requests to the
+backend. Route `POST /auth/*` directly from Caddy to the backend as shown
+below. This makes Caddy the backend's immediate peer while keeping
+`GET /auth/callback` on the frontend. With a separate API domain, the API
+proxy already forwards these requests directly.
+
+Set `RATE_LIMIT_TRUSTED_PROXIES` on the backend to a comma-separated list
+of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
+replace client-supplied forwarding headers with the verified client address.
+If there are multiple proxies, verify each trusted hop in the chain.
+
+For a container deployment, check the proxy's peer IP as seen by the backend.
+Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
+the entire Docker subnet, which could also include the frontend and other
+containers. Recheck the address after recreating the proxy.
+
 ### Caddy (Recommended)
 
 **Single-domain layout** — frontend and backend served on the same hostname (this is what `docker-compose.selfhost.yml` defaults to):
@@ -622,11 +653,20 @@ In production, put a reverse proxy in front of both the backend and frontend to 
 ```
 multica.example.com {
     # WebSocket route — must come before the catch-all
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
         }
+    }
+
+    # Send auth API requests directly to the backend for per-IP limits.
+    @multica_auth {
+        method POST
+        path /auth/*
+    }
+    handle @multica_auth {
+        reverse_proxy localhost:8080
     }
 
     # Everything else → frontend
@@ -644,7 +684,7 @@ app.example.com {
 }
 
 api.example.com {
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
@@ -696,7 +736,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # WebSocket support
+    # Daemon WebSocket
+    location = /api/daemon/ws {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 86400;
+    }
+
+    # Browser WebSocket
     location /ws {
         proxy_pass http://localhost:8080;
         proxy_http_version 1.1;
@@ -723,6 +773,8 @@ When using separate domains for frontend and backend, set these environment vari
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=.example.com           # narrowest parent covering both hosts — read the scope warning below
 
@@ -756,19 +808,32 @@ A separate API domain is not required. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUB
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://app.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=                       # empty: cookies are host-only on app.example.com, which is correct here
 
 # Frontend
 NEXT_PUBLIC_API_URL=                 # empty: the client uses relative /api paths on the page origin
 NEXT_PUBLIC_WS_URL=                  # empty
-REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth and /health
+REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth, /health, and the MCP/OAuth paths listed below
 ```
 
-Serve everything from the single `app.example.com` vhost. HTTP works out of the box, because the frontend forwards `/v1`, `/api`, `/auth` and `/health` to `REMOTE_API_URL`. WebSockets do **not** go through those rewrites, so add a block for `/ws` and `/collab` to the frontend vhost that reaches the backend directly:
+Serve everything from the single `app.example.com` vhost. The frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app).
+
+Route WebSockets directly to the backend for browsers (`/ws`), live document editing (`/collab`) and daemons (`/api/daemon/ws`). If the daemon cannot establish its WebSocket connection, it falls back to polling. If you set `MULTICA_DAEMON_SERVER_URL`, it overrides `MULTICA_PUBLIC_URL` for daemon setup. Make sure the host it names also forwards `/api/daemon/ws`.
 
 ```nginx
 # Add to the app.example.com server block above
+location = /api/daemon/ws {
+    proxy_pass http://localhost:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 86400;
+}
+
 location /ws {
     proxy_pass http://localhost:8080;
     proxy_http_version 1.1;
@@ -837,7 +902,7 @@ The backend exposes public health endpoints:
 
 ```text
 GET /health
-→ {"status":"ok"}
+→ {"status":"ok","pid":1234,"commit":"unknown","started_at":"2026-01-01T00:00:00Z"}
 
 GET /readyz
 → {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
@@ -846,10 +911,11 @@ GET /healthz
 → same response as /readyz
 ```
 
-Use `/health` for basic liveness / reachability checks. Use `/readyz` for
-dependency-aware readiness probes and external monitoring that should fail when
-the database is unavailable or migrations are not fully applied. `/healthz` is
-kept as an alias for operator familiarity.
+Use `/health` for liveness. The process ID, build commit and start time in the
+example identify the responding process. Use `/readyz` (or its alias `/healthz`)
+for readiness. On HTTP 503, a failed database check reports `db` as `error`
+and `migrations` as `unknown`. A missing migration reports `migrations` as
+`out_of_date`. The server caches readiness results for three seconds.
 
 ## Prometheus Metrics
 

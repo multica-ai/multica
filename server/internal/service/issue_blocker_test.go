@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -257,13 +258,23 @@ func TestIssueBlockerReparentChecksMovedDescendants(t *testing.T) {
 }
 
 func TestStageProgressAutomaticStagesSkipParentCheckpoint(t *testing.T) {
-	children := []subIssue{{Stage: pgtype.Int4{Int32: 1, Valid: true}, Closed: true}, {Stage: pgtype.Int4{Int32: 2, Valid: true}}}
-	if met, _, _ := stageProgress(children); met {
-		t.Fatal("todo stage woke the parent")
+	children := []subIssue{
+		{Stage: pgtype.Int4{Int32: 1, Valid: true}, Closed: true, HasAssignee: true},
+		{Stage: pgtype.Int4{Int32: 2, Valid: true}, HasAssignee: true},
 	}
-	children[1].Backlog = true
+	if met, _, _ := stageProgress(children); met {
+		t.Fatal("assigned non-parked todo stage woke the parent")
+	}
+	children[1].Parked = true
 	if met, _, _ := stageProgress(children); !met {
-		t.Fatal("backlog stage lost the parent checkpoint")
+		t.Fatal("parked stage lost the parent checkpoint")
+	}
+	// In workspaces with no parked status, an unassigned later stage acts as the
+	// parent checkpoint so the parent can review and assign it (MUL-11419).
+	children[1].Parked = false
+	children[1].HasAssignee = false
+	if met, _, _ := stageProgress(children); !met {
+		t.Fatal("unassigned stage lost the parent checkpoint")
 	}
 }
 
@@ -291,5 +302,86 @@ func TestIssueBlockerDeletionAndWorkspaceIsolation(t *testing.T) {
 	}
 	if n := wakeRuns(t, f, blockerRule(t, f, issue).ID); n != 1 {
 		t.Fatalf("deleting last predecessor queued %d runs", n)
+	}
+}
+
+// Toggling a parked status to auto-start must not retroactively fire manual
+// blocker or staged sub-issue unblocks that completed before the toggle, even
+// when the scheduler had not run before the toggle. Conversely, enabling
+// auto-start first and completing the last blocker afterward must still start
+// the now-unblocked issue normally.
+func TestUnparkingStatusDoesNotRetroactivelyTriggerBlockersOrStages(t *testing.T) {
+	cases := []struct {
+		name               string
+		staged             bool
+		unblockBeforeToggle bool
+		wantRuns           int
+	}{
+		{name: "manual/unblock_before_toggle", staged: false, unblockBeforeToggle: true, wantRuns: 0},
+		{name: "manual/toggle_before_unblock", staged: false, unblockBeforeToggle: false, wantRuns: 1},
+		{name: "staged/unblock_before_toggle", staged: true, unblockBeforeToggle: true, wantRuns: 0},
+		{name: "staged/toggle_before_unblock", staged: true, unblockBeforeToggle: false, wantRuns: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, parent, agent := wakeFixture(t)
+			ctx := context.Background()
+			wsID := parseTestUUID(t, f.WorkspaceID)
+			if err := issuestatus.Ensure(ctx, f.q, wsID); err != nil {
+				t.Fatalf("seed statuses: %v", err)
+			}
+
+			var targetID pgtype.UUID
+			var blockerID string
+			if tc.staged {
+				blockerID = f.Issue(t, "stage 1 prerequisite", testutil.Cols{
+					"parent_issue_id": parent,
+					"stage":           1,
+					"status":          "todo",
+				})
+				laterID := f.Issue(t, "stage 2 parked backlog", testutil.Cols{
+					"parent_issue_id": parent,
+					"stage":           2,
+					"status":          "backlog",
+					"assignee_type":   "agent",
+					"assignee_id":     agent,
+				})
+				targetID = parseTestUUID(t, laterID)
+			} else {
+				targetID = parent
+				blockerID = f.Issue(t, "manual prerequisite", testutil.Cols{"status": "todo"})
+				f.Exec(t, "UPDATE issue SET status='backlog',assignee_type='agent',assignee_id=$2 WHERE id=$1", targetID, agent)
+				if err := AddIssueBlocker(ctx, f.q, wsID, targetID, parseTestUUID(t, blockerID), "member", parseTestUUID(t, f.UserID)); err != nil {
+					t.Fatal(err)
+				}
+				f.Cleanup(t, "DELETE FROM issue_blocker WHERE issue_id=$1", targetID)
+			}
+			f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", targetID)
+			f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", targetID)
+			f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", targetID)
+
+			rule := blockerRule(t, f, targetID)
+
+			if tc.unblockBeforeToggle {
+				// Last blocker finishes BEFORE admin unparks backlog (without a scheduler pass in between).
+				f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", blockerID)
+				f.Exec(t, "UPDATE issue_status SET parks_agent=FALSE WHERE workspace_id=$1 AND key='backlog'", wsID)
+			} else {
+				// Admin unparks backlog FIRST, then the last blocker finishes.
+				f.Exec(t, "UPDATE issue_status SET parks_agent=FALSE WHERE workspace_id=$1 AND key='backlog'", wsID)
+				f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", blockerID)
+			}
+
+			for i := 0; i < 2; i++ {
+				if err := s.TickWorkspaces(ctx, wsID); err != nil {
+					t.Fatalf("tick %d: %v", i+1, err)
+				}
+			}
+
+			if got := wakeRuns(t, f, rule.ID); got != tc.wantRuns {
+				t.Fatalf("wake runs = %d, want %d", got, tc.wantRuns)
+			}
+		})
 	}
 }

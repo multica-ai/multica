@@ -96,7 +96,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 - **[チームメイトとしてのエージェント](https://multica.ai/docs/ja/agents) →** それぞれに名前、プロバイダー、ランタイムを与えると、ほかのメンバーと同じようにボードに現れます。
 - **[スクワッド](https://multica.ai/docs/ja/squads) →** エージェントと人を 1 つのチームにまとめ、リーダーが仕事を振り分けます。
 - **[スキル](https://multica.ai/docs/ja/skills) →** 解決した問題を、すべてのエージェントが再利用できるプレイブックにします。
-- **[自分のランタイム](https://multica.ai/docs/ja/daemon-runtimes) →** エージェントはあなたのマシンで動きます。ノートパソコンやクラウドマシン上のデーモンで実行され、コードが外に出ることはありません。
+- **[自分のランタイム](https://multica.ai/docs/ja/daemon-runtimes) →** デーモンは手元のパソコンやサーバーで開発ツールを実行します。Multica に送信される実行ログには、コードの一部が含まれることがあります。
 
 ## 仕事を引き渡す。
 
@@ -120,7 +120,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 </p>
 
 - **[実行ログ](https://multica.ai/docs/ja/tasks) →** すべてのツール呼び出し、コマンド、エラーをタイムスタンプ付きで再生できます。
-- **[実行中のエージェントに指示を出す](https://multica.ai/docs/ja/providers#割り込みへの対応) →** 作業中に返信すると、メッセージは次の実行ではなく今の実行に届きます。現在は Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、Pi、Antigravity に対応しています。
+- **[実行中のエージェントに指示を出す](https://multica.ai/docs/ja/providers#割り込みへの対応) →** 作業中に返信すると、メッセージは次の実行ではなく今の実行に届きます。現在は Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、Pi、Antigravity に対応しています。
 - **利用状況の分析 →** 各実行にかかったコストを、エージェント別・タスク別に確認できます。
 - **[レビューゲート](https://multica.ai/docs/ja/issues) →** 作業は main に直接入らず、まずレビューに回ります。何をリリースするかはあなたが決めます。
 - **[インボックス](https://multica.ai/docs/ja/inbox) →** 細かなステップごとではなく、エージェントが判断を求めてきたときだけ通知が届きます。
@@ -172,8 +172,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-Windows では、`$env:MULTICA_MODE="with-server"` を設定してから、PowerShell インストーラーを実行してください。
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`
+Windows では、PowerShell でインストールと接続設定を行います。
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 GHCR から公式イメージを取得するため、Docker が必要です。詳しくは[セルフホストガイド](SELF_HOSTING.md)を
 ご覧ください。指定した GHCR タグがまだ公開されていない場合は、
@@ -197,8 +202,10 @@ CLI を検出します。Web から接続する場合や別のマシンを追加
 ランタイムを選び、プロバイダーを選んで名前を付けます。**AI で作成** を使えば、説明文から
 設定を生成することもできます。付けた名前が、ボードやコメントでの表示名になります。
 
-**3. 仕事を割り当てる。** タスクを作成し、エージェントを担当者に設定します。エージェントはそれを引き受けて
-手元のマシンで作業し、途中経過をコメントで残し、終わったらタスクを「レビュー中」に移動します。
+**3. 仕事を割り当てる。** 「未着手」でタスクを作成し、エージェントに割り当てると、手元のマシンで作業が始まります。
+新しいワークスペースでは「バックログ」でも割り当て時に実行が始まります。
+**設定 → ワークフロー → ステータスライブラリ** で「バックログ」の **自動開始** がオフの場合は、準備ができたら「未着手」に移動してください。
+エージェントは途中経過をコメントで残し、終わったらタスクを「レビュー中」に移動します。
 
 詳しい手順：[クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [チュートリアル](https://multica.ai/docs/ja/tutorial)
 
@@ -249,7 +256,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | Git やチャットのツールを接続したい | [GitHub](https://multica.ai/docs/ja/github-integration) · [セルフホストの Git](https://multica.ai/docs/ja/vcs-integration) · [チャネル](https://multica.ai/docs/ja/channels) |
 | 自分のインフラストラクチャで動かしたい | [セルフホスト](SELF_HOSTING.md) · [セキュリティモデル](https://multica.ai/docs/ja/security-model) · [環境変数](https://multica.ai/docs/ja/environment-variables) |
 | スクリプトから操作したい | [CLI リファレンス](https://multica.ai/docs/ja/cli) · [CLI とデーモンのガイド](CLI_AND_DAEMON.md) · [認証トークン](https://multica.ai/docs/ja/auth-tokens) |
-| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Antigravity、Claude Code、Codex、Cursor から Multica を操作したい | [Multica MCP](https://multica.ai/docs/ja/multica-mcp) · [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | ほかのツールと比較したい | [Linear と Jira](https://multica.ai/docs/ja/compare/linear-jira) · [OpenHands、Devin、Factory](https://multica.ai/docs/ja/compare/openhands-devin-factory) · [worktree 管理ツール](https://multica.ai/docs/ja/compare/worktree-managers) |
 | エージェントが止まっている理由を突き止めたい | [実行](https://multica.ai/docs/ja/tasks) · [トラブルシューティング](https://multica.ai/docs/ja/troubleshooting) |
 
@@ -304,8 +311,9 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 make dev
 ```
 
-`make dev` は、環境（メインのチェックアウトかワークツリーか）を自動で検出し、env ファイルを作成し、
-依存関係をインストールし、データベースをセットアップし、マイグレーションを実行して、すべてのサービスを起動します。
+`make dev` はメインのチェックアウトかワークツリーかを判別し、必要に応じて環境ファイルを作成して依存関係をインストールします。
+データベースの準備とマイグレーションを終えると、API と Web アプリを起動します。
+ドキュメントをリアルタイムで共同編集する場合は、共同編集サービスも起動する [`make up`](CONTRIBUTING.md#environments) を使ってください。
 
 ワークフロー全体、ワークツリーへの対応、テスト、トラブルシューティングについては、[CONTRIBUTING.md](CONTRIBUTING.md) を
 ご覧ください。iOS クライアントは [`apps/mobile/`](apps/mobile/) にあり、その

@@ -41,6 +41,7 @@
     "new_autopilot": "新建自動化",
     "chat_with_agent": "和 AI 代理對話",
     "change_theme": "切換主題...",
+    "cycle_page_width": "切換頁面寬度",
     "send_feedback": "傳送意見回饋",
     "copy_issue_link": "複製任務連結",
     "copy_identifier": "複製識別符號 ({{identifier}})",
@@ -89,7 +90,8 @@
     "archive": "封存",
     "mark_unread": "標為未讀",
     "mark_all_read": "收件箱全部標為已讀",
-    "archive_all_read": "封存收件箱全部已讀"
+    "archive_all_read": "封存收件箱全部已讀",
+    "mark_done_archive": "標為完成並封存"
   },
   "chat": {
     "link_project": "關聯到專案...",
@@ -148,7 +150,10 @@
     "agent": "AI 代理",
     "autopilot": "自動化",
     "squad": "小隊",
-    "member": "成員"
+    "member": "成員",
+    "doc": "文件",
+    "chat": "對話",
+    "view": "檢視"
   },
   "footer": {
     "navigate": "選擇",

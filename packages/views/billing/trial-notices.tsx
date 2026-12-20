@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Bot, Hourglass, Lock, Sparkles, Users, X } from "@multica/ui/icons";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
+  hasSeenTrialNotice,
   trialNoticeKey,
   useTrialNoticeStore,
   useWorkspaceTrial,
@@ -37,9 +38,14 @@ import { LaunchOfferDialog } from "./launch-offer";
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
 type EndedTrial = Extract<WorkspaceTrialView, { kind: "ended" }>;
 
-function useNoticeSeen(wsId: string, endsAt: number, notice: TrialNotice) {
-  const key = trialNoticeKey(wsId, endsAt, notice);
-  const seen = useTrialNoticeStore((s) => s.seen.includes(key));
+function useNoticeSeen(
+  wsId: string,
+  endsAt: number,
+  notice: TrialNotice,
+  userId?: string | null,
+) {
+  const key = trialNoticeKey(wsId, endsAt, notice, userId);
+  const seen = useTrialNoticeStore((s) => hasSeenTrialNotice(s.seen, wsId, endsAt, notice, userId));
   const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
   const markSeen = useCallback(() => markSeenKey(key), [key, markSeenKey]);
   return [seen, markSeen] as const;
@@ -67,7 +73,7 @@ function formatDate(value: number, locale: string): string {
 export function WorkspaceTrialNotices() {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
-  const { role, isLoading } = useCurrentMember(wsId);
+  const { userId, role, isLoading } = useCurrentMember(wsId);
   // Guests have no Billing and the server refuses them the summary.
   const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
   // Who sees what depends on the role, and the notices are recorded as seen
@@ -75,28 +81,39 @@ export function WorkspaceTrialNotices() {
   if (!wsId || isLoading || role === null) return null;
   const isManager = role === "owner" || role === "admin";
   if (trial.kind === "none") {
-    // Keyed by workspace: a desktop window switches workspaces without
+    // Keyed by workspace + user: a desktop window switches workspaces without
     // remounting, and each workspace decides on its own offer.
-    return enabled && isManager ? <LaunchOfferDialog key={wsId} wsId={wsId} /> : null;
+    return enabled && isManager ? (
+      <LaunchOfferDialog key={`${wsId}:${userId ?? ""}`} wsId={wsId} userId={userId} />
+    ) : null;
   }
 
   if (trial.kind === "active") {
     return (
       <>
         {isManager && trial.reminder !== null ? (
-          <TrialReminderBanner key={trial.reminder} wsId={wsId} trial={trial} />
+          <TrialReminderBanner
+            key={`${wsId}:${trial.endsAt}:${trial.reminder}`}
+            wsId={wsId}
+            userId={userId}
+            trial={trial}
+          />
         ) : null}
-        {trial.day === 1 ? <TrialWelcomeCard wsId={wsId} trial={trial} /> : null}
+        {trial.day === 1 ? (
+          <TrialWelcomeCard key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
+        ) : null}
       </>
     );
   }
   // Announce the downgrade only once Cloud confirms it: when this clock
   // passes the end, the workspace may already have subscribed elsewhere.
   if (!trial.recent || !trial.confirmed) return null;
-  if (!isManager) return <TrialEndedToast wsId={wsId} trial={trial} />;
+  if (!isManager) return <TrialEndedToast wsId={wsId} userId={userId} trial={trial} />;
   // The dialog lists what is restricted now; until the end has settled, the
   // server may still answer with the trial's Business policy.
-  return trial.settled ? <TrialEndedDialog wsId={wsId} trial={trial} /> : null;
+  return trial.settled ? (
+    <TrialEndedDialog key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
+  ) : null;
 }
 
 function useOpenBilling() {
@@ -105,11 +122,19 @@ function useOpenBilling() {
   return () => navigation.push(`${paths.settings()}?tab=billing`);
 }
 
-function TrialReminderBanner({ wsId, trial }: { wsId: string; trial: ActiveTrial }) {
+function TrialReminderBanner({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: ActiveTrial;
+}) {
   const { t } = useT("billing");
   const locale = useLocale();
   const reminder = trial.reminder ?? 7;
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, `reminder:${reminder}`);
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, `reminder:${reminder}`, userId);
   const openBilling = useOpenBilling();
   if (seen) return null;
 
@@ -151,16 +176,25 @@ function TrialReminderBanner({ wsId, trial }: { wsId: string; trial: ActiveTrial
   );
 }
 
-function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial }) {
+function TrialWelcomeCard({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: ActiveTrial;
+}) {
   const { t } = useT("billing");
   const titleId = useId();
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "welcome");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "welcome", userId);
   const openBilling = useOpenBilling();
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const corner = useSessionPromptStore((s) => s.corner);
+  const updatePending = useSessionPromptStore((s) => s.updatePending);
   const launcherVisible =
     floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
 
@@ -169,8 +203,8 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
   useEffect(() => {
     const store = useSessionPromptStore.getState();
     if (seen) store.releaseCorner("trial");
-    else if (corner === null) store.claimCorner("trial");
-  }, [corner, seen]);
+    else if (corner === null && !updatePending) store.claimCorner("trial");
+  }, [corner, seen, updatePending]);
   useEffect(() => () => useSessionPromptStore.getState().releaseCorner("trial"), []);
 
   // Another card holds the corner, or the chat window covers it.
@@ -182,7 +216,7 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
       aria-live="polite"
       data-slot="trial-welcome"
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
         "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
@@ -226,11 +260,19 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
  * rather than enforced, the end of the trial blocks nothing, and the dialog
  * must not say otherwise.
  */
-function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) {
+function TrialEndedDialog({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: EndedTrial;
+}) {
   const { t } = useT("billing");
   const locale = useLocale();
   const workspaceName = useCurrentWorkspace()?.name ?? "";
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended", userId);
   const openBilling = useOpenBilling();
   // Read both again on mount and use only answers received after the end
   // settled, so a cached Business answer never leaves a restriction out. The
@@ -331,11 +373,19 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
   );
 }
 
-function TrialEndedToast({ wsId, trial }: { wsId: string; trial: EndedTrial }) {
+function TrialEndedToast({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: EndedTrial;
+}) {
   const { t } = useT("billing");
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended", userId);
   // Per trial, not per mount: switching workspaces keeps this mounted.
-  const key = trialNoticeKey(wsId, trial.endsAt, "ended");
+  const key = trialNoticeKey(wsId, trial.endsAt, "ended", userId);
   const shownFor = useRef<string | null>(null);
 
   useEffect(() => {

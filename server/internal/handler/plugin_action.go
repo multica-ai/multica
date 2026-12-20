@@ -147,6 +147,11 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 	// The workspace comes from the installation, never from a client header:
 	// otherwise a caller could aim an installation at a workspace it was never
 	// installed in. Membership is then checked against that workspace.
+	// A workspace-bound PAT reaches only installations in its own workspace.
+	if patBoundToOtherWorkspace(r, uuidToString(caller.WorkspaceID)) {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "forbidden", "token is bound to a different workspace")
+		return service.PluginActionCaller{}, pluginActor{}, false
+	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(caller.WorkspaceID))
 	if err != nil {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "workspace not found")
@@ -762,13 +767,17 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		authorID = caller.Installation.ID
 	}
 
+	scannedPlugin, commentSaved := h.scanCommentWrite(r.Context(), caller.WorkspaceID, CommentWrite{
+		Content:  content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	createdComment, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          dbid.NewV7(),
 		IssueID:     issue.ID,
 		WorkspaceID: caller.WorkspaceID,
 		AuthorType:  authorType,
 		AuthorID:    authorID,
-		Content:     content,
+		Content:     scannedPlugin.Content,
 		Type:        "comment",
 		ParentID:    parentID,
 		ViaPluginID: caller.Installation.ID,
@@ -778,6 +787,9 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := createdComment.Comment()
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 
 	// The same two follow-ups every other comment path performs. Skipping them
 	// made a plugin-posted comment invisible until the next refetch, and left a

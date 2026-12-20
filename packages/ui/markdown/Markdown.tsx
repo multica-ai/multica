@@ -7,7 +7,9 @@ import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { FileText, Download } from '@multica/ui/icons'
+import { Checkbox } from '@multica/ui/components/ui/checkbox'
 import { cn } from '@multica/ui/lib/utils'
+import { useScrollFade } from '@multica/ui/hooks/use-scroll-fade'
 import { CODE_LIGATURE_CLASS } from '@multica/ui/lib/code-style'
 import { CodeBlock, InlineCode } from './CodeBlock'
 import { isAllowedFileCardHref, preprocessFileCards } from './file-cards'
@@ -93,6 +95,27 @@ const FILE_PATH_REGEX =
   /^(?:\/|~\/|\.\/)[\w\-./@]+\.(?:ts|tsx|js|jsx|mjs|cjs|md|json|yaml|yml|py|go|rs|css|scss|less|html|htm|txt|log|sh|bash|zsh|swift|kt|java|c|cpp|h|hpp|rb|php|xml|toml|ini|cfg|conf|env|sql|graphql|vue|svelte|astro|prisma)$/i
 
 /**
+ * Horizontal scroll wrapper for Markdown tables that adds subtle edge fades
+ * whenever columns overflow horizontally, so hidden-at-rest scrollbars never
+ * obscure horizontal scrollability.
+ */
+function MarkdownTableScroller({
+  className,
+  children,
+}: {
+  className: string
+  children: React.ReactNode
+}) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const fadeStyle = useScrollFade(ref, 24, 'horizontal')
+  return (
+    <div ref={ref} style={fadeStyle} className={className}>
+      {children}
+    </div>
+  )
+}
+
+/**
  * Create custom components based on render mode
  */
 function createComponents(
@@ -151,9 +174,21 @@ function createComponents(
     },
     // Links: Make clickable with callbacks, or render as mention
     a: ({ href, children }) => {
-      // Mention links: mention://member/id, mention://agent/id, mention://issue/id, mention://project/id, mention://doc/id, mention://all/all
+      if (href?.startsWith('slash://skill/')) {
+        const label = typeof children === 'string'
+          ? children.replace(/^[/$]/, '')
+          : Array.isArray(children)
+            ? children.map((c) => (typeof c === 'string' ? c : '')).join('').replace(/^[/$]/, '')
+            : ''
+        return (
+          <span className="slash-command inline-flex items-center rounded-sm border border-info/30 bg-info/10 px-1.5 font-mono text-[0.875em] font-medium text-info mx-0.5">
+            ${label || '?'}
+          </span>
+        )
+      }
+      // Mention links: mention://member/id, mention://agent/id, mention://squad/id, mention://issue/id, mention://project/id, mention://doc/id, mention://all/all
       if (href?.startsWith('mention://')) {
-        const mentionMatch = href.match(/^mention:\/\/(member|agent|issue|project|doc|all)\/(.+)$/)
+        const mentionMatch = href.match(/^mention:\/\/(member|agent|squad|issue|project|doc|all)\/(.+)$/)
         if (mentionMatch?.[1] && mentionMatch[2]) {
           const type = mentionMatch[1]
           const id = mentionMatch[2]
@@ -175,14 +210,6 @@ function createComponents(
         }
         return (
           <span className="text-primary font-semibold mx-0.5">
-            {children}
-          </span>
-        )
-      }
-
-      if (href?.startsWith('slash://skill/')) {
-        return (
-          <span className="slash-command text-primary font-semibold mx-0.5">
             {children}
           </span>
         )
@@ -271,9 +298,9 @@ function createComponents(
       li: ({ children }) => <li>{children}</li>,
       // Clean tables
       table: ({ children }) => (
-        <div className="my-3 overflow-x-auto">
+        <MarkdownTableScroller className="my-3 overflow-x-auto">
           <table className="min-w-full text-body">{children}</table>
-        </div>
+        </MarkdownTableScroller>
       ),
       thead: ({ children }) => <thead className="border-b">{children}</thead>,
       th: ({ children }) => (
@@ -322,18 +349,33 @@ function createComponents(
     // Rich paragraph spacing
     p: ({ children }) => <p className="my-3 leading-relaxed">{children}</p>,
     // Styled lists
-    ul: ({ children }) => (
-      <ul className="my-3 space-y-1.5 ps-4 pe-2 list-disc marker:text-muted-foreground">
-        {children}
-      </ul>
-    ),
+    ul: ({ className, children }) => {
+      const isTaskList = className?.split(/\s+/).includes('contains-task-list')
+      return (
+        <ul
+          className={cn(
+            'my-3 space-y-1.5 pe-2',
+            isTaskList ? 'contains-task-list list-none ps-0' : 'ps-4 list-disc marker:text-muted-foreground',
+          )}
+        >
+          {children}
+        </ul>
+      )
+    },
     ol: ({ children }) => <ol className="my-3 space-y-1.5 pl-6 list-decimal">{children}</ol>,
-    li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+    li: ({ className, children }) => {
+      const isTaskItem = className?.split(/\s+/).includes('task-list-item')
+      return (
+        <li className={cn('leading-relaxed', isTaskItem && 'task-list-item [&>.contains-task-list]:ps-6 [&>.contains-task-list]:my-1.5')}>
+          {children}
+        </li>
+      )
+    },
     // Beautiful tables
     table: ({ children }) => (
-      <div className="my-4 overflow-x-auto rounded-md border">
+      <MarkdownTableScroller className="my-4 overflow-x-auto rounded-md border">
         <table className="min-w-full divide-y divide-border">{children}</table>
-      </div>
+      </MarkdownTableScroller>
     ),
     thead: ({ children }) => <thead className="bg-muted/50">{children}</thead>,
     tbody: ({ children }) => <tbody className="divide-y divide-border">{children}</tbody>,
@@ -357,11 +399,12 @@ function createComponents(
     input: ({ type, checked }) => {
       if (type === 'checkbox') {
         return (
-          <input
-            type="checkbox"
-            checked={checked}
+          <Checkbox
+            checked={Boolean(checked)}
             readOnly
-            className="mr-2 rounded-xs border-muted-foreground"
+            tabIndex={-1}
+            aria-hidden
+            className="pointer-events-none mr-2 inline-flex align-[-0.18em]"
           />
         )
       }

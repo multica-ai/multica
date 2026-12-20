@@ -7,9 +7,11 @@ import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { AppRequest, AppsOverview } from "@multica/core/types";
+import { toast } from "sonner";
 import { getTestResources } from "../test/i18n";
+import enSettings from "../locales/en/settings.json";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
-import { IssueAppRequests } from "./app-requests";
+import { InboxAppRequest, IssueAppRequests } from "./app-requests";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@multica/core/api", () => ({
@@ -50,7 +52,25 @@ beforeEach(() => {
   });
   vi.mocked(api.getAppsOverview).mockImplementation(async () => overview);
   vi.mocked(api.approveAppRequest).mockResolvedValue(null);
+  vi.mocked(api.rejectAppRequest).mockResolvedValue(null);
 });
+
+function renderInboxRequest(chatSessionId: string | null = null) {
+  const navigation: NavigationAdapter = {
+    push: vi.fn(), replace: vi.fn(), back: vi.fn(),
+    pathname: "/ws/inbox", searchParams: new URLSearchParams(), hash: "",
+    getShareableUrl: (p) => p,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider locale="en" resources={getTestResources()}>
+        <NavigationProvider value={navigation}>
+          <InboxAppRequest requestId={request.id} chatSessionId={chatSessionId} />
+        </NavigationProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -121,5 +141,51 @@ describe("App request card for an app the agent already has", () => {
     await user.click(screen.getByRole("button", { name: "Connect Google Calendar" }));
     expect(await screen.findByRole("dialog", { name: "Connect Google Calendar" })).toBeVisible();
     expect(api.connectApp).not.toHaveBeenCalled();
+  });
+});
+
+describe("Direct approve and reject toast wording", () => {
+  it("promises continuation when approving or declining a resumable issue request", async () => {
+    request.adds_app = false;
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "I've connected it" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(enSettings.connected_apps.request.toast_approved));
+
+    vi.mocked(toast.success).mockClear();
+    await user.click(screen.getByRole("button", { name: "Decline" }));
+    await user.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(enSettings.connected_apps.request.toast_rejected));
+  });
+
+  it("uses Approved and Declined without promising continuation on non-resumable requests", async () => {
+    request.issue_id = null;
+    request.chat_session_id = null;
+    request.adds_app = true;
+    overview.personal = [{ id: "c1", toolkit_slug: "googlecalendar", status: "active", connected_at: "", last_used_at: null }];
+    const user = userEvent.setup();
+    renderInboxRequest(null);
+
+    await user.click(await screen.findByRole("button", { name: "Add Google Calendar to Ops Assistant" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(enSettings.connected_apps.request.status.approved));
+    expect(toast.success).not.toHaveBeenCalledWith(enSettings.connected_apps.request.toast_approved);
+
+    vi.mocked(toast.success).mockClear();
+    await user.click(screen.getByRole("button", { name: "Decline" }));
+    await user.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(enSettings.connected_apps.request.status.rejected));
+    expect(toast.success).not.toHaveBeenCalledWith(enSettings.connected_apps.request.toast_rejected);
+  });
+
+  it("uses Approved without promising continuation on I've connected it for non-resumable requests", async () => {
+    request.issue_id = null;
+    request.chat_session_id = null;
+    request.adds_app = false;
+    const user = userEvent.setup();
+    renderInboxRequest(null);
+
+    await user.click(await screen.findByRole("button", { name: "I've connected it" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(enSettings.connected_apps.request.status.approved));
+    expect(toast.success).not.toHaveBeenCalledWith(enSettings.connected_apps.request.toast_approved);
   });
 });

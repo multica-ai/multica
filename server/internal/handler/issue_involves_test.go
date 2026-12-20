@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // involvesFixture seeds, for a single test, the data needed to exercise the
@@ -107,7 +109,7 @@ func setupInvolvesFixture(t *testing.T) *involvesFixture {
 	`, fmt.Sprintf("InvolvesOtherWs-%d", suffix), fmt.Sprintf("involves-other-ws-%d", suffix)).Scan(&otherWsID); err != nil {
 		t.Fatalf("create other workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, otherWsID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, otherWsID) })
 	fx.otherWsID = otherWsID
 
 	// Membership in other workspace (so the user could legitimately be assigned

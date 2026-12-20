@@ -51,4 +51,36 @@ describe("ProjectDueDatePicker", () => {
     await user.click(screen.getByRole("button", { name: "No due date" }));
     expect(onUpdate).toHaveBeenCalledWith({ due_date: null });
   });
+
+  it("sets due_date from natural language quick input on Enter", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      const onUpdate = vi.fn();
+      const user = userEvent.setup();
+      renderWithI18n(<ProjectDueDatePicker dueDate={null} onUpdate={onUpdate} />);
+      await user.click(screen.getByText("Due date"));
+      const input = await screen.findByPlaceholderText("Try fri, in 2 weeks, dec 25...");
+      await user.type(input, "fri{Enter}");
+      expect(onUpdate).toHaveBeenCalledWith({ due_date: "2026-12-25" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("selects the second disambiguated Sunday 'next monday' with ArrowDown + Enter", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+      const onUpdate = vi.fn();
+      const user = userEvent.setup();
+      renderWithI18n(<ProjectDueDatePicker dueDate={null} onUpdate={onUpdate} />);
+      await user.click(screen.getByText("Due date"));
+      const input = await screen.findByPlaceholderText("Try fri, in 2 weeks, dec 25...");
+      await user.type(input, "next monday{ArrowDown}{Enter}");
+      expect(onUpdate).toHaveBeenCalledWith({ due_date: "2026-12-28" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

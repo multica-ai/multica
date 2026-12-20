@@ -203,6 +203,8 @@ backend:
       registryUrl: ""
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
+    # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
+    # service token) to existingSecret: Cloud rejects calls without it.
     cloud:
       url: ""
     googleClientId: ""
@@ -212,7 +214,8 @@ backend:
     cloudfrontDomain: ""
     cloudfrontKeyPairId: ""
     # Text/HTML preview size only; values above 16 MiB are clamped.
-    # Larger limits can slow browser previews.
+    # Larger limits can slow browser previews. The limit applies to the stored
+    # file; UTF-16 previews are converted to UTF-8 and can be ~1.5x larger.
     maxPreviewSize: 2MiB
     localUploadBaseUrl: http://api.multica.dev.lan
     # Feature flags by flag key, each rendered as an FF_<KEY> variable

@@ -1,6 +1,6 @@
 import {
-  AlertCircle,
   Archive,
+  Circle,
   CircleDot,
   CircleSlash,
   Clock,
@@ -103,6 +103,6 @@ export const workloadConfig: Record<Workload, WorkloadVisual> = {
   },
   idle: {
     textClass: "text-muted-foreground",
-    icon: AlertCircle,
+    icon: Circle,
   },
 };

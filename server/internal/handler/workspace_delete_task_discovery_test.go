@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -51,7 +52,7 @@ func newWorkspaceDeletePathFixture(t *testing.T, slugSuffix string) workspaceDel
 
 	victimSlug := "handler-tests-delete-paths-victim-" + slugSuffix
 	neighbourSlug := "handler-tests-delete-paths-neighbour-" + slugSuffix
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = ANY($1::text[])`,
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspacesWhere("slug = ANY($1::text[])"),
 		[]string{victimSlug, neighbourSlug})
 
 	newWorkspace := func(name, slug string) string {
@@ -62,7 +63,7 @@ INSERT INTO workspace (name, slug) VALUES ($1, $2) RETURNING id
 			t.Fatalf("create workspace %s: %v", slug, err)
 		}
 		t.Cleanup(func() {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, id)
 		})
 		return id
 	}
@@ -497,8 +498,8 @@ func TestSweepTasksForOwner_FailsClosedWhenTasksKeepArriving(t *testing.T) {
 	if err == nil {
 		t.Fatal("sweep succeeded while tasks kept arriving; teardown would commit a partial cleanup")
 	}
-	if !strings.Contains(err.Error(), "refusing to commit a partial teardown") {
-		t.Errorf("error = %v, want a fail-closed partial-teardown error", err)
+	if !strings.Contains(err.Error(), "refusing to commit a partial delete") {
+		t.Errorf("error = %v, want a fail-closed partial-delete error", err)
 	}
 }
 

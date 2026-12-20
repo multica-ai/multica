@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { CalendarDays, Check, ExternalLink, X } from "@multica/ui/icons";
+import { CalendarDays, ExternalLink, X } from "@multica/ui/icons";
 import { toast } from "sonner";
 import type { Issue, IssueProperty, IssuePropertyValue } from "@multica/core/types";
 import { hasUnknownActorRef, isListPropertyType, MAX_ISSUE_PROPERTY_SELECT_VALUES } from "@multica/core/types";
@@ -9,12 +9,7 @@ import {
   useSetIssueProperty,
   useUnsetIssueProperty,
 } from "@multica/core/properties";
-import {
-  toDateOnly,
-  dateOnlyToLocalDate,
-  formatDateOnly,
-} from "@multica/core/issues/date";
-import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
+import { formatDateOnly } from "@multica/core/issues/date";
 import {
   Popover,
   PopoverTrigger,
@@ -22,6 +17,7 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
+import { DateOnlyPopoverBody } from "../../../common/date-only-picker";
 import { useLocale, useT } from "../../../i18n";
 import { matchesPinyin } from "../../../editor/extensions/pinyin-match";
 import { PropertyPicker, PickerItem, PickerEmpty } from "./property-picker";
@@ -312,7 +308,7 @@ export function CustomPropertyValueInput({
         />
       );
     case "date": {
-      const date = typeof value === "string" ? dateOnlyToLocalDate(value) : undefined;
+      const dateStr = typeof value === "string" ? value : null;
       return (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
@@ -321,27 +317,16 @@ export function CustomPropertyValueInput({
           >
             {valueTrigger}
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
-            {/* Empty value above the calendar — same position as DateOnlyPicker. */}
-            <button
-              type="button"
-              onClick={() => {
-                clear();
+          <PopoverContent className="w-auto gap-0 p-0" align="start">
+            <DateOnlyPopoverBody
+              value={dateStr}
+              emptyLabel={t(($) => $.pickers.custom_property.none)}
+              onSelect={(next) => {
+                commit(next);
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-3 border-b px-3 py-2 text-left text-body transition-colors hover:bg-accent"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-                {t(($) => $.pickers.custom_property.none)}
-              </span>
-              <Check className={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${date ? "invisible" : ""}`} />
-            </button>
-            <LazyCalendar
-              mode="single"
-              selected={date}
-              onSelect={(d: Date | undefined) => {
-                if (d) commit(toDateOnly(d));
-                else clear();
+              onClear={() => {
+                clear();
                 setOpen(false);
               }}
             />

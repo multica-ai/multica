@@ -28,7 +28,7 @@ import {
 } from "../../rich-content/rich-table";
 
 const triggerClass =
-  "flex size-6 items-center justify-center rounded-md border border-border bg-background px-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "flex size-6 items-center justify-center rounded-md border border-border bg-background px-1 text-muted-foreground shadow-surface transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 interface TableCellTarget {
   /** Position before the cell, in the current document. */

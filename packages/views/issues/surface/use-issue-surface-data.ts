@@ -7,6 +7,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import { childIssueProgressOptions } from "@multica/core/issues/queries";
 import { issueSurfaceGanttOptions } from "@multica/core/issues/surface/repository";
 import type { IssueSurfaceQueryPlan } from "@multica/core/issues/surface/query-plan";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
 import {
   filterDependencyState,
   type FilterDependencySource,
@@ -115,6 +116,7 @@ export function useIssueSurfaceData({
   serverStatusBranches,
   serverGroupBranches,
   ganttShowCompleted,
+  assigneeTypeFilter,
   statusFilters,
   hiddenStatusKeys,
   statusDependency,
@@ -153,6 +155,7 @@ export function useIssueSurfaceData({
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
    *  rows without it, so the working scope has to honour it too. */
   ganttShowCompleted: boolean;
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   hiddenStatusKeys: IssueStatus[];
   /** The status catalog the columns and a custom status filter route through. */
@@ -256,6 +259,7 @@ export function useIssueSurfaceData({
 
   const baseFilterState = useMemo<IssueFilterState>(
     () => ({
+      assigneeTypeFilter,
       statusFilters,
       priorityFilters,
       assigneeFilters,
@@ -278,6 +282,7 @@ export function useIssueSurfaceData({
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
       agentIdleFilter,
       unreadFilter,
@@ -457,6 +462,7 @@ export function useIssueSurfaceData({
 
   const activeFilters = useMemo(
     () => ({
+      assigneeTypeFilter,
       priorityFilters,
       assigneeFilters,
       includeNoAssignee,
@@ -484,6 +490,7 @@ export function useIssueSurfaceData({
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
       creatorFilters,
       agentIdleFilter,

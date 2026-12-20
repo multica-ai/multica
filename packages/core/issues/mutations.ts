@@ -7,7 +7,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { api } from "../api";
-import { issueKeys } from "./queries";
+import { issueKeys, issueTasksOptions } from "./queries";
 import { projectKeys } from "../projects/queries";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
@@ -37,13 +37,16 @@ import {
   pruneDeletedIssueFromListCaches,
   pruneDeletedIssueFromParentChildrenCaches,
 } from "./delete-cache";
+import { useAuthStore } from "../auth";
 import { useWorkspaceId } from "../hooks";
 import { refreshSubscribedIssues } from "./subscribed";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
-import { useStarPromptStore } from "../star-prompt";
-import type { InboxItem, Issue, IssueReaction } from "../types";
+import { usePendingCommentsStore } from "./stores/pending-comments-store";
+import { createSafeId } from "../utils";
+import { hasRecordedCleanTask, useStarPromptStore } from "../star-prompt";
+import type { AgentTask, Attachment, InboxItem, Issue, IssueReaction } from "../types";
 import type {
   CreateCommentSubIssueManualRequest,
   CreateIssueRequest,
@@ -54,8 +57,9 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
+import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
 import { configStore } from "../config";
 import {
@@ -75,12 +79,154 @@ export type ToggleCommentReactionVars = {
   commentId: string;
   emoji: string;
   existing: Reaction | undefined;
+  actorId?: string;
 };
 
 export type ToggleIssueReactionVars = {
   emoji: string;
   existing: IssueReaction | undefined;
+  actorId?: string;
 };
+
+let optimisticReactionSeq = 0;
+
+function resolveReactionActorId(actorId?: string): string {
+  return actorId ?? useAuthStore.getState?.()?.user?.id ?? "";
+}
+
+function findFreshCachedIssueTasks(qc: QueryClient, issueId: string): AgentTask[] | null {
+  for (const key of [
+    issueKeys.tasks(issueId),
+    [...issueKeys.tasks(issueId), "history"] as const,
+  ]) {
+    const state = qc.getQueryState<AgentTask[]>(key);
+    if (state && !state.isInvalidated && Array.isArray(state.data)) {
+      return state.data;
+    }
+  }
+  return null;
+}
+
+/**
+ * Only credit a manually completed agent issue toward the star prompt if the
+ * issue actually has at least one completed agent run (excluding issues with
+ * only cancelled/failed runs or no runs). Already-credited issues short-circuit
+ * without refetching so manual Done still deduplicates and enriches copy.
+ */
+async function reportVerifiedAgentIssueDone(
+  qc: QueryClient,
+  input: { wsId: string; agentId: string; issueId: string },
+): Promise<void> {
+  const { wsId, agentId, issueId } = input;
+  if (hasRecordedCleanTask(`issue:${issueId}`)) {
+    useStarPromptStore.getState().reportAgentIssueDone({ wsId, agentId, issueId });
+    return;
+  }
+  const cachedTasks = findFreshCachedIssueTasks(qc, issueId);
+  if (cachedTasks !== null) {
+    if (cachedTasks.some((task) => task.status === "completed")) {
+      useStarPromptStore.getState().reportAgentIssueDone({ wsId, agentId, issueId });
+    }
+    return;
+  }
+  try {
+    const tasks = await qc.fetchQuery(issueTasksOptions(issueId));
+    if (Array.isArray(tasks) && tasks.some((task) => task.status === "completed")) {
+      useStarPromptStore.getState().reportAgentIssueDone({ wsId, agentId, issueId });
+    }
+  } catch {
+    // Skip crediting when task history cannot be verified.
+  }
+}
+
+function addCommentReactionToList(
+  reactions: Reaction[],
+  reaction: Reaction,
+  replaceId?: string | null,
+): Reaction[] {
+  if (reactions.some((r) => r.id === reaction.id)) {
+    return replaceId && reactions.some((r) => r.id === replaceId)
+      ? reactions.filter((r) => r.id !== replaceId)
+      : reactions;
+  }
+  const replaceIdx = reactions.findIndex(
+    (r) =>
+      (replaceId != null && r.id === replaceId) ||
+      (r.emoji === reaction.emoji &&
+        r.actor_type === reaction.actor_type &&
+        r.actor_id === reaction.actor_id),
+  );
+  if (replaceIdx !== -1) {
+    const next = [...reactions];
+    next[replaceIdx] = reaction;
+    return next;
+  }
+  return [...reactions, reaction];
+}
+
+function removeCommentReactionFromList(
+  reactions: Reaction[],
+  target: Pick<Reaction, "id" | "emoji" | "actor_type" | "actor_id">,
+): Reaction[] {
+  const next = reactions.filter(
+    (r) =>
+      r.id !== target.id &&
+      !(
+        r.emoji === target.emoji &&
+        r.actor_type === target.actor_type &&
+        r.actor_id === target.actor_id
+      ),
+  );
+  return next.length === reactions.length ? reactions : next;
+}
+
+function reinsertReactionAt<T extends { id: string; emoji: string; actor_type: string; actor_id: string }>(
+  reactions: T[],
+  item: T,
+  index: number,
+): T[] {
+  const alreadyPresent = reactions.some(
+    (r) =>
+      r.id === item.id ||
+      (r.emoji === item.emoji &&
+        r.actor_type === item.actor_type &&
+        r.actor_id === item.actor_id),
+  );
+  if (alreadyPresent) return reactions;
+  const clamped = index >= 0 && index <= reactions.length ? index : reactions.length;
+  const next = [...reactions];
+  next.splice(clamped, 0, item);
+  return next;
+}
+
+function patchCommentReactionsInCaches(
+  qc: QueryClient,
+  issueId: string,
+  commentId: string,
+  update: (reactions: Reaction[]) => Reaction[],
+) {
+  const patchList = <T extends { id: string; reactions?: Reaction[] }>(
+    old: T[] | undefined,
+  ): T[] | undefined => {
+    if (!old) return old;
+    let changed = false;
+    const next = old.map((entry) => {
+      if (entry.id !== commentId) return entry;
+      const current = entry.reactions ?? [];
+      const updated = update(current);
+      if (updated === current) return entry;
+      changed = true;
+      return { ...entry, reactions: updated };
+    });
+    return changed ? next : old;
+  };
+
+  qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), patchList);
+  qc.setQueriesData<Comment[]>(
+    { queryKey: [...issueKeys.timeline(issueId), "thread"] },
+    patchList,
+  );
+}
 
 export type UpdateIssueMutationInput = {
   id: string;
@@ -369,7 +515,7 @@ export function useUpdateIssue() {
         serverIssue.assignee_id &&
         issueBehavesAs(serverIssue, "done")
       ) {
-        useStarPromptStore.getState().reportAgentIssueDone({
+        void reportVerifiedAgentIssueDone(qc, {
           wsId,
           agentId: serverIssue.assignee_id,
           issueId: serverIssue.id,
@@ -887,6 +1033,42 @@ export function useBatchDeleteIssues() {
 
 type TimelineCache = TimelineEntry[];
 
+export interface CreateCommentVariables {
+  content: string;
+  type?: string;
+  parentId?: string;
+  attachmentIds?: string[];
+  /** Optional preview attachments rendered on the optimistic pending bubble. */
+  attachments?: Attachment[];
+  suppressAgentIds?: string[];
+  /** Running turns this comment goes into instead of a follow-up run. */
+  steerTaskIds?: string[];
+  /** Existing pending comment id when retrying a failed optimistic send. */
+  clientId?: string;
+  /**
+   * Stable Idempotency-Key for this composed message (GH #12953). Generated
+   * once per submit and reused on retry; sent as the Idempotency-Key header.
+   */
+  idempotencyKey?: string;
+  /** Optional author id override; defaults to current authenticated user. */
+  authorId?: string;
+  /** Set `false` to opt out of inserting a pending timeline bubble. */
+  optimistic?: boolean;
+}
+
+function nextPendingCommentTimestamp(timeline: TimelineCache | undefined): string {
+  let latestMs = Date.now();
+  if (timeline && timeline.length > 0) {
+    for (const entry of timeline) {
+      const ts = Date.parse(entry.created_at);
+      if (Number.isFinite(ts) && ts >= latestMs) {
+        latestMs = ts + 1;
+      }
+    }
+  }
+  return new Date(latestMs).toISOString();
+}
+
 export function useCreateComment(issueId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
@@ -898,16 +1080,61 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
-    }: {
-      content: string;
-      type?: string;
-      parentId?: string;
-      attachmentIds?: string[];
-      suppressAgentIds?: string[];
-      /** Running turns this comment goes into instead of a follow-up run. */
-      steerTaskIds?: string[];
-    }) => api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds),
-    onSuccess: (comment) => {
+      idempotencyKey,
+    }: CreateCommentVariables) =>
+      api.createComment(
+        issueId,
+        content,
+        type,
+        parentId,
+        attachmentIds,
+        suppressAgentIds,
+        steerTaskIds,
+        idempotencyKey,
+      ),
+    onMutate: (vars) => {
+      // Pin a stable Idempotency-Key on the vars object before mutationFn runs
+      // so retries of the same composed message reuse it (GH #12953). Mutating
+      // vars is visible to mutationFn because TanStack Query passes the same
+      // object reference through the mutation lifecycle.
+      if (!vars.idempotencyKey) {
+        if (vars.clientId) {
+          const existing = usePendingCommentsStore.getState().getById(issueId, vars.clientId);
+          vars.idempotencyKey = existing?.idempotencyKey ?? createSafeId();
+        } else {
+          vars.idempotencyKey = createSafeId();
+        }
+      }
+      if (vars.optimistic === false) return { clientId: null as string | null };
+      const store = usePendingCommentsStore.getState();
+      if (vars.clientId) {
+        store.markPending(issueId, vars.clientId);
+        return { clientId: vars.clientId };
+      }
+      const authorId = vars.authorId ?? useAuthStore.getState?.()?.user?.id ?? null;
+      if (!authorId) return { clientId: null as string | null };
+      const timeline = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));
+      const pending = store.enqueue({
+        issueId,
+        authorId,
+        content: vars.content,
+        type: vars.type,
+        parentId: vars.parentId ?? null,
+        attachmentIds: vars.attachmentIds,
+        attachments: vars.attachments,
+        suppressAgentIds: vars.suppressAgentIds,
+        steerTaskIds: vars.steerTaskIds,
+        createdAt: nextPendingCommentTimestamp(timeline),
+        idempotencyKey: vars.idempotencyKey,
+      });
+      return { clientId: pending.clientId };
+    },
+    onError: (err, _vars, ctx) => {
+      if (!ctx?.clientId) return;
+      const message = err instanceof Error && err.message ? err.message : undefined;
+      usePendingCommentsStore.getState().markFailed(issueId, ctx.clientId, message);
+    },
+    onSuccess: (comment, _vars, ctx) => {
       if (comment.issue_revision) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
       } else {
@@ -943,6 +1170,9 @@ export function useCreateComment(issueId: string) {
         }
         return sortTimelineEntriesAsc([...old, entry]);
       });
+      if (ctx?.clientId) {
+        usePendingCommentsStore.getState().remove(issueId, ctx.clientId);
+      }
       // A steered turn now lists this comment among its inputs.
       if (steered) qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
       // Posting a comment changes the trigger answer itself (the enqueued
@@ -1094,6 +1324,43 @@ function collectThreadCommentIds(
   return ids;
 }
 
+/**
+ * Answer an agent question card (MUL-7067). The server answers with the
+ * question, now marked answered, and the member's answer comment; both go
+ * into the timeline cache in place, deduped against the WS broadcasts that
+ * carry the same rows. A failure (including 409, someone else answered
+ * first) refetches the timeline so the card shows the accepted answer.
+ */
+export function useAnswerCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
+      api.answerCommentQuestion(commentId, answers),
+    onSuccess: ({ question, answer }) => {
+      if (!question.id || !answer.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      const answerEntry = commentToTimelineEntry(answer);
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
+        if (!old) return old;
+        const next = old.map((e) =>
+          e.id === questionEntry.id
+            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            : e,
+        );
+        return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
+      });
+      // The answer starts the asking agent's next run.
+      qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
+}
+
 export function useResolveComment(issueId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -1182,8 +1449,90 @@ export function useToggleCommentReaction(issueId: string) {
       }
       return api.addReaction(commentId, emoji);
     },
+    onMutate: ({ commentId, emoji, existing, actorId }) => {
+      // Fire-and-forget cancelQueries keeps the optimistic cache update
+      // synchronous (0ms) in the same tick as mutate().
+      void qc.cancelQueries({ queryKey: issueKeys.timeline(issueId) });
+
+      if (existing) {
+        let removedIndex = -1;
+        patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) => {
+          if (removedIndex === -1) {
+            removedIndex = reactions.findIndex(
+              (r) =>
+                r.id === existing.id ||
+                (r.emoji === existing.emoji &&
+                  r.actor_type === existing.actor_type &&
+                  r.actor_id === existing.actor_id),
+            );
+          }
+          return removeCommentReactionFromList(reactions, existing);
+        });
+        return {
+          optimisticId: null as string | null,
+          removed: existing,
+          removedIndex,
+        };
+      }
+
+      const resolvedActorId = resolveReactionActorId(actorId);
+      const optimisticId = `optimistic-comment-reaction-${++optimisticReactionSeq}-${emoji}`;
+      const optimistic: Reaction = {
+        id: optimisticId,
+        comment_id: commentId,
+        actor_type: "member",
+        actor_id: resolvedActorId,
+        emoji,
+        created_at: new Date().toISOString(),
+      };
+      let inserted = false;
+      patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) => {
+        const alreadyExists = reactions.some(
+          (r) =>
+            r.emoji === emoji &&
+            r.actor_type === "member" &&
+            r.actor_id === resolvedActorId,
+        );
+        if (alreadyExists) return reactions;
+        inserted = true;
+        return [...reactions, optimistic];
+      });
+      return {
+        optimisticId: inserted ? optimisticId : null,
+        removed: undefined as Reaction | undefined,
+        removedIndex: -1,
+      };
+    },
+    onSuccess: (reaction, { commentId, existing }, ctx) => {
+      if (reaction) {
+        patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) =>
+          addCommentReactionToList(reactions, reaction, ctx?.optimisticId),
+        );
+      } else if (existing) {
+        patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) =>
+          removeCommentReactionFromList(reactions, existing),
+        );
+      }
+    },
+    onError: (_err, { commentId }, ctx) => {
+      if (ctx?.optimisticId) {
+        const idToRemove = ctx.optimisticId;
+        patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) => {
+          const next = reactions.filter((r) => r.id !== idToRemove);
+          return next.length === reactions.length ? reactions : next;
+        });
+      } else if (ctx?.removed) {
+        const removed = ctx.removed;
+        const removedIndex = ctx.removedIndex;
+        patchCommentReactionsInCaches(qc, issueId, commentId, (reactions) =>
+          reinsertReactionAt(reactions, removed, removedIndex),
+        );
+      }
+    },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+      if (qc.isMutating({ mutationKey: ["toggleCommentReaction", issueId] }) <= 1) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+      }
     },
   });
 }
@@ -1205,15 +1554,109 @@ export function useToggleIssueReaction(issueId: string) {
       }
       return api.addIssueReaction(issueId, emoji);
     },
-    onSuccess: (reaction, { existing }) => {
+    onMutate: ({ emoji, existing, actorId }) => {
+      const detailKey = issueKeys.detail(wsId, issueId);
+      // Fire-and-forget cancelQueries keeps the optimistic cache update
+      // synchronous (0ms) in the same tick as mutate().
+      void qc.cancelQueries({ queryKey: detailKey, exact: true });
+
+      if (existing) {
+        let removedIndex = -1;
+        qc.setQueryData<Issue>(detailKey, (old) => {
+          if (!old) return old;
+          const reactions = old.reactions ?? [];
+          removedIndex = reactions.findIndex(
+            (r) =>
+              r.id === existing.id ||
+              (r.emoji === existing.emoji &&
+                r.actor_type === existing.actor_type &&
+                r.actor_id === existing.actor_id),
+          );
+          const next = reactions.filter(
+            (r) =>
+              r.id !== existing.id &&
+              !(
+                r.emoji === existing.emoji &&
+                r.actor_type === existing.actor_type &&
+                r.actor_id === existing.actor_id
+              ),
+          );
+          return next.length === reactions.length ? old : { ...old, reactions: next };
+        });
+        return {
+          detailKey,
+          optimisticId: null as string | null,
+          removed: existing,
+          removedIndex,
+        };
+      }
+
+      const resolvedActorId = resolveReactionActorId(actorId);
+      const optimisticId = `optimistic-issue-reaction-${++optimisticReactionSeq}-${emoji}`;
+      const optimistic: IssueReaction = {
+        id: optimisticId,
+        issue_id: issueId,
+        actor_type: "member",
+        actor_id: resolvedActorId,
+        emoji,
+        created_at: new Date().toISOString(),
+      };
+      let inserted = false;
+      qc.setQueryData<Issue>(detailKey, (old) => {
+        if (!old) return old;
+        const reactions = old.reactions ?? [];
+        const alreadyExists = reactions.some(
+          (r) =>
+            r.emoji === emoji &&
+            r.actor_type === "member" &&
+            r.actor_id === resolvedActorId,
+        );
+        if (alreadyExists) return old;
+        inserted = true;
+        return { ...old, reactions: [...reactions, optimistic] };
+      });
+      return {
+        detailKey,
+        optimisticId: inserted ? optimisticId : null,
+        removed: undefined as IssueReaction | undefined,
+        removedIndex: -1,
+      };
+    },
+    onSuccess: (reaction, { existing }, ctx) => {
       if (reaction) {
-        patchIssueReactions(qc, wsId, issueId, addReactionToList(reaction), reaction.issue_revision);
+        patchIssueReactions(
+          qc,
+          wsId,
+          issueId,
+          addReactionToList(reaction, ctx?.optimisticId),
+          reaction.issue_revision,
+        );
       } else if (existing) {
         patchIssueReactions(qc, wsId, issueId, removeReactionFromList(existing));
       }
     },
-    onError: () => {
-      qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), exact: true });
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.optimisticId) {
+        const idToRemove = ctx.optimisticId;
+        qc.setQueryData<Issue>(ctx.detailKey, (old) => {
+          if (!old) return old;
+          const reactions = old.reactions ?? [];
+          const next = reactions.filter((r) => r.id !== idToRemove);
+          return next.length === reactions.length ? old : { ...old, reactions: next };
+        });
+      } else if (ctx?.removed) {
+        const removed = ctx.removed;
+        const removedIndex = ctx.removedIndex;
+        qc.setQueryData<Issue>(ctx.detailKey, (old) => {
+          if (!old) return old;
+          const reactions = old.reactions ?? [];
+          const next = reinsertReactionAt(reactions, removed, removedIndex);
+          return next === reactions ? old : { ...old, reactions: next };
+        });
+      }
+      if (qc.isMutating({ mutationKey: ["toggleIssueReaction", issueId] }) <= 1) {
+        qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), exact: true });
+      }
     },
   });
 }

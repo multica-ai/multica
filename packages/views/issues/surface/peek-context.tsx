@@ -39,11 +39,23 @@ export const PEEKED_ROW_CLASS =
  */
 export type IssuePeekColumns = readonly (readonly string[])[];
 
+/** Where on screen a peek was asked for, in viewport pixels. */
+export type IssuePeekOrigin = Pick<DOMRect, "left" | "top" | "width" | "height">;
+
+export interface IssuePeekOpenOptions {
+  /**
+   * The element the peek grows out of (an issue mention's hover card, the
+   * mention itself). Only an opening peek uses it; one already open swaps its
+   * content in place.
+   */
+  origin?: IssuePeekOrigin;
+}
+
 export interface IssuePeekActions {
   /** Open the peek on `issueId`, replacing whatever is peeked. */
-  open: (issueId: string) => void;
+  open: (issueId: string, options?: IssuePeekOpenOptions) => void;
   /** Open on `issueId`, or close when it is already the peeked issue. */
-  toggle: (issueId: string) => void;
+  toggle: (issueId: string, options?: IssuePeekOpenOptions) => void;
   close: () => void;
   /**
    * The view's current order, used to step with J / K (within a column) and

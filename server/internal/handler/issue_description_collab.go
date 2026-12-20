@@ -137,24 +137,56 @@ func (h *Handler) writeIssueForCaller(w http.ResponseWriter, r *http.Request, is
 // for agents: people read the description from the live session itself, and
 // a slow service must not hold up every issue page.
 func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) db.Issue {
-	client := h.issueCollab(r.Context())
-	if client == nil {
+	if h.issueCollab(r.Context()) == nil {
 		return issue
 	}
 	if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType != "agent" {
 		return issue
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	return h.flushIssueDescriptionForAgent(r.Context(), issue)
+}
+
+// flushIssueDescriptionForAgent is flushIssueDescriptionCollab for a caller
+// that already knows the reader is an agent.
+func (h *Handler) flushIssueDescriptionForAgent(parent context.Context, issue db.Issue) db.Issue {
+	client := h.issueCollab(parent)
+	if client == nil {
+		return issue
+	}
+	ctx, cancel := context.WithTimeout(parent, docCollabFlushTimeout)
 	defer cancel()
 	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
 		slog.Warn("issue description collab flush failed", "issue_id", uuidToString(issue.ID), "error", err)
 		return issue
 	}
-	fresh, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	fresh, err := h.Queries.GetIssueInWorkspace(parent, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
 		return issue
 	}
 	return fresh
+}
+
+// flushIssueDescriptionForFirstTurn flushes live edits before rendering a
+// claim's first_turn_issue (MUL-11508). Unlike flushIssueDescriptionForAgent,
+// it respects the caller's tight budget context and fails closed on flush or
+// reload errors so the claim omits first_turn_issue and falls back to normal
+// opening reads instead of handing out a stale description while waiving
+// `multica issue get`.
+func (h *Handler) flushIssueDescriptionForFirstTurn(ctx context.Context, issue db.Issue) (db.Issue, bool) {
+	client := h.issueCollab(ctx)
+	if client == nil {
+		return issue, true
+	}
+	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
+		slog.Warn("first-turn issue collab flush failed; falling back to opening reads",
+			"issue_id", uuidToString(issue.ID), "error", err)
+		return issue, false
+	}
+	fresh, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return issue, false
+	}
+	return fresh, true
 }
 
 // CreateIssueCollabTicket lets an editor join the live session of an issue's
@@ -400,6 +432,9 @@ func issueUpdateOnlyDescription(raw map[string]json.RawMessage) bool {
 
 type EditIssueDescriptionRequest struct {
 	Edits []collab.TextEdit `json:"edits"`
+	// ExpectedRevision is the issue revision the caller read. When set, the
+	// edits are refused if anything on the issue changed since.
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
 }
 
 // EditIssueDescription applies find-and-replace edits to the description.
@@ -430,12 +465,26 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ExpectedRevision != nil {
+		if *req.ExpectedRevision < 1 {
+			writeError(w, http.StatusBadRequest, "expected_revision must be a positive integer")
+			return
+		}
+		if issue.Revision != *req.ExpectedRevision {
+			writeRevisionConflict(w, "issue", issue.ID, *req.ExpectedRevision, issue.Revision)
+			return
+		}
+	}
 	ctx := r.Context()
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	sourceTask := h.wakeupSourceTaskID(r)
 
-	if client := h.issueCollab(ctx); client != nil {
+	// An edit pinned to expected_revision skips the live session and commits
+	// below under the row lock, so the revision check and the write cannot be
+	// split by a concurrent change; the live session takes the result after.
+	client := h.issueCollab(ctx)
+	if client != nil && req.ExpectedRevision == nil {
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)
@@ -477,6 +526,10 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if req.ExpectedRevision != nil && current.Revision != *req.ExpectedRevision {
+		writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
+		return
+	}
 	content, failure, err := applyIssueDescriptionEdits(current.Description.String, req.Edits)
 	if failure != nil {
 		writeIssueDescriptionEditFailed(w, failure, current.DescriptionRevision, current.Description.String)
@@ -500,6 +553,9 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		slog.Error("edit issue description failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to edit issue description")
 		return
+	}
+	if client != nil && req.ExpectedRevision != nil {
+		h.syncIssueDescriptionCollab(r, client, current, updated, actorType, actorID)
 	}
 	h.publishIssueDescriptionUpdated(ctx, current, updated, actorType, actorID, nil)
 	h.writeIssueForCaller(w, r, updated)
@@ -577,7 +633,7 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 	var req collabIssueStoreRequest
 	r.Body = http.MaxBytesReader(w, r.Body, docCollabBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeCollabStoreDecodeError(w, err)
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)

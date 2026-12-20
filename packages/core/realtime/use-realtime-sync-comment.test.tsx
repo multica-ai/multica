@@ -165,6 +165,93 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
   });
 
+  it("advances a detail one revision behind from the comment event instead of refetching it", () => {
+    const detailKey = issueKeys.detail("ws-1", "issue-1");
+    qc.setQueryData<Issue>(detailKey, {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 1,
+      updated_at: "2026-12-01T00:00:00Z",
+      last_activity_at: "2026-12-01T00:00:00Z",
+    } as Issue);
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, bucketed());
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+      issue_revision: 2,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:00:00.5Z",
+    });
+
+    expect(qc.getQueryData<Issue>(detailKey)).toMatchObject({
+      revision: 2,
+      updated_at: "2026-12-11T08:00:00Z",
+      last_activity_at: "2026-12-11T08:00:00.5Z",
+    });
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    // Boards ordered by the moved timestamps still refetch to re-sort.
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+
+    handlers["comment:deleted"]?.({
+      comment_id: "c1",
+      issue_id: "issue-1",
+      issue_revision: 3,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:01:00Z",
+    });
+
+    expect(qc.getQueryData<Issue>(detailKey)).toMatchObject({
+      revision: 3,
+      last_activity_at: "2026-12-11T08:01:00Z",
+    });
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps a board sorted by the moved timestamps stale so it still re-sorts", () => {
+    const issueOnBoard = {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 1,
+      status: "todo",
+      updated_at: "2026-12-01T00:00:00Z",
+    } as Issue;
+    const board = (): ListIssuesCache => ({
+      byStatus: { unstarted: { issues: [issueOnBoard], total: 1 } },
+    });
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, board());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, board());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, board());
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+      issue_revision: 2,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:00:00Z",
+    });
+
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    // A board in any other order is advanced in place.
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+    expect(
+      qc.getQueryData<ListIssuesCache>(positionBoardKey)?.byStatus.unstarted?.issues[0],
+    ).toMatchObject({ revision: 2, updated_at: "2026-12-11T08:00:00Z" });
+  });
+
   it("ignores a comment event with no issue_id", () => {
     qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
 
@@ -212,6 +299,44 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
         expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
         expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
         expect(qc.getQueryState(otherTimelineKey)?.isInvalidated).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    { cached: 3, event: 3, refetch: false },
+    { cached: 2, event: 3, refetch: true },
+    // 0 is no revision, not one every cache has reached.
+    { cached: 3, event: 0, refetch: true },
+  ])(
+    "refetches the detail on a terminal task event only when it lags the event's revision (cached $cached, event $event)",
+    async ({ cached, event, refetch }) => {
+      vi.useFakeTimers();
+      try {
+        const timelineKey = issueKeys.timeline("issue-1");
+        const detailKey = issueKeys.detail("ws-1", "issue-1");
+        qc.setQueryData(timelineKey, []);
+        qc.setQueryData<Issue>(detailKey, {
+          id: "issue-1",
+          workspace_id: "ws-1",
+          revision: cached,
+        } as Issue);
+
+        const { ws, emitAny } = createRecordingWs();
+        renderHook(() => useRealtimeSync(ws, createStores()), {
+          wrapper: createWrapper(qc),
+        });
+
+        emitAny({
+          type: "task:completed",
+          payload: { task_id: "t1", issue_id: "issue-1", issue_revision: event },
+        });
+        await vi.advanceTimersByTimeAsync(150);
+
+        expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(refetch);
       } finally {
         vi.useRealTimers();
       }

@@ -58,6 +58,7 @@ export function deckBlocker(): DeckBlocker | null {
   const session = useSessionPromptStore.getState();
   if (session.deckDealt) return "dealt";
   if (session.surveyPending) return "survey";
+  if (session.updatePending) return "corner";
   if (session.corner !== null && session.corner !== "whats-new") return "corner";
   if (useChatStore.getState().isOpen) return "chat";
   if (!isQuietMoment()) return "busy";
@@ -268,7 +269,7 @@ function Deck({
         return (
           <div
             key={`${card.release.version}:${card.highlight.id}`}
-            className="absolute right-0 bottom-0 w-full origin-top overflow-hidden rounded-xl bg-surface-raised text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border motion-reduce:!transition-none"
+            className="absolute right-0 bottom-0 w-full origin-top overflow-hidden rounded-xl bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-floating-border motion-reduce:!transition-none"
             style={{
               ...deckStyle(offset, offset === 0 ? heights[i] || undefined : frontHeight),
               transition: MOVE,
@@ -341,7 +342,7 @@ function UpdateCard({
           size="icon-xs"
           aria-label={t(($) => $.whats_new.panel.close)}
           onClick={onFinish}
-          className="absolute top-2.5 right-2.5 bg-surface-raised/90 text-muted-foreground shadow-sm hover:bg-surface-raised"
+          className="absolute top-2.5 right-2.5 bg-surface-raised/90 text-muted-foreground shadow-surface hover:bg-surface-raised"
         >
           <X />
         </Button>

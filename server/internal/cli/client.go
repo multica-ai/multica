@@ -8,12 +8,14 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // ClientVersion is the CLI version sent on every request as X-Client-Version.
@@ -86,6 +88,10 @@ type HTTPError struct {
 	// lets FormatError tell a 401 worth signing in again for from one where
 	// the right move is to stop (GH #7522).
 	TaskScoped bool
+	// RetryAfter is the response's Retry-After in seconds, 0 when absent. A
+	// 429 shows it so the caller knows how long to wait; the CLI never
+	// retries on its own.
+	RetryAfter int
 }
 
 func (e *HTTPError) Error() string {
@@ -111,7 +117,18 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		StatusCode: resp.StatusCode,
 		Body:       strings.TrimSpace(string(data)),
 		TaskScoped: RequestUsedTaskToken(resp),
+		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
 	}
+}
+
+// retryAfterSeconds reads a delay-seconds Retry-After. The HTTP-date form is
+// not used by this API and reads as 0.
+func retryAfterSeconds(v string) int {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return secs
 }
 
 // RequestUsedTaskToken reports whether the request that produced resp actually
@@ -144,15 +161,8 @@ const defaultHTTPTimeout = 30 * time.Second
 // number of seconds ("45"). Invalid or non-positive values fall back to the
 // default.
 func httpTimeout() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MULTICA_HTTP_TIMEOUT"))
-	if v == "" {
-		return defaultHTTPTimeout
-	}
-	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
 		return d
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
 }
@@ -160,8 +170,19 @@ func httpTimeout() time.Duration {
 // apiContextGrace is added on top of the HTTP transport timeout when deriving
 // a command-level context deadline, so the transport timeout (which produces a
 // clean, classifiable "request timed out" error) is the one that fires rather
-// than the outer context being canceled first.
-const apiContextGrace = 5 * time.Second
+// than the outer context being canceled first. It is a variable only so tests
+// that wait out a real command deadline can shorten it through
+// SetAPIContextGraceForTest.
+var apiContextGrace = 5 * time.Second
+
+// SetAPIContextGraceForTest replaces apiContextGrace and returns a function
+// that restores the previous value. Production code must not call it, and
+// callers must not run in parallel with other tests that derive API contexts.
+func SetAPIContextGraceForTest(grace time.Duration) (restore func()) {
+	previous := apiContextGrace
+	apiContextGrace = grace
+	return func() { apiContextGrace = previous }
+}
 
 // APITimeout returns the deadline budget for a single CLI API command. It is
 // always at least the configured HTTP transport timeout (see httpTimeout,
@@ -201,9 +222,26 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		WorkspaceID: workspaceID,
 		Token:       token,
-		HTTPClient:  &http.Client{Timeout: httpTimeout()},
+		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: DefaultTransport()},
 	}
 }
+
+// DefaultTransport is the RoundTripper for CLI clients that otherwise use
+// http.DefaultTransport. It stays nil (meaning DefaultTransport) unless an
+// extra CA bundle is configured — see httptransport.RootCAs — and is built
+// once so every client shares one connection pool.
+var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
+	if httptransport.RootCAs() == nil {
+		return nil
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	t := base.Clone()
+	httptransport.ApplyRootCAs(t)
+	return t
+})
 
 // clientCapabilities is the X-Client-Capabilities value every CLI request
 // advertises. It is a protocol detail, not a user-visible flag: the CLI always
@@ -880,7 +918,22 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		return nil, newHTTPError(http.MethodGet, downloadURL, resp)
 	}
 
-	const maxDownloadSize = 100 << 20 // 100 MB
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("expected a complete download, got HTTP %d", resp.StatusCode)
+	}
+
+	const maxDownloadSize = 100 << 20 // 100 MiB
+	data, err := readDownload(resp.Body, maxDownloadSize)
 	return data, wrapBodyRead(req, err)
+}
+
+func readDownload(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return data, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("download exceeds %d-byte limit", limit)
+	}
+	return data, nil
 }

@@ -429,3 +429,39 @@ describe("handleAppShortcut — close tab (Cmd/Ctrl+W)", () => {
     ).toBe(true);
   });
 });
+
+describe("handleAppShortcut — new tab & reopen closed tab", () => {
+  it('returns "new-tab" on Cmd+T (macOS) and Ctrl+T (Windows/Linux)', () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("t", { meta: true }), wc, "darwin")).toBe("new-tab");
+    expect(handleAppShortcut(key("t", { control: true }), wc, "win32")).toBe("new-tab");
+    expect(handleAppShortcut(key("t", { control: true }), wc, "linux")).toBe("new-tab");
+  });
+
+  it('returns "reopen-closed-tab" on Cmd+Shift+T (macOS) and Ctrl+Shift+T (Windows/Linux)', () => {
+    const wc = makeWc();
+    expect(handleAppShortcut(key("T", { meta: true, shift: true }), wc, "darwin")).toBe(
+      "reopen-closed-tab",
+    );
+    expect(handleAppShortcut(key("T", { control: true, shift: true }), wc, "win32")).toBe(
+      "reopen-closed-tab",
+    );
+    expect(handleAppShortcut(key("T", { control: true, shift: true }), wc, "linux")).toBe(
+      "reopen-closed-tab",
+    );
+  });
+
+  it("swallows auto-repeat on Cmd/Ctrl+T and Cmd/Ctrl+Shift+T", () => {
+    const wc = makeWc();
+    expect(
+      handleAppShortcut({ ...key("t", { meta: true }), isAutoRepeat: true }, wc, "darwin"),
+    ).toBe(true);
+    expect(
+      handleAppShortcut(
+        { ...key("T", { meta: true, shift: true }), isAutoRepeat: true },
+        wc,
+        "darwin",
+      ),
+    ).toBe(true);
+  });
+});

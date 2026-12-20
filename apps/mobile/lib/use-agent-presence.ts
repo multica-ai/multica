@@ -9,8 +9,7 @@
  * Pure derivation is shared though — `deriveAgentPresenceDetail` /
  * `buildPresenceMap` are imported from `@multica/core/agents/derive-presence`
  * (pure functions, on the whitelist). Don't re-implement the three-state logic locally; the
- * web/desktop/mobile semantics MUST agree (apps/mobile/CLAUDE.md
- * "State enums and transitions must agree").
+ * web/desktop/mobile semantics MUST agree.
  *
  * Two differences from the web hook:
  *   1. AppState gate on the 30s tick — iOS freezes JS timers in the

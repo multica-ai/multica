@@ -13,7 +13,8 @@
 
 import type { ReactNode } from "react";
 import { cn } from "@multica/ui/lib/utils";
-import { Download, Eye, FileText, Loader2, Trash2 } from "@multica/ui/icons";
+import { Spinner } from "@multica/ui/components/ui/spinner";
+import { Download, Eye, FileText, Trash2 } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import { DeferredTooltip } from "../common/deferred-tooltip";
 import { formatBytes } from "../common/format-bytes";
@@ -46,11 +47,14 @@ function AttachmentCardChrome({
   const { downloading, handleDownload } = useAttachmentDownloadState(onDownload);
   return (
     <div
-      className="flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1 transition-colors hover:bg-muted"
+      className={cn(
+        "relative flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1 transition-colors hover:bg-muted",
+        uploading && "overflow-hidden",
+      )}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {uploading ? (
-        <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        <Spinner className="size-4 shrink-0 text-muted-foreground" />
       ) : (
         <FileText className="size-4 shrink-0 text-muted-foreground" />
       )}
@@ -97,7 +101,7 @@ function AttachmentCardChrome({
               }}
             >
               {downloading ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
               ) : (
                 <Download className="size-3.5" />
               )}
@@ -124,11 +128,17 @@ function AttachmentCardChrome({
           }
         />
       )}
+      {uploading && (
+        <span className="upload-progress-bar" aria-hidden="true">
+          <span className="upload-progress-bar-fill" />
+        </span>
+      )}
     </div>
   );
 }
 
 export interface AttachmentCardProps {
+  previewed?: boolean;
   /** Filename used for icon label and previewable-kind detection. */
   filename: string;
   /** Content type used in addition to filename for previewable-kind detection. */
@@ -154,6 +164,7 @@ export interface AttachmentCardProps {
 }
 
 export function AttachmentCard({
+  previewed,
   filename,
   contentType = "",
   attachmentId,
@@ -170,7 +181,7 @@ export function AttachmentCard({
   const canPreview = !!href && canOpenPreview(kind, !!attachmentId);
 
   return (
-    <div ref={scopeRef} className="my-1">
+    <div ref={scopeRef} className={cn("my-1", previewed && "rounded-md ring-1 ring-brand/60")}>
       <AttachmentCardChrome
         filename={filename}
         uploading={uploading}
@@ -186,6 +197,7 @@ export function AttachmentCard({
 }
 
 export interface AttachmentFileCardProps {
+  previewed?: boolean;
   filename: string;
   contentType?: string;
   /** 0 or absent hides the size. */
@@ -208,6 +220,7 @@ export interface AttachmentFileCardProps {
  * remove wait on hover so a grid of cards stays quiet.
  */
 export function AttachmentFileCard({
+  previewed,
   filename,
   contentType = "",
   sizeBytes = 0,
@@ -229,7 +242,14 @@ export function AttachmentFileCard({
   const open = canPreview ? onPreview : canDownload ? handleDownload : undefined;
 
   return (
-    <div ref={scopeRef} className="group/file-card relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/50">
+    <div
+      ref={scopeRef}
+      className={cn(
+        "group/file-card relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/50",
+        previewed && "border-brand/60 bg-brand/5",
+        uploading && "overflow-hidden",
+      )}
+    >
       {/* The card's click target, under the content so text stays
           selectable-looking but every click lands here; the action buttons
           sit above it. */}
@@ -245,7 +265,7 @@ export function AttachmentFileCard({
       )}
       <span className="pointer-events-none flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
         {uploading ? (
-          <Loader2 className="size-5 animate-spin" />
+          <Spinner className="size-5" />
         ) : (
           <Icon className="size-5" />
         )}
@@ -281,7 +301,7 @@ export function AttachmentFileCard({
                   onClick={handleDownload}
                 >
                   {downloading ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Spinner className="size-4" />
                   ) : (
                     <Download className="size-4" />
                   )}
@@ -304,6 +324,11 @@ export function AttachmentFileCard({
               }
             />
           )}
+        </span>
+      )}
+      {uploading && (
+        <span className="upload-progress-bar" aria-hidden="true">
+          <span className="upload-progress-bar-fill" />
         </span>
       )}
     </div>

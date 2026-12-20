@@ -61,6 +61,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "profile",
+        anchor: "git-identity",
+        title: t(($) => $.account.git_identity.section_title),
+        description: t(($) => $.account.git_identity.section_description),
+      },
+      {
+        tab: "profile",
         anchor: "delete-account",
         title: t(($) => $.account.delete.title),
         description: t(($) => $.account.delete.description),
@@ -134,6 +140,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: t(($) => $.appearance.density.title),
         description: t(($) => $.appearance.density.description),
@@ -169,6 +181,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "auto-fold-agent-handoffs",
+        title: t(($) => $.preferences.auto_fold_agent_handoffs.title),
+        description: t(($) => $.preferences.auto_fold_agent_handoffs.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "auto-fold-comments",
         title: t(($) => $.preferences.auto_fold_comments.title),
         description: t(($) => $.preferences.auto_fold_comments.hint),
@@ -193,12 +211,6 @@ export function useSettingsSearchIndex(
         anchor: "issue-opening",
         title: t(($) => $.issue.opening.title),
         description: `${t(($) => $.issue.opening.page)} · ${t(($) => $.issue.opening.peek)}`,
-      },
-      {
-        tab: "preferences",
-        anchor: "inbox-bar",
-        title: t(($) => $.preferences.inbox_bar.title),
-        description: t(($) => $.preferences.inbox_bar.hint),
       },
       {
         tab: "preferences",
@@ -372,6 +384,12 @@ export function useSettingsSearchIndex(
       { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
       {
         tab: "code",
+        anchor: "agent-git-identity",
+        title: t(($) => $.code.agent_git_identity.section_title),
+        description: t(($) => $.code.agent_git_identity.section_description),
+      },
+      {
+        tab: "code",
         anchor: "repositories",
         title: t(($) => $.repositories.section_title),
         description: t(($) => $.repositories.description),
@@ -412,6 +430,11 @@ export function useSettingsSearchIndex(
         tab: "mcp",
         title: t(($) => $.page.tabs.mcp),
         description: t(($) => $.mcp.description),
+      },
+      {
+        tab: "multica-mcp",
+        title: t(($) => $.page.tabs.multica_mcp),
+        description: t(($) => $.multica_mcp.description),
       },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the

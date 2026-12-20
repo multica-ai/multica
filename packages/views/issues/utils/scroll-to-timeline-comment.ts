@@ -170,7 +170,9 @@ export function scrollToTimelineComment({
       last = target;
       rafId = requestAnimationFrame(align);
     };
-    rafId = requestAnimationFrame(align);
+    // Already in the landing frame. Align before making the row visible,
+    // then keep the same bounded loop for late measurements and images.
+    align();
   };
   const queueLanding = () => {
     if (cancelled) return;

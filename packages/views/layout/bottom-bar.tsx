@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { TriangleAlert } from "@multica/ui/icons";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -13,8 +13,48 @@ import { ChatBar } from "../chat/components/chat-bar";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
+import { RuntimeQuotaStatus } from "../runtimes/components/bottom-bar-quota";
 import { useAppShell } from "./app-shell-context";
 import { useTeamAgentStatus } from "./panels/team-status";
+
+function StuckTasksPill({
+  href,
+  label,
+  reduceMotion,
+}: {
+  href: string;
+  label: string;
+  reduceMotion: boolean;
+}) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={reduceMotion ? false : { opacity: 0, y: 4, scale: 0.96 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        y: reduceMotion ? 0 : 4,
+        scale: reduceMotion ? 1 : 0.96,
+        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+      }}
+      className="flex min-w-0"
+    >
+      <AppLink
+        href={href}
+        className="inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-md bg-page-canvas pr-2 pl-1.5 text-caption font-medium text-foreground ring-1 ring-surface-border outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+      >
+        <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+        <span className="truncate">{label}</span>
+      </AppLink>
+    </motion.div>
+  );
+}
 
 /**
  * Work that cannot start because its runtime is offline. Links to Team,
@@ -37,31 +77,12 @@ function TeamStatus({ wsId }: { wsId: string }) {
     <div className="flex min-w-0 items-center gap-1">
       <AnimatePresence initial={false}>
         {waitingTasks > 0 && (
-          <motion.div
+          <StuckTasksPill
             key="stuck-tasks-pill"
-            initial={reduceMotion ? false : { opacity: 0, y: 4, scale: 0.96 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              y: reduceMotion ? 0 : 4,
-              scale: reduceMotion ? 1 : 0.96,
-              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-            }}
-            className="flex min-w-0"
-          >
-            <AppLink
-              href={teamHref}
-              className="inline-flex h-[22px] min-w-0 items-center gap-1.5 rounded-md bg-page-canvas pr-2 pl-1.5 text-caption font-medium text-foreground ring-1 ring-surface-border outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-            >
-              <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-              <span className="truncate">{t(($) => $.panels.team.stuck, { count: waitingTasks })}</span>
-            </AppLink>
-          </motion.div>
+            href={teamHref}
+            label={t(($) => $.panels.team.stuck, { count: waitingTasks })}
+            reduceMotion={reduceMotion}
+          />
         )}
       </AnimatePresence>
     </div>
@@ -102,6 +123,7 @@ export function AppBottomBar() {
       <div className="flex min-w-0 items-center gap-1">
         {!guest && <TrialStatus wsId={wsId} />}
         {!guest && <TeamStatus wsId={wsId} />}
+        {!guest && <RuntimeQuotaStatus wsId={wsId} />}
       </div>
       {!guest && showChat && <ChatBar />}
     </footer>
