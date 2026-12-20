@@ -637,7 +637,10 @@ func TestSyncDaemonGitHubPRs_ReopenClosedPRAndNoAppAutoLinkStatus(t *testing.T) 
 		return out
 	}
 
-	// 1. Before any local sync or online local runtime, auto_link reports no_integration.
+	// 1. Even with an online owner-bound local runtime present, before any local
+	// gh PR has been observed (the host may not have gh installed/logged in),
+	// auto_link still reports no_integration.
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, owner_id) VALUES ($1, 'local-no-gh', 'Local Mac', 'local', 'claude', 'online', $2)`, wsID, testUserID)
 	before := listPRs()
 	if before.AutoLink == nil || before.AutoLink.Active || before.AutoLink.Reason != prAutoLinkReasonNoIntegration {
 		t.Fatalf("before sync auto_link = %+v, want {Active:false Reason:no_integration}", before.AutoLink)

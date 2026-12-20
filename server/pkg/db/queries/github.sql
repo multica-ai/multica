@@ -446,19 +446,11 @@ repo_owner, repo_name, pr_number
 LIMIT sqlc.arg('max_rows');
 
 -- name: WorkspaceHasLocalGitHubPRSyncSource :one
--- Reports whether a workspace without a GitHub App or VCS integration still
--- has an active local gh PR sync source (at least one local-synced GitHub PR
--- already present or an online owner-bound local runtime that can sync/poll PRs).
-SELECT (
-    EXISTS (
-        SELECT 1 FROM github_pull_request pr
-        WHERE pr.workspace_id = $1 AND pr.installation_id = 0
-    )
-    OR EXISTS (
-        SELECT 1 FROM agent_runtime ar
-        WHERE ar.workspace_id = $1
-          AND ar.runtime_mode = 'local'
-          AND ar.owner_id IS NOT NULL
-          AND ar.status = 'online'
-    )
+-- Reports whether a workspace without a GitHub App or VCS integration has an
+-- observed local gh PR sync source (at least one local-synced GitHub PR row,
+-- installation_id = 0). Presence of a local runtime alone does not prove `gh`
+-- is installed or authenticated on that host.
+SELECT EXISTS (
+    SELECT 1 FROM github_pull_request pr
+    WHERE pr.workspace_id = $1 AND pr.installation_id = 0
 )::boolean AS has_local_source;

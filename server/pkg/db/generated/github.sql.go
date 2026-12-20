@@ -1356,24 +1356,16 @@ func (q *Queries) UpsertPendingGitHubInstallation(ctx context.Context, arg Upser
 }
 
 const workspaceHasLocalGitHubPRSyncSource = `-- name: WorkspaceHasLocalGitHubPRSyncSource :one
-SELECT (
-    EXISTS (
-        SELECT 1 FROM github_pull_request pr
-        WHERE pr.workspace_id = $1 AND pr.installation_id = 0
-    )
-    OR EXISTS (
-        SELECT 1 FROM agent_runtime ar
-        WHERE ar.workspace_id = $1
-          AND ar.runtime_mode = 'local'
-          AND ar.owner_id IS NOT NULL
-          AND ar.status = 'online'
-    )
+SELECT EXISTS (
+    SELECT 1 FROM github_pull_request pr
+    WHERE pr.workspace_id = $1 AND pr.installation_id = 0
 )::boolean AS has_local_source
 `
 
-// Reports whether a workspace without a GitHub App or VCS integration still
-// has an active local gh PR sync source (at least one local-synced GitHub PR
-// already present or an online owner-bound local runtime that can sync/poll PRs).
+// Reports whether a workspace without a GitHub App or VCS integration has an
+// observed local gh PR sync source (at least one local-synced GitHub PR row,
+// installation_id = 0). Presence of a local runtime alone does not prove `gh`
+// is installed or authenticated on that host.
 func (q *Queries) WorkspaceHasLocalGitHubPRSyncSource(ctx context.Context, workspaceID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, workspaceHasLocalGitHubPRSyncSource, workspaceID)
 	var has_local_source bool
