@@ -54,6 +54,17 @@ function subscribeToCoarsePointer(onChange: () => void) {
   return () => mql.removeEventListener("change", onChange)
 }
 
+/**
+ * Whether the app is running inside the Electron Desktop renderer (which
+ * exposes the preload `desktopAPI` bridge, or legacy `electron` global).
+ * Always `false` during Web SSR and in regular/PWA browsers.
+ */
+export function isDesktopApp(): boolean {
+  if (typeof window === "undefined") return false
+  const w = window as unknown as { electron?: unknown; desktopAPI?: unknown }
+  return Boolean(w.desktopAPI || w.electron)
+}
+
 /** Imperative viewport check matching `useIsMobile()`. SSR-safe (`false`). */
 export function isMobileViewport(): boolean {
   if (typeof window === "undefined") return false
@@ -73,6 +84,16 @@ export function isCoarsePointer(): boolean {
 }
 
 /**
+ * Imperative check for touch-primary **web** sessions (`(pointer: coarse)`
+ * outside the Electron Desktop app). Always `false` in Desktop so touch-first
+ * Windows tablets running the Desktop app keep desktop shell chrome and menu
+ * shortcuts unchanged.
+ */
+export function isTouchWeb(): boolean {
+  return !isDesktopApp() && isCoarsePointer()
+}
+
+/**
  * Reactive `(pointer: coarse)` check. Server snapshot is `false` so SSR
  * matches the default desktop markup; pair with CSS `pointer-coarse:*` rules
  * whenever first-paint layout must not shift during hydration.
@@ -81,6 +102,19 @@ export function useIsCoarsePointer(): boolean {
   return React.useSyncExternalStore(
     subscribeToCoarsePointer,
     isCoarsePointer,
+    () => false,
+  )
+}
+
+/**
+ * Reactive `isTouchWeb()` check. Server snapshot is `false` so Web SSR matches
+ * the default desktop markup; pair with Web-only CSS `pointer-coarse:*` rules
+ * so first paint never shifts on mobile web while Desktop keeps its chrome.
+ */
+export function useIsTouchWeb(): boolean {
+  return React.useSyncExternalStore(
+    subscribeToCoarsePointer,
+    isTouchWeb,
     () => false,
   )
 }

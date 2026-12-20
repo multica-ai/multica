@@ -6,6 +6,7 @@ import {
 } from "./floating-chat-visibility";
 
 const originalInnerWidth = window.innerWidth;
+const originalDesktopAPI = (window as { desktopAPI?: unknown }).desktopAPI;
 
 function setViewport(width: number, coarsePointer: boolean) {
   Object.defineProperty(window, "innerWidth", {
@@ -31,6 +32,11 @@ afterEach(() => {
     writable: true,
     value: originalInnerWidth,
   });
+  if (originalDesktopAPI === undefined) {
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  } else {
+    (window as { desktopAPI?: unknown }).desktopAPI = originalDesktopAPI;
+  }
   vi.restoreAllMocks();
 });
 
@@ -73,10 +79,15 @@ describe("floating chat surface suppression", () => {
     setViewport(600, false);
     expect(canUseFloatingChatSurface(true, "/acme/issues", "/acme/chat")).toBe(true);
 
-    // Unfolded foldable / landscape phone / tablet (>= 768px, coarse): suppressed.
+    // Unfolded foldable / landscape phone / tablet on Web (>= 768px, coarse): suppressed.
     setViewport(951, true);
     expect(canUseFloatingChatSurface(true, "/acme/issues", "/acme/chat")).toBe(false);
     setViewport(844, true);
     expect(canUseFloatingChatSurface(true, "/acme/issues", "/acme/chat")).toBe(false);
+
+    // Touch-primary Electron Desktop app (>= 768px, coarse): stays enabled.
+    (window as { desktopAPI?: unknown }).desktopAPI = {};
+    setViewport(1280, true);
+    expect(canUseFloatingChatSurface(true, "/acme/issues", "/acme/chat")).toBe(true);
   });
 });

@@ -1,9 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { isCoarsePointer, isMobileViewport, useIsCoarsePointer } from "./use-mobile";
+import {
+  isCoarsePointer,
+  isDesktopApp,
+  isMobileViewport,
+  isTouchWeb,
+  useIsCoarsePointer,
+  useIsTouchWeb,
+} from "./use-mobile";
 
 const originalMatchMedia = window.matchMedia;
 const originalInnerWidth = window.innerWidth;
+const originalDesktopAPI = (window as { desktopAPI?: unknown }).desktopAPI;
 
 function mockMatchMedia(initialCoarse: boolean) {
   let coarse = initialCoarse;
@@ -57,6 +65,11 @@ afterEach(() => {
     writable: true,
     value: originalMatchMedia,
   });
+  if (originalDesktopAPI === undefined) {
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  } else {
+    (window as { desktopAPI?: unknown }).desktopAPI = originalDesktopAPI;
+  }
 });
 
 describe("isMobileViewport", () => {
@@ -94,5 +107,30 @@ describe("isCoarsePointer / useIsCoarsePointer", () => {
 
     act(() => media.setCoarse(false));
     expect(result.current).toBe(false);
+  });
+});
+
+describe("isDesktopApp / isTouchWeb / useIsTouchWeb", () => {
+  it("reports true for coarse-pointer web sessions and false in the Electron Desktop app", () => {
+    const media = mockMatchMedia(true);
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+    expect(isDesktopApp()).toBe(false);
+    expect(isTouchWeb()).toBe(true);
+
+    const webHook = renderHook(() => useIsTouchWeb());
+    expect(webHook.result.current).toBe(true);
+    act(() => media.setCoarse(false));
+    expect(webHook.result.current).toBe(false);
+    act(() => media.setCoarse(true));
+    expect(webHook.result.current).toBe(true);
+    webHook.unmount();
+
+    // Touch-primary Windows Desktop app keeps desktop chrome.
+    (window as { desktopAPI?: unknown }).desktopAPI = {};
+    expect(isDesktopApp()).toBe(true);
+    expect(isTouchWeb()).toBe(false);
+
+    const desktopHook = renderHook(() => useIsTouchWeb());
+    expect(desktopHook.result.current).toBe(false);
   });
 });

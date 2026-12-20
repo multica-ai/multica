@@ -449,7 +449,7 @@ describe("SearchCommand", () => {
     expect(renderedValues()).toEqual(["command:new-issue", "command:chat-with-agent"]);
   });
 
-  it("navigates to /chat from Chat with an agent on wide touch viewports instead of opening an orphan floating window", async () => {
+  it("navigates to /chat and hides the inactive shortcut keycap from Chat with an agent on wide touch web", async () => {
     const chatStore = createChatStore({
       storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     });
@@ -473,6 +473,8 @@ describe("SearchCommand", () => {
       renderSearch();
       const chatItem = document.querySelector('[data-value="command:chat-with-agent"]');
       expect(chatItem).not.toBeNull();
+      // ⌘J is inactive on wide touch web, so its keycap must not be advertised.
+      expect(chatItem!.querySelector("kbd")).toBeNull();
       fireEvent.click(chatItem!);
 
       expect(useChatStore.getState().isOpen).toBe(false);

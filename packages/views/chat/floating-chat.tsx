@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useChatStore } from "@multica/core/chat";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { useIsCoarsePointer, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
+import { useIsTouchWeb, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import { useNavigation } from "../navigation";
 import { ChatFab } from "./components/chat-fab";
 import { ChatWindow } from "./components/chat-window";
@@ -42,9 +42,9 @@ export function FloatingChat() {
   // portrait phone never trips `surfaceSuppressed` and clears persisted
   // `isOpen` before the viewport width resolves.
   const isMobile = useMobileBreakpoint();
-  const isCoarsePointer = useIsCoarsePointer();
+  const touchWeb = useIsTouchWeb();
   const surfaceSuppressed =
-    isMobile !== undefined && isFloatingChatSurfaceSuppressed(isMobile, isCoarsePointer);
+    isMobile !== undefined && isFloatingChatSurfaceSuppressed(isMobile, touchWeb);
 
   // Clear stale/persisted `isOpen` when entering a wide touch surface (e.g.
   // rotating a phone from portrait to landscape) so rail unread badges and

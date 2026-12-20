@@ -197,9 +197,8 @@ function MainCanvas({
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-1 ring-page-border",
         railMounted && !isCompact ? "ml-0" : "ml-2",
         // In a workspace the bottom bar takes the place of the bottom margin
-        // from `md` up on fine-pointer screens; coarse-pointer screens hide
-        // the bottom bar and keep the symmetric `mb-2` frame.
-        railMounted ? "mb-2 md:mb-0 md:pointer-coarse:mb-2" : "mb-2",
+        // from `md` up.
+        railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
       {railMounted && <SpacePanel />}

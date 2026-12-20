@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
     setOpen: vi.fn(),
   },
   isMobile: false as boolean | undefined,
-  isCoarsePointer: false,
+  isTouchWeb: false,
   guest: false,
 }));
 
@@ -29,7 +29,7 @@ vi.mock("@multica/core/permissions", () => ({
 }));
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useMobileBreakpoint: () => h.isMobile,
-  useIsCoarsePointer: () => h.isCoarsePointer,
+  useIsTouchWeb: () => h.isTouchWeb,
 }));
 vi.mock("./components/chat-window", () => ({
   ChatWindow: () => <div data-testid="chat-window" />,
@@ -60,12 +60,12 @@ beforeEach(() => {
   h.chat.isOpen = false;
   h.chat.setOpen.mockClear();
   h.isMobile = false;
-  h.isCoarsePointer = false;
+  h.isTouchWeb = false;
   h.guest = false;
 });
 
 describe("FloatingChat", () => {
-  it("mounts ChatWindow and ChatFab on desktop wide viewports", () => {
+  it("mounts ChatWindow and ChatFab on desktop wide viewports (including touch Desktop app)", () => {
     renderOverlay();
 
     expect(screen.getByTestId("chat-window")).toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("FloatingChat", () => {
 
   it("keeps ChatWindow and ChatFab mounted on portrait phones and preserves persisted isOpen", () => {
     h.isMobile = true;
-    h.isCoarsePointer = true;
+    h.isTouchWeb = true;
     h.chat.isOpen = true;
     renderOverlay();
 
@@ -85,16 +85,16 @@ describe("FloatingChat", () => {
 
   it("does not clear persisted isOpen during hydration before viewport width resolves", () => {
     h.isMobile = undefined;
-    h.isCoarsePointer = true;
+    h.isTouchWeb = true;
     h.chat.isOpen = true;
     renderOverlay();
 
     expect(h.chat.setOpen).not.toHaveBeenCalled();
   });
 
-  it("suppresses the overlay and clears stale isOpen on wide touch viewports (>= md, coarse pointer)", () => {
+  it("suppresses the overlay and clears stale isOpen on wide touch web viewports (>= md, touch web)", () => {
     h.isMobile = false;
-    h.isCoarsePointer = true;
+    h.isTouchWeb = true;
     h.chat.isOpen = true;
 
     const { container } = renderOverlay();

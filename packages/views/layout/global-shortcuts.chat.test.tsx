@@ -90,6 +90,7 @@ function pressNewChat(target: EventTarget = document): boolean {
 }
 
 const originalInnerWidth = window.innerWidth;
+const originalDesktopAPI = (window as { desktopAPI?: unknown }).desktopAPI;
 
 function syncViewport() {
   Object.defineProperty(window, "innerWidth", {
@@ -129,6 +130,11 @@ afterEach(() => {
     writable: true,
     value: originalInnerWidth,
   });
+  if (originalDesktopAPI === undefined) {
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  } else {
+    (window as { desktopAPI?: unknown }).desktopAPI = originalDesktopAPI;
+  }
   configureShortcutPlatform(null);
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -225,6 +231,19 @@ describe("chat toggle shortcut", () => {
     expect(pressNewChat()).toBe(false);
     expect(h.chat.toggle).not.toHaveBeenCalled();
     expect(h.chat.startNewChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps chat chords active in touch-primary Electron Desktop app (>= md, coarse pointer)", () => {
+    (window as { desktopAPI?: unknown }).desktopAPI = {};
+    h.viewportWidth = 1280;
+    h.coarsePointer = true;
+    syncViewport();
+    render(<GlobalShortcuts />);
+
+    expect(pressToggleChat()).toBe(true);
+    expect(pressNewChat()).toBe(true);
+    expect(h.chat.toggle).toHaveBeenCalledTimes(1);
+    expect(h.chat.startNewChat).toHaveBeenCalledTimes(1);
   });
 
   it("keeps chat chords active on portrait phones (< md, coarse pointer) where the FAB is present", () => {

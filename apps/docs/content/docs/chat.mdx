@@ -54,7 +54,7 @@ On the full Chat page on web and desktop, Markdown and PDF files open beside the
 
 You don't have to leave the page you're on to chat. Workspace pages can open a chat in a floating window. The window and the **Chat** page share the same conversations, so you can pick up a chat from either one.
 
-In a wide window, quick chat sits at the right end of the status bar along the bottom of the app:
+In a wide desktop window (non-touch web or the Desktop app), quick chat sits at the right end of the status bar along the bottom of the app:
 
 - **Ask Multica** starts a new chat.
 - A chat gets a chip in the bar while the agent is working on it, while it has a reply you haven't read, and once you've opened it in the floating window. A spinner on the chip means the agent is replying, and a colored dot means an unread reply; hover the chip to see the chat's title and state. Click a chip to open that chat, and click it again to close the window. Chips that don't fit go into a **+N** menu.
@@ -62,7 +62,9 @@ In a wide window, quick chat sits at the right end of the status bar along the b
 - **Chat history**, the last button in the bar, lists your recent chats with the same running and unread marks. Pick one to open it, or click **All chats** to go to the **Chat** page.
 - The window opens above the button or chip you clicked.
 
-A narrow window has no status bar. Instead, a round chat button in the bottom-right corner opens the window. The button pulses gently while an agent is replying, and its tooltip says when a chat is running or has unread replies.
+On wide touch-primary web viewports (tablets, unfolded foldables, landscape phones), the bottom status bar and floating chat overlay are hidden to keep more vertical space for content. Open **Chat** from the permanent left navigation rail instead — "Chat with …" actions in Team and Search go straight to the **Chat** page there, and `⌘J` / `⇧⌘J` do not open an overlay.
+
+A narrow window (such as a portrait phone) has no status bar. Instead, a round chat button in the bottom-right corner opens the window. The button pulses gently while an agent is replying, and its tooltip says when a chat is running or has unread replies.
 
 - Press `⌘J` (`Ctrl+J` on Windows and Linux) to open or close the floating window; opening it puts the cursor in the message input. The key works while you're typing in that input, too. You can rebind it under **Settings → Shortcuts**; see [Search, shortcuts, and preferences](/shortcuts).
 - Press `⇧⌘J` (`Ctrl+Shift+J` on Windows and Linux) to start a new chat instead, the same as **Ask Multica**; `⌘J` reopens the chat you had open last. Press it again on the new chat to close the window.
