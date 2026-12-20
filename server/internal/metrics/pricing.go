@@ -419,8 +419,30 @@ func normalizeBedrockID(model string) string {
 	return bedrockVersionSuffixRe.ReplaceAllString(model, "${1}")
 }
 
+// bedrockProfilePrices holds Bedrock cross-region inference profiles whose
+// list rate differs from the direct Anthropic SKU. They are matched exactly
+// (after routing prefixes) before normalizeBedrockID folds the profile into
+// the bare catalog id. Keep in step with the `us.anthropic.*` rows in
+// packages/views/runtimes/utils.ts.
+//
+// us.anthropic.claude-sonnet-5-5: AWS Price List AmazonBedrockFoundationModels
+// us-east-1, version 20261208131252, Standard tier: input $2.20
+// (6TG78WT6WYJUVS72), output $11.00 (ZNY2E4B6MTPHYXVH), cache read $0.11
+// (H6MJYZQS5DCKBCCM), 5-minute cache write $2.75 (99NPNFEPJP2AB79S).
+var bedrockProfilePrices = map[string]ModelPrice{
+	"us.anthropic.claude-sonnet-5-5": {Provider: "anthropic", Model: "us.anthropic.claude-sonnet-5-5", InputPerM: 2.20, CacheReadPerM: 0.11, CacheWritePerM: 2.75, OutputPerM: 11.00},
+}
+
+// routingPrefixRe matches the routing segments the frontend's stripProvider
+// peels (`custom:bedrock/`, `bedrock/`).
+var routingPrefixRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*`)
+
 func PriceForModelAlias(model string) (ModelPrice, bool) {
-	model = normalizeBedrockID(strings.ToLower(strings.TrimSpace(model)))
+	model = strings.ToLower(strings.TrimSpace(model))
+	if price, ok := bedrockProfilePrices[routingPrefixRe.ReplaceAllString(model, "")]; ok {
+		return price, true
+	}
+	model = normalizeBedrockID(model)
 	if price, ok := matchModelAlias(model); ok {
 		return price, true
 	}

@@ -29,6 +29,9 @@ export interface EventFilterDraft {
   event: string;
   actions: string;
   conditions: ConditionRowDraft[];
+  // Carried through unchanged so editing a rule in the UI keeps an
+  // API-set signal-only flag (`forward_payload: false`).
+  forwardPayload?: boolean;
 }
 
 export type ConditionFieldError =
@@ -93,6 +96,7 @@ export function draftsFromEventFilters(filters: WebhookEventFilter[]): EventFilt
     event: f.event,
     actions: (f.actions ?? []).join(", "),
     conditions: (f.conditions ?? []).map(conditionToDraft),
+    ...(f.forward_payload === undefined ? {} : { forwardPayload: f.forward_payload }),
   }));
 }
 
@@ -145,6 +149,7 @@ export function resolveEventFilterDrafts(drafts: EventFilterDraft[]): ResolvedEv
     const filter: WebhookEventFilter = { event };
     if (actions.length > 0) filter.actions = actions;
     if (conditions.length > 0) filter.conditions = conditions;
+    if (draft.forwardPayload !== undefined) filter.forward_payload = draft.forwardPayload;
     filters.push(filter);
   }
   const valid =

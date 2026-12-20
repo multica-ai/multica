@@ -17,9 +17,12 @@ type WebhookPayloadConditionFailure struct {
 }
 
 type webhookFilterDecision struct {
-	Allowed    bool
-	ReasonCode string
-	Failure    *WebhookPayloadConditionFailure
+	Allowed bool
+	// ForwardPayload is meaningful only when Allowed: false means the run
+	// receives an empty eventPayload (signal-only filter).
+	ForwardPayload bool
+	ReasonCode     string
+	Failure        *WebhookPayloadConditionFailure
 }
 
 func newWebhookPayloadConditionFailure(c WebhookPayloadCondition, payload any, filterIndex, conditionIndex int) *WebhookPayloadConditionFailure {
