@@ -154,18 +154,18 @@ describe("useRealtimeSync — ws instance change", () => {
     const ws2 = createMockWs();
     rerender({ ws: ws2 });
 
-    // Should have called invalidateQueries for all workspace-scoped keys
-    // (18 workspace-scoped [incl. property definitions, workflows, saved views
-    // view preferences, and docs] + 5 per-issue prefixes + the workspace
-    // working-agents projection + 6 per-chat prefixes + 1 workspaceKeys.list()
-    // + 1 cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 36 calls). The agent
-    // and runtime lists go through the coalesced refresh instead.
+    // Should have called invalidateQueries immediately for non-coalesced keys
+    // (issueKeys.all + inbox list/archived/snoozed + agentTaskSnapshot +
+    // workspaceWorkingAgents + chatKeys.all + 5 per-issue prefixes + 6 per-chat
+    // prefixes + 1 workspaceKeys.list() + 1 cross-workspace inbox unread summary
+    // + 1 issue unread marks + 1 subscribed issue ids + 1 account invitation
+    // list = 21 calls). Workspace catalog, list, and aggregate queries go
+    // through the coalesced refresh instead.
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(36));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(21));
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -182,29 +182,44 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
-  it("invalidates chat, pins, labels, and invitations queries on ws instance change", () => {
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+  it("invalidates chat, pins, labels, and invitations queries on ws instance change", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    try {
+      const coalescedKeys = [
+        ["labels", "ws-1"],
+        ["workspaces", "ws-1", "invitations"],
+        issueStatusKeys.all("ws-1"),
+        issueViewKeys.all("ws-1"),
+        issueViewPrefKeys.all("ws-1"),
+      ] as const;
+      for (const key of coalescedKeys) qc.setQueryData(key, []);
 
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
 
-    const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
-    expect(calls).toContainEqual(["chat", "ws-1"]);
-    expect(calls).toContainEqual(["labels", "ws-1"]);
-    expect(calls).toContainEqual(["workspaces", "ws-1", "invitations"]);
-    expect(calls).toContainEqual(workspaceKeys.myInvitations());
-    // A catalog edit made while this client was disconnected is otherwise
-    // invisible for the query's whole 5-minute staleTime.
-    expect(calls).toContainEqual(issueStatusKeys.all("ws-1"));
-    expect(calls).toContainEqual(issueViewKeys.all("ws-1"));
-    expect(calls).toContainEqual(issueViewPrefKeys.all("ws-1"));
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
+
+      const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
+      expect(calls).toContainEqual(["chat", "ws-1"]);
+      expect(calls).toContainEqual(workspaceKeys.myInvitations());
+
+      // Workspace catalog/list queries refresh through the coalesced window.
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const key of coalescedKeys) {
+        expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+    } finally {
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
   });
 
   it("follows saved views and the member's own preferences changed elsewhere", async () => {
@@ -1774,5 +1789,88 @@ describe("useRealtimeSync — per-issue wakeup freshness", () => {
     act(() => handler("issue:created")({ issue: { id: "new-child", parent_issue_id: "parent" } }));
     await waitFor(() => expect(stale(system("parent"))).toBe(true));
     qc.clear();
+  });
+});
+
+describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace queries", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("defers non-issue workspace catalog and aggregate refetches on WS reconnect while hidden and refreshes them on focus and visible reconnect", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const entries = [
+      { name: "members", key: workspaceKeys.members("ws-1") },
+      { name: "squads", key: workspaceKeys.squads("ws-1") },
+      { name: "skills", key: workspaceKeys.skills("ws-1") },
+      { name: "invitations", key: workspaceKeys.invitations("ws-1") },
+      { name: "projects", key: ["projects", "ws-1", "list"] as const },
+      { name: "autopilots", key: ["autopilots", "ws-1", "list"] as const },
+      { name: "agentActivity30d", key: agentActivityKeys.last30d("ws-1") },
+      { name: "agentRunCounts30d", key: agentRunCountsKeys.last30d("ws-1") },
+      { name: "labels", key: ["labels", "ws-1", "list"] as const },
+      { name: "properties", key: ["properties", "ws-1", "list"] as const },
+      { name: "issueStatuses", key: issueStatusKeys.all("ws-1") },
+      { name: "issueWorkflows", key: ["issue-workflows", "ws-1", "list"] as const },
+      { name: "issueViews", key: issueViewKeys.all("ws-1") },
+      { name: "issueViewPrefs", key: issueViewPrefKeys.all("ws-1") },
+      { name: "docs", key: ["docs", "ws-1", "list"] as const },
+    ].map((entry) => {
+      const fn = vi.fn(async () => []);
+      qc.setQueryData(entry.key, []);
+      const unsubscribe = new QueryObserver(qc, { queryKey: entry.key, queryFn: fn }).subscribe(() => {});
+      return { ...entry, fn, unsubscribe };
+    });
+
+    try {
+      // Hidden tab reconnect: 0 HTTP refetches while hidden.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should not refetch while hidden`).not.toHaveBeenCalled();
+      }
+
+      // Returning to focus flushes every deferred workspace query once.
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should catch up once on focus`).toHaveBeenCalledTimes(1);
+      }
+
+      // Visible reconnect still refreshes all of them within the coalesced window.
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should refresh on visible reconnect`).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      entries.forEach((entry) => entry.unsubscribe());
+    }
   });
 });
