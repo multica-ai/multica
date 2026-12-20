@@ -166,7 +166,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
@@ -209,13 +209,20 @@ describe("redactSecrets", () => {
       const once = redactSecrets("token " + tok);
       expect(redactSecrets(once)).toBe(once);
     }
-    expect(redactSecrets("HF_TOKEN=" + tok34)).toBe("HF_TOKEN=[REDACTED HUGGING FACE TOKEN]");
+    expect(redactSecrets("HF_TOKEN=" + tok34)).toBe("HF_TOKEN=[REDACTED_HUGGING_FACE_TOKEN]");
+  });
+
+  it("masks the whole assigned value when a Hugging Face token is glued inside it", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const once = redactSecrets("DB_PASSWORD=pre-" + tok + "-tail");
+    expect(once).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    expect(redactSecrets(once)).toBe(once);
   });
 
   it("redacts Hugging Face tokens after JSON control escapes and keeps the escape", () => {
     const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
     expect(redactSecrets(String.raw`{"t":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
-      String.raw`{"t":"line1\n[REDACTED HUGGING FACE TOKEN]\t[REDACTED HUGGING FACE TOKEN]"}`,
+      String.raw`{"t":"line1\n[REDACTED_HUGGING_FACE_TOKEN]\t[REDACTED_HUGGING_FACE_TOKEN]"}`,
     );
   });
 

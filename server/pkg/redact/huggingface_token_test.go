@@ -28,11 +28,26 @@ func TestRedactHuggingFaceToken(t *testing.T) {
 			t.Errorf("second pass changed %q to %q", once, twice)
 		}
 	}
-	// The generic assignment rule masks the value first; a second pass must
-	// keep its placeholder.
+	// The token rule runs before the generic assignment rule, which keeps the
+	// placeholder because it is the whole value.
 	assigned := Text("HF_TOKEN=" + tok34)
-	if assigned != "HF_TOKEN=[REDACTED HUGGING FACE TOKEN]" {
+	if assigned != "HF_TOKEN=[REDACTED_HUGGING_FACE_TOKEN]" {
 		t.Errorf("HF_TOKEN assignment = %q", assigned)
+	}
+}
+
+// A token glued inside an assigned value must not leave the rest of the value
+// visible: the placeholder has no spaces, so the assignment rule still covers
+// the whole value.
+func TestRedactHuggingFaceTokenInsideAssignedValue(t *testing.T) {
+	t.Parallel()
+	tok := asm("hf_", "abcdefghijklmnopqrstuvwxyzABCDEFGH")
+	once := Text("DB_PASSWORD=pre-" + tok + "-tail")
+	if once != "DB_PASSWORD=[REDACTED CREDENTIAL]" {
+		t.Errorf("first pass = %q", once)
+	}
+	if twice := Text(once); twice != once {
+		t.Errorf("second pass changed %q to %q", once, twice)
 	}
 }
 
@@ -40,7 +55,7 @@ func TestRedactHuggingFaceTokenJSONEscape(t *testing.T) {
 	t.Parallel()
 	tok := asm("hf_", "abcdefghijklmnopqrstuvwxyzABCDEFGH")
 	in := `{"t":"line1\n` + tok + `\t` + tok + `"}`
-	want := `{"t":"line1\n[REDACTED HUGGING FACE TOKEN]\t[REDACTED HUGGING FACE TOKEN]"}`
+	want := `{"t":"line1\n[REDACTED_HUGGING_FACE_TOKEN]\t[REDACTED_HUGGING_FACE_TOKEN]"}`
 	if got := Text(in); got != want {
 		t.Errorf("Text(%q) = %q, want %q", in, got, want)
 	}

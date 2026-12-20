@@ -174,9 +174,9 @@ var patterns = []secretPattern{
 	// that act as token separators, like the Multica token rule.
 	{
 		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>hf_(?:[A-Za-z0-9]{34}|[A-Za-z0-9]{40}))\b`),
-		replacement: "${1}[REDACTED HUGGING FACE TOKEN]",
+		replacement: "${1}[REDACTED_HUGGING_FACE_TOKEN]",
 		rule:        RuleHuggingFaceToken,
-		placeholder: "[REDACTED HUGGING FACE TOKEN]",
+		placeholder: "[REDACTED_HUGGING_FACE_TOKEN]",
 		literals:    []string{"hf_"},
 	},
 }
@@ -512,7 +512,7 @@ func Mask(m Match) string {
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|HUGGING FACE TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN)?\]))(\S*)|\S+)`,
 )
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
