@@ -22,6 +22,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 **조건**에서 조건을 고르고 시간, 기다릴 사람, 기다릴 상태처럼 그 조건에 필요한 값을 채웁니다.
 
+웹과 데스크톱에서 **특정 시각 → 시간 지정**을 선택하고 `fri 3pm`을 입력하거나 달력과 시계로 시간을 지정하세요. 저장하기 전에 미리보기에 표시된 현지 시각을 확인하세요. 일회성 깨우기 시간을 다시 설정할 때도 같은 방법을 씁니다.
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 에이전트는 실행 중에 `multica issue wakeup`으로 이 태스크의 다음 실행을 예약하고 지금 실행을 마칩니다. `--agent-id`를 빼면 명령을 실행한 에이전트 자신을 깨웁니다. 내 터미널에서도 같은 명령을 쓸 수 있으며, 이때는 `--agent-id`로 에이전트를 지정합니다.
 
 ```bash
-# 내일 09:00(상하이 시간)에 다시 보기
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# 1시간 후 다시 확인
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "공급업체 견적이 다 왔는지 확인하고, 다 왔으면 비교표로 정리"
 
 # 평일 매일 09:00에 확인하고, 일주일 뒤 끝내기

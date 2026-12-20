@@ -22,6 +22,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 在**当**后面选择条件，再补齐条件需要的参数，例如时间、要等的人或要等的状态。
 
+在网页端或桌面端，选**在某个时间 → 自定义时间**，输入 `下周三下午3点`，也可以用日历和时钟选择。保存前核对预览中的本地时间。一次性唤醒改期时也可以这样操作。
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 智能体在运行中用 `multica issue wakeup` 给这条任务安排下一次运行，然后结束当前运行。不写 `--agent-id` 时，唤醒的就是执行命令的智能体自己。你也可以在自己的终端里用同一组命令，这时要用 `--agent-id` 指定智能体。
 
 ```bash
-# 明天上午 9 点（北京时间）再看一次
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# 一小时后再看一次
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "看供应商是否都回了报价，回齐了就整理成对比表"
 
 # 工作日每天 9 点检查，一周后结束

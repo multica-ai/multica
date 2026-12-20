@@ -80,7 +80,7 @@ multica inbox list --archived     # または --snoozed
 multica inbox read <id>...                      # unread <id>... で元に戻す
 multica inbox read --issue MUL-123              # 1 つのタスクのすべての通知
 multica inbox archive <id>...                   # unarchive <id>... で復元
-multica inbox snooze <id>... --until "monday 9am" # RFC 3339、30m、3h、1d、1w、tomorrow、fri 3pm、dec 25。unsnooze <id>... で終了
+multica inbox snooze <id>... --until "monday 9am" # RFC 3339、30m、3h、1d、1w、tomorrow、"fri 3pm"、"dec 25"。unsnooze <id>... で終了
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 

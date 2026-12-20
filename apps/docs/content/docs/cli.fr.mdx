@@ -612,13 +612,13 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `activity <issue-id> <outcome>` | Enregistrer une évaluation du chef | |
 | `chat` | `history`, `thread [id]` | Lire la session de messagerie externe qu'un agent traite actuellement | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gérer le suivi dans l’exécution de chat en cours ; voir [Réveils de chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | [Lister vos notifications](/inbox) sans les marquer comme lues ; `--archived` ou `--snoozed` liste celles-ci à la place | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`) ; `--archived` lit toutes les pages |
+| `inbox` | `list` | [Lister vos notifications](/inbox) sans les marquer comme lues ; `--archived` ou `--snoozed` liste celles-ci à la place | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`) ; `--archived` lit toutes les pages |
 | | `count` | Nombre de non-lus dans cet espace de travail et dans chacun de vos espaces ; une exécution d'agent ne voit que son propre espace | `--output` |
 | | `read [<id>...]` | Marquer des notifications comme lues, toute la tâche pour chacune ; ou toutes celles d'une tâche, ou toutes | `--issue`, `--all` (exige `--yes`) |
 | | `unread <id>...` | Marquer des notifications comme non lues | |
 | | `archive [<id>...]` | Archiver des notifications, toute la tâche pour chacune ; ou en lot | `--all`, `--read`, `--completed` (chacun exige `--yes`) |
 | | `unarchive <id>...` | Restaurer des notifications archivées | |
-| | `snooze [<id>...]` | Reporter la tâche d'une notification ou n'importe quelle tâche visible via `--issue` jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `fri 3pm`, `2026-12-25`), `--issue` |
+| | `snooze [<id>...]` | Reporter la tâche d'une notification ou n'importe quelle tâche visible via `--issue` jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `"fri 3pm"`, `YYYY-MM-DD`), `--issue` |
 | | `unsnooze [<id>...]` | Faire revenir maintenant des tâches reportées, ou annuler un report autonome avec `--discard` | `--issue`, `--discard` |
 
 ### Runtime

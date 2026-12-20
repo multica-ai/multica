@@ -604,13 +604,13 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
 | `chat` | `history`、`thread [id]` | 读取智能体当前正在处理的外部聊天会话 | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
+| `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |
 | | `read [<id>...]` | 将通知标为已读（作用于所在任务的全部通知）；或一个任务上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |
 | | `unread <id>...` | 将通知标为未读 | |
 | | `archive [<id>...]` | 归档通知（作用于所在任务的全部通知）；或批量归档 | `--all`、`--read`、`--completed`（均需 `--yes`） |
 | | `unarchive <id>...` | 恢复已归档的通知 | |
-| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
+| | `snooze [<id>...]` | 延后通知所在任务，或用 `--issue` 直接延后任意可见任务直到指定时间 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`"fri 3pm"`、`YYYY-MM-DD`）、`--issue` |
 | | `unsnooze [<id>...]` | 让延后的任务立即回到收件箱，或加 `--discard` 取消纯延后提醒 | `--issue`、`--discard` |
 
 ### Runtime

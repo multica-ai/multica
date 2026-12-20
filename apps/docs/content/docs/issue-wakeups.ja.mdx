@@ -22,6 +22,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 **条件**で条件を選び、時刻、待つ相手、待つステータスなど、条件に必要な項目を埋めます。
 
+Web と Desktop では **指定した時刻 → 時刻を指定** を選び、`fri 3pm` と入力するか、カレンダーと時計で指定します。保存前にプレビューで現地時刻を確認してください。単発のウェイクアップの時刻を再設定する場合も同じです。
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 エージェントは実行中に `multica issue wakeup` でこのタスクの次の実行を予約し、今の実行を終えます。`--agent-id` を省くと、コマンドを実行しているエージェント自身を起こします。自分のターミナルから同じコマンドを使うこともでき、その場合は `--agent-id` でエージェントを指定します。
 
 ```bash
-# 明日の 09:00（上海時間）にもう一度見る
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# 1 時間後にもう一度確認する
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "仕入れ先から見積もりがそろったか確認し、そろっていれば比較表にまとめる"
 
 # 平日の毎朝 09:00 に確認し、1 週間で終える

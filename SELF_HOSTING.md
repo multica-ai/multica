@@ -426,7 +426,7 @@ kubectl delete namespace multica
 
 ## Usage Dashboard Rollup
 
-The Usage / Runtime dashboards read from a derived `task_usage_hourly` table populated by `rollup_task_usage_hourly()`. As of MUL-2957 the backend runs this rollup **in-process** on every replica via a DB-backed scheduler (`sys_cron_executions`); a fresh self-host install needs no operator action and the bundled `pgvector/pgvector:pg17` image works without changes — you do **not** need to swap it for an image that ships `pg_cron`, register an external cron job, set up a systemd timer, or run a Kubernetes `CronJob`.
+The Usage and Runtime dashboards read from `task_usage_hourly`. The backend's built-in scheduler runs every five minutes. It recomputes up to six hourly buckets per transaction and can leave a backlog for the next run. A fresh install works with the bundled `pgvector/pgvector:pg17` image and needs no external schedule.
 
 Multiple backend replicas are safe: each replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan, but the unique key `(job_name, scope_kind, scope_id, plan_time)` means only one wins each plan. Inspect steady-state operation:
 
@@ -446,13 +446,13 @@ SELECT plan_time, status, attempt, runner_id,
  LIMIT 20;
 ```
 
-Full reference (audit table semantics, advisory lock 4246, the standalone backfill command, flag descriptions, the `v0.3.4 → v0.3.5+` migration auto-hook) lives in [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup).
+If the numbers lag behind even with recent `SUCCESS` rows, [check the watermark and pending hours](SELF_HOSTING_ADVANCED.md#how-the-in-process-scheduler-works) before starting a [historical backfill](SELF_HOSTING_ADVANCED.md#standalone-backfill-command).
 
 > **Upgrading from `v0.3.4` to `v0.3.5+`?** As of MUL-2957 the `migrate up` command runs an idempotent monthly-slice backfill automatically right before applying migration `103`, so the upgrade completes in a single invocation — no operator step required. If you are still on a pre-MUL-2957 binary or the auto-hook fails for an environmental reason, run `backfill_task_usage_hourly` against the same database and re-run the upgrade. See [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup) for the recovery flow.
 
 ### Compatibility paths (existing deployments only)
 
-External schedulers — **`pg_cron` registered on the database, an external cron job, a systemd timer, or a Kubernetes `CronJob`** — that call `SELECT rollup_task_usage_hourly()` directly were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler instead. The SQL function holds advisory lock 4246 internally, so the in-process scheduler and any pre-existing external schedule can coexist without ever double-writing the rollup.
+Existing external schedules that call `SELECT rollup_task_usage_hourly()` can coexist with the backend. Advisory lock 4246 serializes the writers. Each direct call processes a single batch, while the built-in scheduler also works through queued hours.
 
 If you already have a `pg_cron` job in production, the safe sequence to retire it is:
 
