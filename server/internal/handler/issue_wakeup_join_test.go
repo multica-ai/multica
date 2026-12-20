@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // actAsRun makes a request come from an agent's run, as the CLI does inside a
@@ -160,12 +161,12 @@ func TestClaimJoinedWakeupStripsCheckInOfferFromHandoffNote(t *testing.T) {
 }
 
 // End-to-end retry regression for P1 #1 & #2:
-// 1. A member supplement bound to attempt 1 (delivered, undelivered, or after
-//    an earlier check-in) must still forbid check-in and strip the check-in
-//    offer on attempt 2 after a timeout retry, producing a fallback comment.
-// 2. A once wakeup joined and consumed on attempt 1 must survive claim-time
-//    JoinWaitingWakeups on attempt 2 after a timeout retry, keep its joined
-//    instruction, forbid check-in, and produce a fallback comment.
+//  1. A member supplement bound to attempt 1 (delivered, undelivered, or after
+//     an earlier check-in) must still forbid check-in and strip the check-in
+//     offer on attempt 2 after a timeout retry, producing a fallback comment.
+//  2. A once wakeup joined and consumed on attempt 1 must survive claim-time
+//     JoinWaitingWakeups on attempt 2 after a timeout retry, keep its joined
+//     instruction, forbid check-in, and produce a fallback comment.
 func TestWakeupSupplementAndJoinedOnceSurviveTimeoutRetry(t *testing.T) {
 	ctx := context.Background()
 	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
@@ -202,19 +203,19 @@ func TestWakeupSupplementAndJoinedOnceSurviveTimeoutRetry(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name           string
-		checkinBefore  bool
-		deliverBefore  bool
+		name          string
+		checkinBefore bool
+		deliverBefore bool
 	}{
 		{name: "supplement_delivered_before_timeout", deliverBefore: true},
 		{name: "supplement_undelivered_before_timeout", deliverBefore: false},
 		{name: "checkin_then_supplement_before_timeout", checkinBefore: true, deliverBefore: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			rt := dbfx.Runtime(t, "supplement-retry-rt-"+tc.name, testutil.Cols{"provider": "claude"})
+			agent := dbfx.Agent(t, "supplement-retry-agent-"+tc.name, rt)
 			issueID := dbfx.Issue(t, "supplement retry "+tc.name)
 			t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
-			agent := handlerTestAgentID(t)
-			dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'claude' WHERE id = (SELECT runtime_id FROM agent WHERE id = $1)`, agent)
 
 			ruleID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
 				Kind: "event", Mode: "continuous",
@@ -323,6 +324,329 @@ func TestWakeupSupplementAndJoinedOnceSurviveTimeoutRetry(t *testing.T) {
 		}
 		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND author_type = 'agent' AND source_task_id = $2`, issueID, attempt2); n != 1 {
 			t.Fatalf("joined once retry fallback comments = %d, want 1", n)
+		}
+	})
+}
+
+// Pre-start failure (e.g. skill_bundle_unavailable) releases a joined wakeup's
+// reservation because the reserving attempt never started. Retries must
+// re-validate unstarted reservations per entry (delivering valid once rules
+// exactly once, and zero times once disabled) while preserving entries whose
+// reserving ancestor actually started, across all scheduler/claim orderings
+// and multi-round retries.
+func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
+	ctx := context.Background()
+	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
+	claimWithJoined := func(t *testing.T, taskID string) AgentTaskResponse {
+		t.Helper()
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = clock_timestamp() WHERE id = $1`, taskID)
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := newOwnerDaemonRequest("POST", "/claim", nil)
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityJoinedWakeupsV1)
+		resp, _, _, _, _, failure := testHandler.buildClaimedTaskResponse(req, &task, rt, uuidToString(task.RuntimeID), testWorkspaceID)
+		if failure != nil {
+			t.Fatalf("claim %s failed: %+v", taskID, failure)
+		}
+		return resp
+	}
+	failBeforeStart := func(t *testing.T, taskID string) string {
+		t.Helper()
+		_, transitioned, err := testHandler.TaskService.FailTaskWithTransition(ctx, parseUUID(taskID), protocol.TaskFailRequest{
+			Error:         "skill bundle unavailable",
+			FailureReason: string(taskfailure.ReasonSkillBundleUnavailable),
+		})
+		if err != nil || !transitioned {
+			t.Fatalf("FailTaskWithTransition(%s): transitioned=%t err=%v", taskID, transitioned, err)
+		}
+		var retryID string
+		dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE retry_of_task_id = $1`, taskID).Scan(&retryID)
+		if retryID == "" {
+			t.Fatalf("expected automatic retry child for pre-start failure of %s", taskID)
+		}
+		return retryID
+	}
+	setupJoinedAttempt1 := func(t *testing.T, label string) (issueID, agent, continuousID, onceID, attempt1 string) {
+		t.Helper()
+		rt := dbfx.Runtime(t, "prestart-rt-"+label, testutil.Cols{"provider": "claude"})
+		agent = dbfx.Agent(t, "prestart-agent-"+label, rt)
+		issueID = dbfx.Issue(t, "prestart retry "+label)
+		t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
+
+		continuousID = createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+			Kind: "event", Mode: "continuous",
+			EventTypes:  []string{"issue.status_changed"},
+			Instruction: "Watch column changes",
+		})
+		onceID = createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+			Kind: "event", Mode: "once",
+			EventTypes:  []string{"comment.created"},
+			Instruction: "Once instruction alpha",
+		})
+		setStatusAsRun(t, issueID, "in_progress", "", "")
+		runWakeupTick(t)
+		dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE context->>'wakeup_id' = $1 AND status = 'queued'`, continuousID).Scan(&attempt1)
+		if attempt1 == "" {
+			t.Fatal("expected queued attempt 1")
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET max_attempts = 4 WHERE id = $1`, attempt1)
+		commentOn(t, issueID, "Trigger once rule while attempt 1 waits", "", "")
+		runWakeupTick(t)
+		resp1 := claimWithJoined(t, attempt1)
+		if strings.Count(resp1.WakeupJoined, "Once instruction alpha") != 1 {
+			t.Fatalf("attempt 1 joined count != 1:\n%s", resp1.WakeupJoined)
+		}
+		return issueID, agent, continuousID, onceID, attempt1
+	}
+
+	t.Run("disable_rule_before_retry", func(t *testing.T) {
+		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "disable")
+		attempt2 := failBeforeStart(t, attempt1)
+
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+			t.Fatalf("Disable once rule: %v", err)
+		}
+		runWakeupTick(t)
+
+		resp2 := claimWithJoined(t, attempt2)
+		if strings.Contains(resp2.WakeupJoined, "Once instruction alpha") {
+			t.Fatalf("disabled once rule still delivered on retry:\n%s", resp2.WakeupJoined)
+		}
+		if !strings.Contains(resp2.HandoffNote, "wakeup checkin") {
+			t.Fatalf("retry HandoffNote should restore check-in offer once disabled rule dropped:\n%s", resp2.HandoffNote)
+		}
+		startRun(t, attempt2)
+		runWakeupTick(t)
+		if n := wakeupRunsOf(t, onceID); n != 0 {
+			t.Fatalf("disabled once rule spawned %d runs, want 0", n)
+		}
+		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "nothing to do"); err != nil {
+			t.Fatalf("check-in should succeed after disabled joined rule dropped: %v", err)
+		}
+	})
+
+	t.Run("retry_claims_before_scheduler", func(t *testing.T) {
+		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "claim-first")
+		attempt2 := failBeforeStart(t, attempt1)
+
+		// Claim retry BEFORE the wakeup scheduler runs takenReceipts.
+		resp2 := claimWithJoined(t, attempt2)
+		if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
+			t.Fatalf("retry claim-first joined count = %d, want 1:\n%s", got, resp2.WakeupJoined)
+		}
+		if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
+			t.Fatalf("retry HandoffNote offered check-in with re-reserved once rule:\n%s", resp2.HandoffNote)
+		}
+		// Scheduler runs while attempt2 is dispatched, then after attempt2 starts:
+		// must never spawn a separate task for onceID.
+		runWakeupTick(t)
+		if n := wakeupRunsOf(t, onceID); n != 0 {
+			t.Fatalf("once rule spawned %d extra runs while retry held reservation", n)
+		}
+		startRun(t, attempt2)
+		runWakeupTick(t)
+		if n := wakeupRunsOf(t, onceID); n != 0 {
+			t.Fatalf("once rule spawned %d extra runs after retry started", n)
+		}
+		var onceEnabled bool
+		dbfx.QueryRow(t, `SELECT enabled FROM issue_wakeup WHERE id = $1`, onceID).Scan(&onceEnabled)
+		if onceEnabled {
+			t.Fatal("expected once rule disabled after retry started with its reservation")
+		}
+		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "try silent"); err == nil {
+			t.Fatal("retry accepted check-in despite joined once rule")
+		}
+		out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Handled once rule on retry."})
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt2), out, "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND author_type = 'agent' AND source_task_id = $2`, issueID, attempt2); n != 1 {
+			t.Fatalf("retry fallback comments = %d, want 1", n)
+		}
+	})
+
+	t.Run("scheduler_runs_before_retry_claims", func(t *testing.T) {
+		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "tick-first")
+		attempt2 := failBeforeStart(t, attempt1)
+
+		// Scheduler runs FIRST (releases attempt1's reservation; attempt2 is queued).
+		runWakeupTick(t)
+		if n := wakeupRunsOf(t, onceID); n != 0 {
+			t.Fatalf("once rule spawned %d standalone runs while retry was queued", n)
+		}
+		// Then retry claims: must see the once instruction exactly once (never twice).
+		resp2 := claimWithJoined(t, attempt2)
+		if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
+			t.Fatalf("retry tick-first joined count = %d, want 1:\n%s", got, resp2.WakeupJoined)
+		}
+		if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
+			t.Fatalf("retry HandoffNote offered check-in with joined once rule:\n%s", resp2.HandoffNote)
+		}
+		startRun(t, attempt2)
+		runWakeupTick(t)
+		if n := wakeupRunsOf(t, onceID); n != 0 {
+			t.Fatalf("once rule spawned %d extra runs", n)
+		}
+		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "try silent"); err == nil {
+			t.Fatal("retry accepted check-in despite joined once rule")
+		}
+	})
+
+	t.Run("multi_round_unstarted_retries", func(t *testing.T) {
+		for _, disableBeforeThird := range []bool{false, true} {
+			name := "enabled_on_attempt3"
+			if disableBeforeThird {
+				name = "disabled_before_attempt3"
+			}
+			t.Run(name, func(t *testing.T) {
+				issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "multi-"+name)
+				// Round 1: pre-start failure.
+				attempt2 := failBeforeStart(t, attempt1)
+				resp2 := claimWithJoined(t, attempt2)
+				if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
+					t.Fatalf("attempt 2 joined count = %d, want 1", got)
+				}
+				// Round 2: pre-start failure again on attempt 2.
+				attempt3 := failBeforeStart(t, attempt2)
+				if disableBeforeThird {
+					if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+						t.Fatal(err)
+					}
+					runWakeupTick(t)
+					resp3 := claimWithJoined(t, attempt3)
+					if strings.Contains(resp3.WakeupJoined, "Once instruction alpha") {
+						t.Fatalf("attempt 3 delivered disabled rule:\n%s", resp3.WakeupJoined)
+					}
+					if n := wakeupRunsOf(t, onceID); n != 0 {
+						t.Fatalf("disabled once rule spawned %d runs", n)
+					}
+					startRun(t, attempt3)
+					if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt3), agent, "quiet"); err != nil {
+						t.Fatalf("attempt 3 check-in failed: %v", err)
+					}
+					return
+				}
+				runWakeupTick(t)
+				resp3 := claimWithJoined(t, attempt3)
+				if got := strings.Count(resp3.WakeupJoined, "Once instruction alpha"); got != 1 {
+					t.Fatalf("attempt 3 joined count = %d, want 1:\n%s", got, resp3.WakeupJoined)
+				}
+				startRun(t, attempt3)
+				runWakeupTick(t)
+				if n := wakeupRunsOf(t, onceID); n != 0 {
+					t.Fatalf("once rule spawned %d extra runs on attempt 3", n)
+				}
+				if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt3), agent, "try silent"); err == nil {
+					t.Fatal("attempt 3 accepted check-in despite joined once rule")
+				}
+			})
+		}
+	})
+
+	t.Run("mixed_started_and_unstarted_entries_across_retries", func(t *testing.T) {
+		issueID, agent, continuousID, onceA, attempt1 := setupJoinedAttempt1(t, "mixed")
+		// Attempt 1 STARTS (consuming onceA) and then times out.
+		startRun(t, attempt1)
+		runWakeupTick(t)
+		_, transitioned, err := testHandler.TaskService.FailTaskWithTransition(ctx, parseUUID(attempt1), protocol.TaskFailRequest{
+			Error:         "execution timeout",
+			FailureReason: string(taskfailure.ReasonTimeout),
+		})
+		if err != nil || !transitioned {
+			t.Fatalf("timeout attempt 1: transitioned=%t err=%v", transitioned, err)
+		}
+		var attempt2 string
+		dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE retry_of_task_id = $1`, attempt1).Scan(&attempt2)
+		if attempt2 == "" {
+			t.Fatal("expected attempt 2 after timeout")
+		}
+
+		// While attempt 2 waits in queue, a second once rule (onceB) fires.
+		onceB := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+			Kind: "event", Mode: "once",
+			EventTypes:  []string{"comment.created"},
+			Instruction: "Once instruction beta",
+		})
+		commentOn(t, issueID, "Trigger onceB while attempt 2 waits", "", "")
+		runWakeupTick(t)
+
+		// Attempt 2 claims: inherits onceA (started on attempt 1) AND reserves onceB.
+		resp2 := claimWithJoined(t, attempt2)
+		if strings.Count(resp2.WakeupJoined, "Once instruction alpha") != 1 || strings.Count(resp2.WakeupJoined, "Once instruction beta") != 1 {
+			t.Fatalf("attempt 2 should carry onceA and onceB once each:\n%s", resp2.WakeupJoined)
+		}
+
+		// Attempt 2 fails BEFORE starting; onceB is disabled before attempt 3 claims.
+		attempt3 := failBeforeStart(t, attempt2)
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceB), parseUUID(testUserID)); err != nil {
+			t.Fatal(err)
+		}
+		runWakeupTick(t)
+
+		// Attempt 3 must keep onceA (started on attempt 1) and drop onceB (unstarted & disabled).
+		resp3 := claimWithJoined(t, attempt3)
+		if got := strings.Count(resp3.WakeupJoined, "Once instruction alpha"); got != 1 {
+			t.Fatalf("attempt 3 lost inherited onceA (count=%d):\n%s", got, resp3.WakeupJoined)
+		}
+		if strings.Contains(resp3.WakeupJoined, "Once instruction beta") {
+			t.Fatalf("attempt 3 leaked unstarted disabled onceB:\n%s", resp3.WakeupJoined)
+		}
+		if strings.Contains(resp3.HandoffNote, "wakeup checkin") {
+			t.Fatalf("attempt 3 offered check-in despite inherited onceA:\n%s", resp3.HandoffNote)
+		}
+		if n := wakeupRunsOf(t, onceA); n != 0 {
+			t.Fatalf("onceA spawned %d extra runs", n)
+		}
+		if n := wakeupRunsOf(t, onceB); n != 0 {
+			t.Fatalf("disabled onceB spawned %d runs", n)
+		}
+		startRun(t, attempt3)
+		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt3), agent, "try silent"); err == nil {
+			t.Fatal("attempt 3 accepted check-in despite inherited onceA")
+		}
+		out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Covered inherited onceA."})
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt3), out, "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND author_type = 'agent' AND source_task_id = $2`, issueID, attempt3); n != 1 {
+			t.Fatalf("attempt 3 fallback comments = %d, want 1", n)
+		}
+	})
+
+	t.Run("stale_unstarted_entry_in_context_revalidated_per_entry", func(t *testing.T) {
+		// Simulate a retry row that still carries an unstarted parent's
+		// wakeup_joined entry in context (e.g. a row created before the SQL
+		// cleanup) to verify JoinWaitingWakeups itself checks prev.StartedAt.
+		issueID, _, _, onceID, attempt1 := setupJoinedAttempt1(t, "stale-ctx")
+		var attempt1Ctx []byte
+		dbfx.QueryRow(t, `SELECT context FROM agent_task_queue WHERE id = $1`, attempt1).Scan(&attempt1Ctx)
+		attempt2 := failBeforeStart(t, attempt1)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET context = $2 WHERE id = $1`, attempt2, attempt1Ctx)
+
+		// Scheduler runs first, then attempt 2 claims: must re-validate and keep 1x (not 2x).
+		runWakeupTick(t)
+		resp2 := claimWithJoined(t, attempt2)
+		if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
+			t.Fatalf("stale-context retry tick-first count = %d, want 1:\n%s", got, resp2.WakeupJoined)
+		}
+		// Now fail attempt 2 before start too, re-inject its unstarted context onto attempt 3,
+		// disable the rule, and confirm JoinWaitingWakeups drops it cleanly (0x).
+		var attempt2Ctx []byte
+		dbfx.QueryRow(t, `SELECT context FROM agent_task_queue WHERE id = $1`, attempt2).Scan(&attempt2Ctx)
+		attempt3 := failBeforeStart(t, attempt2)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET context = $2 WHERE id = $1`, attempt3, attempt2Ctx)
+		if _, err := svc.Disable(ctx, parseUUID(issueID), parseUUID(onceID), parseUUID(testUserID)); err != nil {
+			t.Fatal(err)
+		}
+		resp3 := claimWithJoined(t, attempt3)
+		if strings.Contains(resp3.WakeupJoined, "Once instruction alpha") {
+			t.Fatalf("stale-context retry leaked disabled unstarted rule:\n%s", resp3.WakeupJoined)
 		}
 	})
 }

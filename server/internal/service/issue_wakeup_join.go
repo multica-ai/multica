@@ -163,19 +163,104 @@ type joinedWakeup struct {
 	Revision int64  `json:"wakeup_revision"`
 	Note     string `json:"note"`
 	// TaskID identifies the attempt that reserved this joined wakeup. On a
-	// reclaim of the same attempt, its reservation is re-validated against
-	// pending receipts; on a retry child (different task ID), the failed parent
-	// already consumed the joined rule's receipts, so the entry is preserved.
+	// reclaim of the same attempt or a retry whose reserving attempt never
+	// started (releasing its reservation), the entry is re-validated against
+	// pending receipts; once the reserving attempt started, takenReceipts
+	// treats those receipts as consumed, so later retries preserve the entry.
 	TaskID string `json:"task_id,omitempty"`
+}
+
+// joinedEntryStarted reports whether the attempt that reserved entry actually
+// started. Once a reserving attempt starts, takenReceipts treats its reserved
+// receipts as consumed rather than releasing them back to the rule, so retries
+// must keep the entry. An attempt that ended without starting released its
+// reservation, so the entry must be re-validated instead.
+func joinedEntryStarted(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, entry joinedWakeup, cache map[pgtype.UUID]bool) (bool, error) {
+	taskIDStr := util.UUIDToString(task.ID)
+	if entry.TaskID != "" {
+		if entry.TaskID == taskIDStr {
+			return false, nil
+		}
+		prevID, err := util.ParseUUID(entry.TaskID)
+		if err != nil {
+			return false, nil
+		}
+		if started, ok := cache[prevID]; ok {
+			return started, nil
+		}
+		prev, err := q.GetAgentTask(ctx, prevID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			cache[prevID] = false
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		started := prev.StartedAt.Valid || prev.Status == "running"
+		cache[prevID] = started
+		return started, nil
+	}
+	// Legacy entry written before TaskID was stamped: inherit only if an
+	// ancestor attempt in this retry chain actually started.
+	cur := task
+	for range 16 {
+		parentID := cur.RetryOfTaskID
+		if !parentID.Valid {
+			parentID = cur.ParentTaskID
+		}
+		if !parentID.Valid {
+			return false, nil
+		}
+		if started, ok := cache[parentID]; ok && started {
+			return true, nil
+		}
+		parent, err := q.GetAgentTask(ctx, parentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			cache[parentID] = false
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if parent.StartedAt.Valid || parent.Status == "running" {
+			cache[parentID] = true
+			return true, nil
+		}
+		cache[parentID] = false
+		cur = parent
+	}
+	return false, nil
+}
+
+// receiptHolderEndedWithoutStarting matches takenReceipts' release branch: a
+// receipt reserved by a deleted or terminal task that never started is free to
+// be re-reserved by a later claim without waiting for the next scheduler tick.
+func receiptHolderEndedWithoutStarting(ctx context.Context, q *db.Queries, taskID pgtype.UUID, cache map[pgtype.UUID]bool) (bool, error) {
+	if ended, ok := cache[taskID]; ok {
+		return ended, nil
+	}
+	holder, err := q.GetAgentTask(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		cache[taskID] = true
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ended := !holder.StartedAt.Valid && holder.Status != "running" &&
+		(holder.Status == "completed" || holder.Status == "failed" || holder.Status == "cancelled")
+	cache[taskID] = ended
+	return ended, nil
 }
 
 // JoinWaitingWakeups hands a run being claimed the inputs of the wakeup rules
 // that waited for it and returns the run's context as the claim should render
 // it. Call it only for a daemon that renders wakeup_joined. The inputs are
 // reserved for the run, not consumed (see takenReceipts). What an earlier
-// claim of the same run reserved is checked again, so a rule turned off,
-// changed or no longer allowed since then drops out and gets its inputs back.
-// A rule another writer holds keeps what it had.
+// claim of the same run reserved — or an unstarted parent attempt reserved —
+// is checked again, so a rule turned off, changed or no longer allowed since
+// then drops out and gets its inputs back. A rule another writer holds keeps
+// what this run itself reserved.
 func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.AgentTaskQueue) ([]byte, error) {
 	if !task.IssueID.Valid || !task.OriginatorUserID.Valid || task.Status != "dispatched" {
 		return task.Context, nil
@@ -189,27 +274,29 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if err != nil || (len(candidates) == 0 && len(stored.Joined) == 0) {
 		return task.Context, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	taskIDStr := util.UUIDToString(task.ID)
-	isRetryTask := task.RetryOfTaskID.Valid || task.ParentTaskID.Valid
-	isInherited := func(entry joinedWakeup) bool {
-		if entry.TaskID != "" {
-			return entry.TaskID != taskIDStr
-		}
-		return isRetryTask
-	}
+	startedCache := map[pgtype.UUID]bool{}
 	inherited := make([]joinedWakeup, 0, len(stored.Joined))
 	previous := map[pgtype.UUID]joinedWakeup{}
 	var rules []pgtype.UUID
 	for _, entry := range stored.Joined {
-		if isInherited(entry) {
-			// Already consumed by a failed parent attempt: preserve unconditionally
-			// across retry claims even if the once rule is now disabled or deleted.
+		started, err := joinedEntryStarted(ctx, s.Tasks.Queries, task, entry, startedCache)
+		if err != nil {
+			return task.Context, err
+		}
+		if started {
+			// Already consumed by a started ancestor attempt: preserve across
+			// retry claims even if the once rule is now disabled or deleted.
 			inherited = append(inherited, entry)
 			continue
 		}
 		if id, err := util.ParseUUID(entry.WakeupID); err == nil {
+			if _, dup := previous[id]; !dup {
+				rules = append(rules, id)
+			}
 			previous[id] = entry
-			rules = append(rules, id)
 		}
 	}
 	for _, id := range candidates {
@@ -220,8 +307,6 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if len(rules) == 0 {
 		return task.Context, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
 		return task.Context, err
@@ -243,15 +328,19 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	joined := make([]joinedWakeup, 0, len(inherited)+len(rules))
 	joined = append(joined, inherited...)
 	chain := stored.Chain
+	deadHolderCache := map[pgtype.UUID]bool{}
 	for _, id := range rules {
 		prev, had := previous[id]
 		w, err := q.TryLockIssueWakeup(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Busy: keep what an earlier claim reserved. Deleted: nothing left.
+			// Busy: keep only what THIS run itself reserved (it still holds the
+			// live receipt lock). An unstarted ancestor's reservation was already
+			// released and may be dispatching under the busy writer right now.
+			// Deleted: nothing left.
 			if _, err = q.LocklessWakeup(ctx, id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return task.Context, err
 			}
-			if had && err == nil {
+			if had && err == nil && prev.TaskID == taskIDStr {
 				joined = append(joined, prev)
 			} else if had {
 				changed = true
@@ -261,7 +350,7 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		if err != nil {
 			return task.Context, err
 		}
-		entry, ruleChain, err := s.reserveForRun(ctx, q, issue, active, task, w)
+		entry, ruleChain, err := s.reserveForRun(ctx, q, issue, active, task, w, deadHolderCache)
 		if err != nil {
 			return task.Context, err
 		}
@@ -306,7 +395,7 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 // returns its entry, or releases what the run held and returns nil when the
 // rule must not reach this run (or, for its own dispatch to decide, the inputs
 // are the agent's own or close a loop).
-func (s *IssueWakeupService) reserveForRun(ctx context.Context, q *db.Queries, issue db.Issue, active bool, task db.AgentTaskQueue, w db.IssueWakeup) (*joinedWakeup, []string, error) {
+func (s *IssueWakeupService) reserveForRun(ctx context.Context, q *db.Queries, issue db.Issue, active bool, task db.AgentTaskQueue, w db.IssueWakeup, deadHolderCache map[pgtype.UUID]bool) (*joinedWakeup, []string, error) {
 	pending, err := q.ListPendingWakeupReceipts(ctx, db.ListPendingWakeupReceiptsParams{WakeupID: w.ID, Revision: w.Revision})
 	if err != nil {
 		return nil, nil, err
@@ -323,7 +412,14 @@ func (s *IssueWakeupService) reserveForRun(ctx context.Context, q *db.Queries, i
 		case pgtype.UUID{}:
 			free = append(free, r.ID)
 		default:
-			continue
+			endedUnstarted, err := receiptHolderEndedWithoutStarting(ctx, q, r.TaskID, deadHolderCache)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !endedUnstarted {
+				continue
+			}
+			free = append(free, r.ID)
 		}
 		receipts = append(receipts, r)
 	}

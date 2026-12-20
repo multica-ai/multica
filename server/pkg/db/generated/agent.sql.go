@@ -3194,10 +3194,37 @@ SELECT
     p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary,
     CASE
         WHEN p.context IS NULL THEN NULL
-        WHEN p.context->>'wakeup_id' IS NOT NULL
-             AND EXISTS (SELECT 1 FROM task_supplement s WHERE s.task_id = p.id)
-        THEN (p.context - 'wakeup_checkin') || '{"wakeup_supplement_inherited":true}'::jsonb
-        ELSE p.context - 'wakeup_checkin'
+        ELSE (
+            CASE
+                WHEN p.started_at IS NULL
+                     AND jsonb_typeof(p.context->'wakeup_joined') = 'array'
+                THEN CASE
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                        WHERE COALESCE(e->>'task_id', '') <> p.id::text
+                          AND (e->>'task_id' IS NOT NULL OR p.parent_task_id IS NOT NULL)
+                    )
+                    THEN (p.context - 'wakeup_checkin') || jsonb_build_object(
+                        'wakeup_joined',
+                        (
+                            SELECT jsonb_agg(e)
+                            FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                            WHERE COALESCE(e->>'task_id', '') <> p.id::text
+                              AND (e->>'task_id' IS NOT NULL OR p.parent_task_id IS NOT NULL)
+                        )
+                    )
+                    ELSE (p.context - 'wakeup_checkin' - 'wakeup_joined')
+                END
+                ELSE p.context - 'wakeup_checkin'
+            END
+            || CASE
+                WHEN p.context->>'wakeup_id' IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM task_supplement s WHERE s.task_id = p.id)
+                THEN '{"wakeup_supplement_inherited":true}'::jsonb
+                ELSE '{}'::jsonb
+            END
+        )
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
