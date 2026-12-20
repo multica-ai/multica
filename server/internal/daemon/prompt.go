@@ -79,20 +79,55 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
-	b.WriteString(execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail))
+	var prior *sessionContextSnapshot
+	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
+		prior = opts.priorContext
+	}
+
+	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
+	onBehalfOfHash := hashNonEmptyContext(onBehalfOf)
+	switch {
+	case prior == nil:
+		b.WriteString(onBehalfOf)
+	case onBehalfOfHash != prior.OnBehalfOfHash:
+		if onBehalfOf != "" {
+			b.WriteString(onBehalfOf)
+		} else {
+			b.WriteString("## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n")
+		}
+	}
+
 	agentName := ""
 	if task.Agent != nil {
 		agentName = task.Agent.Name
 	}
-	b.WriteString(execenv.BuildGitIdentityBlock(
+	gitIdentity := execenv.BuildGitIdentityBlock(
 		task.AgentGitIdentityMode,
 		agentName,
 		task.InitiatorName,
 		task.InitiatorGitHubLogin,
 		task.IssueIdentifier,
 		task.AutopilotTitle,
-	))
-	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
+	)
+	gitIdentityHash := hashNonEmptyContext(gitIdentity)
+	switch {
+	case prior == nil:
+		b.WriteString(gitIdentity)
+	case gitIdentityHash != prior.GitIdentityHash:
+		if gitIdentity != "" {
+			b.WriteString(gitIdentity)
+		} else {
+			b.WriteString("## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n")
+		}
+	}
+
+	connectedAppsHash := canonicalConnectedAppsHash(task.ConnectedApps)
+	switch {
+	case prior == nil:
+		b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
+	case connectedAppsHash != prior.ConnectedAppsHash:
+		b.WriteString(execenv.BuildConnectedAppsDeltaBlock(prior.ConnectedApps, task.ConnectedApps))
+	}
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
@@ -180,6 +215,7 @@ type promptOpts struct {
 	worktreeBranch              string
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
+	priorContext                *sessionContextSnapshot
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -233,6 +269,14 @@ func WithWorktreeBranch(branch, base string) PromptOption {
 // to clear out what it does not want delivered (#9788 review).
 func WithWorktreeCommitsAllLeftovers() PromptOption {
 	return func(o *promptOpts) { o.worktreeCommitsAllLeftovers = true }
+}
+
+// WithPriorContextSnapshot supplies the per-turn dynamic context snapshot that
+// was already delivered to a resumed provider session so unchanged On Behalf Of,
+// Managed Git Identity, and Connected Apps blocks are omitted on follow-up turns
+// (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
+func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
+	return func(o *promptOpts) { o.priorContext = snap }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // TestMain redirects the home environment variables to one scratch directory
@@ -20,6 +21,12 @@ import (
 // LOCALAPPDATA on Windows. Process-wide redirection isolates tests that forget
 // their own redirect; per-test t.Setenv overrides still take precedence.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {
+		os.Exit(agent.RunGHRelay(os.Args[2:]))
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "__multica-test-fake-lark-cli" {
+		os.Exit(runTestFakeLarkCLI(os.Args[2:]))
+	}
 	if testutil.RunPiCleanupFixture() {
 		os.Exit(0)
 	}
@@ -32,6 +39,16 @@ func TestMain(m *testing.M) {
 		"MULTICA_SERVER_URL",
 		"MULTICA_TASK_CONFIG_ROOT",
 		"MULTICA_LARK_CLI_PATH",
+		"LARK_CLI_PATH",
+		"LARKSUITE_CLI_PROXY_ENABLE",
+		"LARKSUITE_CLI_PROXY_ADDRESS",
+		"LARKSUITE_CLI_CA_PATH",
+		"LARKSUITE_CLI_USER_ACCESS_TOKEN",
+		"LARKSUITE_CLI_APP_ID",
+		"LARKSUITE_CLI_BRAND",
+		"LARKSUITE_CLI_STRICT_MODE",
+		"LARKSUITE_CLI_DEFAULT_AS",
+		"LARKSUITE_CLI_AUTH_PROXY",
 		// Claude config resolution follows this; a value inherited from the
 		// machine running the suite must not redirect home-based fixtures.
 		"CLAUDE_CONFIG_DIR",

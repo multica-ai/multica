@@ -1969,7 +1969,7 @@ func TestPerTurnContextBlocksCarryMovedBriefSections(t *testing.T) {
 		"acting on behalf of **Bohan** (bohan@example.com)",
 		"credentials and access remain scoped to the runtime owner",
 		"## Connected Apps",
-		"- Notion (`notion`) via MCP server `composio`",
+		"Notion (`notion`, MCP `composio`)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("per-turn prompt lost moved brief content %q\n---\n%s", want, prompt)

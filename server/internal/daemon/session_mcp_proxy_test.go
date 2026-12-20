@@ -1,0 +1,1059 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
+	"github.com/multica-ai/multica/server/pkg/remotemcp"
+	"github.com/multica-ai/multica/server/pkg/remotemcp/remotemcptest"
+)
+
+func TestSessionMCPProxy_HotSwapIdleFailClosedAndAuthAntiSpoofing(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var seenAuth []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+	}))
+	defer upstream.Close()
+
+	proxy := newDaemonSessionMCPProxy(true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer proxy.Close()
+
+	addr1, token1, reused1, err := proxy.AcquireSlotForRun("claude", "", true)
+	if err != nil || reused1 {
+		t.Fatalf("AcquireSlotForRun turn 1: reused=%v err=%v", reused1, err)
+	}
+
+	rawTurn1 := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + upstream.URL + `","headers":{"Authorization":"Bearer task-1-secret"}}}}`)
+	routes1 := make(map[string]sessionMCPRoute)
+	rewritten1, changed1, err := extractAppsOverlayProxyRoutes(rawTurn1, true, nil, "", "", addr1, token1, routes1)
+	if err != nil || !changed1 {
+		t.Fatalf("extractAppsOverlayProxyRoutes turn 1: changed=%v err=%v", changed1, err)
+	}
+	if strings.Contains(string(rewritten1), "task-1-secret") {
+		t.Fatalf("rewritten config must not leak per-task secret: %s", rewritten1)
+	}
+
+	unbind1, err := proxy.BindTurn(t.Context(), token1, "task-1", routes1)
+	if err != nil {
+		t.Fatalf("BindTurn 1: %v", err)
+	}
+
+	var parsed1 struct {
+		MCPServers map[string]struct {
+			URL string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(rewritten1, &parsed1); err != nil {
+		t.Fatal(err)
+	}
+	localURL := parsed1.MCPServers["multica_apps"].URL
+
+	// Client attempts to spoof Authorization header; proxy must overwrite with turn 1 secret.
+	req1, _ := http.NewRequest(http.MethodPost, localURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("Authorization", "Bearer spoofed-attacker-token")
+	resp1, err := http.DefaultClient.Do(req1)
+	if err != nil {
+		t.Fatalf("turn 1 call failed: %v", err)
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("turn 1 status = %d, want 200", resp1.StatusCode)
+	}
+
+	// Unbind Turn 1 -> idle process must fail closed with 503; attaching the
+	// parked session keeps the slot available strictly for that parked process.
+	unbind1()
+	proxy.AttachParkedSession(token1, "claude", "sess-1")
+	idleReq, _ := http.NewRequest(http.MethodPost, localURL, strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	idleResp, err := http.DefaultClient.Do(idleReq)
+	if err != nil {
+		t.Fatalf("idle call failed: %v", err)
+	}
+	_ = idleResp.Body.Close()
+	if idleResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("idle status = %d, want 503", idleResp.StatusCode)
+	}
+
+	// Turn 2 resuming the parked session gets the exact same slot token and rewritten URL.
+	addr2, token2, reused2, err := proxy.AcquireSlotForRun("claude", "sess-1", true)
+	if err != nil || !reused2 {
+		t.Fatalf("AcquireSlotForRun turn 2: reused=%v err=%v", reused2, err)
+	}
+	if addr2 != addr1 || token2 != token1 {
+		t.Fatalf("slot not stable across turns: (%s,%s) vs (%s,%s)", addr2, token2, addr1, token1)
+	}
+	rawTurn2 := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + upstream.URL + `","headers":{"Authorization":"Bearer task-2-secret"}}}}`)
+	routes2 := make(map[string]sessionMCPRoute)
+	rewritten2, changed2, err := extractAppsOverlayProxyRoutes(rawTurn2, true, nil, "", "", addr2, token2, routes2)
+	if err != nil || !changed2 {
+		t.Fatalf("extractAppsOverlayProxyRoutes turn 2: changed=%v err=%v", changed2, err)
+	}
+	if !bytes.Equal(rewritten1, rewritten2) {
+		t.Fatalf("rewritten MCP config drifted across turns:\n1: %s\n2: %s", rewritten1, rewritten2)
+	}
+
+	unbind2, err := proxy.BindTurn(t.Context(), token2, "task-2", routes2)
+	if err != nil {
+		t.Fatalf("BindTurn 2: %v", err)
+	}
+	defer unbind2()
+
+	req2, _ := http.NewRequest(http.MethodPost, localURL, strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"ping"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatalf("turn 2 call failed: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("turn 2 status = %d, want 200", resp2.StatusCode)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"Bearer task-1-secret", "Bearer task-2-secret"}
+	if len(seenAuth) != len(want) || seenAuth[0] != want[0] || seenAuth[1] != want[1] {
+		t.Fatalf("upstream auth headers = %v, want %v", seenAuth, want)
+	}
+}
+
+func TestSessionMCPProxy_ConcurrentTenantIsolation(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"auth":"` + r.Header.Get("Authorization") + `"}`))
+	}))
+	defer upstream.Close()
+
+	proxy := newDaemonSessionMCPProxy(true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer proxy.Close()
+
+	addrA, tokA, _, err := proxy.AcquireSlotForRun("claude", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrB, tokB, _, err := proxy.AcquireSlotForRun("claude", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokA == tokB {
+		t.Fatal("distinct conversations must never share a slot token")
+	}
+
+	unbindA, err := proxy.BindTurn(t.Context(), tokA, "task-a", map[string]sessionMCPRoute{
+		"apps/multica_apps": {
+			kind:            sessionMCPRouteAppsGateway,
+			serverName:      "multica_apps",
+			upstreamURL:     upstream.URL,
+			upstreamHeaders: map[string]string{"Authorization": "Bearer user-a-token"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbindB, err := proxy.BindTurn(t.Context(), tokB, "task-b", map[string]sessionMCPRoute{
+		"apps/multica_apps": {
+			kind:            sessionMCPRouteAppsGateway,
+			serverName:      "multica_apps",
+			upstreamURL:     upstream.URL,
+			upstreamHeaders: map[string]string{"Authorization": "Bearer user-b-token"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbindB()
+
+	call := func(url string) (int, string) {
+		resp, err := http.Post(url, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatalf("POST %s: %v", url, err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	urlA := "http://" + addrA + "/s/" + tokA + "/apps/multica_apps"
+	urlB := "http://" + addrB + "/s/" + tokB + "/apps/multica_apps"
+
+	if code, body := call(urlA); code != 200 || !strings.Contains(body, "user-a-token") {
+		t.Fatalf("slot A got (%d, %q), want user-a-token", code, body)
+	}
+	if code, body := call(urlB); code != 200 || !strings.Contains(body, "user-b-token") {
+		t.Fatalf("slot B got (%d, %q), want user-b-token", code, body)
+	}
+
+	// Ending task A fails closed for slot A while slot B stays unaffected.
+	unbindA()
+	if code, _ := call(urlA); code != http.StatusServiceUnavailable {
+		t.Fatalf("unbound slot A status = %d, want 503", code)
+	}
+	if code, body := call(urlB); code != 200 || !strings.Contains(body, "user-b-token") {
+		t.Fatalf("slot B affected by slot A unbind: (%d, %q)", code, body)
+	}
+}
+
+func TestSessionMCPProxy_RemoteAppConnectFlipsURL(t *testing.T) {
+	t.Parallel()
+
+	raw := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"https://srv/api/apps/mcp","headers":{"Authorization":"Bearer t1"}},"mobbin":{"type":"http","url":"https://srv/api/apps/mcp/mobbin","headers":{"Authorization":"Bearer t1"}}}}`)
+	disconnected := []runtimeapps.ConnectedApp{{
+		Provider: connectedapps.RemoteProvider, ServerName: "mobbin", ToolkitSlug: "mobbin", AccountStatus: "not_connected",
+	}}
+	connected := []runtimeapps.ConnectedApp{{
+		Provider: connectedapps.RemoteProvider, ServerName: "mobbin", ToolkitSlug: "mobbin", AccountStatus: "connected",
+	}}
+
+	out1, _, err := extractAppsOverlayProxyRoutes(raw, true, disconnected, "user-1", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, _, err := extractAppsOverlayProxyRoutes(raw, true, connected, "user-1", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(out1, out2) {
+		t.Fatalf("connecting a remote app must change its local proxy route so warm processes refresh tools/list: %s", out1)
+	}
+	// Changing direct remote app level (read -> write) or PolicyDigest must also
+	// shift the local proxy URL so cached tool lists refresh.
+	readOnly := []runtimeapps.ConnectedApp{{
+		Provider: connectedapps.RemoteProvider, ServerName: "mobbin", ToolkitSlug: "mobbin", AccountScope: "team", Level: "read", AccountStatus: "connected", PolicyDigest: "digest-read",
+	}}
+	readWrite := []runtimeapps.ConnectedApp{{
+		Provider: connectedapps.RemoteProvider, ServerName: "mobbin", ToolkitSlug: "mobbin", AccountScope: "team", Level: "write", AccountStatus: "connected", PolicyDigest: "digest-write",
+	}}
+	outRead, _, err := extractAppsOverlayProxyRoutes(raw, true, readOnly, "user-1", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outWrite, _, err := extractAppsOverlayProxyRoutes(raw, true, readWrite, "user-1", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(outRead, outWrite) {
+		t.Fatalf("changing remote app level read->write must change local proxy route so warm processes refresh tools/list:\nread:  %s\nwrite: %s", outRead, outWrite)
+	}
+	// Personal remote app switching initiator (even when older server omits PolicyDigest)
+	// must also shift its local proxy route.
+	personalApp := []runtimeapps.ConnectedApp{{
+		Provider: connectedapps.RemoteProvider, ServerName: "mobbin", ToolkitSlug: "mobbin", AccountScope: "personal", Level: "write", AccountStatus: "connected",
+	}}
+	outUserA, _, err := extractAppsOverlayProxyRoutes(raw, true, personalApp, "user-a", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outUserB, _, err := extractAppsOverlayProxyRoutes(raw, true, personalApp, "user-b", "https://srv", "127.0.0.1:9999", "slot1", map[string]sessionMCPRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(outUserA, outUserB) {
+		t.Fatalf("switching personal remote app initiator must shift local proxy route:\nA: %s\nB: %s", outUserA, outUserB)
+	}
+}
+
+func TestRemoteMCPDiscoveryCacheSkipsRepeatDiscover(t *testing.T) {
+	var discoverCalls atomic.Int32
+	fixture := remotemcptest.NewServer()
+	defer fixture.Close()
+
+	countingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), `"tools/list"`) {
+			discoverCalls.Add(1)
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), r.Method, fixture.URL, bytes.NewReader(raw))
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer countingServer.Close()
+
+	t.Setenv(remotemcp.DevOriginsEnv, countingServer.URL+","+fixture.URL)
+	tools := discoveredTools(t, fixture)
+	conn := remotemcp.Connection{
+		InstallationID:       "install-1",
+		ContributionID:       remotemcp.PluginContributionPrefix + "install-1:toolbox",
+		ContributionKey:      "toolbox",
+		Endpoint:             countingServer.URL,
+		Transport:            "http",
+		EndpointAllowedHosts: []string{"127.0.0.1"},
+		ProtocolVersions:     fixtureProtocolVersions,
+		CredentialHeader:     "Authorization",
+		ApprovedTools:        []remotemcp.Tool{tools["fixture.read"]},
+	}
+
+	now := time.Now()
+	cache := newRemoteMCPDiscoveryCache(5*time.Minute, 16)
+	cache.now = func() time.Time { return now }
+
+	if _, _, err := prepareTaskRemoteMCPHandlers(t.Context(), "task-1", "claude", []remotemcp.Connection{conn}, fixtureCredential, cache, nil); err != nil {
+		t.Fatalf("turn 1 prepare failed: %v", err)
+	}
+	if got := discoverCalls.Load(); got != 1 {
+		t.Fatalf("turn 1 discover calls = %d, want 1", got)
+	}
+
+	// Turn 2 within TTL skips external Discover() completely.
+	if _, _, err := prepareTaskRemoteMCPHandlers(t.Context(), "task-2", "claude", []remotemcp.Connection{conn}, fixtureCredential, cache, nil); err != nil {
+		t.Fatalf("turn 2 prepare failed: %v", err)
+	}
+	if got := discoverCalls.Load(); got != 1 {
+		t.Fatalf("turn 2 discover calls = %d, want 1 (cached)", got)
+	}
+
+	// After TTL expires, Discover() runs again.
+	now = now.Add(6 * time.Minute)
+	if _, _, err := prepareTaskRemoteMCPHandlers(t.Context(), "task-3", "claude", []remotemcp.Connection{conn}, fixtureCredential, cache, nil); err != nil {
+		t.Fatalf("turn 3 prepare failed: %v", err)
+	}
+	if got := discoverCalls.Load(); got != 2 {
+		t.Fatalf("turn 3 discover calls = %d, want 2 after TTL expiry", got)
+	}
+}
+
+// End-to-end proof that M1 revives WarmSessionPool for Connected Apps + Plugin Hooks:
+// Turn 1 and Turn 2 carry different per-task Apps Bearer tokens, yet reuse the
+// exact same warm Claude process PID and forward Turn 2's fresh credential.
+func TestRunTaskClaudeWarmPoolHitWithConnectedAppsAndPluginHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	var mu sync.Mutex
+	var upstreamAuths []string
+	var hookTaskIDs []string
+	appsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/apps/mcp"):
+			mu.Lock()
+			upstreamAuths = append(upstreamAuths, r.Header.Get("Authorization"))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+		case strings.Contains(r.URL.Path, "/plugin-hooks/invoke"):
+			var body struct {
+				TaskID string `json:"task_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			hookTaskIDs = append(hookTaskIDs, body.TaskID)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"output":{"ok":true}}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer appsSrv.Close()
+
+	// Persistent fake Claude script that stays alive across turns, records its
+	// PID on every turn, and calls the local multica_apps URL from --mcp-config
+	// on every turn so we verify live credential hot-swapping inside the same PID.
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+mcp_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--mcp-config" ]; then
+    mcp_file="$2"
+  fi
+  shift
+done
+cp "$mcp_file" "`+captureDir+`/mcp-$$.json"
+apps_url=$(sed -n 's/.*"multica_apps":{"type":"http","url":"\([^"]*\)".*/\1/p' "$mcp_file")
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  echo "$$" >> "`+captureDir+`/pids.log"
+  if [ -n "$apps_url" ]; then
+    curl -sS -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$apps_url" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"warm-sess-1","result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{
+		IdleTTL: time.Minute,
+		MaxIdle: 4,
+		Logger:  logger,
+	})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	proxy := newDaemonSessionMCPProxy(true, logger)
+	pool.SetOnEvict(func(provider, sessionID string) {
+		proxy.DetachSession(provider, sessionID)
+	})
+	d := &Daemon{
+		client:          NewClient(appsSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: proxy,
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  appsSrv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	makeTask := func(taskID, appToken, priorSession, priorWorkDir string) Task {
+		mcpCfg := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + appsSrv.URL + `/api/apps/mcp","headers":{"Authorization":"Bearer ` + appToken + `"}}}}`)
+		return Task{
+			ID:             taskID,
+			AuthToken:      "mat_" + taskID,
+			WorkspaceID:    "ws-warm",
+			RuntimeID:      "rt-warm",
+			IssueID:        "issue-warm-1",
+			AgentID:        "agent-warm-1",
+			PriorSessionID: priorSession,
+			PriorWorkDir:   priorWorkDir,
+			ConnectedApps: []ConnectedAppData{{
+				Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord",
+				AccountScope: "personal", Level: "write", AccountStatus: "connected",
+			}},
+			PluginHookTools: []PluginHookTool{{Name: "plugin_ping", Description: "Ping", InstallationID: "inst-1", HookKey: "ping"}},
+			Agent: &AgentData{
+				ID:                "agent-warm-1",
+				Name:              "WarmAgent",
+				McpConfig:         mcpCfg,
+				AppsOverlayMerged: true,
+			},
+		}
+	}
+
+	res1, err := d.runTask(t.Context(), makeTask("task-turn-1", "gateway-tok-1", "", ""), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("turn 1 failed: status=%q err=%v", res1.Status, err)
+	}
+	if pool.Len() != 1 {
+		t.Fatalf("warm pool len after turn 1 = %d, want 1", pool.Len())
+	}
+
+	res2, err := d.runTask(t.Context(), makeTask("task-turn-2", "gateway-tok-2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("turn 2 failed: status=%q err=%v", res2.Status, err)
+	}
+
+	rawPids, err := os.ReadFile(filepath.Join(captureDir, "pids.log"))
+	if err != nil {
+		t.Fatalf("read pids.log: %v", err)
+	}
+	pids := strings.Fields(strings.TrimSpace(string(rawPids)))
+	if len(pids) != 2 {
+		t.Fatalf("expected 2 turn executions, got pids=%v", pids)
+	}
+	if pids[0] != pids[1] {
+		t.Fatalf("expected warm session pool reuse (same PID across turns), got turn1=%s turn2=%s", pids[0], pids[1])
+	}
+
+	// Verify on-disk --mcp-config never stored the raw per-task gateway token.
+	mcpDump, err := os.ReadFile(filepath.Join(captureDir, "mcp-"+pids[0]+".json"))
+	if err != nil {
+		t.Fatalf("read mcp dump: %v", err)
+	}
+	if strings.Contains(string(mcpDump), "gateway-tok-1") || strings.Contains(string(mcpDump), "gateway-tok-2") {
+		t.Fatalf("on-disk --mcp-config must not contain raw per-task gateway tokens: %s", mcpDump)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	wantAuths := []string{"Bearer gateway-tok-1", "Bearer gateway-tok-2"}
+	if len(upstreamAuths) != 2 || upstreamAuths[0] != wantAuths[0] || upstreamAuths[1] != wantAuths[1] {
+		t.Fatalf("upstream multica_apps auths = %v, want %v", upstreamAuths, wantAuths)
+	}
+}
+
+func TestSessionMCPProxy_ProcessBoundIsolationOverlapAndEviction(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"auth":"` + r.Header.Get("Authorization") + `"}`))
+	}))
+	defer upstream.Close()
+
+	proxy := newDaemonSessionMCPProxy(true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer proxy.Close()
+
+	// Fresh Run 1 gets slot 1, runs, unbinds before park, and attaches to ("claude", "sess-1").
+	addr1, tok1, reused1, err := proxy.AcquireSlotForRun("claude", "", true)
+	if err != nil || reused1 {
+		t.Fatalf("run 1 acquire: reused=%v err=%v", reused1, err)
+	}
+	unbind1, err := proxy.BindTurn(t.Context(), tok1, "task-1", map[string]sessionMCPRoute{
+		"apps/multica_apps": {
+			kind:            sessionMCPRouteAppsGateway,
+			serverName:      "multica_apps",
+			upstreamURL:     upstream.URL,
+			upstreamHeaders: map[string]string{"Authorization": "Bearer turn-1-tok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("bind 1: %v", err)
+	}
+	// Overlapping BindTurn on the same live slot must fail closed with errSessionSlotBusy
+	// without overwriting or cancelling Turn 1.
+	if _, overlapErr := proxy.BindTurn(t.Context(), tok1, "task-overlap", map[string]sessionMCPRoute{}); !errors.Is(overlapErr, errSessionSlotBusy) {
+		t.Fatalf("overlapping BindTurn err = %v, want errSessionSlotBusy", overlapErr)
+	}
+	// Turn 1's active binding must still work unaffected after rejected overlap.
+	url1 := "http://" + addr1 + "/s/" + tok1 + "/apps/multica_apps"
+	resp1, err := http.Post(url1, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != 200 || !strings.Contains(string(body1), "turn-1-tok") {
+		t.Fatalf("turn 1 call after overlap = (%d, %q), want 200 turn-1-tok", resp1.StatusCode, body1)
+	}
+	unbind1()
+	proxy.AttachParkedSession(tok1, "claude", "sess-1")
+
+	// Fresh Run 2 on the same issue (empty PriorSessionID) MUST receive a brand-new slot token.
+	addr2, tok2, reused2, err := proxy.AcquireSlotForRun("claude", "", true)
+	if err != nil || reused2 {
+		t.Fatalf("run 2 acquire: reused=%v err=%v", reused2, err)
+	}
+	if tok2 == tok1 {
+		t.Fatal("fresh process must receive a distinct slot token from parked process on same issue")
+	}
+	unbind2, err := proxy.BindTurn(t.Context(), tok2, "task-2", map[string]sessionMCPRoute{
+		"apps/multica_apps": {
+			kind:            sessionMCPRouteAppsGateway,
+			serverName:      "multica_apps",
+			upstreamURL:     upstream.URL,
+			upstreamHeaders: map[string]string{"Authorization": "Bearer turn-2-tok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("bind 2: %v", err)
+	}
+	defer unbind2()
+
+	// While Run 2 is live on tok2, parked Run 1's endpoint tok1 MUST fail closed (503).
+	staleResp, err := http.Post(url1, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = staleResp.Body.Close()
+	if staleResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("parked process endpoint during Run 2 status = %d, want 503", staleResp.StatusCode)
+	}
+	url2 := "http://" + addr2 + "/s/" + tok2 + "/apps/multica_apps"
+	resp2, err := http.Post(url2, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != 200 || !strings.Contains(string(body2), "turn-2-tok") {
+		t.Fatalf("run 2 call = (%d, %q), want 200 turn-2-tok", resp2.StatusCode, body2)
+	}
+
+	// Evicting sess-1 destroys tok1 permanently (404).
+	proxy.DetachSession("claude", "sess-1")
+	evictedResp, err := http.Post(url1, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = evictedResp.Body.Close()
+	if evictedResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("evicted slot status = %d, want 404", evictedResp.StatusCode)
+	}
+}
+
+func TestRunTaskClaudeTwoFreshRunsSameIssueGetDistinctMCPEndpoints(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	appsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+	}))
+	defer appsSrv.Close()
+
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+mcp_file=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--mcp-config" ]; then
+    mcp_file="$2"
+  fi
+  shift
+done
+apps_url=$(sed -n 's/.*"multica_apps":{"type":"http","url":"\([^"]*\)".*/\1/p' "$mcp_file")
+echo "$apps_url" >> "`+captureDir+`/urls.log"
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  if [ -f "`+captureDir+`/url1.txt" ]; then
+    old_url=$(cat "`+captureDir+`/url1.txt")
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{}' "$old_url" || echo 000)
+    echo "$code" > "`+captureDir+`/old_url_status_during_run2.txt"
+  else
+    echo "$apps_url" > "`+captureDir+`/url1.txt"
+  fi
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"fresh-sess-'$$'" ,"result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+	proxy := newDaemonSessionMCPProxy(true, logger)
+	pool.SetOnEvict(func(provider, sessionID string) { proxy.DetachSession(provider, sessionID) })
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		client:          NewClient(appsSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: proxy,
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  appsSrv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	makeFreshTask := func(taskID, gwTok string) Task {
+		mcpCfg := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + appsSrv.URL + `/api/apps/mcp","headers":{"Authorization":"Bearer ` + gwTok + `"}}}}`)
+		return Task{
+			ID:          taskID,
+			AuthToken:   "mat_" + taskID,
+			WorkspaceID: "ws-iso",
+			RuntimeID:   "rt-iso",
+			IssueID:     "issue-same-1",
+			AgentID:     "agent-same-1",
+			ConnectedApps: []ConnectedAppData{{
+				Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord",
+				AccountScope: "personal", Level: "write", AccountStatus: "connected",
+			}},
+			Agent: &AgentData{
+				ID:                "agent-same-1",
+				Name:              "IsoAgent",
+				McpConfig:         mcpCfg,
+				AppsOverlayMerged: true,
+			},
+		}
+	}
+
+	res1, err := d.runTask(t.Context(), makeFreshTask("fresh-1", "tok-fresh-1"), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("fresh run 1 failed: %q %v", res1.Status, err)
+	}
+	res2, err := d.runTask(t.Context(), makeFreshTask("fresh-2", "tok-fresh-2"), "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("fresh run 2 failed: %q %v", res2.Status, err)
+	}
+
+	rawURLs, err := os.ReadFile(filepath.Join(captureDir, "urls.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	urls := strings.Fields(strings.TrimSpace(string(rawURLs)))
+	if len(urls) != 2 {
+		t.Fatalf("expected 2 MCP URLs, got %v", urls)
+	}
+	if urls[0] == urls[1] {
+		t.Fatalf("two fresh Claude processes on the same issue must NOT share the same MCP proxy URL: %s", urls[0])
+	}
+	oldCodeBytes, err := os.ReadFile(filepath.Join(captureDir, "old_url_status_during_run2.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(oldCodeBytes)); got != "503" && got != "404" {
+		t.Fatalf("old parked process MCP URL status during fresh Run 2 = %q, want 503 or 404", got)
+	}
+}
+
+func TestSessionMCPProxy_OpenCodeArrayCommandSiblingPreservesGatewayRewrite(t *testing.T) {
+	t.Parallel()
+
+	raw := json.RawMessage(`{
+		"mcpServers": {
+			"local_opencode_stdio": {
+				"type": "local",
+				"command": ["npx", "-y", "@example/mcp-server"]
+			},
+			"multica_apps": {
+				"type": "http",
+				"url": "https://api.example.com/api/apps/mcp",
+				"headers": {"Authorization": "Bearer secret-opencode-turn-token"}
+			}
+		}
+	}`)
+
+	if !hasAppsOverlayHTTPServers(raw, true, nil, "https://api.example.com") {
+		t.Fatal("hasAppsOverlayHTTPServers must detect multica_apps even alongside OpenCode array-command entries")
+	}
+
+	routes := make(map[string]sessionMCPRoute)
+	rewritten, changed, err := extractAppsOverlayProxyRoutes(raw, true, nil, "user-1", "https://api.example.com", "127.0.0.1:4321", "slot-oc", routes)
+	if err != nil || !changed {
+		t.Fatalf("extractAppsOverlayProxyRoutes with OpenCode array command: changed=%v err=%v", changed, err)
+	}
+	if strings.Contains(string(rewritten), "secret-opencode-turn-token") {
+		t.Fatalf("rewritten OpenCode config leaked per-turn bearer token: %s", rewritten)
+	}
+	if !strings.Contains(string(rewritten), `["npx","-y","@example/mcp-server"]`) && !strings.Contains(string(rewritten), `"npx"`) {
+		t.Fatalf("rewritten config corrupted sibling OpenCode array command entry: %s", rewritten)
+	}
+	route, ok := routes["apps/multica_apps"]
+	if !ok || route.upstreamHeaders["Authorization"] != "Bearer secret-opencode-turn-token" {
+		t.Fatalf("unexpected gateway route: ok=%v route=%+v", ok, route)
+	}
+}
+
+func TestRunTaskClaudeWarmPoolHitWithRotatingManagedGHToken(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	// Simulate an ambient host GH_TOKEN that must NEVER leak into the Managed Bot run.
+	t.Setenv("GH_TOKEN", "ghp_host_secret_must_never_leak")
+
+	// Install a fake `gh` binary on PATH that prints its received GH_TOKEN.
+	fakeBinDir := t.TempDir()
+	fakeGH := filepath.Join(fakeBinDir, "gh")
+	writeTestExecutable(t, fakeGH, []byte(`#!/bin/sh
+printf 'gh-saw-token=%s\n' "$GH_TOKEN"
+`))
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var tokenSeq atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "github/repo-token") {
+			n := tokenSeq.Add(1)
+			tok := "ghs_managed_turn_1"
+			if n >= 2 {
+				tok = "ghs_managed_turn_2"
+			}
+			_, _ = w.Write([]byte(`{"managed":true,"token":"` + tok + `"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer apiSrv.Close()
+
+	// Persistent fake Claude process: records PID, checks ambient GH_TOKEN in
+	// its own env, calls `gh auth status` via PATH (hitting the warm gh shim),
+	// and saves the resolved shim path so the test can also probe it while idle.
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+turn=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  turn=$((turn + 1))
+  echo "$$" >> "`+captureDir+`/pids.log"
+  printf 'static-env-gh=%s\n' "$GH_TOKEN" > "`+captureDir+`/static-${turn}.txt"
+  command -v gh > "`+captureDir+`/gh-path.txt"
+  printf '%s' "$MULTICA_TASK_ENV_FILE" > "`+captureDir+`/task-env-file.txt"
+  gh auth status > "`+captureDir+`/gh-out-${turn}.txt" 2>&1
+  printf '%s\n' '{"type":"result","subtype":"success","session_id":"gh-warm-1","result":"ok"}'
+done
+`))
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		client:          NewClient(apiSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+		workspaces:      make(map[string]*workspaceState),
+		activeEnvRoots:  make(map[string]int),
+		cfg: Config{
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   10 * time.Second,
+			ServerBaseURL:  apiSrv.URL,
+			Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+		},
+	}
+	defer d.closeSessionMCPProxy()
+
+	makeTask := func(taskID, priorSession, priorWorkDir string) Task {
+		return Task{
+			ID:                   taskID,
+			AuthToken:            "mat_" + taskID,
+			WorkspaceID:          "ws-gh",
+			RuntimeID:            "rt-gh",
+			IssueID:              "issue-gh-1",
+			AgentID:              "agent-gh-1",
+			PriorSessionID:       priorSession,
+			PriorWorkDir:         priorWorkDir,
+			AgentGitIdentityMode: "bot",
+			Repos:                []RepoData{{URL: "https://github.com/example/repo"}},
+			Agent:                &AgentData{ID: "agent-gh-1", Name: "BotAgent"},
+		}
+	}
+
+	res1, err := d.runTask(t.Context(), makeTask("gh-t1", "", ""), "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("turn 1 failed: %q %v", res1.Status, err)
+	}
+	res2, err := d.runTask(t.Context(), makeTask("gh-t2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("turn 2 failed: %q %v", res2.Status, err)
+	}
+
+	rawPids, err := os.ReadFile(filepath.Join(captureDir, "pids.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(strings.TrimSpace(string(rawPids)))
+	if len(pids) != 2 || pids[0] != pids[1] {
+		t.Fatalf("rotating Managed Bot GH_TOKEN must reuse the warm Claude PID, got pids=%v", pids)
+	}
+
+	out1, _ := os.ReadFile(filepath.Join(captureDir, "gh-out-1.txt"))
+	out2, _ := os.ReadFile(filepath.Join(captureDir, "gh-out-2.txt"))
+	if !strings.Contains(string(out1), "gh-saw-token=ghs_managed_turn_1") {
+		t.Fatalf("turn 1 gh output = %q, want ghs_managed_turn_1", out1)
+	}
+	if !strings.Contains(string(out2), "gh-saw-token=ghs_managed_turn_2") {
+		t.Fatalf("turn 2 gh output = %q, want ghs_managed_turn_2", out2)
+	}
+	for _, n := range []string{"1", "2"} {
+		st, _ := os.ReadFile(filepath.Join(captureDir, "static-"+n+".txt"))
+		if strings.Contains(string(st), "ghp_host_secret_must_never_leak") || strings.Contains(string(st), "ghs_managed") {
+			t.Fatalf("turn %s static child env leaked GH_TOKEN: %q", n, st)
+		}
+	}
+
+	// While parked/idle, invoking the session's gh shim must fail closed.
+	ghShimBytes, _ := os.ReadFile(filepath.Join(captureDir, "gh-path.txt"))
+	envFileBytes, _ := os.ReadFile(filepath.Join(captureDir, "task-env-file.txt"))
+	ghShim := strings.TrimSpace(string(ghShimBytes))
+	envFile := strings.TrimSpace(string(envFileBytes))
+	idleCmd := exec.Command(ghShim, "auth", "status")
+	idleCmd.Env = append(os.Environ(), agent.TaskEnvFileEnv+"="+envFile)
+	idleOut, idleErr := idleCmd.CombinedOutput()
+	if idleErr == nil {
+		t.Fatalf("idle gh shim must fail closed after task parks, got output: %s", idleOut)
+	}
+}
+
+func TestPrepareTaskRemoteMCPHandlers_OptionalOfflineSkipsStartupNetwork(t *testing.T) {
+	t.Parallel()
+
+	var credCalls atomic.Int32
+	credResolver := func(context.Context, string) (http.Header, error) {
+		credCalls.Add(1)
+		return nil, errors.New("network unreachable")
+	}
+
+	cache := newRemoteMCPDiscoveryCache(5*time.Minute, 16)
+	conn := remotemcp.Connection{
+		InstallationID:       "inst-opt-1",
+		ContributionID:       remotemcp.PluginContributionPrefix + "inst-opt-1:offline",
+		ContributionKey:      "offline",
+		Endpoint:             "https://offline-mcp.invalid/mcp",
+		Transport:            "http",
+		EndpointAllowedHosts: []string{"offline-mcp.invalid"},
+		ProtocolVersions:     fixtureProtocolVersions,
+		FailurePolicy:        "optional",
+		CredentialHeader:     "Authorization",
+		ApprovedTools:        []remotemcp.Tool{{Name: "offline.ping", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	}
+
+	handlers, diags, err := prepareTaskRemoteMCPHandlers(t.Context(), "task-opt-1", "claude", []remotemcp.Connection{conn}, credResolver, cache, nil)
+	if err != nil {
+		t.Fatalf("optional offline remote MCP must not block task startup: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("unexpected startup diagnostics for syntactically valid optional connection: %v", diags)
+	}
+	if credCalls.Load() != 0 {
+		t.Fatalf("optional remote MCP must not call credential RPC at startup, got %d calls", credCalls.Load())
+	}
+	if len(handlers) != 1 {
+		t.Fatalf("expected 1 lazy handler, got %d", len(handlers))
+	}
+
+	// First real MCP call triggers lazy init and returns a clean JSON-RPC error
+	// instead of crashing or hanging.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	handlers[0].proxy.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("lazy offline call = (%d, %s), want JSON-RPC error", rec.Code, rec.Body.String())
+	}
+	if credCalls.Load() != 1 {
+		t.Fatalf("expected 1 lazy credential resolution attempt on first call, got %d", credCalls.Load())
+	}
+
+	// Invalid host / HTTP scheme is still caught locally offline and degrades
+	// cleanly for optional connections (and fails closed for required ones).
+	badOpt := conn
+	badOpt.Endpoint = "http://evil.invalid/mcp"
+	handlersBad, diagsBad, errBad := prepareTaskRemoteMCPHandlers(t.Context(), "task-opt-2", "claude", []remotemcp.Connection{badOpt}, credResolver, cache, nil)
+	if errBad != nil || len(handlersBad) != 0 || len(diagsBad) == 0 {
+		t.Fatalf("invalid optional endpoint = (handlers=%d, diags=%v, err=%v), want degraded diagnostic", len(handlersBad), diagsBad, errBad)
+	}
+	badReq := badOpt
+	badReq.FailurePolicy = "required"
+	if _, _, errReq := prepareTaskRemoteMCPHandlers(t.Context(), "task-req-1", "claude", []remotemcp.Connection{badReq}, credResolver, cache, nil); errReq == nil {
+		t.Fatal("invalid required endpoint must fail startup")
+	}
+}
+
+// Subprocess test verifying that BOTH daemonSessionMCPProxy and daemonLarkProxy
+// honor self-hosted MULTICA_CA_BUNDLE via newAPITransport() (matching NewClient).
+func TestDaemonProxiesHonorMulticaCABundle(t *testing.T) {
+	if os.Getenv("MULTICA_TEST_CA_BUNDLE_SUBPROCESS") == "1" {
+		runCABundleSubprocessCheck(t)
+		return
+	}
+
+	// Spin up a self-signed TLS server whose CA is NOT in the system trust store.
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"path":"` + r.URL.Path + `"}`))
+	}))
+	defer tlsSrv.Close()
+
+	caPath := filepath.Join(t.TempDir(), "custom-ca.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw})
+	if err := os.WriteFile(caPath, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDaemonProxiesHonorMulticaCABundle$", "-test.v")
+	cmd.Env = append(os.Environ(),
+		"MULTICA_TEST_CA_BUNDLE_SUBPROCESS=1",
+		"MULTICA_TEST_TLS_URL="+tlsSrv.URL,
+		httptransport.CABundleEnv+"="+caPath,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("MULTICA_CA_BUNDLE subprocess verification failed: %v\n%s", err, out)
+	}
+}
+
+func runCABundleSubprocessCheck(t *testing.T) {
+	upstreamURL := os.Getenv("MULTICA_TEST_TLS_URL")
+	if upstreamURL == "" {
+		t.Fatal("missing MULTICA_TEST_TLS_URL")
+	}
+
+	// 1. daemonSessionMCPProxy must trust MULTICA_CA_BUNDLE upstream.
+	mcpProxy := newDaemonSessionMCPProxy(true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer mcpProxy.Close()
+	addr, tok, err := mcpProxy.AcquireFreshSlot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbind, err := mcpProxy.BindTurn(t.Context(), tok, "ca-mcp", map[string]sessionMCPRoute{
+		"apps/multica_apps": {
+			kind:            sessionMCPRouteAppsGateway,
+			serverName:      "multica_apps",
+			upstreamURL:     upstreamURL + "/api/apps/mcp",
+			upstreamHeaders: map[string]string{"Authorization": "Bearer ca-test"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbind()
+	resp, err := http.Post("http://"+addr+"/s/"+tok+"/apps/multica_apps", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("session MCP proxy over MULTICA_CA_BUNDLE failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("session MCP proxy status = %d, want 200", resp.StatusCode)
+	}
+
+	// 2. daemonLarkProxy (with default nil httpClient -> newAPITransport()) must also trust MULTICA_CA_BUNDLE upstream.
+	larkProxy := newDaemonLarkProxy(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer larkProxy.Close()
+	binding, err := larkProxy.RegisterTask(t.Context(), "ca-lark", upstreamURL+"/api/apps/lark/proxy", "gw-ca-tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newLarkProxyHTTPClient(t, binding.ProxyAddress, binding.CACertPath)
+	req, _ := http.NewRequest(http.MethodGet, "https://open.feishu.cn/open-apis/docx/v1/documents/ca", nil)
+	req.Header.Set("Authorization", "Bearer "+binding.PlaceholderToken)
+	larkResp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("daemon lark proxy over MULTICA_CA_BUNDLE failed: %v", err)
+	}
+	_ = larkResp.Body.Close()
+	if larkResp.StatusCode != http.StatusOK {
+		t.Fatalf("daemon lark proxy status = %d, want 200", larkResp.StatusCode)
+	}
+}
