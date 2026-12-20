@@ -2,10 +2,14 @@ package connectedapps
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -280,7 +284,12 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 		slug := NormalizeSlug(app.ToolkitSlug)
 		provider, serverName, name := Provider, GatewayServerName, runtimeapps.DisplayNameForToolkitSlug(slug)
 		status := "not_connected"
-		var cliBrand, cliAppID, cliProxyURL string
+		level := app.Level
+		if level == LevelConfirmWrites {
+			level = LevelWrite
+		}
+		var cliBrand, cliAppID, cliProxyURL, policyDigest string
+		var cliDomains []string
 		if remote, ok := s.RemoteApp(slug); ok {
 			// A remote app is mounted as its own MCP server named after
 			// the app, so its tools keep their names and schemas. The
@@ -288,27 +297,28 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			// config for this run.
 			provider, serverName, name = RemoteProvider, remote.Slug, remote.Name
 			servers[remote.Slug] = gatewayServer{Type: "http", URL: s.remoteGatewayURL(remote.Slug)}
-			if _, err := s.resolveRemoteAccount(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
+			if acct, err := s.resolveRemoteAccount(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
 				status = "connected"
+				policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, acct.scope, level, util.UUIDToString(acct.connectionID), "", acct.owner)
 			}
 		} else if s.IsCLIApp(slug) {
 			provider, serverName, name = CLIProvider, "lark-cli", LarkAppName
 			cliProxyURL = s.larkProxyURL()
-			if _, conn, err := s.resolveLarkAccount(ctx, agent.WorkspaceID, originatorUserID, app.AccountScope); err == nil {
+			if acct, conn, err := s.resolveLarkAccount(ctx, agent.WorkspaceID, originatorUserID, app.AccountScope); err == nil {
 				status = "connected"
 				cliBrand = conn.Brand
 				cliAppID = conn.AppID
+				cliDomains = DomainsFromScopes(conn.GrantedScopes)
+				policyDigest = larkPolicyDigest(acct.scope, level, conn)
 			}
 		} else if app.AccountScope == ScopeTeam {
-			if _, ok := team[app.ToolkitSlug]; ok {
+			if row, ok := team[app.ToolkitSlug]; ok {
 				status = "connected"
+				policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectedAccountID, pgtype.UUID{})
 			}
-		} else if _, ok := personal[app.ToolkitSlug]; ok {
+		} else if row, ok := personal[app.ToolkitSlug]; ok {
 			status = "connected"
-		}
-		level := app.Level
-		if level == LevelConfirmWrites {
-			level = LevelWrite
+			policyDigest = s.actionPolicyDigest(ctx, agent.WorkspaceID, slug, ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectedAccountID, originatorUserID)
 		}
 		meta = append(meta, runtimeapps.ConnectedApp{
 			Provider:      provider,
@@ -318,9 +328,11 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			AccountScope:  app.AccountScope,
 			Level:         level,
 			AccountStatus: status,
+			PolicyDigest:  policyDigest,
 			CLIBrand:      cliBrand,
 			CLIAppID:      cliAppID,
 			CLIProxyURL:   cliProxyURL,
+			CLIDomains:    cliDomains,
 		})
 	}
 	if len(meta) == 0 && !originatorUserID.Valid {
@@ -335,6 +347,69 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 
 func (s *Service) remoteGatewayURL(slug string) string {
 	return s.gatewayURL + "/" + slug
+}
+
+func (s *Service) actionPolicyDigest(ctx context.Context, workspaceID pgtype.UUID, slug, scope, level, connectionID, externalAccountID string, owner pgtype.UUID) string {
+	var rules []db.AppActionRule
+	if s.q != nil {
+		if list, err := s.q.ListAppActionRules(ctx, db.ListAppActionRulesParams{
+			WorkspaceID: workspaceID,
+			ToolkitSlug: slug,
+			OwnerUserID: owner,
+		}); err == nil {
+			rules = list
+		}
+	}
+	return computeActionPolicyDigest(scope, level, connectionID, externalAccountID, owner, rules)
+}
+
+func computeActionPolicyDigest(scope, level, connectionID, externalAccountID string, owner pgtype.UUID, rules []db.AppActionRule) string {
+	h := sha256.New()
+	write := func(v string) {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	write(scope)
+	write(level)
+	write(connectionID)
+	write(externalAccountID)
+	if owner.Valid {
+		write(util.UUIDToString(owner))
+	} else {
+		write("")
+	}
+	if len(rules) > 0 {
+		pairs := make([]string, 0, len(rules))
+		for _, r := range rules {
+			pairs = append(pairs, r.ActionClass+"="+r.Policy)
+		}
+		sort.Strings(pairs)
+		for _, pair := range pairs {
+			write(pair)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func larkPolicyDigest(scope, level string, conn db.LarkAppConnection) string {
+	h := sha256.New()
+	write := func(v string) {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	write(scope)
+	write(level)
+	write(util.UUIDToString(conn.ID))
+	write(strconv.FormatInt(conn.AuthVersion, 10))
+	write(strings.TrimSpace(conn.Brand))
+	write(strings.TrimSpace(conn.AppID))
+	write(strings.TrimSpace(conn.OpenID))
+	scopes := strings.Fields(conn.GrantedScopes)
+	sort.Strings(scopes)
+	for _, sc := range scopes {
+		write(sc)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // AuthorizeOverlay adds a token for taskID to every gateway entry of a stored

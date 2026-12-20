@@ -313,6 +313,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		assistantEventCount := turn.assistantEventCount
 		toolUseCount := turn.toolUseCount
 		unreadableAssistantCount := turn.unreadableAssistantCount
+		contextCompacted := turn.contextCompacted
 		turn.mu.Unlock()
 
 		// writeDone is buffered (cap 1) and the writer always sends — by now
@@ -334,6 +335,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		proc.clearTaskEnv()
+		if opts.OnBeforePark != nil {
+			opts.OnBeforePark()
+		}
 
 		scanErr, exitErr := proc.getErrors()
 		parked := proc.pooled &&
@@ -478,13 +482,15 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		resCh <- Result{
-			Status:         finalStatus,
-			Output:         finalOutput,
-			Error:          finalError,
-			DurationMs:     duration.Milliseconds(),
-			SessionID:      reportedSessionID,
-			Usage:          usage,
-			ResumeRejected: resumeRejected,
+			Status:           finalStatus,
+			Output:           finalOutput,
+			Error:            finalError,
+			DurationMs:       duration.Milliseconds(),
+			SessionID:        reportedSessionID,
+			Usage:            usage,
+			ResumeRejected:   resumeRejected,
+			Parked:           parked,
+			ContextCompacted: contextCompacted,
 		}
 	}()
 
@@ -544,6 +550,7 @@ type claudeTurn struct {
 	resultIsError            bool
 	terminalReasonError      string
 	sawRefusalNoFallback     bool
+	contextCompacted         bool
 	sessionID                string
 	lastUsageResult          *claudeSDKMessage
 	lastRawModelUsage        map[string]TokenUsage
@@ -651,6 +658,10 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		case "task_notification":
 			t.background.notified(msg.TaskID, msg.RunID)
 			delete(t.asyncLaunches, msg.ToolUseID)
+		case "compact_boundary":
+			if msg.ParentToolUseID == "" {
+				t.contextCompacted = true
+			}
 		case "informational":
 			// Only a prompt of this turn: an earlier command's outcome on a
 			// resumed session is not this turn's to report.
@@ -2022,13 +2033,24 @@ func envHasSandbox(env []string) bool {
 }
 
 func mergeEnv(base []string, extra map[string]string) []string {
+	managedGH := isManagedGHEnv(extra)
+	_, extraHasPath := extra["PATH"]
 	env := make([]string, 0, len(base)+len(extra))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		// MULTICA_* in the daemon's own environment is not task context. Drop
-		// the inherited namespace for every backend and append only the values
-		// daemon.go explicitly assembled for this task below.
-		if isFilteredChildEnvKey(key) || strings.HasPrefix(strings.ToUpper(key), "MULTICA_") {
+		// MULTICA_* and LARKSUITE_CLI_* / LARK_CLI_PATH in the daemon's own
+		// environment are never task context (Feishu CLI env is injected on
+		// demand by `multica app feishu` only onto the child lark-cli process).
+		// Drop the inherited namespaces for every backend and append only the
+		// values daemon.go explicitly assembled for this task below.
+		// When Managed Bot GH auth is active, drop any inherited host GH_TOKEN
+		// so warm pooled processes never inherit host GitHub credentials while
+		// per-turn Bot tokens travel through MULTICA_TASK_ENV_FILE + gh relay.
+		upper := strings.ToUpper(key)
+		if isFilteredChildEnvKey(key) || strings.HasPrefix(upper, "MULTICA_") ||
+			strings.HasPrefix(upper, "LARKSUITE_CLI_") || upper == "LARK_CLI_PATH" ||
+			(managedGH && upper == "GH_TOKEN") ||
+			(extraHasPath && upper == "PATH") {
 			continue
 		}
 		env = append(env, entry)

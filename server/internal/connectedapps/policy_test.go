@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestClassify(t *testing.T) {
@@ -177,5 +180,52 @@ func TestClassifyCallArguments(t *testing.T) {
 		if got := ClassifyCall(tc.class, tc.tool, tc.args); got != tc.want {
 			t.Errorf("%s: ClassifyCall = %s, want %s", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestPolicyDigestsDetectPermissionAndLarkScopeChanges(t *testing.T) {
+	t.Parallel()
+
+	// 1. Remote / gateway actionPolicyDigest must change on level, connection,
+	// or action-rule changes so warm proxies refresh tools/list and ledgers emit deltas.
+	ownerA := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+
+	dRead := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", pgtype.UUID{}, nil)
+	dWrite := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-1", "", pgtype.UUID{}, nil)
+	if dRead == dWrite {
+		t.Fatalf("expected actionPolicyDigest to change on read -> write, both %q", dRead)
+	}
+	dConn2 := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-2", "", pgtype.UUID{}, nil)
+	if dWrite == dConn2 {
+		t.Fatalf("expected actionPolicyDigest to change on account swap, both %q", dWrite)
+	}
+	dRuleBlocked := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyBlock}})
+	dRuleAllowed := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyAllow}})
+	if dRuleBlocked == dRuleAllowed {
+		t.Fatalf("expected actionPolicyDigest to change when action rule policy changes, both %q", dRuleBlocked)
+	}
+
+	// 2. Feishu / Lark policy digest must change when GrantedScopes or
+	// AuthVersion changes while the account stays connected.
+	conn1 := db.LarkAppConnection{
+		ID:            pgtype.UUID{Bytes: [16]byte{9}, Valid: true},
+		Brand:         LarkBrandFeishu,
+		AppID:         "cli_123",
+		OpenID:        "ou_abc",
+		AuthVersion:   1,
+		GrantedScopes: "im:message im:chat:readonly",
+	}
+	conn2 := conn1
+	conn2.GrantedScopes = "im:message im:chat:readonly docx:document"
+	l1 := larkPolicyDigest(ScopePersonal, LevelWrite, conn1)
+	l2 := larkPolicyDigest(ScopePersonal, LevelWrite, conn2)
+	if l1 == l2 {
+		t.Fatalf("expected larkPolicyDigest to change on incremental scope grant, both %q", l1)
+	}
+	// Scope order should be canonicalized (no spurious drift).
+	conn2Reordered := conn2
+	conn2Reordered.GrantedScopes = "docx:document im:chat:readonly im:message"
+	if l2 != larkPolicyDigest(ScopePersonal, LevelWrite, conn2Reordered) {
+		t.Fatal("expected larkPolicyDigest to be invariant to scope token ordering")
 	}
 }

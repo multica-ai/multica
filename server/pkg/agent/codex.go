@@ -1350,6 +1350,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		closeProc := func() bool {
 			proc.endTurn()
+			if opts.OnBeforePark != nil {
+				opts.OnBeforePark()
+			}
 			return proc.Close()
 		}
 
@@ -1505,10 +1508,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// Whether that notice asks the agent to tell the USER is the caller's
 		// call, not ours: it depends on whether this surface's conversation is
 		// still readable, which this package cannot see (MUL-5722).
-		turnPrompt := b.skillTurnPrompt(runCtx, c, prompt, opts)
+		selectedPrompt := prompt
+		if opts.ResumeExpected && !resumed && opts.FreshFallbackPrompt != "" {
+			selectedPrompt = opts.FreshFallbackPrompt
+		}
+		turnPrompt := b.skillTurnPrompt(runCtx, c, selectedPrompt, opts)
 		turnParams := map[string]any{
 			"threadId": threadID,
-			"input":    codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
+			"input":    codexTurnInputWithFallback(turnPrompt, "", opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
 		}
 		// Per-turn reasoning override. Mirrors the per-thread injection in
 		// startOrResumeThread; keeping both in sync is enforced by the
@@ -1738,6 +1745,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		proc.endTurn()
+		if opts.OnBeforePark != nil {
+			opts.OnBeforePark()
+		}
 		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
 			!c.hasUnfinishedBackgroundWork() &&
@@ -1870,6 +1880,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
 			QuotaRefusedModel:            quotaRefusedModel,
+			Parked:                       parked,
+			ContextCompacted:             c.contextCompacted.Load(),
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
@@ -1934,9 +1946,16 @@ func resolveCodexHandshakeTimeouts(opts ExecOptions) (time.Duration, time.Durati
 // itself, so this must add nothing — that is the whole guard against a turn
 // carrying the same paragraph twice.
 func codexTurnInput(prompt string, resumeExpected, resumed bool, notice string) []map[string]any {
+	return codexTurnInputWithFallback(prompt, "", resumeExpected, resumed, notice)
+}
+
+func codexTurnInputWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumed bool, notice string) []map[string]any {
 	text := prompt
 	if resumeExpected && !resumed {
-		text = notice + prompt
+		if freshFallbackPrompt != "" {
+			text = freshFallbackPrompt
+		}
+		text = notice + text
 	}
 	return []map[string]any{{"type": "text", "text": text}}
 }
@@ -2618,6 +2637,7 @@ type codexClient struct {
 	turnQuotaRefused       bool
 	turnMayHaveModelWork   bool
 	quotaRefusedBeforeWork atomic.Bool
+	contextCompacted       atomic.Bool
 
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
@@ -3722,6 +3742,8 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 				Output: codexPatchResultOutput(codexNormalizePatchStatus(status), changes, stdout, stderr),
 			})
 		}
+	case "context_compacted":
+		c.contextCompacted.Store(true)
 	case "task_complete":
 		// Extract usage from legacy task_complete if present.
 		c.extractUsageFromMap(msg)
@@ -3765,6 +3787,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		c.updateThreadTokenUsage(params)
 	case "thread/compacted":
 		c.turnMayHaveModelWork = true
+		c.contextCompacted.Store(true)
 
 	case "turn/started":
 		if turnID := extractNestedString(params, "turn", "id"); turnID != "" {
@@ -4067,6 +4090,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		// v1 collab tools report collabAgentToolCall; multi-agent v2 reports
 		// spawn/message/interrupt/completion as subAgentActivity.
 		c.turnUsedSubagents = true
+
+	case itemType == "contextCompaction":
+		c.contextCompacted.Store(true)
 
 	case method == "item/started" && itemType == "commandExecution":
 		c.markCommandOpen(itemID)
