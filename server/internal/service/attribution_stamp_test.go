@@ -29,7 +29,7 @@ func seedAttributionFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID, user
 		fmt.Sprintf("attr-%d@multica.test", suffix)).Scan(&userID); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug) VALUES ('attr ws', $1) RETURNING id`,
 		fmt.Sprintf("attr-%d", suffix)).Scan(&workspaceID); err != nil {
@@ -137,7 +137,7 @@ func TestEnqueueTaskForIssueByActorAttributesToActor(t *testing.T) {
 		fmt.Sprintf("actor-%d@multica.test", suffix)).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor user: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, actorID); err != nil {
 		t.Fatalf("seed actor member: %v", err)
@@ -195,7 +195,7 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 		fmt.Sprintf("attr-b-%d@multica.test", time.Now().UnixNano())).Scan(&userB); err != nil {
 		t.Fatalf("seed user B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userB) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, workspaceID, userB); err != nil {
 		t.Fatalf("add member B: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestAttributionInvariantCheck_RejectsBypass(t *testing.T) {
 		fmt.Sprintf("check-b-%d@multica.test", time.Now().UnixNano())).Scan(&userB); err != nil {
 		t.Fatalf("seed user B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userB) })
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, originator_user_id, accountable_user_id, originator_source)
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), $2, 'queued', 0, $3, $4, 'comment_source')`,
@@ -489,7 +489,7 @@ func seedExtraMember(t *testing.T, pool *pgxpool.Pool, workspaceID, label string
 		label, fmt.Sprintf("%s-%d@multica.test", label, suffix)).Scan(&userID); err != nil {
 		t.Fatalf("seed %s user: %v", label, err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, userID); err != nil {
 		t.Fatalf("seed %s member: %v", label, err)
@@ -887,7 +887,7 @@ func TestDispatchRunOnlyManualStampsDirectHuman(t *testing.T) {
 		fmt.Sprintf("trigger-%d@multica.test", time.Now().UnixNano())).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, actorID); err != nil {
 		t.Fatalf("seed actor member: %v", err)
@@ -1043,7 +1043,7 @@ func TestEnqueueTaskForIssueAutopilotManualStampsDirectHuman(t *testing.T) {
 		fmt.Sprintf("trig2-%d@multica.test", time.Now().UnixNano())).Scan(&actorID); err != nil {
 		t.Fatalf("seed actor: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, actorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, actorID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	// dispatchCreateIssue routes a manual trigger through the actor-carrying enqueue.
@@ -1100,7 +1100,7 @@ func TestRecordAutopilotRuleVersionRepublishReattributes(t *testing.T) {
 		fmt.Sprintf("editor-%d@multica.test", time.Now().UnixNano())).Scan(&memberB); err != nil {
 		t.Fatalf("seed member B: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberB) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, memberB) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, memberB); err != nil {
 		t.Fatalf("seed member B membership: %v", err)
@@ -1217,7 +1217,7 @@ func TestRerunIssueAttributesToRerunningMember(t *testing.T) {
 		fmt.Sprintf("rerunner-%d@multica.test", time.Now().UnixNano())).Scan(&rerunnerID); err != nil {
 		t.Fatalf("seed rerunner: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, rerunnerID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, rerunnerID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, rerunnerID); err != nil {
 		t.Fatalf("seed rerunner member: %v", err)

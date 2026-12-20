@@ -136,7 +136,7 @@ func dispatchedCommentTaskFixture(t *testing.T, ctx context.Context, pool *pgxpo
 		pool.Exec(c, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
-		pool.Exec(c, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(c, testutil.DeleteUserByID, userID)
 	})
 	return taskID, userID, workspaceID
 }

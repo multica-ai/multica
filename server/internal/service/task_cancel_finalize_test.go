@@ -129,7 +129,7 @@ func createCancelFinalizeFixture(t *testing.T, ctx context.Context, pool *pgxpoo
 		pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 		pool.Exec(cleanupCtx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 		pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, workspaceID)
-		pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(cleanupCtx, testutil.DeleteUserByID, userID)
 	})
 
 	return cancelFinalizeFixture{

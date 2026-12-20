@@ -282,7 +282,7 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM "user" WHERE id = $1`, uuidToString(fresh.ID))
+	dbfx.Cleanup(t, testutil.DeleteUserByID, uuidToString(fresh.ID))
 	if !isNew || uuidToString(fresh.ID) == userID {
 		t.Fatalf("re-signup returned isNew=%v id=%s, want a new account", isNew, uuidToString(fresh.ID))
 	}

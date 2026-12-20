@@ -927,7 +927,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')
 	// otherwise be blocked by agent.owner_id / agent_runtime.owner_id FKs).
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, targetUserID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, targetUserID)
 	})
 
 	memberID := dbfx.Insert(t, "member", testutil.Cols{
@@ -1435,7 +1435,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')
 	})
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, targetUserID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, targetUserID)
 	})
 
 	memberID := dbfx.Insert(t, "member", testutil.Cols{

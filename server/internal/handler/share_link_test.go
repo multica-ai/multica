@@ -130,7 +130,7 @@ func createTestUserAndMember(t *testing.T, role string) string {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, parseUUID(userID))
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, parseUUID(userID))
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, parseUUID(userID))
 	})
 	return userID
 }

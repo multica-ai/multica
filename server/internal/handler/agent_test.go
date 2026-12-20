@@ -281,7 +281,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		t.Fatalf("insert outsider user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, outsiderUserID)
+		testPool.Exec(ctx, testutil.DeleteUserByID, outsiderUserID)
 	})
 
 	var outsiderAgentID string

@@ -717,7 +717,7 @@ func addWorkflowTestMember(t *testing.T, label string) (string, func(*http.Reque
 	dbfx.Member(t, testWorkspaceID, userID, "member")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID, func(r *http.Request) *http.Request {
 		r.Header.Set("X-User-ID", userID)

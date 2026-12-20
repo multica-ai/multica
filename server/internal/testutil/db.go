@@ -303,8 +303,12 @@ func (f *Fixture) ChatSession(t TB, agentID string, over ...Cols) string {
 
 func (f *Fixture) deleteOnCleanup(t TB, table, id string) {
 	sql := fmt.Sprintf("DELETE FROM %s WHERE id = $1", quoteIdent(table))
-	if table == "workspace" {
+	switch table {
+	case "workspace":
 		sql = DeleteWorkspaceByID
+	case "user":
+		// A user's rows no longer go with it (migrations 936-946).
+		sql = DeleteUserByID
 	}
 	t.Cleanup(func() {
 		_, _ = f.Pool.Exec(context.Background(), sql, id)

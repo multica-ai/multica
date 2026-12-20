@@ -114,7 +114,7 @@ func seedOriginatorFanout(t *testing.T, pool *pgxpool.Pool) (memberCommentID, ag
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'resolve-originator-fanout@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'resolve-originator-fanout@multica.test'"))
 	})
 
 	if err := pool.QueryRow(ctx, `
@@ -407,7 +407,7 @@ func TestEnqueueTaskForIssueStoresRuntimeMCPOverlayInQueuedRow(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userIDStr)
+		pool.Exec(context.Background(), testutil.DeleteUserByID, userIDStr)
 	})
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug)

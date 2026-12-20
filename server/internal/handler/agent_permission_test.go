@@ -22,7 +22,7 @@ func createPermissionTestMember(t *testing.T, email string) string {
 	`, email, email).Scan(&userID); err != nil {
 		t.Fatalf("create member user %s: %v", email, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
 	`, testWorkspaceID, userID); err != nil {
@@ -625,7 +625,7 @@ func createPermissionTestAdmin(t *testing.T, email string) string {
 	if err := testPool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`, email, email).Scan(&userID); err != nil {
 		t.Fatalf("create admin user %s: %v", email, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, testWorkspaceID, userID); err != nil {
 		t.Fatalf("add admin %s: %v", email, err)
 	}

@@ -132,7 +132,7 @@ func seedBoundTurn(t *testing.T, pool *pgxpool.Pool) boundTurn {
 		_, _ = pool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, turn.sessionID)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE id = $1`, turn.instID)
 		_, _ = pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
-		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID)
+		_, _ = pool.Exec(ctx, testutil.DeleteUserByID, userID)
 		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID)
 	})
 

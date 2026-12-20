@@ -103,7 +103,7 @@ func seedSessionPersistenceFixtureWithoutChannel(t *testing.T, pool *pgxpool.Poo
 			_, _ = pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, f.workspaceID)
 		}
 		if f.userID.Valid {
-			_, _ = pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, f.userID)
+			_, _ = pool.Exec(cleanupCtx, testutil.DeleteUserByID, f.userID)
 		}
 	})
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug, description) VALUES ($1, $2, '') RETURNING id`,
