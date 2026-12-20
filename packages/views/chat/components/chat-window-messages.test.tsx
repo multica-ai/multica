@@ -7,7 +7,13 @@ import type { ChatMessage } from "@multica/core/types";
 import { ChatWindowMessages } from "./chat-window-messages";
 
 const fetchMessages = vi.hoisted(() => vi.fn());
-vi.mock("@multica/core/api", () => ({ api: { listChatMessagesPage: fetchMessages } }));
+const fetchTaskMessages = vi.hoisted(() => vi.fn());
+vi.mock("@multica/core/api", () => ({
+  api: {
+    listChatMessagesPage: fetchMessages,
+    listTaskMessages: fetchTaskMessages,
+  },
+}));
 vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
 }));
@@ -96,6 +102,8 @@ function renderWindow(
 
 beforeEach(() => {
   fetchMessages.mockReset();
+  fetchTaskMessages.mockReset();
+  fetchTaskMessages.mockResolvedValue([]);
   listProps.current = null;
 });
 
@@ -220,5 +228,136 @@ describe("floating chat session reveal", () => {
     });
     await waitFor(() => expect(listProps.current?.revealKey).toBe("session-2"));
     expect(listProps.current?.enterTransition).toBe("fade");
+  });
+});
+
+describe("holdEmptyUntilFirstOutput (MUL-11612 cold-start)", () => {
+  const TASK_ID = "019c0000-0000-7000-8000-000000000099";
+
+  function renderColdStart({
+    messages = [],
+    pendingTask = null,
+    taskMessages = [],
+  }: {
+    messages?: ChatMessage[];
+    pendingTask?: { task_id: string; status: string; created_at: string } | null;
+    taskMessages?: Array<{
+      task_id: string;
+      issue_id: string;
+      seq: number;
+      type: "text" | "thinking" | "tool_use" | "tool_result" | "error";
+      content?: string;
+    }>;
+  }) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.messagesPage("session-cold"), pages(messages));
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), taskMessages);
+    fetchTaskMessages.mockResolvedValue(taskMessages);
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <ChatWindowMessages
+          sessionId="session-cold"
+          pendingTask={pendingTask}
+          pendingTaskLoading={false}
+          availability={undefined}
+          holdEmptyUntilFirstOutput
+          onQuickAction={vi.fn()}
+          quickActionsDisabled={false}
+          quickActionsPendingMessageId={null}
+        >
+          <div data-testid="cold-empty">welcome</div>
+        </ChatWindowMessages>
+      </QueryClientProvider>,
+    );
+    return { qc, view };
+  }
+
+  it("holds empty state while hidden project_kickoff is queued or thinking without text", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+        },
+      ],
+      pendingTask: {
+        task_id: TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:00:00Z",
+      },
+      taskMessages: [
+        { task_id: TASK_ID, issue_id: "", seq: 1, type: "thinking", content: "Planning" },
+      ],
+    });
+
+    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
+  });
+
+  it("transitions to ChatMessageList as soon as Lead streams its first text chunk", async () => {
+    const { qc } = renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+        },
+      ],
+      pendingTask: {
+        task_id: TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:00:00Z",
+      },
+      taskMessages: [],
+    });
+
+    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
+
+    act(() => {
+      qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+        { task_id: TASK_ID, issue_id: "", seq: 1, type: "text", content: "Hello!" },
+      ]);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("messages")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("cold-empty")).not.toBeInTheDocument();
+  });
+
+  it("transitions to ChatMessageList immediately when user sends a visible message", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+        },
+        message("user-msg-1", "session-cold"),
+      ],
+      pendingTask: {
+        task_id: TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:00:00Z",
+      },
+      taskMessages: [],
+    });
+
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
+    expect(screen.queryByTestId("cold-empty")).not.toBeInTheDocument();
+  });
+
+  it("stays on static empty state after kickoff is cancelled/skipped with only hidden kickoff row", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+        },
+      ],
+      pendingTask: null,
+      taskMessages: [],
+    });
+
+    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
   });
 });

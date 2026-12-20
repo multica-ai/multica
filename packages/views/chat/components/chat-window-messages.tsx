@@ -6,7 +6,7 @@ import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, ChatQuickAction } from "@multica/core/types";
-import { chatMessagesPageOptions } from "@multica/core/chat/queries";
+import { chatMessagesPageOptions, useTaskMessages } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
@@ -26,6 +26,7 @@ export function ChatWindowMessages({
   quickActionsPendingMessageId,
   onReady,
   annotations,
+  holdEmptyUntilFirstOutput = false,
   children,
 }: {
   sessionId: string | null;
@@ -39,6 +40,12 @@ export function ChatWindowMessages({
   /** This area has something to show — the window can fade in around it. */
   onReady?: () => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
+  /**
+   * Keep the empty state (`children`) mounted while a hidden kickoff task is
+   * queued/thinking before the agent streams its first visible text token or
+   * a visible user/assistant message lands (MUL-11612).
+   */
+  holdEmptyUntilFirstOutput?: boolean;
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
@@ -70,7 +77,34 @@ export function ChatWindowMessages({
     0,
   );
   const showSkeleton = !!sessionId && (isLoading || pendingTaskLoading);
-  const showList = !showSkeleton && (messages.length > 0 || !!pendingTask?.task_id);
+  const visibleMessages = holdEmptyUntilFirstOutput
+    ? messages.filter(
+        (m) =>
+          m.message_kind !== "onboarding_kickoff" &&
+          m.message_kind !== "project_kickoff",
+      )
+    : messages;
+  const pendingTaskId = pendingTask?.task_id ?? null;
+  const watchFirstOutput =
+    holdEmptyUntilFirstOutput &&
+    !showSkeleton &&
+    visibleMessages.length === 0 &&
+    !!pendingTaskId;
+  const { data: liveTaskMessages } = useTaskMessages(
+    pendingTaskId ?? "",
+    true,
+    watchFirstOutput,
+  );
+  const hasFirstVisibleOutput =
+    watchFirstOutput &&
+    (liveTaskMessages ?? []).some(
+      (m) => (m.type === "text" && Boolean(m.content?.trim())) || m.type === "error",
+    );
+  const showList =
+    !showSkeleton &&
+    (holdEmptyUntilFirstOutput
+      ? visibleMessages.length > 0 || hasFirstVisibleOutput
+      : messages.length > 0 || !!pendingTaskId);
 
   // The skeleton and the empty state are right on their first frame; the list
   // is hidden until it lands, so it reports through `onRevealed` instead.

@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
-  Activity,
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
@@ -129,9 +128,7 @@ function WorkbenchIssuesToolbar({
   onSearchChange: (value: string) => void;
   context: IssueSurfaceRenderContext;
 }) {
-  const agentRunningFilter = useViewStore((s) => s.agentRunningFilter);
-  const toggleAgentRunningFilter = useViewStore((s) => s.toggleAgentRunningFilter);
-  const nonRunningFilterCount = useViewStore((s) => {
+  const activeFilterCount = useViewStore((s) => {
     let count = 0;
     if (s.statusFilters.length > 0) count++;
     if (s.priorityFilters.length > 0) count++;
@@ -142,6 +139,7 @@ function WorkbenchIssuesToolbar({
     if (s.relationFilters.length > 0) count++;
     if (s.dueDateFilters.length > 0 || s.dateFilter) count++;
     if (s.unreadFilter) count++;
+    if (s.agentRunningFilter) count++;
     if (s.agentIdleFilter) count++;
     if (s.advancedFilter && s.advancedFilter.children.length > 0) count++;
     count += Object.keys(s.propertyFilters).length;
@@ -185,37 +183,21 @@ function WorkbenchIssuesToolbar({
             data-testid="project-workbench-issues-filter-btn"
             className={cn(
               "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-caption transition-colors cursor-pointer",
-              nonRunningFilterCount > 0
+              activeFilterCount > 0
                 ? "border-foreground/25 bg-surface-selected font-medium text-foreground"
                 : "border-border bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
             )}
           >
             <Filter className="size-3.5" />
             <span>Filter</span>
-            {nonRunningFilterCount > 0 && (
+            {activeFilterCount > 0 && (
               <span className="rounded-full bg-foreground/10 px-1.5 text-micro tabular-nums text-foreground">
-                {nonRunningFilterCount}
+                {activeFilterCount}
               </span>
             )}
           </button>
         }
       />
-
-      <button
-        type="button"
-        data-testid="project-workbench-issues-running-toggle"
-        aria-pressed={agentRunningFilter}
-        onClick={() => toggleAgentRunningFilter()}
-        className={cn(
-          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-caption transition-colors cursor-pointer",
-          agentRunningFilter
-            ? "border-primary bg-primary font-medium text-primary-foreground"
-            : "border-border bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-        )}
-      >
-        <Activity className="size-3.5" />
-        <span>Running only</span>
-      </button>
     </div>
   );
 }
@@ -514,7 +496,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               variant="ghost"
               size="sm"
               data-testid="project-workbench-new-issue-btn"
-              onClick={() => openModal("create-issue", { projectId: project.id })}
+              onClick={() => openModal("create-issue", { project_id: project.id })}
               className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
             >
               <Plus className="size-3.5" />
