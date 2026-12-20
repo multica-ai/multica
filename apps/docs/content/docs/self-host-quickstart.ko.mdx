@@ -135,13 +135,27 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 그런 다음 DNS를 설정하고 Caddy로 로컬 port를 proxy합니다. Caddy가 TLS 인증서를 발급하고 WebSocket을 전달합니다.
 
+두 예시 모두 브라우저는 앱 도메인에서 로그인합니다. 클라이언트 IP별로 로그인 요청을 제한하려면 `app.example.com` 또는 `multica.example.com` 사이트 블록에서 나머지 경로를 처리하는 `handle` 앞에 다음 블록을 추가하세요. `POST /auth/*`는 백엔드로 바로 전달되고 `GET /auth/callback`은 프런트엔드에서 처리합니다.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+또한 `.env`의 [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables)에 백엔드에서 보이는 신뢰할 수 있는 프록시 주소를 설정하세요(단일 IPv4는 `/32`, IPv6는 `/128`). 비워 두면 Redis 없이도 프록시 뒤의 사용자들이 로그인 한도를 공유합니다. 예시의 `/collab`은 문서 공동 편집에 사용됩니다.
+
 <Tabs items={["두 개의 도메인", "단일 오리진"]}>
 <Tab value="두 개의 도메인">
 
 ```text
 app.example.com {
     # 브라우저 WebSocket을 backend로 직접 전달
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +187,8 @@ multica.example.com {
     }
 
     # 브라우저 realtime WebSocket: web 이미지는 WS 업그레이드를 proxy할 수 없어 backend로 직접
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }

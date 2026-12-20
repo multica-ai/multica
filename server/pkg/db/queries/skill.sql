@@ -196,13 +196,14 @@ WHERE ask.agent_id = ANY(sqlc.arg('agent_ids')::uuid[])
 ORDER BY ask.agent_id, s.name ASC;
 
 -- name: AddAgentSkill :exec
--- skill_id has no foreign key to lean on (MUL-11572): the statement takes the
--- FOR KEY SHARE lock on the skill that the key used to take, and adds nothing
--- once the skill is gone; the outcome is the one an add committed just before
--- the delete would have had.
+-- Neither agent_id nor skill_id has a foreign key to lean on (MUL-11572,
+-- MUL-11575): the statement takes the FOR KEY SHARE locks on the agent and the
+-- skill that the keys used to take, and adds nothing once either is gone; the
+-- outcome is the one an add committed just before the delete would have had.
 INSERT INTO agent_skill (agent_id, skill_id)
 SELECT $1, $2
-WHERE EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
+WHERE EXISTS (SELECT 1 FROM agent WHERE agent.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
 ON CONFLICT DO NOTHING;
 
 -- name: SetAgentSkillEnabled :execrows

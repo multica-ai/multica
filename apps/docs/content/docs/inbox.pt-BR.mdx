@@ -80,7 +80,7 @@ Trate as notificações pelos IDs exibidos na lista:
 multica inbox read <id>...                      # unread <id>... desfaz
 multica inbox read --issue MUL-123              # todas as notificações de uma tarefa
 multica inbox archive <id>...                   # unarchive <id>... restaura
-multica inbox snooze <id>... --until tomorrow           # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... encerra
+multica inbox snooze <id>... --until "monday 9am"       # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, "fri 3pm", "dec 25"; unsnooze <id>... encerra
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 
@@ -128,7 +128,7 @@ Você pode adiar qualquer tarefa visível, mesmo sem uma notificação ativa na 
 
 Cada opção mostra a data e a hora locais de retorno. Escolha **Em 1 hora**, **Em 3 horas**, hoje às 9h ou às 18h, ou amanhã, na próxima segunda-feira ou daqui a um mês às 9h. O menu omite horários passados e repetidos. Aos domingos, **Próxima semana** pula a segunda-feira já oferecida em **Amanhã**. Se o próximo mês não tiver o mesmo dia, vale o último dia do mês.
 
-Você também pode digitar `16:00`, `2d` (dois dias) ou `5w` (cinco semanas) e pressionar Enter para confirmar a prévia. Um horário avulso indica a próxima vez que o relógio marcar essa hora. Dias e semanas mantêm a hora local atual. Para definir uma data em até um ano, selecione **Personalizar...**, escolha a data e a hora e clique em **Aplicar**. Em telas largas, dois meses aparecem lado a lado.
+Você também pode digitar linguagem natural como `monday`, `fri 3pm`, `dec 25`, `16:00`, `2d` ou `5w` e pressionar Enter para confirmar a prévia. Datas e dias da semana sem hora usam 9:00 locais por padrão, e um horário avulso indica sua próxima ocorrência. Prazos em dias ou semanas mantêm a hora local atual durante o dia e ajustam para 9:00 quando definidos à noite (22:00–6:00). Para definir uma data em até um ano, selecione **Personalizar...**, escolha a data e a hora e clique em **Aplicar**. Em telas largas, dois meses aparecem lado a lado.
 
 Na confirmação, use **Desfazer** (`Z`) para restaurar o horário anterior ou remover um lembrete avulso recém-criado sem deixá-lo na caixa de entrada.
 

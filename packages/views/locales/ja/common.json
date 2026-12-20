@@ -151,5 +151,9 @@
     "load_failed": "実行を読み込めませんでした。",
     "retry": "再試行",
     "open_log": "実行ログを表示"
+  },
+  "date_input": {
+    "placeholder": "例: fri、in 2 weeks、dec 25...",
+    "invalid": "fri、in 2 weeks、dec 25 などの日付を入力してください。"
   }
 }

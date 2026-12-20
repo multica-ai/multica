@@ -792,6 +792,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} тихая проверка · последняя: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} тихой проверки · последняя: {{note}}",
     "wakeup_chip_created_by": "Будильник {{name}}",
+    "wakeup_chip_manual": "{{name}} разбудил(а) сейчас · {{condition}}",
     "wakeup_chip_system": "Системное правило",
     "task_completed_few": "завершил(а) запуск ({{count}} раза)",
     "task_completed_many": "завершил(а) запуск ({{count}} раз)",
@@ -1882,7 +1883,9 @@
       "hourly": "Каждый час",
       "every_hours": "Каждые {{hours}} ч",
       "every_seconds": "Каждые {{seconds}} с"
-    }
+    },
+    "custom_time_placeholder": "Например, monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Выбрать в календаре"
   },
   "duplicates": {
     "banner_prefix": "Дубликат",

@@ -91,13 +91,18 @@ describe("parseInboxSnoozeTime", () => {
     ["in 5 weeks", at(2027, 1, 23, 14, 20)],
     ["5 週後", at(2027, 1, 23, 14, 20)],
     ["5w", at(2027, 1, 23, 14, 20)],
+    ["1.5h", at(2026, 12, 19, 15, 50)],
+    ["monday", at(2026, 12, 21, 9, 0)],
+    ["fri 3pm", at(2026, 12, 25, 15, 0)],
+    ["下周三下午3点", at(2026, 12, 23, 15, 0)],
+    ["dec 25", at(2026, 12, 25, 9, 0)],
     ["527040m", at(2027, 12, 20, 14, 20)],
   ])("reads %s in local time", (text, expected) => {
     expect(parseInboxSnoozeTime(text, now)).toEqual(expected);
   });
 
   it("rejects incomplete, ambiguous, invalid and out-of-range input", () => {
-    for (const input of ["", "4", "24:00", "12:60", "0pm", "14 pm", "0d", "-1h", "2 days ago", "1.5h", "53w", "527041m"]) {
+    for (const input of ["", "4", "24:00", "12:60", "0pm", "14 pm", "0d", "-1h", "2 days ago", "hello monday", "53w", "527041m"]) {
       expect(parseInboxSnoozeTime(input, now)).toBeNull();
     }
   });

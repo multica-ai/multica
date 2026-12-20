@@ -188,6 +188,10 @@ RETURNING *;
 -- has no foreign key to lean on either (MUL-11572): the statement also takes
 -- the FOR KEY SHARE lock on the project that the key used to take, after the
 -- workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
+-- The same goes for a parent (MUL-11573): an issue delete holds its issue FOR
+-- UPDATE while it detaches the children, so a sub-issue created under a parent
+-- that is being deleted waits for the delete and then is not created rather
+-- than pointing at a deleted parent.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
@@ -201,6 +205,8 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND ($15::uuid IS NULL OR EXISTS (
     SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
   ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
 RETURNING *;
 
 -- name: GetIssueByNumber :one
@@ -353,6 +359,12 @@ WHERE i.id = changed.id
       FOR KEY SHARE
     )
   )
+  -- A new parent takes the FOR KEY SHARE lock the issue.parent_issue_id
+  -- foreign key used to take (MUL-11573) the same way: moving an issue under a
+  -- parent that is being deleted waits for the delete and then writes nothing.
+  AND (changed.next_parent_issue_id IS NULL
+       OR changed.next_parent_issue_id IS NOT DISTINCT FROM changed.parent_issue_id
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = changed.next_parent_issue_id FOR KEY SHARE))
 RETURNING i.*;
 
 -- name: UpdateIssueStatus :one
@@ -449,10 +461,8 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 RETURNING *;
 
 -- name: CreateIssueWithOrigin :one
--- Takes the workspace write fence (see LockWorkspaceForDelete). project_id
--- has no foreign key to lean on either (MUL-11572): the statement also takes
--- the FOR KEY SHARE lock on the project that the key used to take, after the
--- workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
+-- Takes the workspace write fence (see LockWorkspaceForDelete) and locks the
+-- project and the parent as CreateIssue does.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
@@ -466,6 +476,8 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND ($15::uuid IS NULL OR EXISTS (
     SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
   ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
 RETURNING *;
 
 -- name: LockIssueDuplicateKey :exec
@@ -510,12 +522,103 @@ WHERE i.workspace_id = $1
 ORDER BY i.created_at ASC
 LIMIT 1;
 
+-- name: DeleteIssueDependents :exec
+-- Does what the legacy foreign keys to the issue do when it is deleted
+-- (MUL-11573), so the delete no longer depends on them: every row that names
+-- the issue is deleted, except autopilot runs, which keep their history with
+-- issue_id cleared. The issue's comments go with what hangs off them: their
+-- reactions and attachments, and the trigger_comment_id of any task they
+-- triggered. The issue's tasks are not here; the caller deletes them first, a
+-- bounded page at a time (deleteOwnerTasks), because one issue can own more
+-- task transcript than a single statement should delete.
+--
+-- The caller holds the issue FOR UPDATE (LockIssueForDelete). Every writer of
+-- these rows takes FOR KEY SHARE on the issue (or on the comment, for comment
+-- reactions and attachments) in the writing statement or an earlier one of
+-- its transaction, so a write that got in first has committed before this
+-- statement reads and one that waits finds the issue gone and writes nothing.
+--
+-- Same workspace-checked target as DeleteIssue. Every arm is an index lookup
+-- on the child's issue or comment key: this runs once per deleted issue while
+-- the workspace's issue-blocker graph lock is held (MUL-11359).
+--
+-- The issue's wakeups go in this statement too. Deleting comments,
+-- attachments, reactions and labels fires the wakeup capture triggers; they
+-- are AFTER triggers, so they run once the whole statement is done, find no
+-- wakeup left and record nothing for an issue that is going away.
+WITH target AS (
+    SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+cleared_wakeup_receipts AS (
+    DELETE FROM issue_wakeup_receipt
+    WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
+),
+cleared_wakeups AS (
+    DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
+),
+target_comments AS MATERIALIZED (
+    SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
+),
+deleted_comment_reactions AS (
+    DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+-- A comment attachment normally carries the issue id too and goes with the
+-- issue's attachments below; this arm takes the ones that do not.
+deleted_comment_attachments AS (
+    DELETE FROM attachment
+    WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+      AND attachment.issue_id IS DISTINCT FROM $1
+),
+detached_trigger_comments AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL
+    WHERE trigger_comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_attachments AS (
+    DELETE FROM attachment WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_activity AS (
+    DELETE FROM activity_log WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_inbox AS (
+    DELETE FROM inbox_item WHERE issue_id IN (SELECT target.id FROM target)
+),
+-- Two arms, one per index: an OR of the two columns would scan the table.
+deleted_dependencies AS (
+    DELETE FROM issue_dependency WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependents AS (
+    DELETE FROM issue_dependency
+    WHERE depends_on_issue_id IN (SELECT target.id FROM target)
+      AND issue_dependency.issue_id <> $1
+),
+deleted_pull_request_links AS (
+    DELETE FROM issue_pull_request WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_reactions AS (
+    DELETE FROM issue_reaction WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_subscribers AS (
+    DELETE FROM issue_subscriber WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_labels AS (
+    DELETE FROM issue_to_label WHERE issue_id IN (SELECT target.id FROM target)
+),
+detached_autopilot_runs AS (
+    UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+)
+DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments);
+
 -- name: DeleteIssue :exec
 -- Defense-in-depth: the workspace_id predicate makes the tenant invariant a
 -- SQL-layer guarantee rather than a handler-layer one. Handler loaders
 -- (loadIssueForUser / GetIssueInWorkspace) already enforce membership today,
 -- but a future loader bypass or a new caller skipping the loader would be
 -- silently catastrophic without this guard. See incident #1661.
+--
+-- Rows that name the issue through a legacy foreign key are not left to it:
+-- the caller deletes the issue's tasks and runs DeleteIssueDependents first,
+-- in the same transaction (deleteIssueRows). That also clears the issue's
+-- wakeups.
 --
 -- issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 -- are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -529,12 +632,6 @@ LIMIT 1;
 -- cross-tenant leak the #1661 guard above exists to prevent.
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
-),
-cleared_wakeup_receipts AS (
- DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target))
-),
-cleared_wakeups AS (
- DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
 ),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
@@ -579,8 +676,9 @@ cleared_environment_commands AS (
 cleared_environment_configs AS (
     DELETE FROM issue_environment_config WHERE issue_id IN (SELECT target.id FROM target)
 ),
--- task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
--- so their receipts are swept here by the issue_id copied onto each row.
+-- task_context_receipt has no FK. The caller deletes the issue's tasks before
+-- this, through DeleteTaskBatch, which sweeps their receipts by task_id; this
+-- arm takes the rest by the issue_id copied onto each row.
 cleared_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE issue_id IN (SELECT target.id FROM target)
 ),

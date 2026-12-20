@@ -125,6 +125,7 @@ export interface EditorExtensionsOptions {
   queryClient?: import("@tanstack/react-query").QueryClient;
   onEscapeRef?: RefObject<(() => void) | null> | null;
   onSubmitRef?: RefObject<(() => void) | undefined>;
+  onAlternateSubmitRef?: RefObject<(() => void) | undefined>;
   onEnterRef?: RefObject<(() => void) | undefined>;
   onUploadFileRef?: RefObject<
     ((file: File, uploadId: string) => Promise<UploadResult | null>) | undefined
@@ -315,12 +316,21 @@ export function createEditorExtensions(
     Typography,
     Placeholder.configure({ placeholder: placeholderText }),
     createMarkdownPasteExtension(),
-    createSubmitShortcutExtension(() => {
-      const fn = options.onSubmitRef?.current;
-      if (!fn) return false;
-      fn();
-      return true;
-    }, () => options.onEnterRef?.current),
+    createSubmitShortcutExtension(
+      () => {
+        const fn = options.onSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+      () => options.onEnterRef?.current,
+      () => {
+        const fn = options.onAlternateSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+    ),
     createBlurShortcutExtension(options.onEscapeRef),
     createFileUploadExtension(options.onUploadFileRef!, options.pasteAsFileThresholdRef),
     ...(options.collaboration

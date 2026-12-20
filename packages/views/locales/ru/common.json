@@ -151,5 +151,9 @@
     "load_failed": "Не удалось загрузить запуск.",
     "retry": "Повторить",
     "open_log": "Открыть журнал запуска"
+  },
+  "date_input": {
+    "placeholder": "Например, fri, in 2 weeks, dec 25...",
+    "invalid": "Укажите дату, например fri, in 2 weeks или dec 25."
   }
 }

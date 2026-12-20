@@ -88,7 +88,8 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 			return
 		}
-		if err := qtx.DeleteAgentRuntime(r.Context(), runtimeID); err != nil {
+		if err := service.DeleteAgentRuntime(r.Context(), qtx, runtimeID); err != nil {
+			slog.Error("qoder disconnect runtime delete failed", "runtime_id", uuidToString(runtimeID), "error", err)
 			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 			return
 		}

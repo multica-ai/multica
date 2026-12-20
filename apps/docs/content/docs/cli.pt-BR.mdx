@@ -612,13 +612,13 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
 | `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
+| `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
 | | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |
 | | `read [<id>...]` | Marcar notificações como lidas (toda a tarefa para cada uma), ou todas as notificações de uma tarefa, ou todas | `--issue`, `--all` (exige `--yes`) |
 | | `unread <id>...` | Marcar notificações como não lidas | |
 | | `archive [<id>...]` | Arquivar notificações (toda a tarefa para cada uma) ou em massa | `--all`, `--read`, `--completed` (cada um exige `--yes`) |
 | | `unarchive <id>...` | Restaurar notificações arquivadas | |
-| | `snooze [<id>...]` | Adiar a tarefa de cada notificação ou qualquer tarefa visível com `--issue` até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `snooze [<id>...]` | Adiar a tarefa de cada notificação ou qualquer tarefa visível com `--issue` até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `"fri 3pm"`, `YYYY-MM-DD`), `--issue` |
 | | `unsnooze [<id>...]` | Trazer tarefas adiadas de volta agora, ou cancelar lembretes avulsos com `--discard` | `--issue`, `--discard` |
 
 ### Runtime

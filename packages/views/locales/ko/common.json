@@ -151,5 +151,9 @@
     "load_failed": "실행을 불러올 수 없습니다.",
     "retry": "다시 시도",
     "open_log": "실행 로그 보기"
+  },
+  "date_input": {
+    "placeholder": "예: fri, in 2 weeks, dec 25...",
+    "invalid": "fri, in 2 weeks, dec 25 같은 날짜를 입력하세요."
   }
 }

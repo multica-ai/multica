@@ -230,8 +230,8 @@
     "tomorrow": "Demain",
     "next_week": "Semaine prochaine",
     "next_month": "Dans un mois",
-    "input_placeholder": "Essayez 16:00, 2d, 5w...",
-    "input_invalid": "Indiquez une heure ou un délai d’un an maximum.",
+    "input_placeholder": "Essayez lundi, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Date non reconnue. Essayez lundi, fri 3pm, 2d ou dec 25.",
     "pick_time": "Personnaliser...",
     "picker_title": "Reporter la notification jusqu’au",
     "previous_month_button": "Mois précédent",
@@ -255,7 +255,11 @@
     "view_empty": "Rien de reporté",
     "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
     "cancel": "Annuler le report",
-    "toast_cancelled": "Report annulé"
+    "toast_cancelled": "Report annulé",
+    "input_past": "Cette date est passée. Indiquez une date future.",
+    "input_too_far": "Dépasse la limite d’un an. Indiquez une date dans l’année.",
+    "disambiguate_tomorrow_monday": "Demain (début de semaine prochaine)",
+    "disambiguate_following_monday": "Lundi suivant"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",

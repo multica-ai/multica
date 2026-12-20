@@ -741,6 +741,7 @@
     "wakeup_checkin": "サイレントチェック：{{note}}",
     "wakeup_checkin_coalesced_other": "サイレントチェック {{count}} 回 · 最新：{{note}}",
     "wakeup_chip_created_by": "{{name}} が作成",
+    "wakeup_chip_manual": "{{name}} が今すぐ起動 · {{condition}}",
     "wakeup_chip_system": "システムルール",
     "environment_stopped": "環境 {{name}} を停止しました",
     "environment_restarted": "環境 {{name}} を再起動しました",
@@ -1673,7 +1674,9 @@
       "hourly": "毎時",
       "every_hours": "{{hours}} 時間ごと",
       "every_seconds": "{{seconds}} 秒ごと"
-    }
+    },
+    "custom_time_placeholder": "例: monday 9am、fri 3pm、in 2 hours...",
+    "pick_date_time": "カレンダーから選択"
   },
   "duplicates": {
     "banner_prefix": "重複元:",

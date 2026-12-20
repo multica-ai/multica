@@ -151,5 +151,9 @@
     "load_failed": "Não foi possível carregar esta execução.",
     "retry": "Tentar novamente",
     "open_log": "Ver registro da execução"
+  },
+  "date_input": {
+    "placeholder": "Tente fri, in 2 weeks, dec 25...",
+    "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."
   }
 }

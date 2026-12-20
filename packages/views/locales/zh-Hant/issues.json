@@ -741,6 +741,7 @@
     "wakeup_checkin": "靜默檢查：{{note}}",
     "wakeup_checkin_coalesced_other": "靜默檢查 {{count}} 次 · 最近一次：{{note}}",
     "wakeup_chip_created_by": "{{name}} 建立",
+    "wakeup_chip_manual": "{{name}} 立即喚醒 · {{condition}}",
     "wakeup_chip_system": "系統規則",
     "environment_stopped": "停止了環境 {{name}}",
     "environment_restarted": "重新啟動了環境 {{name}}",
@@ -1673,7 +1674,9 @@
       "hourly": "每小時",
       "every_hours": "每 {{hours}} 小時",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "custom_time_placeholder": "試試 monday 9am、下週三下午3點、2小時後...",
+    "pick_date_time": "從日曆選擇"
   },
   "duplicates": {
     "banner_prefix": "重複於",

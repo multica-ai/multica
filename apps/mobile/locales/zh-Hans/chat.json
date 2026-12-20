@@ -21,7 +21,8 @@
     "file_too_large_title": "文件过大",
     "file_too_large_message": "文件必须小于 100 MB。",
     "working": "智能体正在处理...",
-    "message": "消息..."
+    "message": "消息...",
+    "steer": "插话到当前运行"
   },
   "empty": {
     "greeting": "你好，我是 {{name}}",

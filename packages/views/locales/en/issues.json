@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} silent check · latest: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} silent checks · latest: {{note}}",
     "wakeup_chip_created_by": "{{name}}'s wakeup",
+    "wakeup_chip_manual": "{{name}} woke now · {{condition}}",
     "wakeup_chip_system": "System rule",
     "environment_stopped": "stopped the environment {{name}}",
     "environment_restarted": "restarted the environment {{name}}",
@@ -1743,7 +1744,9 @@
       "hourly": "Every hour",
       "every_hours": "Every {{hours}} hours",
       "every_seconds": "Every {{seconds}} seconds"
-    }
+    },
+    "custom_time_placeholder": "Try monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Pick from calendar"
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",

@@ -279,22 +279,27 @@ WHERE pull_request_id = $1;
 -- link event and not on every redelivery. An existing link (automatic or
 -- manual) is left untouched. close_intent is no longer read or written
 -- (MUL-7726).
+--
+-- Takes the FOR KEY SHARE lock on the issue that the
+-- issue_pull_request.issue_id foreign key used to take (MUL-11573), so a link
+-- written while the issue is being deleted waits and then links nothing.
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'system', NULL
 )
+SELECT $1, $2, 'system', NULL
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 
 -- name: LinkIssueToPullRequestManually :execrows
 -- A member linked this PR by hand. Marking an existing automatic link as
 -- manual keeps a later title edit from removing it. Returns 1 when the row was
 -- inserted or converted.
+-- Locks the issue as LinkIssueToPullRequest does.
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'member', sqlc.narg('linked_by_id')
 )
+SELECT $1, $2, 'member', sqlc.narg('linked_by_id')
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     linked_by_type = 'member',
     linked_by_id = EXCLUDED.linked_by_id
