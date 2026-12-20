@@ -5078,6 +5078,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else {
 			task.Context = joined
 			resp.WakeupJoined = service.JoinedWakeupNotes(joined)
+			rawHandoffNote := ""
+			if task.HandoffNote.Valid {
+				rawHandoffNote = task.HandoffNote.String
+			}
+			resp.HandoffNote = service.EffectiveWakeupHandoffNote(rawHandoffNote, joined)
 		}
 	}
 

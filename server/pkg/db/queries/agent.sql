@@ -729,7 +729,194 @@ SELECT
     p.doc_id, p.doc_thread_id, p.doc_comment_id,
     CASE WHEN sqlc.narg(fire_at)::timestamptz IS NOT NULL THEN 'deferred' ELSE 'queued' END,
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
-    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
+    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary,
+    CASE
+        WHEN p.context IS NULL THEN NULL
+        ELSE (
+            CASE
+                WHEN p.started_at IS NULL
+                     AND jsonb_typeof(p.context->'wakeup_joined') = 'array'
+                THEN (
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                            WHERE (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                               OR (
+                                   e->>'task_id' IS NULL
+                                   AND EXISTS (
+                                       SELECT 1
+                                       FROM agent_task_queue gp
+                                       WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                         AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                         AND EXISTS (
+                                             SELECT 1
+                                             FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                             WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                               AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                         )
+                                   )
+                               )
+                        )
+                        THEN (p.context - 'wakeup_checkin') || jsonb_build_object(
+                            'wakeup_joined',
+                            (
+                                SELECT jsonb_agg(e)
+                                FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                WHERE (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                   OR (
+                                       e->>'task_id' IS NULL
+                                       AND EXISTS (
+                                           SELECT 1
+                                           FROM agent_task_queue gp
+                                           WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                             AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                             AND EXISTS (
+                                                 SELECT 1
+                                                 FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                 WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                   AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                             )
+                                       )
+                                   )
+                            )
+                        )
+                        ELSE (p.context - 'wakeup_checkin' - 'wakeup_joined')
+                    END
+                    - CASE
+                        WHEN jsonb_typeof(p.context->'wakeup_base_chain') = 'array'
+                          OR jsonb_typeof(p.context->'wakeup_chain') = 'array'
+                        THEN 'wakeup_chain'
+                        ELSE ''
+                    END
+                    || CASE
+                        WHEN jsonb_typeof(p.context->'wakeup_base_chain') = 'array'
+                        THEN COALESCE((
+                            SELECT CASE WHEN jsonb_array_length(rebuilt) > 0
+                                        THEN jsonb_build_object('wakeup_chain', rebuilt)
+                                        ELSE '{}'::jsonb END
+                            FROM (
+                                SELECT COALESCE(jsonb_agg(v ORDER BY ord1, ord2), '[]'::jsonb) AS rebuilt
+                                FROM (
+                                    SELECT ord1, ord2, v
+                                    FROM (
+                                        SELECT 0 AS ord1, b.idx::int AS ord2, b.val AS v
+                                        FROM jsonb_array_elements(p.context->'wakeup_base_chain') WITH ORDINALITY AS b(val, idx)
+                                        UNION ALL
+                                        SELECT j.e_idx::int AS ord1, c.c_idx::int AS ord2, c.c_val AS v
+                                        FROM jsonb_array_elements(p.context->'wakeup_joined') WITH ORDINALITY AS j(e, e_idx),
+                                             LATERAL jsonb_array_elements(
+                                                 CASE WHEN jsonb_typeof(j.e->'chain') = 'array' THEN j.e->'chain' ELSE '[]'::jsonb END
+                                             ) WITH ORDINALITY AS c(c_val, c_idx)
+                                        WHERE (j.e->>'task_id' IS NOT NULL AND j.e->>'task_id' <> p.id::text)
+                                           OR (
+                                               j.e->>'task_id' IS NULL
+                                               AND EXISTS (
+                                                   SELECT 1
+                                                   FROM agent_task_queue gp
+                                                   WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                     AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                     AND EXISTS (
+                                                         SELECT 1
+                                                         FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                         WHERE ge->>'wakeup_id' = j.e->>'wakeup_id'
+                                                           AND ge->>'wakeup_revision' = j.e->>'wakeup_revision'
+                                                     )
+                                               )
+                                           )
+                                    ) s
+                                    ORDER BY ord1 DESC, ord2 DESC
+                                    LIMIT 32
+                                ) capped
+                            ) t
+                        ), '{}'::jsonb)
+                        WHEN jsonb_typeof(p.context->'wakeup_chain') = 'array'
+                        THEN (
+                            COALESCE((
+                                SELECT CASE WHEN jsonb_array_length(rebuilt) > 0
+                                            THEN jsonb_build_object('wakeup_chain', rebuilt)
+                                            ELSE '{}'::jsonb END
+                                FROM (
+                                    SELECT COALESCE(jsonb_agg(val ORDER BY idx), '[]'::jsonb) AS rebuilt
+                                    FROM (
+                                        SELECT r.val, r.idx
+                                        FROM (
+                                            SELECT c.val, c.idx,
+                                                   row_number() OVER (PARTITION BY c.val #>> '{}' ORDER BY c.idx DESC) AS rn_from_right
+                                            FROM jsonb_array_elements(p.context->'wakeup_chain') WITH ORDINALITY AS c(val, idx)
+                                        ) r
+                                        LEFT JOIN (
+                                            SELECT e->>'wakeup_id' AS wid, count(*) AS cnt
+                                            FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                            WHERE e->>'wakeup_id' IS NOT NULL
+                                              AND NOT (
+                                                  (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                                  OR (
+                                                      e->>'task_id' IS NULL
+                                                      AND EXISTS (
+                                                          SELECT 1
+                                                          FROM agent_task_queue gp
+                                                          WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                            AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                            AND EXISTS (
+                                                                SELECT 1
+                                                                FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                                WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                                  AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                                            )
+                                                      )
+                                                  )
+                                              )
+                                            GROUP BY 1
+                                        ) s ON s.wid = (r.val #>> '{}')
+                                        WHERE s.cnt IS NULL OR r.rn_from_right > s.cnt
+                                        ORDER BY r.idx DESC
+                                        LIMIT 32
+                                    ) capped
+                                ) t
+                            ), '{}'::jsonb)
+                            || COALESCE((
+                                SELECT CASE WHEN jsonb_array_length(stripped_ids) > 0
+                                            THEN jsonb_build_object('wakeup_legacy_stripped_joins', stripped_ids)
+                                            ELSE '{}'::jsonb END
+                                FROM (
+                                    SELECT COALESCE(jsonb_agg(to_jsonb(e->>'wakeup_id')), '[]'::jsonb) AS stripped_ids
+                                    FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                    WHERE e->>'wakeup_id' IS NOT NULL
+                                      AND NOT (
+                                          (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                          OR (
+                                              e->>'task_id' IS NULL
+                                              AND EXISTS (
+                                                  SELECT 1
+                                                  FROM agent_task_queue gp
+                                                  WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                    AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                    AND EXISTS (
+                                                        SELECT 1
+                                                        FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                        WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                          AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                                    )
+                                              )
+                                          )
+                                      )
+                                ) u
+                            ), '{}'::jsonb)
+                        )
+                        ELSE '{}'::jsonb
+                    END
+                )
+                ELSE p.context - 'wakeup_checkin'
+            END
+            || CASE
+                WHEN p.context->>'wakeup_id' IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM task_supplement s WHERE s.task_id = p.id)
+                THEN '{"wakeup_supplement_inherited":true}'::jsonb
+                ELSE '{}'::jsonb
+            END
+        )
+    END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,

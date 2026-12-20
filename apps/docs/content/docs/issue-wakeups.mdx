@@ -75,7 +75,7 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 ## After the wakeup fires [#after-wake]
 
 - The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and ends with one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
-- When a regular check finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry.
+- When a regular check, or a repeating event rule, finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry. Once rules, platform conditions, system rules, timeout wakes, and runs joined by another wakeup still post a comment.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
 
@@ -173,7 +173,7 @@ To manage existing rules:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Turn it off and withdraw runs that have not started |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Wake the agent once now |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Delete the rule and withdraw runs that have not started |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | End a regular check silently when it found nothing that needs a reply; only a run that this rule started can call it |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | End a regular check or repeating raw-event wakeup silently when it found nothing that needs a reply; only an unjoined, non-timeout run that this rule started can call it |
 
 `list`, `get`, and `runs` print a table with `--output table`. For other commands, see [Using the CLI](/cli).
 
