@@ -13,11 +13,7 @@
     "history": "历史",
     "more": "更多",
     "copy_link": "复制链接",
-    "open_folder": "打开文件夹页",
-    "new_workspace_doc": "新建工作区文档",
-    "new_workspace_folder": "新建工作区文件夹",
-    "new_private_doc": "新建个人文档",
-    "new_private_folder": "新建个人文件夹"
+    "open_folder": "打开文件夹页"
   },
   "errors": {
     "move": "移动失败",
@@ -62,8 +58,7 @@
     "section_workspace": "工作区",
     "section_private": "仅自己",
     "private_empty": "仅自己可见的私密文档",
-    "new_workspace_doc": "新建工作区文档",
-    "new_private_doc": "新建个人文档"
+    "new_in_section": "在\"{{section}}\"中新建"
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",
@@ -73,6 +68,7 @@
     "save_failed": "保存失败 · 重试",
     "retry": "重试",
     "conflict": "{{name}} 已更新文档。草稿已保留，刷新后继续编辑。",
+    "solo_long": "文档超过 {{max}} 个字符，已暂停实时协作。你仍可编辑和保存。",
     "too_long": "文档最多 {{max}} 个字符，当前 {{actual}} 个。缩短之前，修改不会保存。",
     "too_long_uncounted": "文档最多 {{max}} 个字符。缩短之前，修改不会保存。",
     "reload": "刷新最新版本",
@@ -122,7 +118,8 @@
     "errors": {
       "save": "评论发送失败",
       "delete": "评论删除失败",
-      "resolve": "无法更新评论状态"
+      "resolve": "无法更新评论状态",
+      "quote_limit": "每次最多选择 {{count}} 个字符。"
     },
     "run_waiting_retry": "等待重试"
   },

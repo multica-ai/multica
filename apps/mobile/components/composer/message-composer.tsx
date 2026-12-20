@@ -25,7 +25,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { api, MAX_FILE_SIZE } from "@/data/api";
 import { useMentionDraftStore } from "@/data/stores/mention-draft-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
-import { composerActions } from "@/lib/composer-actions";
+import { composerActions, type RunningReplyMode } from "@/lib/composer-actions";
 import { stripMarkdown } from "@/lib/strip-markdown";
 import { THEME } from "@/lib/theme";
 import { continuousCorners } from "@/lib/radius";
@@ -95,9 +95,16 @@ interface Props {
    *  slot whenever there is content to send; Stop stays reachable for an
    *  empty composer or an upload in flight (same slot rule as web chat). */
   allowSubmitWhileSending?: boolean;
+  /** Server-confirmed steering capability for the running turn. */
+  canSteerWhileSending?: boolean;
+  /** User preference for default send behavior while running. */
+  defaultReplyMode?: RunningReplyMode;
   /** Secondary submit shown beside Send while `isSending` with content.
-   *  Chat uses it for "queue for the next turn". */
-  queueAction?: { accessibilityLabel: string };
+   *  Chat uses it for the alternate running-reply mode (queue or steer). */
+  queueAction?: {
+    queueAccessibilityLabel: string;
+    steerAccessibilityLabel: string;
+  };
 
   /** Hard-disable. Used when chat has no usable agent. The pill shows
    *  `disabledReason` instead of `pillLabel`, and the pill is
@@ -152,6 +159,8 @@ export function MessageComposer({
   isSending = false,
   renderStop,
   allowSubmitWhileSending = false,
+  canSteerWhileSending,
+  defaultReplyMode = "steer",
   queueAction,
   disabled = false,
   disabledReason,
@@ -215,9 +224,11 @@ export function MessageComposer({
     return () => cancelAnimationFrame(frame);
   }, [expanded, triggerSeen, disabled]);
 
-  const { canSend, showStop, showQueue } = composerActions({
+  const { canSend, showStop, showQueue, primaryQueues, alternateQueues } = composerActions({
     isSending,
     allowSubmitWhileSending,
+    canSteerWhileSending,
+    defaultReplyMode,
     hasStop: !!renderStop,
     hasQueueAction: !!queueAction,
     hasContent: text.trim().length > 0 || mentions.length > 0,
@@ -455,6 +466,14 @@ export function MessageComposer({
     }, 80);
   }, [text, attachments.length, mentions.length, onClearReplyTarget]);
 
+  // One-line preview of a draft kept while collapsed (a picked suggestion,
+  // or a stored draft after remount). Whitespace runs, including newlines,
+  // collapse to single spaces so a draft that starts with a blank line
+  // still shows its text.
+  const draftPreview = disabled ? "" : text.trim().replace(/\s+/g, " ");
+  const pillText =
+    disabled && disabledReason ? disabledReason : resolvedPillLabel;
+
   const pillContent = (
     <View
       className="border-t border-border bg-background px-3 pt-2"
@@ -464,7 +483,8 @@ export function MessageComposer({
         onPress={expand}
         disabled={disabled}
         accessibilityRole="button"
-        accessibilityLabel={pillLabel}
+        accessibilityLabel={pillText}
+        accessibilityValue={draftPreview ? { text: draftPreview } : undefined}
         accessibilityState={{ disabled }}
         className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
       >
@@ -473,9 +493,18 @@ export function MessageComposer({
           size={18}
           color={theme.mutedForeground}
         />
-        <Text className="text-base text-muted-foreground">
-          {disabled && disabledReason ? disabledReason : resolvedPillLabel}
-        </Text>
+        {draftPreview ? (
+          <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+            {draftPreview}
+          </Text>
+        ) : (
+          <Text
+            className="flex-1 text-base text-muted-foreground"
+            numberOfLines={1}
+          >
+            {pillText}
+          </Text>
+        )}
       </Pressable>
     </View>
   );
@@ -581,15 +610,19 @@ export function MessageComposer({
           <View className="flex-1" />
           {showQueue && queueAction ? (
             <IconButton
-              name="time-outline"
-              iconSize={20}
-              onPress={() => void handleSubmit(true)}
+              name={alternateQueues ? "time-outline" : "arrow-up"}
+              iconSize={alternateQueues ? 20 : 18}
+              onPress={() => void handleSubmit(alternateQueues)}
               disabled={!canSend}
               // No trailing slop: Send's 12pt slop already reaches into the
-              // gap, and an overlap would let a Queue tap land on Send.
+              // gap, and an overlap would let a secondary tap land on Primary.
               hitSlop={{ top: 12, bottom: 12, left: 8, right: 0 }}
               className="mr-4 h-8 w-8"
-              accessibilityLabel={queueAction.accessibilityLabel}
+              accessibilityLabel={
+                alternateQueues
+                  ? queueAction.queueAccessibilityLabel
+                  : queueAction.steerAccessibilityLabel
+              }
               accessibilityState={{ disabled: !canSend }}
             />
           ) : null}
@@ -597,15 +630,21 @@ export function MessageComposer({
             renderStop()
           ) : (
             <IconButton
-              name="arrow-up"
-              iconSize={18}
+              name={primaryQueues ? "time-outline" : "arrow-up"}
+              iconSize={primaryQueues ? 19 : 18}
               color={theme.primaryForeground}
               variant="default"
-              onPress={() => void handleSubmit(false)}
+              onPress={() => void handleSubmit(primaryQueues)}
               disabled={!canSend}
               hitSlop={12}
               className="h-8 w-8 rounded-full"
-              accessibilityLabel={t("composer.send")}
+              accessibilityLabel={
+                primaryQueues && queueAction
+                  ? queueAction.queueAccessibilityLabel
+                  : isSending && allowSubmitWhileSending && queueAction
+                    ? queueAction.steerAccessibilityLabel
+                    : t("composer.send")
+              }
               accessibilityState={{ disabled: !canSend }}
             />
           )}

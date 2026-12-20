@@ -38,7 +38,8 @@
       "continue_to_stripe": "Continuar a Stripe",
       "check_status": "Comprobar estado",
       "billing_and_invoices": "Facturación y facturas",
-      "compare_plans": "Comparar planes"
+      "compare_plans": "Comparar planes",
+      "compare_all_plans": "Comparar todos los planes"
     },
     "errors": {
       "action_title": "La acción de facturación falló",
@@ -112,24 +113,25 @@
       "unit_price_year_monthly": "{{price}} por puesto humano / mes, facturado anualmente",
       "unit_price_year": "{{price}} por puesto humano / año",
       "launch_discount_badge": "{{percent}} % de descuento",
-      "launch_discount_first_year": "{{percent}} % de descuento el primer año si te suscribes al plan anual antes del {{date}}",
-      "launch_discount_yearly": "{{percent}} % de descuento si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_first_year": "{{discount}} el primer año si te suscribes al plan anual antes del {{date}}",
+      "launch_discount_yearly": "{{discount}} si te suscribes al plan anual antes del {{date}}",
       "price_at_checkout": "Los miembros humanos activos y las invitaciones pendientes se cuentan al finalizar la compra. Stripe muestra el precio final por puesto y el total antes de pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Miembros ilimitados",
-        "pro_guests": "Hasta 5 invitados por miembro",
         "pro_autopilots": "1.000 ejecuciones de automatización por miembro al mes",
         "pro_app_calls": "500 llamadas a aplicaciones por miembro al mes",
         "pro_storage": "10 GB de almacenamiento de adjuntos por miembro",
         "pro_dashboard": "90 días de historial de analítica",
         "business_everything": "Todo lo incluido en Pro",
         "business_access": "Proyectos privados y acceso por miembro",
+        "business_guests": "Hasta 50 invitados gratis",
         "business_apps": "Cuentas de apps del equipo",
         "business_autopilots": "3.000 ejecuciones de automatización por miembro al mes",
         "business_app_calls": "1.500 llamadas a aplicaciones por miembro al mes",
         "business_storage": "100 GB de almacenamiento de adjuntos por miembro",
-        "business_dashboard": "365 días de historial de analítica"
+        "business_dashboard": "365 días de historial de analítica",
+        "business_secret_scanning": "Detección de secretos en comentarios"
       }
     },
     "management": {
@@ -242,7 +244,7 @@
     },
     "plan_change": {
       "upgrade_description": "Se aplica de inmediato. La diferencia del resto de este periodo de facturación se cobra ahora.",
-      "downgrade_description": "Se aplica de inmediato. La diferencia no utilizada se abona en tu próxima factura. La configuración de Business que ya tienes sigue funcionando, pero pasa a ser de solo lectura.",
+      "downgrade_description": "Se aplica de inmediato. La diferencia no utilizada se abona en tu próxima factura. La configuración de Business que ya tienes sigue funcionando; aún puedes quitar elementos, pero para añadir necesitas Business.",
       "seats": "Puestos",
       "charge_today": "Cobro de hoy",
       "credit": "Abono en la próxima factura",
@@ -298,7 +300,7 @@
     "go_to_app": "Ir a Multica"
   },
   "paid_feature": {
-    "read_only": "Solo lectura. Mejora el plan para editar.",
+    "read_only": "Aún puedes quitar, pero para añadir necesitas mejorar el plan.",
     "unavailable": "No está incluido en el plan de este espacio de trabajo.",
     "view_plans": "Ver planes",
     "locked_error": "No está incluido en el plan del espacio de trabajo. La configuración existente sigue funcionando; mejora el plan para añadir más.",
@@ -315,6 +317,10 @@
       "runtime_member_sharing": {
         "title": "Compartir un runtime con miembros concretos es una función de Business",
         "description": "\"Privado\" y \"Público\" siguen disponibles en todos los planes."
+      },
+      "skill_access_members": {
+        "title": "Limitar quién puede ver una skill es una función de Business",
+        "description": "\"Todos\" sigue disponible en todos los planes."
       }
     }
   },
@@ -354,7 +360,7 @@
       "description": "{{workspace}} ahora está en Free. No se eliminó nada.",
       "description_without_name": "Este espacio de trabajo ahora está en Free. No se eliminó nada.",
       "kept": "Los miembros, proyectos y ajustes que ya tienes se mantienen igual.",
-      "private_projects": "Los proyectos privados siguen siendo privados. Sus listas de acceso son de solo lectura hasta que actualices.",
+      "private_projects": "Los proyectos privados siguen siendo privados. Aún puedes quitar personas o hacerlos públicos; para añadir personas necesitas mejorar el plan.",
       "autopilot": "Las automatizaciones tienen {{limit}} ejecuciones al mes; este mes se usaron {{used}}.",
       "autopilot_paused": "Las automatizaciones tienen {{limit}} ejecuciones al mes y este mes se usaron {{used}}, así que están en pausa hasta el {{date}}.",
       "keep_free": "Seguir en Free",
@@ -377,14 +383,14 @@
     },
     "features": {
       "title": "Funciones de Business en tu prueba",
-      "description": "Cuando termine la prueba, no se eliminará ni se desactivará nada: la configuración existente seguirá activa en modo de solo lectura y no podrás añadir nuevas opciones.",
+      "description": "Cuando termine la prueba, no se eliminará ni se desactivará nada: la configuración existente seguirá funcionando y aún podrás quitarla, pero no podrás añadir nuevas opciones.",
       "private_projects": {
         "name": "Proyectos privados",
-        "after": "Siguen siendo privados después de la prueba. Sus listas de acceso pasan a solo lectura."
+        "after": "Siguen siendo privados después de la prueba. Puedes quitar personas, pero no añadirlas."
       },
       "guests": {
         "name": "Invitados",
-        "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Pro o Business."
+        "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Business."
       },
       "toggle": "¿Qué ocurre al finalizar la prueba?"
     }
@@ -400,8 +406,8 @@
     "unchanged_body": "Este espacio de trabajo funciona igual que antes.",
     "enforced_title": "Se aplican los límites de Free",
     "enforced_body": "Al superar un límite, cambia de plan para añadir más.",
-    "discount_title_first_year": "{{percent}} % de descuento el primer año",
-    "discount_title_yearly": "{{percent}} % de descuento",
+    "discount_title_first_year": "{{discount}} el primer año",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "En planes anuales, antes del {{date}}.",
     "view_plans": "Ver planes",
     "later": "Más tarde",
@@ -420,7 +426,9 @@
     "copy_title": "No se creó la subincidencia: no se pudieron copiar sus adjuntos de origen",
     "admin_body": "El almacenamiento de adjuntos está lleno ({{used}} / {{limit}}). Los adjuntos existentes no se ven afectados.",
     "admin_body_no_figures": "El almacenamiento de adjuntos está lleno. Los adjuntos existentes no se ven afectados.",
-    "member_body": "El almacenamiento de adjuntos está lleno. Pide a un administrador que actualice el plan o elimina los adjuntos que ya no necesites.",
+    "business_seats": "Cada puesto de pago añade {{storage}}. Los puestos que nadie usa no se renuevan, así que ese espacio extra termina en la renovación.",
+    "pro_seats": "También puedes añadir puestos: cada puesto de pago añade {{storage}}, y los que nadie usa no se renuevan.",
+    "member_body": "El almacenamiento de adjuntos está lleno. Pide más espacio a un administrador.",
     "dismiss": "Cerrar"
   },
   "autopilot_addon": {

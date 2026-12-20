@@ -38,7 +38,8 @@
       "continue_to_stripe": "Stripe に進む",
       "check_status": "状態を確認",
       "billing_and_invoices": "請求と領収書",
-      "compare_plans": "プランを比較"
+      "compare_plans": "プランを比較",
+      "compare_all_plans": "すべてのプランを比較"
     },
     "errors": {
       "action_title": "請求操作に失敗しました",
@@ -111,24 +112,25 @@
       "unit_price_year_monthly": "ユーザー席 1 席あたり月 {{price}}（年払い）",
       "unit_price_year": "ユーザー席 1 席あたり年 {{price}}",
       "launch_discount_badge": "{{percent}}% オフ",
-      "launch_discount_first_year": "{{date}}より前に年払いで申し込むと初年度 {{percent}}% オフ",
-      "launch_discount_yearly": "{{date}}より前に年払いで申し込むと {{percent}}% オフ",
+      "launch_discount_first_year": "{{date}}より前に年払いで申し込むと初年度 {{discount}}",
+      "launch_discount_yearly": "{{date}}より前に年払いで申し込むと {{discount}}",
       "price_at_checkout": "チェックアウト時にアクティブなメンバーと保留中の招待の数が集計されます。お支払い前に Stripe 画面で最終的なシート単価と合計金額を確認できます。",
       "recommended": "おすすめ",
       "features": {
         "pro_members": "メンバー数無制限",
-        "pro_guests": "メンバー 1 人あたり最大 5 人のゲスト",
         "pro_autopilots": "メンバー 1 人あたり毎月 1,000 回の自動化実行",
         "pro_app_calls": "メンバー 1 人あたり毎月 500 回のアプリ呼び出し",
         "pro_storage": "メンバー 1 人あたり 10 GB の添付ファイル容量",
         "pro_dashboard": "90 日間の分析履歴",
         "business_everything": "Pro のすべての機能",
         "business_access": "非公開プロジェクトとメンバー単位のアクセス設定",
+        "business_guests": "無料ゲスト最大 50 人",
         "business_apps": "チームのアプリアカウント",
         "business_autopilots": "メンバー 1 人あたり毎月 3,000 回の自動化実行",
         "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
         "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
-        "business_dashboard": "365 日間の分析履歴"
+        "business_dashboard": "365 日間の分析履歴",
+        "business_secret_scanning": "コメントのシークレットスキャン"
       }
     },
     "management": {
@@ -236,7 +238,7 @@
     },
     "plan_change": {
       "upgrade_description": "すぐに反映されます。現在の請求期間の残り分の差額を今すぐ請求します。",
-      "downgrade_description": "すぐに反映されます。未使用分の差額は次回の請求から差し引かれます。設定済みの Business の設定は引き続き有効ですが、読み取り専用になります。",
+      "downgrade_description": "すぐに反映されます。未使用分の差額は次回の請求から差し引かれます。設定済みの Business の設定は引き続き有効です。削除はできますが、追加するには Business が必要です。",
       "seats": "席数",
       "charge_today": "本日の請求額",
       "credit": "次回の請求から差し引く額",
@@ -292,7 +294,7 @@
     "go_to_app": "Multica を開く"
   },
   "paid_feature": {
-    "read_only": "読み取り専用です。編集するにはアップグレードしてください。",
+    "read_only": "削除はできますが、追加するにはアップグレードが必要です。",
     "unavailable": "このワークスペースのプランには含まれていません。",
     "view_plans": "プランを見る",
     "locked_error": "このワークスペースのプランには含まれていません。既存の設定はそのまま有効です。追加するにはアップグレードしてください。",
@@ -309,6 +311,10 @@
       "runtime_member_sharing": {
         "title": "ランタイムを特定のメンバーと共有するのは Business の機能です",
         "description": "\"非公開\" と \"公開\" は、どのプランでも使えます。"
+      },
+      "skill_access_members": {
+        "title": "スキルを閲覧できるユーザーを限定するのは Business の機能です",
+        "description": "\"全員\" は、どのプランでも使えます。"
       }
     }
   },
@@ -343,7 +349,7 @@
       "description": "{{workspace}} は Free に切り替わりました。データは削除されていません。",
       "description_without_name": "このワークスペースは Free に切り替わりました。データは削除されていません。",
       "kept": "既存のメンバー、プロジェクト、設定はそのまま残ります。",
-      "private_projects": "プライベートプロジェクトは非公開のままです。アクセスリストはアップグレードするまで読み取り専用です。",
+      "private_projects": "プライベートプロジェクトは非公開のままです。メンバーの削除や公開への切り替えはできますが、メンバーの追加にはアップグレードが必要です。",
       "autopilot": "自動化は月 {{limit}} 回まで。今月は {{used}} 回使用しました。",
       "autopilot_paused": "自動化は月 {{limit}} 回までで、今月は {{used}} 回使用したため、{{date}} まで一時停止しています。",
       "keep_free": "Free のまま使う",
@@ -365,14 +371,14 @@
     },
     "features": {
       "title": "トライアル中の Business 機能",
-      "description": "トライアル終了後もデータが削除されたり無効になったりすることはありません。既存の設定は読み取り専用として有効なまま残り、新規追加ができなくなります。",
+      "description": "トライアル終了後もデータが削除されたり無効になったりすることはありません。既存の設定は有効なまま残り、削除もできますが、新規追加はできなくなります。",
       "private_projects": {
         "name": "プライベートプロジェクト",
-        "after": "終了後も非公開のまま。アクセスリストは読み取り専用になります。"
+        "after": "終了後も非公開のまま。メンバーの削除はできますが、追加はできません。"
       },
       "guests": {
         "name": "ゲスト",
-        "after": "終了後も既存のゲストはアクセスを保持します。新しいゲストの招待には Pro または Business が必要です。"
+        "after": "終了後も既存のゲストはアクセスを保持します。新しいゲストの招待には Business が必要です。"
       },
       "toggle": "トライアル終了後の扱い"
     }
@@ -387,8 +393,8 @@
     "unchanged_body": "このワークスペースはこれまでどおり使えます。",
     "enforced_title": "Free の上限が適用されます",
     "enforced_body": "上限を超えたら、アップグレードすると追加できます。",
-    "discount_title_first_year": "初年度 {{percent}}% オフ",
-    "discount_title_yearly": "{{percent}}% オフ",
+    "discount_title_first_year": "初年度 {{discount}}",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "年払いプラン、{{date}}より前のお申し込みが対象です。",
     "view_plans": "プランを見る",
     "later": "あとで",
@@ -405,7 +411,9 @@
     "copy_title": "サブタスクは作成されませんでした：元の添付ファイルをコピーできません",
     "admin_body": "添付ファイルの保存容量が上限に達しました（{{used}} / {{limit}}）。既存の添付ファイルには影響しません。",
     "admin_body_no_figures": "添付ファイルの保存容量が上限に達しました。既存の添付ファイルには影響しません。",
-    "member_body": "添付ファイルの保存容量が上限に達しました。管理者にプランのアップグレードを依頼するか、不要な添付ファイルを削除してください。",
+    "business_seats": "有料の席を追加すると、1 席につき {{storage}} 増えます。誰も使っていない席は更新されないため、追加した容量は更新時に減ります。",
+    "pro_seats": "代わりに席を追加することもできます。1 席につき {{storage}} 増えますが、誰も使っていない席は更新されません。",
+    "member_body": "添付ファイルの保存容量が上限に達しました。管理者に容量の追加を依頼してください。",
     "dismiss": "閉じる"
   },
   "autopilot_addon": {

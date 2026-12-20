@@ -15,12 +15,6 @@ export {
   useViewStore,
   useViewStoreApi,
 } from "./view-store-context";
-export {
-  useIssuesScope,
-  useIssuesScopeStore,
-  type IssuesScope,
-  type IssuesScopePageKey,
-} from "./issues-scope-store";
 export { useCommentCollapseStore } from "./comment-collapse-store";
 export { useCommentBodyFoldStore } from "./comment-body-fold-store";
 export {
@@ -37,6 +31,10 @@ export {
   useResolvedExpandStore,
   selectExpandedResolved,
 } from "./resolved-expand-store";
+export {
+  useHandoffExpandStore,
+  selectExpandedHandoffs,
+} from "./handoff-expand-store";
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {

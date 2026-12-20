@@ -693,3 +693,12 @@ func TestHTTPErrorKeepsLargeStructuredBody(t *testing.T) {
 		t.Fatalf("code = %q, required = %d; want the full plan", got.Code, len(got.Plan.Required))
 	}
 }
+
+func TestReadDownloadLimit(t *testing.T) {
+	if data, err := readDownload(strings.NewReader("abcd"), 4); err != nil || string(data) != "abcd" {
+		t.Fatalf("at limit: data=%q err=%v", data, err)
+	}
+	if data, err := readDownload(strings.NewReader("abcde"), 4); err == nil || data != nil {
+		t.Fatalf("over limit: data=%q err=%v", data, err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -101,7 +102,7 @@ func createSleepTrigger(t *testing.T, ctx context.Context, pool *pgxpool.Pool, t
 	`, quoteIdent(functionName))); err != nil {
 		t.Fatalf("create sleep trigger function: %v", err)
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, pool, fmt.Sprintf(`
 		CREATE TRIGGER %s
 		BEFORE UPDATE OF status ON agent_task_queue
 		FOR EACH ROW
@@ -113,7 +114,9 @@ func createSleepTrigger(t *testing.T, ctx context.Context, pool *pgxpool.Pool, t
 
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
-		pool.Exec(cleanupCtx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", quoteIdent(triggerName)))
+		if err := testutil.ExecDDL(cleanupCtx, pool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", quoteIdent(triggerName))); err != nil {
+			t.Errorf("drop sleep trigger: %v", err)
+		}
 		pool.Exec(cleanupCtx, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", quoteIdent(functionName)))
 	})
 }
@@ -179,8 +182,8 @@ func createClaimCapacityFixture(t *testing.T, ctx context.Context, pool *pgxpool
 		pool.Exec(cleanupCtx, `DELETE FROM agent WHERE id = $1`, agentID)
 		pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 		pool.Exec(cleanupCtx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-		pool.Exec(cleanupCtx, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(cleanupCtx, testutil.DeleteUserByID, userID)
 	})
 
 	for i := 0; i < 2; i++ {

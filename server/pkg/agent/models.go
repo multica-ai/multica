@@ -130,8 +130,9 @@ type Catalog struct {
 	// effort metadata from a static fallback. Fallback remains true for older servers.
 	EffortDiscoveryIncomplete bool
 	// CLIThinkingLevels is the effort vocabulary the installed binary itself
-	// accepts, read from the binary (claude's `--help`) rather than from any
-	// model list. nil means it is unknown; a non-nil empty slice means the
+	// accepts, read from the binary (claude's `--help`, codex's version)
+	// rather than from any model list. nil means it is unknown or left to the
+	// binary to enforce per model; a non-nil empty slice means the
 	// binary has no effort flag at all.
 	//
 	// It is the one capability an unverified catalog still enforces: it
@@ -2351,13 +2352,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 					Data    json.RawMessage `json:"data"`
 				}
 				_ = json.Unmarshal(env.Error, &rpcErr)
-				detail := ""
-				if len(rpcErr.Data) > 0 && string(rpcErr.Data) != "null" {
-					if err := json.Unmarshal(rpcErr.Data, &detail); err != nil {
-						detail = strings.TrimSpace(string(rpcErr.Data))
-					}
-				}
-				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: detail}
+				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}
 			}
 			if len(env.Result) == 0 {
 				return nil, fmt.Errorf("response contained neither result nor error")

@@ -71,14 +71,14 @@ multica config show
 On macOS, if daemon logs say `connect: no route to host` while `curl -fsS <server-url>/health` succeeds from a terminal on the same Mac, collect both results from the same time window. Include how the daemon was launched (Desktop, login service, or terminal) and the macOS and daemon versions. The shell result only confirms connectivity for that shell process.
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> reports the server is not reachable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> reports the server is not reachable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-The CLI reachability probe GETs `<server-url>/health` and needs a 200. The backend serves this path. Current web releases forward `/health` to the backend, but older ones do not — a reverse proxy that forwards everything to such an older frontend returns 404, and the CLI concludes the server is down while the stack is healthy.
+`multica setup self-host` gives `GET <server-url>/health` two seconds, including redirects. The final response must be HTTP 200 with a JSON body of at most 4 KiB containing `"status":"ok"`. A sign-in page from a gateway can return 200 and still fail this check.
 
-Routing `/health` to the backend (port 8080) explicitly in your proxy works across all releases — both Caddy examples in the [self-host quickstart](/self-host-quickstart#remote-access) do this. Confirm with:
+Check the response from the computer running the CLI. If you get HTML or a 404, check that your proxy routes `/health` to the backend on port 8080, as in the [self-host quickstart](/self-host-quickstart#remote-access).
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>
@@ -108,7 +108,7 @@ multica --debug login
 </Tab>
 </Tabs>
 
-If that succeeds, set `GODEBUG=tlsmlkem=0` permanently for the user that runs the CLI and the daemon — on Windows, run `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` and open a new terminal — then restart the daemon or the desktop app. Raising `MULTICA_HTTP_TIMEOUT` does not help: it does not govern the handshake. The permanent fix is on the network side: update or reconfigure the device or software that drops split TLS handshakes.
+If that succeeds, run `multica config set disable_tls_mlkem true`, then restart the daemon or the desktop app. Every CLI command and the daemon, including a daemon started at login, then leave the post-quantum key share out, and the runs the daemon starts inherit `GODEBUG=tlsmlkem=0`. The setting belongs to one profile: for a named profile add `--profile <name>`, and for Desktop's built-in daemon add `--profile desktop-<host>`, matching its folder under `~/.multica/profiles/`. Every TLS connection those processes make, not only the ones to the Multica server, then uses classical key exchange only. A `GODEBUG` that already sets `tlsmlkem` takes precedence. Raising `MULTICA_HTTP_TIMEOUT` does not help: it does not govern the handshake. The permanent fix is on the network side: update or reconfigure the device or software that drops split TLS handshakes.
 
 </Accordion>
 <Accordion title={<>CLI fails with <code>x509: certificate signed by unknown authority</code></>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
@@ -273,26 +273,36 @@ With Docker Compose, the default `backend_uploads` volume stores local attachmen
 </Accordion>
 <Accordion title="Usage shows zero" id="usage-shows-zero" value="usage-shows-zero">
 
-The Usage page reads hourly rollups, not each run's raw usage. Check the raw data and the rollup table first:
+The dashboard reads hourly usage totals. Check whether raw and aggregated data exist, then check the scheduler and the queue.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-If `task_usage` has rows, the rollup table is empty, and the scheduler records show failures, first confirm all migrations have been applied; if migration 103 rejected the upgrade, see [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). You can also run one rollup by hand to separate SQL problems from scheduling problems:
+Each scheduled run recomputes up to six distinct hours per transaction. A `SUCCESS` can leave older hours queued. If `pending_before_watermark` is true, compare the next few runs. The watermark tracks how far the scheduler has read, and `drain_batches` counts extra batches after the first.
+
+If runs fail, check the recorded errors and confirm that migrations finished. See [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). To test the SQL directly, this optional call **writes** one batch at most.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-If the numbers look right after a manual run, the rollup function works and the problem is the backend's built-in scheduling; manual SQL only fills in one rollup and does not restore scheduling. Hourly rollups are executed by the backend's built-in scheduler — you do not need to configure pg_cron yourself.
+A zero result can also mean another writer holds the lock. A single call cannot diagnose the scheduler or clear a large backlog. The backend schedules this work every five minutes without `pg_cron`.
 
 </Accordion>
 <Accordion title="Migration 103 blocks an upgrade" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

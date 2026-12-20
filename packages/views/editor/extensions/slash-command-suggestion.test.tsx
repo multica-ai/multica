@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -383,7 +383,7 @@ describe("buildBuiltinCommandItems", () => {
     ]);
   });
 
-  it("merges matching quick actions, skills, and /note for a nonempty query", () => {
+  it("keeps / strictly to quick actions and built-in commands (skills moved to $)", () => {
     expect(buildBuiltinCommandItems(
       "no",
       [
@@ -393,35 +393,18 @@ describe("buildBuiltinCommandItems", () => {
       [{ id: "skill-1", name: "note-deploy", description: "Ship changes" }],
     )).toEqual([
       { id: "quick-action:qa-1", label: "notify", description: "Notify the team" },
-      { id: "skill:skill-1", label: "note-deploy", description: "Ship changes" },
       BUILTIN_COMMANDS[0],
     ]);
   });
 
-  it("ranks Issue skills by name and description within the shared item cap", () => {
-    const skills = [
-      ...Array.from({ length: 25 }, (_, index) => ({
-        id: `description-${index}`,
-        name: `skill-${index}`,
-        description: "Build a throwaway prototype",
-      })),
-      { id: "named", name: "wayfinder", description: "" },
-    ];
-    const result = buildBuiltinCommandItems("wa", [], skills);
-
-    expect(result).toHaveLength(20);
-    expect(result[0]?.id).toBe("skill:named");
-    expect(result.every((item) => item.id.startsWith("skill:"))).toBe(true);
-  });
-
-  it.each(["n", "no"])("reserves /note for query %j with 25 matching skills", (query) => {
-    const skills = Array.from({ length: 25 }, (_, index) => ({
-      id: `skill-${index}`,
-      name: `skill-${index}`,
-      description: "note",
+  it("reserves /note when quick actions exceed the shared item cap", () => {
+    const actions = Array.from({ length: 25 }, (_, index) => ({
+      id: `qa-${index}`,
+      name: `notify-${index}`,
+      description: "Send update",
     }));
 
-    const result = buildBuiltinCommandItems(query, [], skills);
+    const result = buildBuiltinCommandItems("no", actions);
     expect(result).toHaveLength(20);
     expect(result.at(-1)?.id).toBe("note");
   });
@@ -545,5 +528,48 @@ describe("builtin `/` menu — cached quick action content", () => {
       { type: "text", text: "/note " },
     ]);
     collapse.mockRestore();
+  });
+});
+
+describe("SlashCommandList selection and hover guard", () => {
+  it("resets selection to the first item when query changes and ignores stationary hover", () => {
+    const list: SlashCommandItem[] = [
+      { id: "s1", label: "deploy", description: "Ship changes" },
+      { id: "s2", label: "review", description: "Review code" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<SlashCommandListRef>();
+
+    const { container, rerender } = render(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="" command={command} />
+      </I18nWrapper>,
+    );
+
+    const selectedLabel = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.dataset.selected === "true",
+      )?.textContent ?? "";
+
+    const secondBtn = container.querySelectorAll<HTMLButtonElement>("button")[1]!;
+    fireEvent.mouseEnter(secondBtn, { clientX: 80, clientY: 90 });
+    fireEvent.mouseMove(secondBtn, { clientX: 80, clientY: 90 });
+    expect(selectedLabel()).toContain("/deploy");
+
+    // Genuine pointer move selects /review.
+    fireEvent.mouseMove(secondBtn, { clientX: 84, clientY: 90 });
+    expect(selectedLabel()).toContain("/review");
+
+    // Typing narrows the query and synchronously resets selection back to row 0.
+    rerender(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="d" command={command} />
+      </I18nWrapper>,
+    );
+    expect(selectedLabel()).toContain("/deploy");
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", label: "deploy" }));
   });
 });

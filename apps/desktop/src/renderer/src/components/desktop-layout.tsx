@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
@@ -36,7 +35,7 @@ import {
   useAppShell,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
-import { FloatingChat } from "@multica/views/chat";
+import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -63,7 +62,11 @@ import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
-import { UpdateNotification } from "./update-notification";
+import {
+  UpdatePromptCornerCard,
+  UpdatePromptProvider,
+  UpdateRailEntry,
+} from "./update-notification";
 import { WindowToolbar } from "./window-toolbar";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
@@ -412,12 +415,8 @@ function DesktopAppMenuBridge({
  * lets users inspect running tasks and jump straight to the corresponding tab.
  */
 function DesktopTrayTasksBridge({ slug }: { slug: string }) {
-  const queryClient = useQueryClient();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const { data: workspaces = [] } = useQuery(workspaceListOptions());
-  const workspacesRef = useRef(workspaces);
-  workspacesRef.current = workspaces;
   const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -433,37 +432,6 @@ function DesktopTrayTasksBridge({ slug }: { slug: string }) {
       unsubscribe?.();
     };
   }, []);
-
-  useEffect(() => {
-    return window.desktopAPI.onTrayCancelTask?.(({ requestId, taskId, workspaceSlug }) => {
-      let targetWorkspaceId: string | undefined;
-      if (workspaceSlug) {
-        const matched = workspacesRef.current.find((w) => w.slug === workspaceSlug);
-        if (!matched) {
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
-          return;
-        }
-        targetWorkspaceId = matched.id;
-      }
-      void api
-        .cancelTaskById(
-          taskId,
-          targetWorkspaceId ? { workspace: { workspaceId: targetWorkspaceId } } : undefined,
-        )
-        .then(() => {
-          const invalidateWsId = targetWorkspaceId || wsId;
-          if (invalidateWsId) {
-            void queryClient.invalidateQueries({
-              queryKey: agentTaskSnapshotOptions(invalidateWsId).queryKey,
-            });
-          }
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, true);
-        })
-        .catch(() => {
-          window.desktopAPI.reportTrayCancelTaskResult?.(requestId, false);
-        });
-    });
-  }, [queryClient, wsId]);
 
   const { data: snapshot = [] } = useQuery({
     ...agentTaskSnapshotOptions(wsId),
@@ -612,48 +580,51 @@ export function DesktopShell() {
             hasExternalTrigger
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
-            <AppShellProvider renderedPathname={renderedPathname}>
-              <ShellRouteDataPrefetch>
-                {slug && <GlobalShortcuts />}
-                {slug && (
-                  <DesktopAppMenuBridge
-                    slug={slug}
-                    onOpenDaemonLogs={() => setDaemonLogsOpen(true)}
-                  />
-                )}
-                {slug && <DesktopTrayTasksBridge slug={slug} />}
-                {slug && <WindowToolbar />}
-                {slug && (
-                  <AppRail
-                    topSlot={<RailTopSpacer />}
-                    footerSlot={<UpdateNotification />}
-                    // The card starts right under the top bar; the 7px
-                    // centres the workspace tile on its header band.
-                    className="hidden pt-[7px] md:flex"
-                  />
-                )}
-                {slug && <CompactNavSheet />}
-                {/* Right side: header + content card */}
-                <div className="flex flex-1 min-w-0 flex-col">
-                  <MainTopBar railMounted={Boolean(slug)} />
-                  <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
-                    {/* Same indicator, same anchor as web: DashboardLayout puts
-                        it at the top of the content column, and this is
-                        desktop's equivalent relative/overflow-hidden box.
-                        Desktop used to have no navigation feedback at all — a
-                        click just froze until the destination committed
-                        (MUL-6404). */}
-                    <NavigationProgress />
-                    {slug && <WorkspaceTrialNotices />}
-                    <TabContent />
-                    {slug && <FloatingChat />}
-                    {slug && <StarPrompt />}
-                    {slug && <WhatsNewDeck />}
-                  </MainCanvas>
-                  {slug && <AppBottomBar />}
-                </div>
-              </ShellRouteDataPrefetch>
-            </AppShellProvider>
+            <UpdatePromptProvider>
+              <AppShellProvider renderedPathname={renderedPathname}>
+                <ShellRouteDataPrefetch>
+                  {slug && <GlobalShortcuts />}
+                  {slug && (
+                    <DesktopAppMenuBridge
+                      slug={slug}
+                      onOpenDaemonLogs={() => setDaemonLogsOpen(true)}
+                    />
+                  )}
+                  {slug && <DesktopTrayTasksBridge slug={slug} />}
+                  {slug && <WindowToolbar />}
+                  {slug && (
+                    <AppRail
+                      topSlot={<RailTopSpacer />}
+                      footerSlot={<UpdateRailEntry />}
+                      // The card starts right under the top bar; the 7px
+                      // centres the workspace tile on its header band.
+                      className="hidden pt-[7px] md:flex"
+                    />
+                  )}
+                  {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
+                  {/* Right side: header + content card */}
+                  <div className="flex flex-1 min-w-0 flex-col">
+                    <MainTopBar railMounted={Boolean(slug)} />
+                    <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
+                      {/* Same indicator, same anchor as web: DashboardLayout puts
+                          it at the top of the content column, and this is
+                          desktop's equivalent relative/overflow-hidden box.
+                          Desktop used to have no navigation feedback at all — a
+                          click just froze until the destination committed
+                          (MUL-6404). */}
+                      <NavigationProgress />
+                      {slug && <WorkspaceTrialNotices />}
+                      <TabContent />
+                      {slug && <FloatingChat />}
+                      {slug && <UpdatePromptCornerCard />}
+                      {slug && <StarPrompt />}
+                      {slug && <WhatsNewDeck />}
+                    </MainCanvas>
+                    {slug && <AppBottomBar />}
+                  </div>
+                </ShellRouteDataPrefetch>
+              </AppShellProvider>
+            </UpdatePromptProvider>
           </SidebarProvider>
         </div>
         {slug && <ModalRegistry />}

@@ -41,6 +41,7 @@
     "changelog": "更新日志",
     "discord": "Discord",
     "star_on_github": "在 GitHub 上 Star",
+    "starred_on_github": "已在 GitHub 上 Star",
     "feedback": "反馈",
     "server_version": "服务器版本 {{version}}"
   },
@@ -71,7 +72,16 @@
     "star": "Star",
     "star_label": "在 GitHub 上给 Multica 点 Star",
     "later": "以后再说",
-    "close": "关闭"
+    "close": "关闭",
+    "title_agents_other": "你的智能体已完成 {{count}} 个任务",
+    "body_direct": "如果 Multica 帮上了忙，点一下即可在 GitHub 上为项目加星，让更多团队发现它。",
+    "body_fallback": "本机 gh 未能完成加星，可前往 GitHub 手动点星。",
+    "starring": "加星中...",
+    "open_github": "前往 GitHub",
+    "dont_ask_again": "不再提示",
+    "starred_title": "感谢支持，已为 Multica 点星",
+    "starred_body": "已通过本机 gh CLI 完成加星，无需跳转浏览器。",
+    "dismiss_failed": "保存设置失败，请重试。"
   },
   "workspace_loader": {
     "loading_workspace": "正在加载工作区...",
@@ -227,6 +237,7 @@
       "system": "跟随系统"
     },
     "mode": "模式",
+    "get_more_themes": "获取更多主题...",
     "appearance_settings": "外观设置",
     "language": "语言",
     "shortcuts": "快捷键"

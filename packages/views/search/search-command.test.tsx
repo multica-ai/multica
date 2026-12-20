@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
+import { configStore } from "@multica/core/config";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import {
   useCommandBarContextStore,
@@ -12,7 +13,7 @@ import {
   type CommandBarContext,
 } from "@multica/core/command-bar";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
-import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
+import { inboxUnreadSummaryOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -407,6 +408,7 @@ describe("SearchCommand", () => {
     mockTheme.current = "system";
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
     useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
+    configStore.getState().setThemeStoreEnabled(false);
     mockCommentCollapseAll.mockReset();
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
@@ -477,6 +479,7 @@ describe("SearchCommand", () => {
         "command:inbox-mark-all-read",
         "command:inbox-archive-all-read",
         "command:theme",
+        "command:cycle-page-width",
         "command:feedback",
       ]);
     });
@@ -623,6 +626,7 @@ describe("SearchCommand", () => {
     it("changes the mode through a submenu that marks the current mode and theme", async () => {
       const user = userEvent.setup();
       mockTheme.current = "dark";
+      configStore.getState().setThemeStoreEnabled(true);
       renderSearch();
       await user.type(input(), "theme");
       await user.click(await rowText("Change theme..."));
@@ -634,10 +638,7 @@ describe("SearchCommand", () => {
         "theme:dark",
         "theme:system",
         "color-theme:default",
-        "color-theme:pop",
-        "color-theme:github",
-        "color-theme:blueprint",
-        "color-theme:notion",
+        "theme-store:browse",
       ]);
       expect(screen.getByLabelText("Current mode").closest("[cmdk-item]")).toHaveAttribute("data-value", "theme:dark");
       expect(screen.getByLabelText("Current theme").closest("[cmdk-item]")).toHaveAttribute(
@@ -650,8 +651,28 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
+    it("opens the theme store from the theme submenu when enabled", async () => {
+      const user = userEvent.setup();
+      configStore.getState().setThemeStoreEnabled(true);
+      renderSearch();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await user.click(screen.getByText("Browse theme store..."));
+
+      expect(mockOpenModal).toHaveBeenCalledWith("theme-store");
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
     it("switches the colour theme from the theme submenu", async () => {
       const user = userEvent.setup();
+      useInstalledThemesStore.setState({
+        themes: [
+          { apiVersion: 1, id: "pop", name: "Pop", css: "" },
+          { apiVersion: 1, id: "github", name: "GitHub", css: "" },
+        ],
+        folders: {},
+        fromStore: { pop: "1.0.0", github: "1.0.0" },
+      });
       useAppearanceStore.setState({ theme: "github" });
       renderSearch();
       await user.type(input(), "主题");
@@ -1258,6 +1279,7 @@ describe("SearchCommand", () => {
         "command:context-issue:issue-copy-link",
         "command:context-issue:issue-subscribe",
         "command:context-issue:issue-pin",
+        "command:context-issue:issue-snooze",
         "command:context-issue:issue-copy-identifier",
         "command:context-issue:issue-fold-comments",
         "command:context-issue:issue-unfold-comments",
@@ -1277,6 +1299,103 @@ describe("SearchCommand", () => {
 
       await waitFor(() => expect(renderedValues()[0]).toBe("best:member:user-1"));
       expect(renderedValues()).not.toContain("best-action:assign");
+    });
+
+    it("filters the Snooze subpage by tomorrow/morning keywords including legacy '1 day'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 10, 16, 19, 15));
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "snooze");
+        await user.click(await rowText("Snooze"));
+
+        expect(renderedValues()).toEqual([
+          "snooze:hours_1",
+          "snooze:hours_3",
+          "snooze:tomorrow",
+          "snooze:next_week",
+          "snooze:next_month",
+          "snooze:custom",
+        ]);
+        await user.type(screen.getByRole("combobox"), "1 day");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow", "snooze:custom"]);
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "in 5 weeks");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
+        expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "monday");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
+        expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "mond");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "60 周后");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.getByRole("status")).toBeInTheDocument();
+        // Enter on an invalid query must stay in the input (not auto-open Custom),
+        // while ArrowDown + Enter still lets the user actively choose Custom.
+        await user.keyboard("{Enter}");
+        expect(mockOpenModal).not.toHaveBeenCalled();
+        await user.keyboard("{ArrowDown}{Enter}");
+        expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides the parse error when a snooze control action like 'cancel' matches", async () => {
+      queryData.set(JSON.stringify(snoozedInboxOptions("ws-test").queryKey), [
+        {
+          issue_id: issue.id,
+          item_id: "inbox-1",
+          snoozed_until: "2026-12-25T09:00:00Z",
+          standalone: true,
+        },
+      ]);
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "snooze");
+      await user.click(await rowText("Snooze"));
+
+      await user.type(screen.getByRole("combobox"), "cancel");
+      expect(renderedValues()).toEqual(["snooze:cancel", "snooze:custom"]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("parses natural language dates on the Due Date subpage and separates 'next week' from '7 days'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 23, 10, 0)); // Wednesday Dec 23
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "due date");
+        await user.click(await rowText("Set due date..."));
+        await user.type(screen.getByRole("combobox"), "friday");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-25")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "next week");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-28")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "7 days");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-30")).toBeInTheDocument();
+
+        // Bare "12月" is an incomplete Chinese date prefix, NOT "+12 months" (2027-12-23).
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "12月");
+        expect(renderedValues()).toEqual([]);
+        expect(screen.queryByText("2027-12-23")).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("hides issue commands once the page unregisters", () => {
@@ -2123,6 +2242,140 @@ describe("SearchCommand", () => {
       expect(itemClasses).toContain("data-selected:[&_svg_.icon-body]:fill-current");
       expect(itemClasses).not.toContain("rounded-md");
       expect(itemClasses).not.toContain("data-selected:bg-accent");
+    });
+
+    it("ranks Docs ahead of Projects on tied scores and caps liveIssueScore to top 3 rows (MUL-11002)", async () => {
+      const user = userEvent.setup();
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          {
+            id: "doc-1",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Team alpha handbook",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-10T00:00:00Z",
+          },
+        ],
+      });
+      api("searchProjects").mockResolvedValue({
+        projects: [
+          {
+            id: "proj-1",
+            workspace_id: "ws-test",
+            title: "Team alpha project",
+            description: null,
+            icon: null,
+            status: "planned",
+            priority: "none",
+            lead_type: null,
+            lead_id: null,
+            start_date: null,
+            due_date: null,
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-10T00:00:00Z",
+            issue_count: 0,
+            done_count: 0,
+            resource_count: 0,
+            match_source: "title",
+          },
+        ],
+      });
+      // Top 3 issues only match in description (score 10), while row #4 has a
+      // title prefix match (score 80). Scoring only the top 3 keeps Docs & Projects
+      // ahead of Issues instead of letting a stray tail row hoist Issues.
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          { ...makeIssue({ id: "i-1", identifier: "MUL-1", title: "Unrelated one" }), match_source: "description" },
+          { ...makeIssue({ id: "i-2", identifier: "MUL-2", title: "Unrelated two" }), match_source: "description" },
+          { ...makeIssue({ id: "i-3", identifier: "MUL-3", title: "Unrelated three" }), match_source: "description" },
+          { ...makeIssue({ id: "i-4", identifier: "MUL-4", title: "Alpha tail hit" }), match_source: "title" },
+        ],
+      });
+
+      renderSearch();
+      await user.type(input(), "alpha");
+
+      await waitFor(() => {
+        const values = renderedValues();
+        expect(values).toContain("doc:doc-1");
+        expect(values).toContain("project:proj-1");
+        expect(values).toContain("i-1");
+      });
+
+      const values = renderedValues();
+      expect(values.indexOf("doc:doc-1")).toBeLessThan(values.indexOf("project:proj-1"));
+      expect(values.indexOf("project:proj-1")).toBeLessThan(values.indexOf("i-1"));
+    });
+
+    it("keeps recent-visit doc boost intra-group without outranking equal-tier pages or context commands", async () => {
+      const user = userEvent.setup();
+      seed(docTreeOptions("ws-test"), {
+        folders: [],
+        docs: [
+          {
+            id: "doc-unvisited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues archive",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-10T00:00:00Z",
+          },
+          {
+            id: "doc-visited",
+            workspaceId: "ws-test",
+            folderId: null,
+            title: "Issues triage",
+            visibility: "workspace",
+            ownerId: null,
+            revision: 1,
+            versionCount: 1,
+            createdByType: "member",
+            createdById: ME,
+            updatedByType: "member",
+            updatedById: ME,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-09T00:00:00Z",
+          },
+        ],
+      });
+      useRecentVisitsStore.getState().recordVisit("ws-test", { type: "doc", id: "doc-visited" });
+
+      renderSearch();
+      // Both page:issues ("Issues") and doc:doc-visited ("Issues triage") are
+      // prefix matches (score 80): the +8 recent-visit boost must stay intra-group
+      // so the visited doc cannot leapfrog page:issues.
+      await user.type(input(), "issue");
+
+      await waitFor(() => {
+        const values = renderedValues();
+        expect(values).toContain("page:issues");
+        expect(values).toContain("doc:doc-visited");
+        expect(values).toContain("doc:doc-unvisited");
+      });
+
+      const values = renderedValues();
+      // Visited doc moves ahead of unvisited doc within the Docs group...
+      expect(values.indexOf("doc:doc-visited")).toBeLessThan(values.indexOf("doc:doc-unvisited"));
+      // ...but does not leak +8 across groups to outrank the exact/prefix-matched Pages group.
+      expect(values.indexOf("page:issues")).toBeLessThan(values.indexOf("doc:doc-visited"));
     });
   });
 });

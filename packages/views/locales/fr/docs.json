@@ -13,11 +13,7 @@
     "history": "Historique",
     "more": "Plus",
     "copy_link": "Copier le lien",
-    "open_folder": "Ouvrir le dossier",
-    "new_workspace_doc": "Nouveau document d'espace",
-    "new_workspace_folder": "Nouveau dossier d'espace",
-    "new_private_doc": "Nouveau document personnel",
-    "new_private_folder": "Nouveau dossier personnel"
+    "open_folder": "Ouvrir le dossier"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
@@ -62,8 +58,7 @@
     "section_workspace": "Espace de travail",
     "section_private": "Moi uniquement",
     "private_empty": "Documents privés visibles uniquement par vous",
-    "new_workspace_doc": "Nouveau document d'espace",
-    "new_private_doc": "Nouveau document personnel"
+    "new_in_section": "Nouveau dans {{section}}"
   },
   "editor": {
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
@@ -73,6 +68,7 @@
     "save_failed": "Non enregistré · Réessayer",
     "retry": "Réessayer",
     "conflict": "{{name}} a modifié le document. Votre brouillon est conservé. Rechargez pour continuer.",
+    "solo_long": "La co-édition en direct est désactivée au-delà de {{max}} caractères. Vous pouvez toujours modifier et enregistrer ce document.",
     "too_long": "Un document peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Les modifications ne sont pas enregistrées tant que vous ne l’avez pas raccourci.",
     "too_long_uncounted": "Un document peut contenir jusqu’à {{max}} caractères. Les modifications ne sont pas enregistrées tant que vous n’avez pas raccourci celui-ci.",
     "reload": "Recharger la dernière version",
@@ -123,7 +119,8 @@
     "errors": {
       "save": "Impossible de publier le commentaire",
       "delete": "Impossible de supprimer le commentaire",
-      "resolve": "Impossible de mettre à jour le commentaire"
+      "resolve": "Impossible de mettre à jour le commentaire",
+      "quote_limit": "Sélectionnez au maximum {{count}} caractères à la fois."
     },
     "run_waiting_retry": "En attente d'une nouvelle tentative"
   },

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -51,7 +51,7 @@ func newWorkspaceDeletePathFixture(t *testing.T, slugSuffix string) workspaceDel
 
 	victimSlug := "handler-tests-delete-paths-victim-" + slugSuffix
 	neighbourSlug := "handler-tests-delete-paths-neighbour-" + slugSuffix
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = ANY($1::text[])`,
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspacesWhere("slug = ANY($1::text[])"),
 		[]string{victimSlug, neighbourSlug})
 
 	newWorkspace := func(name, slug string) string {
@@ -62,7 +62,7 @@ INSERT INTO workspace (name, slug) VALUES ($1, $2) RETURNING id
 			t.Fatalf("create workspace %s: %v", slug, err)
 		}
 		t.Cleanup(func() {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, id)
 		})
 		return id
 	}
@@ -290,9 +290,9 @@ func TestDeleteWorkspace_CollectsTasksThroughEveryOwnershipPath(t *testing.T) {
 // rows), which still fills both 10-row keyset probes it runs first.
 func shrinkWorkspaceDeletePagesForTest(t *testing.T) {
 	t.Helper()
-	tasks, owners := workspaceDeleteTaskPageSize, workspaceDeleteOwnerPageSize
-	workspaceDeleteTaskPageSize, workspaceDeleteOwnerPageSize = 10, 5
-	t.Cleanup(func() { workspaceDeleteTaskPageSize, workspaceDeleteOwnerPageSize = tasks, owners })
+	tasks, owners := service.TaskDeletePageSize, workspaceDeleteOwnerPageSize
+	service.TaskDeletePageSize, workspaceDeleteOwnerPageSize = 10, 5
+	t.Cleanup(func() { service.TaskDeletePageSize, workspaceDeleteOwnerPageSize = tasks, owners })
 }
 
 // TestDeleteWorkspaceTasks_PagesPastTheBatchSize covers the bound itself: a
@@ -309,7 +309,7 @@ func TestDeleteWorkspaceTasks_PagesPastTheBatchSize(t *testing.T) {
 
 	// Two and a half batches on one agent, so the loop has to page and then
 	// see an empty page.
-	extraTasks := workspaceDeleteTaskPageSize*2 + workspaceDeleteTaskPageSize/2
+	extraTasks := service.TaskDeletePageSize*2 + service.TaskDeletePageSize/2
 	if _, err := testPool.Exec(ctx, `
 INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, completed_at)
 SELECT $1, $2, $3, 'completed', now() FROM generate_series(1, $4::int)
@@ -461,44 +461,6 @@ WHERE a.workspace_id = $1
 	}
 	if remaining != 0 {
 		t.Errorf("%d tasks survived; owners past the first page were not swept", remaining)
-	}
-}
-
-// TestSweepTasksForOwner_FailsClosedWhenTasksKeepArriving pins the behaviour that
-// makes the sweep safe without an application-wide enqueue protocol: if tasks keep
-// appearing for an owner that has already been swept, teardown refuses to commit
-// instead of leaving a half-cleaned tenant behind.
-//
-// The page function stands in for a broken fence — it keeps producing a task the
-// sweep cannot get rid of.
-func TestSweepTasksForOwner_FailsClosedWhenTasksKeepArriving(t *testing.T) {
-	ctx := context.Background()
-	owner := parseUUID("11111111-2222-3333-4444-555555555555")
-	stubTask := parseUUID("66666666-7777-8888-9999-aaaaaaaaaaaa")
-
-	// Faithful model of a broken fence: each pass finds one page of tasks and
-	// then reports the owner clean, so the next pass starts from the beginning
-	// and finds another one. Honours the page query's `id > cursor` contract, so
-	// the only thing that can stop this is the pass cap.
-	pages := 0
-	firstPage := func(_ context.Context, _ pgtype.UUID, _ int32) ([]pgtype.UUID, error) {
-		pages++
-		if pages > 100 {
-			t.Fatal("sweep did not stop; the pass cap is not working")
-		}
-		return []pgtype.UUID{stubTask}, nil
-	}
-	nextPage := func(context.Context, pgtype.UUID, pgtype.UUID, int32) ([]pgtype.UUID, error) {
-		return nil, nil
-	}
-	noop := func(context.Context, []pgtype.UUID) error { return nil }
-
-	err := sweepTasksForOwner(ctx, "agent", owner, firstPage, nextPage, noop, noop)
-	if err == nil {
-		t.Fatal("sweep succeeded while tasks kept arriving; teardown would commit a partial cleanup")
-	}
-	if !strings.Contains(err.Error(), "refusing to commit a partial teardown") {
-		t.Errorf("error = %v, want a fail-closed partial-teardown error", err)
 	}
 }
 

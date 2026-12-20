@@ -9,8 +9,8 @@ WHERE email = $1;
 -- name: GetUsersByIDs :many
 -- Batch lookup from the GLOBAL user table (not gated on membership, so departed
 -- members still render). Used to enrich attribution initiator / originator refs on
--- task responses without an N+1 (MUL-4302 §9). Returns only the display fields.
-SELECT id, name, email, avatar_url FROM "user"
+-- task responses without an N+1 (MUL-4302 §9). Returns display and Git identity fields.
+SELECT id, name, email, avatar_url, github_user_id, github_login, git_name, git_email FROM "user"
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: CreateUser :one
@@ -41,10 +41,38 @@ UPDATE "user" SET
         WHEN sqlc.narg('timezone')::text = ''    THEN NULL
         ELSE sqlc.narg('timezone')::text
     END,
+    git_name = CASE
+        WHEN sqlc.narg('git_name')::text IS NULL THEN git_name
+        WHEN sqlc.narg('git_name')::text = ''    THEN NULL
+        ELSE sqlc.narg('git_name')::text
+    END,
+    git_email = CASE
+        WHEN sqlc.narg('git_email')::text IS NULL THEN git_email
+        WHEN sqlc.narg('git_email')::text = ''    THEN NULL
+        ELSE sqlc.narg('git_email')::text
+    END,
     updated_at = now()
 WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: UpdateUserGitHubIdentity :one
+UPDATE "user" SET
+    github_user_id = $2,
+    github_login = $3,
+    updated_at = now()
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: ClearUserGitHubIdentity :one
+UPDATE "user" SET
+    github_user_id = NULL,
+    github_login = NULL,
+    updated_at = now()
+WHERE id = $1
   AND deleted_at IS NULL
 RETURNING *;
 
@@ -88,23 +116,29 @@ RETURNING *;
 -- name: ClaimStarPromptShowing :one
 -- Grants one showing of the star prompt, atomically, so two tabs or devices
 -- reacting to the same moment cannot both show it. No row comes back when the
--- user already starred, used up the showings, is inside the cooldown, or has
--- an account newer than the cutoff.
+-- user already starred, used up the showings, or is inside the cooldown.
 UPDATE "user" SET
     star_prompt_shown_count = star_prompt_shown_count + 1,
     star_prompt_last_shown_at = now()
 WHERE id = sqlc.arg('id')
   AND star_prompt_starred_at IS NULL
   AND star_prompt_shown_count < sqlc.arg('max_showings')::int
-  AND created_at <= sqlc.arg('created_before')::timestamptz
   AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= sqlc.arg('shown_before')::timestamptz)
 RETURNING *;
 
 -- name: MarkStarPromptStarred :one
--- Keeps the first click time; repeating the call is a no-op.
+-- Keeps the first confirmed star time; repeating the call is a no-op.
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
+RETURNING *;
+
+-- name: DismissStarPrompt :one
+-- Retires the prompt permanently without recording a confirmed GitHub star.
+UPDATE "user" SET
+    star_prompt_shown_count = GREATEST(star_prompt_shown_count, sqlc.arg('max_showings')::int),
+    star_prompt_last_shown_at = COALESCE(star_prompt_last_shown_at, now())
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: JoinCloudWaitlist :one
@@ -149,6 +183,10 @@ UPDATE "user" SET
     timezone = NULL,
     starter_content_state = NULL,
     whats_new_seen_version = NULL,
+    github_user_id = NULL,
+    github_login = NULL,
+    git_name = NULL,
+    git_email = NULL,
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL

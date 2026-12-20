@@ -11,7 +11,7 @@ Docs are organized into two sections in every workspace: **Workspace** (shared w
 
 ## Create and organize docs
 
-- Click the **+** button (**New**) at the top of the Docs sidebar to create a doc or folder under **Workspace** or **Only me**, or use the **+** button next to either section heading (or on a folder's row). A new doc opens right away with the cursor in its title.
+- Click the **+** button next to the **Workspace** or **Only me** section heading to create a doc or folder in that section, or use the **+** button on a folder's row to create a doc inside it. A new doc opens right away with the cursor in its title.
 - Type `/` in the body to insert a heading, list, checklist, quote, callout (Note, Tip, Important, Warning, or Caution), toggle (collapsible section), code block, Mermaid diagram, table, divider, image, or file. Use the handle beside a block to drag and reorder it, turn it into another block, duplicate it, or delete it, or press `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to move a block or list item from the keyboard. Code blocks include a searchable language picker (including `mermaid` and `html` previews), pasted or dropped images can be resized from either edge with an inline caption, and typing `#` searches and links an issue. Pasted or dropped images and files are uploaded as attachments.
 - To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it into the **Workspace** or **Only me** section root (crossing between sections asks for confirmation before changing visibility). On a private doc, click **Only me** in the top bar to pick a workspace destination and publish in one step. You can also use the **...** menu (or right-click) for **Move to...**, **Publish to workspace**, **Make private**, **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
 - Use the **Display settings** button in the Docs sidebar header to switch between **Team order (manual)** and local view sorts (**Name (A–Z)**, **Recently updated**, **Created date**), toggle **Show doc count**, or **Collapse all** / **Expand all**. Folder collapse state is remembered per workspace on your device, and `←` / `→` collapse or expand the focused folder.
@@ -26,23 +26,32 @@ Docs are organized into two sections in every workspace: **Workspace** (shared w
 
 How edits reach other people depends on your Multica server.
 
-With live co-editing, everyone in a doc sees each other's changes and cursors as they type. The top bar shows **Live**, next to the avatars of the people editing now. If the connection drops, it shows **Reconnecting...** and catches up once it is back. Self-hosted servers need the optional collab service for this; see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+With live co-editing, everyone in a doc sees each other's changes and cursors as they type. When other people or agents join the doc, the top bar shows their avatars; otherwise it stays quiet while connected. If the connection drops, it shows **Reconnecting...** and catches up once it is back. Self-hosted servers need the optional collab service for this; see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
 
 Without it, your edits save after a short pause and the top bar shows **Saving...** and then **Saved**. If someone else saved the doc while you were editing, Multica stops saving, keeps your draft, and shows who updated it. Click **Reload latest** to load their version. Your text stays available above the title under **Your saved draft**; copy over the parts you want to keep.
 
-A doc holds at most 65,536 characters, counted the same way for every language. A longer doc saved before this limit can still be edited and shortened, but not made longer, and it is edited without live co-editing until it is under the limit.
+A doc can contain up to 262,144 characters of Markdown. Live co-editing is available up to 65,536 characters. Above that, edits save after a pause and simultaneous edits can conflict. Older docs over 262,144 characters can still be edited or shortened without increasing their length.
 
 On a wide window, a doc with three or more headings shows its outline on the right. Click a heading to jump to it.
 
 ## Comment on a doc
 
-Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
+Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. A selection can be up to 4,000 characters. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
 
 - @-mention a member to notify them in their inbox. People who took part in a discussion are notified of new replies.
 - @-mention an agent to hand it work on the doc. It starts a run, replies in the discussion, and may edit the doc. As on issues, a reply with no mention goes to the agent you are answering, or to the agent that last took part. Squads cannot be mentioned in doc discussions.
 - **Resolve** a discussion once it is settled; **Reopen** brings it back. You can delete your own comments. Deleting the first comment of a discussion deletes the whole discussion.
 
 Agents can reply in a discussion, but only people can start, resolve, or delete one.
+
+## Create issues from a doc
+
+You can turn actionable items in a doc into tracked issues without leaving the page:
+
+- **From a checklist item**: hover an open, non-empty, unlinked checklist item (`- [ ]`) and click **Create issue** on the right edge. Creating the issue inserts a key-only issue prefix chip before the item while keeping your original task text.
+- **From selected text**: select a passage and click **Create issue** in the selection toolbar (next to **Comment**). Creating the issue replaces the selection with an issue chip.
+
+Both entry points open an inline popover prefilled with the title where you can set the status (`todo` or `backlog`) and assignee, or click **Full form** to open the full create dialog (for extra fields or to quote a long selection in the description). Every created issue includes a backlink to the originating doc in its description.
 
 ## History and recovery
 

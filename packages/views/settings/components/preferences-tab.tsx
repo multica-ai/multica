@@ -43,7 +43,6 @@ import {
   type ManualCreateField,
   type QuickCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 import { api } from "@multica/core/api";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
@@ -60,7 +59,7 @@ import {
 /**
  * Preferences on one page. The settings here are stored in three different
  * places — the account (language, timezone), this device (composer, chat,
- * opening issues, the Inbox's bar) and this device for the current workspace (create-dialog
+ * opening issues) and this device for the current workspace (create-dialog
  * fields) — so each section carries a scope badge instead of splitting them
  * into tabs. Theme, style and frame colour live on the Appearance page.
  * Changes apply immediately; only failures are announced.
@@ -89,6 +88,7 @@ export function PreferencesTab() {
           <StickyCommentBarRow />
           <RunningAgentReplyRow />
           <CommentImageLayoutRow />
+          <AutoFoldAgentHandoffsRow />
           <AutoFoldLongCommentsRow />
           <FloatingChatRow />
           <QuickChatAgentRow />
@@ -102,16 +102,6 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <IssueOpeningRow />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title={t(($) => $.preferences.inbox_title)}
-        scope="device"
-        anchor="inbox-bar"
-      >
-        <SettingsCard>
-          <InboxBarRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -258,6 +248,26 @@ function CommentImageLayoutRow() {
   );
 }
 
+function AutoFoldAgentHandoffsRow() {
+  const { t } = useT("settings");
+  const autoFold = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
+  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
+  const label = t(($) => $.preferences.auto_fold_agent_handoffs.title);
+  return (
+    <SettingsRow
+      anchor="auto-fold-agent-handoffs"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_agent_handoffs.hint)}
+    >
+      <Switch
+        checked={autoFold}
+        onCheckedChange={setAutoFold}
+        aria-label={label}
+      />
+    </SettingsRow>
+  );
+}
+
 function AutoFoldLongCommentsRow() {
   const { t } = useT("settings");
   const autoFold = useCommentComposerStore((s) => s.autoFoldLongComments);
@@ -305,29 +315,6 @@ function IssueOpeningRow() {
           ]}
         />
       </div>
-    </SettingsRow>
-  );
-}
-
-/**
- * The group floating over an issue opened in the Inbox. Off, the issue's
- * actions move to the header and the Inbox shortcuts keep working.
- */
-function InboxBarRow() {
-  const { t } = useT("settings");
-  const visible = useInboxBarStore((s) => s.visible);
-  const setVisible = useInboxBarStore((s) => s.setVisible);
-  return (
-    <SettingsRow
-      anchor="inbox-bar"
-      label={t(($) => $.preferences.inbox_bar.title)}
-      description={t(($) => $.preferences.inbox_bar.hint)}
-    >
-      <Switch
-        checked={visible}
-        onCheckedChange={(checked) => setVisible(checked)}
-        aria-label={t(($) => $.preferences.inbox_bar.title)}
-      />
     </SettingsRow>
   );
 }

@@ -113,6 +113,8 @@ func TestLocalDirectoryAssignmentAgentDefault(t *testing.T) {
 		{name: "foreign project binding", task: Task{AgentID: directoryTestAgentID, ProjectResources: ref(projectDirectory, "other-daemon")}, defaults: defaults},
 		{name: "non-directory project resource", task: Task{AgentID: directoryTestAgentID, ProjectResources: []ProjectResourceData{{ResourceType: "github_repo"}}}, defaults: defaults, want: directory},
 		{name: "coordinator", task: Task{AgentID: directoryTestAgentID, IsLeaderTask: true}, defaults: defaults},
+		{name: "quick create without project", task: Task{AgentID: directoryTestAgentID, QuickCreatePrompt: "File an issue"}, defaults: defaults},
+		{name: "quick create with project", task: Task{AgentID: directoryTestAgentID, QuickCreatePrompt: "File an issue", ProjectResources: ref(projectDirectory, daemonID)}, defaults: defaults},
 		{name: "malformed project binding", task: Task{AgentID: directoryTestAgentID, ProjectResources: []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: json.RawMessage(`{`)}}}, defaults: defaults, bad: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

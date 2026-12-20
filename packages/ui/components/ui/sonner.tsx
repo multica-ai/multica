@@ -2,7 +2,8 @@
 
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "@multica/ui/icons"
+import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon } from "@multica/ui/icons"
+import { Spinner } from "@multica/ui/components/ui/spinner"
 
 // Sonner's default gaps (24px, 16px on phones), measured from the safe area
 // rather than the screen edge so a toast never lands under a camera or the
@@ -45,7 +46,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
             <OctagonXIcon className="size-4 text-destructive" />
           ),
           loading: (
-            <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none text-brand" />
+            <Spinner className="size-4 text-brand" />
           ),
         }}
         style={

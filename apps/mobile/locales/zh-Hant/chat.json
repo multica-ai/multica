@@ -21,7 +21,8 @@
     "file_too_large_title": "檔案過大",
     "file_too_large_message": "檔案必須小於 100 MB。",
     "working": "AI 代理正在處理…",
-    "message": "訊息…"
+    "message": "訊息…",
+    "steer": "插話到目前執行"
   },
   "empty": {
     "greeting": "你好，我是 {{name}}",

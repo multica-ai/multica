@@ -251,34 +251,6 @@ func (q *Queries) DeleteChatAppBindingsByUser(ctx context.Context, userID pgtype
 	return err
 }
 
-const deleteChatAttachmentsBySession = `-- name: DeleteChatAttachmentsBySession :many
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url
-`
-
-// Files attached in a chat, returned so their stored objects can be removed
-// once the deletion commits.
-func (q *Queries) DeleteChatAttachmentsBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteChatAttachmentsBySession, chatSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deleteDaemonTokensByOwner = `-- name: DeleteDaemonTokensByOwner :many
 DELETE FROM daemon_token
 WHERE owner_id = $1
@@ -317,6 +289,35 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteMCPCallLogsByUser = `-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMCPCallLogsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPCallLogsByUser, userID)
+	return err
+}
+
+const deleteMCPOAuthDataByUser = `-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1
+`
+
+func (q *Queries) DeleteMCPOAuthDataByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPOAuthDataByUser, userID)
+	return err
 }
 
 const deletePersonalAccessTokensByUser = `-- name: DeletePersonalAccessTokensByUser :many
@@ -369,6 +370,9 @@ pinned_agents AS (
 ),
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1

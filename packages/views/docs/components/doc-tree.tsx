@@ -78,8 +78,6 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
@@ -121,6 +119,10 @@ import {
 } from "../../layout/panel-nav";
 import { TREE_ROW_BUTTON_CLASS } from "../../layout/panels/sidebar-tree";
 import { useDragClickGuard } from "../../layout/use-drag-click-guard";
+import {
+  createIssueDropAnimation,
+  ISSUE_DRAG_OVERLAY_CLASS,
+} from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
@@ -181,7 +183,7 @@ const FOLDER_LOCATED_CLASS =
   "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
 
 const DRAG_OVERLAY_CLASS =
-  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground shadow-menu ring-1 ring-surface-border";
+  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
 
 const DOC_SORTS: {
   value: DocTreeSort;
@@ -784,10 +786,17 @@ export function DocTree() {
     [folders, expandedSet],
   );
 
+  const skipDropAnimationRef = useRef(false);
+  const dropAnimation = useMemo(
+    () => createIssueDropAnimation(skipDropAnimationRef),
+    [],
+  );
+
   const onDragStart = useCallback(
     (event: DragStartEvent) => {
       const item = (event.active.data.current as { item?: Item } | undefined)?.item ?? null;
       if (!item) return;
+      skipDropAnimationRef.current = false;
       armClickGuard();
       const startEvent = event.activatorEvent;
       if (startEvent && "clientY" in startEvent && typeof startEvent.clientY === "number") {
@@ -813,6 +822,7 @@ export function DocTree() {
   );
 
   const onDragCancel = useCallback(() => {
+    skipDropAnimationRef.current = true;
     releaseClickGuard();
     clearSpringExpand();
     dragStartPointerYRef.current = null;
@@ -829,7 +839,10 @@ export function DocTree() {
       dragStartPointerYRef.current = null;
       setDragged(null);
       setDropIntent(null);
-      if (!activeItem || !intent) return;
+      if (!activeItem || !intent) {
+        skipDropAnimationRef.current = true;
+        return;
+      }
 
       const onError = (error: unknown) => {
         toast.error(error instanceof Error ? error.message : t(($) => $.errors.move));
@@ -840,6 +853,7 @@ export function DocTree() {
 
       if (intent.kind === "into") {
         if (sourceVis !== targetVis) {
+          skipDropAnimationRef.current = true;
           if (targetVis === "private" && !canReclaim(activeItem.item)) {
             toast.error(t(($) => $.errors.move));
             return;
@@ -877,7 +891,10 @@ export function DocTree() {
         targetId: intent.targetId,
         placement: intent.kind,
       });
-      if (!orderedIds) return;
+      if (!orderedIds) {
+        skipDropAnimationRef.current = true;
+        return;
+      }
       if (targetParentId) setFolderExpanded(targetParentId, true);
       if (sort !== "manual") setSort("manual");
       reorderTree
@@ -1235,6 +1252,36 @@ export function DocTree() {
     );
   };
 
+  const sectionAddMenu = (scope: DocVisibility, sectionLabel: string) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <IconButton
+            size="icon-xs"
+            label={t(($) => $.tree.new_in_section, { section: sectionLabel })}
+            tooltipSide="right"
+            className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
+          >
+            <Plus />
+          </IconButton>
+        }
+      />
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          disabled={creatingDoc}
+          onClick={() => handleNewDocInFolder(null, scope)}
+        >
+          <Plus />
+          {t(($) => $.actions.new_doc)}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => startNewFolder(null, scope)}>
+          <FolderPlus />
+          {t(($) => $.actions.new_folder)}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <>
       <PanelHeader
@@ -1251,56 +1298,6 @@ export function DocTree() {
           folderIds={allFolderIds}
           expandedCount={expandedExistingCount}
         />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <IconButton
-                label={t(($) => $.actions.new)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-              >
-                <Plus />
-              </IconButton>
-            }
-          />
-          <DropdownMenuContent align="end">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                {t(($) => $.tree.section_workspace)}
-              </DropdownMenuLabel>
-              <DropdownMenuItem
-                onClick={() => handleNewDocInFolder(null, "workspace")}
-              >
-                <Plus />
-                {t(($) => $.actions.new_doc)}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => startNewFolder(null, "workspace")}
-              >
-                <FolderPlus />
-                {t(($) => $.actions.new_folder)}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                {t(($) => $.tree.section_private)}
-              </DropdownMenuLabel>
-              <DropdownMenuItem
-                onClick={() => handleNewDocInFolder(null, "private")}
-              >
-                <Lock />
-                {t(($) => $.actions.new_private_doc)}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => startNewFolder(null, "private")}
-              >
-                <FolderPlus />
-                {t(($) => $.actions.new_private_folder)}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </PanelHeader>
       <PanelBody>
         <DndContext
@@ -1326,18 +1323,10 @@ export function DocTree() {
                 label={t(($) => $.tree.section_workspace)}
                 collapsed={workspaceCollapsed}
                 onCollapsedChange={setWorkspaceCollapsed}
-                action={
-                  <IconButton
-                    size="icon-xs"
-                    label={t(($) => $.tree.new_workspace_doc)}
-                    tooltipSide="right"
-                    disabled={creatingDoc}
-                    className="text-muted-foreground"
-                    onClick={() => handleNewDocInFolder(null, "workspace")}
-                  >
-                    <Plus />
-                  </IconButton>
-                }
+                action={sectionAddMenu(
+                  "workspace",
+                  t(($) => $.tree.section_workspace),
+                )}
               >
                 <ScopeDropZone
                   id={DOC_WORKSPACE_ROOT_DROP_ID}
@@ -1366,18 +1355,10 @@ export function DocTree() {
                 icon={<Lock className="size-3 shrink-0 text-faint-foreground" />}
                 collapsed={privateCollapsed}
                 onCollapsedChange={setPrivateCollapsed}
-                action={
-                  <IconButton
-                    size="icon-xs"
-                    label={t(($) => $.tree.new_private_doc)}
-                    tooltipSide="right"
-                    disabled={creatingDoc}
-                    className="text-muted-foreground"
-                    onClick={() => handleNewDocInFolder(null, "private")}
-                  >
-                    <Plus />
-                  </IconButton>
-                }
+                action={sectionAddMenu(
+                  "private",
+                  t(($) => $.tree.section_private),
+                )}
               >
                 <ScopeDropZone
                   id={DOC_PRIVATE_ROOT_DROP_ID}
@@ -1402,9 +1383,9 @@ export function DocTree() {
               </PanelSection>
             </>
           )}
-          <DragOverlay dropAnimation={null}>
+          <DragOverlay dropAnimation={dropAnimation}>
             {dragged && (
-              <div className={DRAG_OVERLAY_CLASS}>
+              <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
                 {dragged.kind === "folder" ? (
                   <Folder className="size-4 shrink-0 text-muted-foreground" />
                 ) : (

@@ -41,6 +41,7 @@
     "changelog": "Журнал изменений",
     "discord": "Discord",
     "star_on_github": "Поставить звезду на GitHub",
+    "starred_on_github": "Звезда на GitHub поставлена",
     "feedback": "Обратная связь",
     "server_version": "Версия сервера {{version}}"
   },
@@ -219,6 +220,7 @@
       "system": "Системная"
     },
     "mode": "Режим",
+    "get_more_themes": "Найти больше тем...",
     "appearance_settings": "Настройки внешнего вида",
     "language": "Язык",
     "shortcuts": "Сочетания клавиш"
@@ -293,7 +295,19 @@
     "star": "Star",
     "star_label": "Поставить звезду Multica на GitHub",
     "later": "Не сейчас",
-    "close": "Закрыть"
+    "close": "Закрыть",
+    "title_agents_one": "Ваши агенты выполнили {{count}} задачу",
+    "title_agents_few": "Ваши агенты выполнили {{count}} задачи",
+    "title_agents_many": "Ваши агенты выполнили {{count}} задач",
+    "title_agents_other": "Ваши агенты выполнили задач: {{count}}",
+    "body_direct": "Если Multica оказалась полезной, поставьте звезду на GitHub в один клик — так её найдут другие команды.",
+    "body_fallback": "Не удалось поставить звезду через локальный gh. Можно открыть GitHub напрямую.",
+    "starring": "Ставим звезду...",
+    "open_github": "Открыть GitHub",
+    "dont_ask_again": "Больше не показывать",
+    "starred_title": "Спасибо за звезду Multica",
+    "starred_body": "Звезда на GitHub поставлена через локальный gh CLI.",
+    "dismiss_failed": "Не удалось сохранить настройку. Попробуйте ещё раз."
   },
   "context_menu": {
     "cut": "Вырезать",

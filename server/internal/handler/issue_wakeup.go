@@ -432,8 +432,9 @@ func (h *Handler) DeleteIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// CheckInIssueWakeup ends a scheduled check silently: the calling run, which
-// the rule itself started, records a note instead of posting a comment.
+// CheckInIssueWakeup ends a scheduled check or repeating raw-event wakeup run
+// silently: the calling run, which the rule itself started, records a note
+// instead of posting a comment.
 func (h *Handler) CheckInIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {

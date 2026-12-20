@@ -38,7 +38,7 @@ import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
-import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type DeliveredSteer } from "./comment-runs";
+import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type CommentRunLog, type DeliveredSteer } from "./comment-runs";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
 
@@ -153,7 +153,7 @@ interface InlineCommentRunProps {
 
 export function InlineCommentRun(props: InlineCommentRunProps) {
   if (props.presentation === "header" && showCommentRunInHeader(props.run)) {
-    return <HeaderCommentRun run={props.run} viewState={props.viewState} />;
+    return <CommentRunLogButton run={props.run} viewState={props.viewState} />;
   }
   return <InlineCommentRunBody {...props} />;
 }
@@ -162,8 +162,12 @@ export function InlineCommentRun(props: InlineCommentRunProps) {
  * A replied run's log button in the comment header. The transcript, its
  * queries and the step builders mount only once the reader opens the log.
  */
-function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: InlineCommentRunState }) {
-  const { task } = run;
+export function CommentRunLogButton({ run, viewState, earlierOutput = false }: {
+  run: CommentRunLog;
+  viewState?: InlineCommentRunState;
+  /** An earlier comment from the run; only the run's own entry is a jump target. */
+  earlierOutput?: boolean;
+}) {
   const { t } = useT("issues");
   const [localFullLogOpen, setLocalFullLogOpen] = useState(false);
   const [localLogFromKeyboard, setLocalLogFromKeyboard] = useState(false);
@@ -176,7 +180,7 @@ function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: Inl
         setLocalLogFromKeyboard(event.detail === 0);
         setLocalFullLogOpen(true);
       };
-  return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
+  return <span className="inline-flex shrink-0" data-comment-actions data-run-id={earlierOutput ? undefined : run.task.id}>
     <Tooltip>
       <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
         className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
@@ -186,22 +190,23 @@ function HeaderCommentRun({ run, viewState }: { run: CommentRun; viewState?: Inl
       </Button>} />
       <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
     </Tooltip>
-    {fullLogOpen && <HeaderTranscriptDialog task={task} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
+    {fullLogOpen && <HeaderTranscriptDialog run={run} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
   </span>;
 }
 
-function HeaderTranscriptDialog({ task, logFromKeyboard, onOpenChange }: {
-  task: AgentTask;
+function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
+  run: CommentRunLog;
   logFromKeyboard: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const { task } = run;
   const active = isActiveCommentRun(task);
   const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return <AgentTranscriptDialog open onOpenChange={onOpenChange}
-    task={task} items={items} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
+    task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
     contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
       : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
@@ -277,7 +282,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
   const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
-    task={task} items={items} agentName={name} isLive={active} finalFocus={logFromKeyboard}
+    task={task} items={items} steers={steers} agentName={name} isLive={active} finalFocus={logFromKeyboard}
     contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
       : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>

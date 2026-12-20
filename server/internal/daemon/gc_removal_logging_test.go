@@ -39,8 +39,13 @@ func TestGC_RemovalLogsLifecycleReason(t *testing.T) {
 					http.NotFound(w, r)
 					return
 				}
-				if strings.Contains(r.URL.Path, "/workspaces/") {
+				if strings.HasSuffix(r.URL.Path, "/issues/gc-check") {
 					_ = json.NewEncoder(w).Encode(map[string]any{"issues": []IssueGCCheckResult{{ID: "issue", Found: true, Status: tc.status, UpdatedAt: time.Now().Add(-48 * time.Hour)}}})
+				} else if strings.Contains(r.URL.Path, "/workspaces/") {
+					result := func(id string) []GCCheckResult {
+						return []GCCheckResult{{ID: id, Found: true, Status: tc.status, UpdatedAt: time.Now().Add(-48 * time.Hour)}}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"chat_sessions": result("chat"), "autopilot_runs": result("run"), "tasks": result("task")})
 				} else {
 					_ = json.NewEncoder(w).Encode(map[string]any{"status": tc.status, "updated_at": time.Now().Add(-48 * time.Hour)})
 				}

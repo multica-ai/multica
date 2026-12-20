@@ -32,12 +32,15 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 	runtimeA := db.Runtime(t, "Runtime A", dbfx.Cols{
 		"workspace_id": wsA,
 		"owner_id":     db.UserID,
+		"runtime_mode": "local",
+		"daemon_id":    uuid.NewString(),
 		"visibility":   "private",
 		"custom_name":  "Original A",
 	})
 	agentA := db.Agent(t, "Owner Agent A", runtimeA, dbfx.Cols{
 		"workspace_id": wsA,
 		"owner_id":     db.UserID,
+		"runtime_mode": "local",
 	})
 	taskA := db.Task(t, agentA, dbfx.Cols{
 		"runtime_id":          runtimeA,
@@ -101,12 +104,16 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 		t.Fatalf("expected at least 15 /api/runtimes/{runtimeId} routes, found %d", len(runtimeRoutes))
 	}
 
+	restartID := strings.Repeat("a", 32)
+	restartBody := map[string]any{"instance_id": strings.Repeat("b", 32)}
 	routeBody := func(pattern string) any {
 		switch pattern {
 		case "/api/runtimes/{runtimeId}", "/api/runtimes/{runtimeId}/":
 			return map[string]any{"custom_name": "Hijacked B", "visibility": "public"}
 		case "/api/runtimes/{runtimeId}/update":
 			return map[string]any{"target_version": "9.9.9"}
+		case "/api/runtimes/{runtimeId}/restart":
+			return restartBody
 		case "/api/runtimes/{runtimeId}/local-skills/import":
 			return map[string]any{"skill_key": "x"}
 		case "/api/runtimes/{runtimeId}/unbind-agents-and-delete", "/api/runtimes/{runtimeId}/archive-agents-and-delete":
@@ -123,7 +130,9 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 			path := strings.NewReplacer(
 				"{runtimeId}", runtimeB,
 				"{updateId}", uuid.NewString(),
+				"{restartId}", restartID,
 				"{requestId}", uuid.NewString(),
+				"{tool}", "lark-cli",
 			).Replace(rt.pattern)
 			var body any
 			if rt.method == http.MethodPost || rt.method == http.MethodPatch {
@@ -151,6 +160,24 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 	}
 	if rec := call(tokenA, wsA, http.MethodPatch, "/api/runtimes/"+runtimeA, map[string]any{"custom_name": "Renamed A"}); rec.Code != http.StatusOK {
 		t.Fatalf("same-workspace task token PATCH: status %d, want 200: %s", rec.Code, rec.Body)
+	}
+
+	// Even the owner's own task cannot check, request or cancel a restart.
+	restart := "/api/runtimes/" + runtimeA + "/restart"
+	if rec := call(humanPAT, wsA, http.MethodGet, restart, nil); rec.Code != http.StatusOK {
+		t.Fatalf("owner GET restart: status %d, want 200: %s", rec.Code, rec.Body)
+	}
+	for _, route := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, restart, nil},
+		{http.MethodPost, restart, restartBody},
+		{http.MethodPost, restart + "/" + restartID + "/cancel", nil},
+	} {
+		if rec := call(tokenA, wsA, route.method, route.path, route.body); rec.Code != http.StatusForbidden {
+			t.Errorf("same-workspace task token %s %s: status %d, want 403: %s", route.method, route.path, rec.Code, rec.Body)
+		}
 	}
 
 	// Human PAT controls: allowed in workspace B, rejected when scoped to workspace A.

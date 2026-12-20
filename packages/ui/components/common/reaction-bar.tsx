@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
@@ -55,35 +55,49 @@ function ReactionBar({
   showPicker = true,
 }: ReactionBarProps) {
   const grouped = groupReactions(reactions, currentUserId);
-  // Track emojis seen on mount so only newly added reactions pop in.
-  const seenRef = useRef<Set<string> | null>(null);
-  if (seenRef.current === null) {
-    seenRef.current = new Set(grouped.map((g) => g.emoji));
-  }
+  // Only animate a brand-new pill when the user just added it from this bar.
+  // Async hydration (e.g. list-cache initialData followed by detail refetch)
+  // and vertical layout shifts above the bar (editor mount, scroll restore)
+  // must never animate pills or the emoji trigger.
+  const pendingAddedEmojiRef = useRef<string | null>(null);
+  const groupedRef = useRef(grouped);
+  groupedRef.current = grouped;
+
+  const handleToggle = useCallback(
+    (emoji: string) => {
+      const exists = groupedRef.current.some((g) => g.emoji === emoji);
+      pendingAddedEmojiRef.current = exists ? null : emoji;
+      onToggle(emoji);
+    },
+    [onToggle],
+  );
+
+  const pendingEmoji = pendingAddedEmojiRef.current;
   useEffect(() => {
-    const next = new Set(grouped.map((g) => g.emoji));
-    seenRef.current = next;
-  });
+    if (pendingEmoji && grouped.some((g) => g.emoji === pendingEmoji)) {
+      pendingAddedEmojiRef.current = null;
+    }
+  }, [grouped, pendingEmoji]);
 
   if (!showPicker && grouped.length === 0) return null;
 
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       {grouped.map((g) => {
-        const isNew = !seenRef.current?.has(g.emoji);
+        const justAdded = g.emoji === pendingEmoji;
         return (
           <Tooltip key={g.emoji}>
             <TooltipTrigger
               render={
                 <button
                   type="button"
-                  onClick={() => onToggle(g.emoji)}
+                  onClick={() => handleToggle(g.emoji)}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-caption transition-[background-color,border-color,color,scale] duration-100 ease-ui-out hover:bg-brand/15 active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100",
                     g.reacted
                       ? "border-brand/30 bg-brand/8 text-brand"
                       : "border-brand/10 bg-brand/4 text-muted-foreground",
-                    isNew && "animate-in fade-in zoom-in-95 duration-150 ease-ui-out motion-reduce:animate-none",
+                    justAdded && "animate-in fade-in-0 zoom-in-95 duration-150 ease-ui-out motion-reduce:animate-none",
                   )}
                 >
                   <span>{g.emoji}</span>
@@ -97,7 +111,7 @@ function ReactionBar({
           </Tooltip>
         );
       })}
-      {showPicker && <QuickEmojiPicker onSelect={onToggle} />}
+      {showPicker && <QuickEmojiPicker onSelect={handleToggle} />}
     </div>
   );
 }

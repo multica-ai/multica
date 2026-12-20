@@ -466,6 +466,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           suppressAgentIds: pending.suppressAgentIds,
           steerTaskIds: pending.steerTaskIds,
           clientId,
+          idempotencyKey: pending.idempotencyKey,
           authorId: userId,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
