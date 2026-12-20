@@ -1865,4 +1865,34 @@ describe("useRealtimeSync — scoped and coalesced commentTriggerPreview refresh
       unsubB();
     }
   });
+
+  it("refreshes open comment trigger previews when an agent is archived or restored, even though its chat cancellations carry no issue_id", async () => {
+    const { emit } = mountRealtime();
+    const keyA = [...issueKeys.commentTriggerPreview("issue-a"), "sig-a"] as const;
+    const fnA = vi.fn(async () => ({ triggers: [] }));
+    qc.setQueryData(keyA, { triggers: [] });
+    const unsubA = new QueryObserver(qc, { queryKey: keyA, queryFn: fnA }).subscribe(() => {});
+
+    try {
+      // Archive cancellation event for a chat task: empty issue_id, chat scope.
+      emit("task:cancelled", { task_id: "t-chat", agent_id: "agent-1", issue_id: "", chat_session_id: "chat-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnA).not.toHaveBeenCalled();
+
+      // agent:status fires on every run start/end and must not refresh previews.
+      emit("agent:status", { agent_id: "agent-1", status: "idle" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnA).not.toHaveBeenCalled();
+
+      emit("agent:archived", { agent_id: "agent-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(1);
+
+      emit("agent:restored", { agent_id: "agent-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubA();
+    }
+  });
 });
