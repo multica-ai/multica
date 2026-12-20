@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,75 +10,190 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+type resolvedChatTurnTarget struct {
+	project   db.Project
+	session   db.ChatSession
+	leadAgent db.Agent
+	principal pgtype.UUID
+}
+
+// resolveChatTurnTarget verifies every rollout, target-binding, readiness,
+// invocation, and private-project invariant for an autopilot whose
+// execution_mode is "chat_turn":
+//  1. Workspace flag `project_workbench_v0` must be enabled.
+//  2. The autopilot must target a non-archived project with an active main chat
+//     session (`is_project_main = true`, matching `project.chat_session_id` and
+//     `session.project_id = project.id`); ordinary chat sessions are rejected.
+//  3. Readiness, invocation authorization, and private-project visibility are
+//     checked against the project's ACTUAL current Lead Agent (`session.agent_id`)
+//     and the resolved human principal (never falling back to session.creator_id).
+func (s *AutopilotService) resolveChatTurnTarget(
+	ctx context.Context,
+	ap db.Autopilot,
+	actorUserID pgtype.UUID,
+	triggerID pgtype.UUID,
+) (resolvedChatTurnTarget, *errDispatchSkipped, error) {
+	var out resolvedChatTurnTarget
+
+	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+		WorkspaceID: util.UUIDToString(ap.WorkspaceID),
+	})
+	var ff *featureflag.Service
+	if s.TaskSvc != nil {
+		ff = s.TaskSvc.FeatureFlags
+	}
+	if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, ff) {
+		return out, &errDispatchSkipped{
+			reason: "project workbench is not enabled for this workspace",
+			code:   dispatch.ReasonTargetUnavailable,
+		}, nil
+	}
+
+	if !ap.ProjectID.Valid {
+		return out, &errDispatchSkipped{
+			reason: formatAdmissionReason(ap, "chat_turn requires a project with an active Lead Agent main chat"),
+			code:   dispatch.ReasonTargetUnavailable,
+		}, nil
+	}
+
+	project, err := s.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          ap.ProjectID,
+		WorkspaceID: ap.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, &errDispatchSkipped{
+				reason: formatAdmissionReason(ap, "target project no longer exists"),
+				code:   dispatch.ReasonTargetUnavailable,
+			}, nil
+		}
+		return out, nil, fmt.Errorf("load target project for chat_turn: %w", err)
+	}
+	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
+		return out, &errDispatchSkipped{
+			reason: formatAdmissionReason(ap, "target project has no active main chat"),
+			code:   dispatch.ReasonTargetUnavailable,
+		}, nil
+	}
+	if ap.TargetChatSessionID.Valid && ap.TargetChatSessionID != project.ChatSessionID {
+		return out, &errDispatchSkipped{
+			reason: formatAdmissionReason(ap, "target_chat_session_id does not match the project's main chat session"),
+			code:   dispatch.ReasonTargetUnavailable,
+		}, nil
+	}
+
+	session, err := s.Queries.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{
+		ID:          project.ChatSessionID,
+		WorkspaceID: ap.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, &errDispatchSkipped{
+				reason: formatAdmissionReason(ap, "target chat session no longer exists"),
+				code:   dispatch.ReasonTargetUnavailable,
+			}, nil
+		}
+		return out, nil, fmt.Errorf("load target chat session: %w", err)
+	}
+	if !session.IsProjectMain || session.Status != "active" || session.ProjectID != project.ID {
+		return out, &errDispatchSkipped{
+			reason: formatAdmissionReason(ap, "target chat session is not an active project main chat"),
+			code:   dispatch.ReasonTargetUnavailable,
+		}, nil
+	}
+
+	principal := actorUserID
+	if !principal.Valid {
+		principal = ResolveAutopilotTriggerPrincipal(ctx, s.Queries, triggerID, ap.ID, ap.WorkspaceID)
+	}
+	if !principal.Valid || session.CreatorID != principal {
+		return out, &errDispatchSkipped{
+			reason: "only the owner of this project's main chat may dispatch chat_turn turns into it",
+			code:   dispatch.ReasonInvocationNotAllowed,
+		}, nil
+	}
+
+	leadAgent, err := s.Queries.GetAgent(ctx, session.AgentID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, &errDispatchSkipped{
+				reason: formatAdmissionReason(ap, "project Lead Agent no longer exists"),
+				code:   dispatch.ReasonTargetUnavailable,
+			}, nil
+		}
+		return out, nil, fmt.Errorf("load project Lead Agent: %w", err)
+	}
+
+	verdict, err := AgentReadiness(ctx, s.runtimeLookup(), leadAgent)
+	if err != nil {
+		return out, nil, fmt.Errorf("check Lead Agent readiness: %w", err)
+	}
+	if !verdict.Ready() {
+		return out, &errDispatchSkipped{
+			reason: formatAdmissionReason(ap, verdict.Detail),
+			code:   verdict.Reason,
+		}, nil
+	}
+
+	if !s.autopilotAdmitInvoke(ctx, ap, leadAgent, actorUserID, triggerID) {
+		if actorUserID.Valid {
+			return out, &errDispatchSkipped{
+				reason: "you are not allowed to invoke this project's Lead Agent",
+				code:   dispatch.ReasonInvocationNotAllowed,
+			}, nil
+		}
+		if !triggerID.Valid {
+			return out, &errDispatchSkipped{
+				reason: "this dispatch resolved no authorizing human and carries no trigger to resolve one from",
+				code:   dispatch.ReasonInvocationNotAllowed,
+			}, nil
+		}
+		return out, &errDispatchSkipped{
+			reason: "this trigger's owner lacks access to the project's Lead Agent, or the trigger records no owner",
+			code:   dispatch.ReasonInvocationNotAllowed,
+		}, nil
+	}
+
+	if err := guardRunProjectsAccess(ctx, s.TaskSvc.Queries, ap.WorkspaceID, leadAgent, principal, leadAgent.OwnerID, project.ID); err != nil {
+		if errors.Is(err, ErrProjectAccessDenied) {
+			return out, &errDispatchSkipped{
+				reason: "the person this run acts for or the project's Lead Agent owner cannot access the private project",
+				code:   dispatch.ReasonProjectAccessBlocked,
+			}, nil
+		}
+		return out, nil, fmt.Errorf("check chat_turn private project access: %w", err)
+	}
+
+	out.project = project
+	out.session = session
+	out.leadAgent = leadAgent
+	out.principal = principal
+	return out, nil, nil
+}
 
 // dispatchChatTurn executes an autopilot whose execution_mode is "chat_turn",
 // delivering a scheduled or webhook check-in directly into the target Project's
-// main chat session (or an explicit target_chat_session_id). It reuses the
-// wakeup-backed silent check-in path so quiet checks leave zero noise in chat.
+// main chat session. The task carries autopilot_run_id so completion (including
+// silent no-text completion), failure, and cancellation all settle autopilot_run.
 func (s *AutopilotService) dispatchChatTurn(
 	ctx context.Context,
 	ap db.Autopilot,
 	run *db.AutopilotRun,
 	actorUserID pgtype.UUID,
 ) error {
-	targetChatID := ap.TargetChatSessionID
-	if !targetChatID.Valid && ap.ProjectID.Valid {
-		project, err := s.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
-			ID:          ap.ProjectID,
-			WorkspaceID: ap.WorkspaceID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target project no longer exists"), code: dispatch.ReasonTargetUnavailable}
-			}
-			return fmt.Errorf("load target project for chat_turn: %w", err)
-		}
-		if project.ArchivedAt.Valid || !project.ChatSessionID.Valid {
-			return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target project has no active main chat"), code: dispatch.ReasonTargetUnavailable}
-		}
-		targetChatID = project.ChatSessionID
-	}
-	if !targetChatID.Valid {
-		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "chat_turn requires a target_chat_session_id or project with a Lead Agent chat"), code: dispatch.ReasonTargetUnavailable}
-	}
-
-	session, err := s.Queries.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{
-		ID:          targetChatID,
-		WorkspaceID: ap.WorkspaceID,
-	})
+	target, skipped, err := s.resolveChatTurnTarget(ctx, ap, actorUserID, run.TriggerID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target chat session no longer exists"), code: dispatch.ReasonTargetUnavailable}
-		}
-		return fmt.Errorf("load target chat session: %w", err)
+		return err
 	}
-	if session.Status != "active" {
-		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target chat session is archived"), code: dispatch.ReasonTargetUnavailable}
-	}
-
-	agent, err := s.Queries.GetAgent(ctx, session.AgentID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &errDispatchSkipped{reason: formatAdmissionReason(ap, "chat session agent no longer exists"), code: dispatch.ReasonTargetUnavailable}
-		}
-		return fmt.Errorf("load chat session agent: %w", err)
-	}
-	verdict, err := AgentReadiness(ctx, s.runtimeLookup(), agent)
-	if err != nil {
-		return fmt.Errorf("check agent readiness: %w", err)
-	}
-	if !verdict.Ready() {
-		return &errDispatchSkipped{reason: formatAdmissionReason(ap, verdict.Detail), code: verdict.Reason}
-	}
-
-	requesterID := actorUserID
-	if !requesterID.Valid {
-		requesterID = ResolveAutopilotTriggerPrincipal(ctx, s.Queries, run.TriggerID, ap.ID, ap.WorkspaceID)
-	}
-	if !requesterID.Valid {
-		requesterID = session.CreatorID
+	if skipped != nil {
+		return skipped
 	}
 
 	var b strings.Builder
@@ -86,7 +202,13 @@ func (s *AutopilotService) dispatchChatTurn(
 		b.WriteString(desc)
 		b.WriteString("\n")
 	}
-	b.WriteString("\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end silently via `multica chat wakeup checkin` so the chat stays quiet.")
+	b.WriteString("\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end the turn with no text output so the chat stays quiet.")
+
+	ctxMeta, _ := json.Marshal(map[string]any{
+		"autopilot_chat_turn": true,
+		"autopilot_id":        util.UUIDToString(ap.ID),
+		"project_id":          util.UUIDToString(target.project.ID),
+	})
 
 	tx, err := s.TaskSvc.TxStarter.Begin(ctx)
 	if err != nil {
@@ -95,10 +217,29 @@ func (s *AutopilotService) dispatchChatTurn(
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
 
+	// Re-verify the project's current main session and Lead Agent inside the
+	// enqueue transaction so a concurrent Lead swap or archive cannot route
+	// the turn to an unauthorized agent.
+	lockedSession, err := qtx.LockChatSessionForEnqueue(ctx, target.session.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target chat session no longer exists"), code: dispatch.ReasonTargetUnavailable}
+	}
+	if err != nil {
+		return fmt.Errorf("lock chat_turn session: %w", err)
+	}
+	if !lockedSession.IsProjectMain || lockedSession.Status != "active" || lockedSession.ProjectID != target.project.ID {
+		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "target chat session is not an active project main chat"), code: dispatch.ReasonTargetUnavailable}
+	}
+	if lockedSession.AgentID != target.leadAgent.ID {
+		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "project Lead Agent changed during dispatch"), code: dispatch.ReasonTargetUnavailable}
+	}
+
 	task, err := s.TaskSvc.EnqueueAutomatedChatTurnTx(ctx, qtx, AutomatedChatTurnParams{
-		ChatSessionID:  session.ID,
-		RequesterID:    requesterID,
+		ChatSessionID:  lockedSession.ID,
+		RequesterID:    target.principal,
 		Content:        b.String(),
+		MessageKind:    protocol.ChatMessageKindProjectCheckin,
+		TaskContext:    ctxMeta,
 		AutopilotRunID: run.ID,
 		Priority:       0,
 	})

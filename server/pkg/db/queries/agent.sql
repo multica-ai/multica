@@ -1556,6 +1556,10 @@ LIMIT 1;
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE chat_session_id = sqlc.arg('chat_session_id')
   AND (
+    sqlc.narg('agent_id')::uuid IS NULL
+    OR agent_id = sqlc.narg('agent_id')::uuid
+  )
+  AND (
     sqlc.narg('channel_context_revision')::bigint IS NULL
     OR COALESCE(channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
   )

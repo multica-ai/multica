@@ -43,6 +43,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if session.Status != "active" {
 		return db.AgentTaskQueue{}, ErrChatSessionArchived
 	}
+	if session.AgentID != w.AgentID {
+		return db.AgentTaskQueue{}, errChatWakeupForbidden
+	}
 	agent, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
@@ -223,6 +226,7 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 		TriggerEvidenceKind:  prepared.attrEvidenceKind,
 		TriggerEvidenceRefID: session.ID,
 		Context:              params.TaskContext,
+		AutopilotRunID:       params.AutopilotRunID,
 	})
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create automated chat task: %w", err)

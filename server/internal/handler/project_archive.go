@@ -84,6 +84,7 @@ func (h *Handler) projectResponseWithCounts(ctx context.Context, project db.Proj
 	resp := projectToResponse(project)
 	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
+	h.fillProjectChatOwner(ctx, &resp, project)
 	return resp
 }
 

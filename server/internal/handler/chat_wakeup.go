@@ -10,7 +10,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -135,6 +137,13 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 		writeError(w, http.StatusInternalServerError, "failed to list chat wakeups")
 		return
 	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	viewerHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	viewerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
+	agentOwners := make(map[pgtype.UUID]pgtype.UUID)
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
 		item := chatWakeupToResponse(db.ChatWakeup{
@@ -149,13 +158,55 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		if row.Status == "active" && row.Kind == "condition" && len(row.Condition) > 0 {
-			if progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), row.WorkspaceID, row.Condition); err == nil && progress != nil {
-				item.Progress = progress
+			ownerID, cached := agentOwners[row.AgentID]
+			if !cached {
+				if ag, agErr := h.Queries.GetAgent(r.Context(), row.AgentID); agErr == nil {
+					ownerID = ag.OwnerID
+				}
+				agentOwners[row.AgentID] = ownerID
+			}
+			principals := []pgtype.UUID{row.RequesterID, ownerID}
+			if viewerUUID.Valid && r.Header.Get("X-Actor-Source") != "task_token" {
+				principals = append(principals, viewerUUID)
+			}
+			if progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), row.WorkspaceID, row.Condition, principals...); err == nil && progress != nil {
+				// Also respect caller-resolved hidden projects (covers agent runs via task tokens).
+				if viewerHidden.Empty() || h.wakeupProgressVisibleTo(r.Context(), row.WorkspaceID, row.Condition, viewerHidden) {
+					item.Progress = progress
+				}
 			}
 		}
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) wakeupProgressVisibleTo(ctx context.Context, workspaceID pgtype.UUID, rawCondition []byte, hidden projectaccess.Hidden) bool {
+	if hidden.Empty() {
+		return true
+	}
+	var c service.ChatWakeupCondition
+	if json.Unmarshal(rawCondition, &c) != nil {
+		return false
+	}
+	ids := c.IssueIDs
+	if c.Type == "issue" && c.IssueID != "" {
+		ids = []string{c.IssueID}
+	}
+	for _, rawID := range ids {
+		id, err := util.ParseUUID(rawID)
+		if err != nil {
+			continue
+		}
+		issue, err := h.Queries.GetIssue(ctx, id)
+		if err != nil || issue.WorkspaceID != workspaceID {
+			continue
+		}
+		if issue.ProjectID.Valid && !hidden.CanSeeProject(issue.ProjectID) {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- Agent endpoints: the calling chat turn's own conversation ----
@@ -396,7 +447,8 @@ func (h *Handler) FireChatSessionWakeup(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	fired, err := h.chatWakeups().WakeNow(r.Context(), sessionID, id)
+	callerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
+	fired, err := h.chatWakeups().WakeNow(r.Context(), sessionID, id, callerUUID)
 	if err != nil {
 		chatWakeupError(w, err)
 		return

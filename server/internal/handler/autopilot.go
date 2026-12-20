@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -948,6 +949,16 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, wsUUID, projectID, targetChatSessionID)
+		if !ok {
+			return
+		}
+		targetChatSessionID = resolvedTarget
+	} else if targetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	}
 
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
 		WorkspaceID:         wsUUID,
@@ -1258,13 +1269,30 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if req.Status != nil {
 		nextStatus = *req.Status
 	}
+	nextExecutionMode := prev.ExecutionMode
+	if req.ExecutionMode != nil {
+		nextExecutionMode = *req.ExecutionMode
+	}
+	_, targetChatSet := rawFields["target_chat_session_id"]
 	// An archived project takes no new issues, so pointing an autopilot at
 	// one or resuming one that still targets one is refused. Editing a
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
-	if (projectChanged || resuming) && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
+	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
+	}
+	if nextExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, prev.WorkspaceID, params.ProjectID, params.TargetChatSessionID)
+		if !ok {
+			return
+		}
+		params.TargetChatSessionID = resolvedTarget
+	} else if targetChatSet && params.TargetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	} else if prev.ExecutionMode == "chat_turn" && nextExecutionMode != "chat_turn" {
+		params.TargetChatSessionID = pgtype.UUID{Valid: false}
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
 	if validateAssignee && !h.validateAutopilotAssigneeForSave(
@@ -1392,7 +1420,112 @@ func autopilotRuleSubstantiveChange(prev, next db.Autopilot) bool {
 		prev.Status != next.Status ||
 		prev.ExecutionMode != next.ExecutionMode ||
 		prev.Description != next.Description ||
-		prev.IssueTitleTemplate != next.IssueTitleTemplate
+		prev.IssueTitleTemplate != next.IssueTitleTemplate ||
+		prev.TargetChatSessionID != next.TargetChatSessionID ||
+		(next.ExecutionMode == "chat_turn" && prev.ProjectID != next.ProjectID)
+}
+
+// validateAutopilotChatTurnTargetTx enforces the workspace rollout flag, binds
+// chat_turn strictly to the target project's active main chat session (never
+// an arbitrary regular chat session in the workspace), and verifies that the
+// acting member is permitted to invoke the project's actual Lead Agent and see
+// its private project scope.
+func (h *Handler) validateAutopilotChatTurnTargetTx(
+	w http.ResponseWriter,
+	r *http.Request,
+	qtx *db.Queries,
+	actor db.Member,
+	workspaceID string,
+	wsUUID pgtype.UUID,
+	projectID pgtype.UUID,
+	targetChatSessionID pgtype.UUID,
+) (pgtype.UUID, bool) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return pgtype.UUID{}, false
+	}
+	if !projectID.Valid {
+		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
+		return pgtype.UUID{}, false
+	}
+	project, err := qtx.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "project_id must reference a project in this workspace")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project")
+		}
+		return pgtype.UUID{}, false
+	}
+	if project.ArchivedAt.Valid {
+		writeProjectArchived(w)
+		return pgtype.UUID{}, false
+	}
+	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
+		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
+		return pgtype.UUID{}, false
+	}
+	if targetChatSessionID.Valid && targetChatSessionID != project.ChatSessionID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be the target project's main chat session")
+		return pgtype.UUID{}, false
+	}
+	canonicalSessionID := project.ChatSessionID
+	session, err := qtx.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
+		ID:          canonicalSessionID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project main chat session not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		}
+		return pgtype.UUID{}, false
+	}
+	if !session.IsProjectMain || session.Status != "active" || session.ProjectID != project.ID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be an active project main chat session")
+		return pgtype.UUID{}, false
+	}
+	if session.CreatorID != actor.UserID {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	leadAgent, err := qtx.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project's Lead Agent no longer exists")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project's Lead Agent")
+		}
+		return pgtype.UUID{}, false
+	}
+	if leadAgent.ArchivedAt.Valid {
+		writeError(w, http.StatusBadRequest, "target project's Lead Agent is archived")
+		return pgtype.UUID{}, false
+	}
+	actorID := uuidToString(actor.UserID)
+	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
+		return pgtype.UUID{}, false
+	}
+	if project.Visibility == projectaccess.VisibilityPrivate {
+		principals := []pgtype.UUID{actor.UserID}
+		if leadAgent.OwnerID.Valid {
+			principals = append(principals, leadAgent.OwnerID)
+		}
+		hidden, err := projectaccess.ForPrincipals(r.Context(), qtx, wsUUID, principals...)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+			return pgtype.UUID{}, false
+		}
+		if !hidden.CanSeeProject(project.ID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+			return pgtype.UUID{}, false
+		}
+	}
+	return canonicalSessionID, true
 }
 
 // recordAutopilotRuleVersion appends one rule-version snapshot for a substantive

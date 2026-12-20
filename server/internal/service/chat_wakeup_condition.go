@@ -670,11 +670,16 @@ func chatConditionStatusMatches(
 }
 
 // ComputeChatWakeupProgress returns live readiness progress for an active
-// multi-issue (or single-issue) conditional chat wakeup using a single batch query.
+// multi-issue (or single-issue) conditional chat wakeup using a single batch
+// query. Every principal passed (requester, agent owner, and viewer) must be
+// allowed to see every watched issue's project; if any watched issue is in a
+// private project any principal cannot see, progress is omitted (nil) so
+// private titles and statuses are never leaked after access revocation.
 func (s *ChatWakeupService) ComputeChatWakeupProgress(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
 	rawCondition []byte,
+	principals ...pgtype.UUID,
 ) (*ChatWakeupProgress, error) {
 	if len(rawCondition) == 0 || s.Tasks == nil || s.Tasks.TxStarter == nil {
 		return nil, nil
@@ -714,15 +719,31 @@ func (s *ChatWakeupService) ComputeChatWakeupProgress(
 		return nil, nil
 	}
 
+	filteredPrincipals := make([]pgtype.UUID, 0, len(principals))
+	for _, p := range principals {
+		if p.Valid {
+			filteredPrincipals = append(filteredPrincipals, p)
+		}
+	}
+	var hidden projectaccess.Hidden
+	if len(filteredPrincipals) > 0 {
+		var err error
+		hidden, err = projectaccess.ForPrincipals(ctx, s.Tasks.Queries, workspaceID, filteredPrincipals...)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	type issueRow struct {
 		identifier string
 		title      string
 		status     string
+		projectID  pgtype.UUID
 	}
 	found := make(map[string]issueRow, len(parsedIDs))
 	err := s.inTx(ctx, func(tx pgx.Tx, _ *db.Queries) error {
 		rows, err := tx.Query(ctx, `
-			SELECT i.id, ws.issue_prefix||'-'||i.number, i.title, i.status
+			SELECT i.id, ws.issue_prefix||'-'||i.number, i.title, i.status, i.project_id
 			FROM issue i
 			JOIN workspace ws ON ws.id = i.workspace_id
 			WHERE i.workspace_id = $1 AND i.id = ANY($2::uuid[])`,
@@ -735,7 +756,7 @@ func (s *ChatWakeupService) ComputeChatWakeupProgress(
 		for rows.Next() {
 			var id pgtype.UUID
 			var r issueRow
-			if err := rows.Scan(&id, &r.identifier, &r.title, &r.status); err != nil {
+			if err := rows.Scan(&id, &r.identifier, &r.title, &r.status, &r.projectID); err != nil {
 				return err
 			}
 			found[util.UUIDToString(id)] = r
@@ -744,6 +765,14 @@ func (s *ChatWakeupService) ComputeChatWakeupProgress(
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if !hidden.Empty() {
+		for _, r := range found {
+			if r.projectID.Valid && !hidden.CanSeeProject(r.projectID) {
+				return nil, nil
+			}
+		}
 	}
 
 	items := make([]ChatWakeupIssueProgress, 0, len(ids))

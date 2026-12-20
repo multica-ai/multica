@@ -13,9 +13,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -241,7 +244,7 @@ func sourceMessage(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) p
 					return w.SourceMessageID
 				}
 			}
-		case protocol.ChatMessageKindOnboardingKickoff, protocol.ChatMessageKindProjectKickoff:
+		case protocol.ChatMessageKindOnboardingKickoff, protocol.ChatMessageKindProjectKickoff, protocol.ChatMessageKindProjectCheckin:
 		default:
 			return row.ID
 		}
@@ -667,6 +670,16 @@ func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) error {
 	if errors.Is(err, errChatWakeupAccessLost) {
 		return s.fail(ctx, locked, "access_lost", err)
 	}
+	if errors.Is(err, errChatWakeupForbidden) {
+		return s.fail(ctx, locked, "permission_revoked", err)
+	}
+	if errors.Is(err, ErrChatSessionArchived) {
+		_, endErr := s.end(ctx, locked.ChatSessionID, locked.ID, "cancelled", "session_archived")
+		return endErr
+	}
+	if errors.Is(err, errChatSessionGone) {
+		return s.Tasks.Queries.DeleteChatWakeup(ctx, locked.ID)
+	}
 	if err != nil || decision == nil {
 		return err
 	}
@@ -675,11 +688,35 @@ func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) error {
 }
 
 func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queries, w db.ChatWakeup, now time.Time) (*chatWakeupDecision, error) {
-	if w.Kind == "condition" {
-		agent, err := qtx.GetAgent(ctx, w.AgentID)
-		if err != nil {
+	session, err := qtx.GetChatSession(ctx, w.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errChatSessionGone
+	}
+	if err != nil {
+		return nil, err
+	}
+	if session.Status != "active" {
+		return nil, ErrChatSessionArchived
+	}
+	if session.AgentID != w.AgentID {
+		return nil, errChatWakeupForbidden
+	}
+	agent, err := qtx.GetAgent(ctx, w.AgentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errChatWakeupForbidden
+	}
+	if err != nil {
+		return nil, err
+	}
+	if session.ProjectID.Valid {
+		if err := checkProjectPrincipalsAccess(ctx, qtx, w.WorkspaceID, session.ProjectID, w.RequesterID, agent.OwnerID); err != nil {
+			if errors.Is(err, errChatConditionHidden) {
+				return nil, errChatWakeupAccessLost
+			}
 			return nil, err
 		}
+	}
+	if w.Kind == "condition" {
 		if err := checkChatConditionAccess(ctx, qtx, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
 			if errors.Is(err, errChatConditionHidden) {
 				return nil, errChatWakeupAccessLost
@@ -749,11 +786,46 @@ func isTerminalTaskStatus(status string) bool {
 	return false
 }
 
+func checkProjectPrincipalsAccess(ctx context.Context, q *db.Queries, workspaceID, projectID pgtype.UUID, principals ...pgtype.UUID) error {
+	if !projectID.Valid {
+		return nil
+	}
+	filtered := make([]pgtype.UUID, 0, len(principals))
+	for _, p := range principals {
+		if p.Valid {
+			filtered = append(filtered, p)
+		}
+	}
+	hidden, err := projectaccess.ForPrincipals(ctx, q, workspaceID, filtered...)
+	if err != nil {
+		return fmt.Errorf("resolve project access: %w", err)
+	}
+	if !hidden.CanSeeProject(projectID) {
+		return errChatConditionHidden
+	}
+	return nil
+}
+
 // authorizeTurn re-applies, at the moment a turn would start, the invocation
-// rule a chat send checks: the requester is still a member who may run this
-// agent.
+// and private-project rules a chat send checks: the conversation must still be
+// active and owned by the wakeup's agent, the requester must still be a member
+// who may run that agent, and both the requester and the agent's owner must
+// still be able to see any bound private project.
 func (s *ChatWakeupService) authorizeTurn(ctx context.Context, w db.ChatWakeup) error {
 	q := s.Tasks.Queries
+	session, err := q.GetChatSession(ctx, w.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errChatSessionGone
+	}
+	if err != nil {
+		return err
+	}
+	if session.Status != "active" {
+		return ErrChatSessionArchived
+	}
+	if session.AgentID != w.AgentID {
+		return errChatWakeupForbidden
+	}
 	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: w.RequesterID, WorkspaceID: w.WorkspaceID}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errChatWakeupForbidden
@@ -767,48 +839,297 @@ func (s *ChatWakeupService) authorizeTurn(ctx context.Context, w db.ChatWakeup) 
 	if !allowed {
 		return errChatWakeupForbidden
 	}
+	if session.ProjectID.Valid {
+		agent, err := q.GetAgent(ctx, w.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errChatWakeupForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkProjectPrincipalsAccess(ctx, q, w.WorkspaceID, session.ProjectID, w.RequesterID, agent.OwnerID); err != nil {
+			if errors.Is(err, errChatConditionHidden) {
+				return errChatWakeupAccessLost
+			}
+			return err
+		}
+	}
 	return nil
+}
+
+// ReauthorizeForAgentSwap re-checks every active chat wakeup on sessionID after
+// a Project Lead Agent hot-swap commits. Running after commit preserves the
+// repo-wide lock order (`chat_wakeup` -> `chat_session`) shared with fire(),
+// avoiding any deadlock with a concurrently firing wakeup. While this runs,
+// enqueueChatWakeupTaskTx and CheckClaim refuse any wakeup whose agent_id does
+// not match session.agent_id.
+func (s *ChatWakeupService) ReauthorizeForAgentSwap(
+	ctx context.Context,
+	sessionID pgtype.UUID,
+) error {
+	var changed []db.ChatWakeup
+	err := s.inTx(ctx, func(_ pgx.Tx, qtx *db.Queries) error {
+		// Lock chat_wakeup rows BEFORE reading chat_session to match fire()'s
+		// global lock order (chat_wakeup -> chat_session).
+		active, err := qtx.LockActiveChatWakeupsForSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if len(active) == 0 {
+			return nil
+		}
+		session, err := qtx.GetChatSession(ctx, sessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if session.Status != "active" {
+			for _, w := range active {
+				ended, err := qtx.EndChatWakeup(ctx, db.EndChatWakeupParams{
+					ID:        w.ID,
+					Status:    "cancelled",
+					EndReason: pgtype.Text{String: "session_archived", Valid: true},
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					changed = append(changed, ended)
+				}
+			}
+			return nil
+		}
+		newAgent, err := qtx.GetAgent(ctx, session.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, w := range active {
+			if w.AgentID == newAgent.ID {
+				continue
+			}
+			endReason := ""
+			var cause error
+
+			if _, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+				UserID:      w.RequesterID,
+				WorkspaceID: w.WorkspaceID,
+			}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					endReason, cause = "permission_revoked", errChatWakeupForbidden
+				} else {
+					return err
+				}
+			}
+			if endReason == "" {
+				allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, newAgent.ID, w.RequesterID)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					endReason, cause = "permission_revoked", errChatWakeupForbidden
+				}
+			}
+			if endReason == "" && session.ProjectID.Valid {
+				if err := checkProjectPrincipalsAccess(ctx, qtx, w.WorkspaceID, session.ProjectID, w.RequesterID, newAgent.OwnerID); err != nil {
+					if errors.Is(err, errChatConditionHidden) {
+						endReason, cause = "access_lost", errChatWakeupAccessLost
+					} else {
+						return err
+					}
+				}
+			}
+			if endReason == "" && w.Kind == "condition" {
+				if err := checkChatConditionAccess(ctx, qtx, w.WorkspaceID, w.RequesterID, newAgent.OwnerID, w.Condition); err != nil {
+					if errors.Is(err, errChatConditionHidden) {
+						endReason, cause = "access_lost", errChatWakeupAccessLost
+					} else {
+						return err
+					}
+				}
+			}
+
+			if endReason != "" {
+				ended, err := qtx.EndChatWakeup(ctx, db.EndChatWakeupParams{
+					ID:        w.ID,
+					Status:    "failed",
+					EndReason: pgtype.Text{String: endReason, Valid: true},
+					LastError: pgtype.Text{String: cause.Error(), Valid: true},
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					changed = append(changed, ended)
+				}
+				continue
+			}
+
+			reassigned, err := qtx.ReassignChatWakeupAgent(ctx, db.ReassignChatWakeupAgentParams{
+				ID:      w.ID,
+				AgentID: newAgent.ID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				changed = append(changed, reassigned)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, w := range changed {
+		s.publish(ctx, w, pgtype.UUID{})
+	}
+	return nil
+}
+
+// PublishWakeupChanged broadcasts a wakeup status/agent change after commit.
+func (s *ChatWakeupService) PublishWakeupChanged(ctx context.Context, w db.ChatWakeup, taskID pgtype.UUID) {
+	s.publish(ctx, w, taskID)
 }
 
 // ErrChatWakeupClaimForbidden means a queued wakeup turn may no longer run:
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
 
-// CheckClaim re-applies a wakeup turn's checks when a daemon claims it. A turn
-// can wait in the queue for as long as its runtime is offline, and its hidden
-// input may quote what the wakeup watched. Auto-retries share the original
-// turn's input, so they are checked the same way.
+// CheckClaim re-applies authorization and private-project scope checks when a
+// daemon claims a wakeup, project kickoff, project check-in, or chat_turn
+// autopilot task. Queued turns can wait while a runtime is offline, and their
+// hidden prompt may already contain private project summaries or watched issue
+// titles — failing closed before launch prevents stale or unauthorized runs.
 func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQueue) error {
+	if !task.ChatSessionID.Valid {
+		return nil
+	}
 	q := s.Tasks.Queries
-	row, ok, err := chatWakeupTurnInput(ctx, q, task)
-	if err != nil || !ok || !row.WakeupID.Valid {
+	row, hasWakeupRow, err := chatWakeupTurnInput(ctx, q, task)
+	if err != nil {
 		return err
 	}
-	w, err := q.GetChatWakeup(ctx, row.WakeupID)
+	if hasWakeupRow && row.WakeupID.Valid {
+		w, err := q.GetChatWakeup(ctx, row.WakeupID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupClaimForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if w.AgentID != task.AgentID {
+			return ErrChatWakeupClaimForbidden
+		}
+		if err := s.authorizeTurn(ctx, w); err != nil {
+			if errors.Is(err, errChatWakeupForbidden) || errors.Is(err, errChatWakeupAccessLost) ||
+				errors.Is(err, ErrChatSessionArchived) || errors.Is(err, errChatSessionGone) {
+				return ErrChatWakeupClaimForbidden
+			}
+			return err
+		}
+		if w.Kind != "condition" {
+			return nil
+		}
+		agent, err := q.GetAgent(ctx, w.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupClaimForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkChatConditionAccess(ctx, q, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
+			if errors.Is(err, errChatConditionHidden) {
+				return ErrChatWakeupClaimForbidden
+			}
+			return err
+		}
+		return nil
+	}
+
+	isCheckin := hasWakeupRow && row.MessageKind == protocol.ChatMessageKindProjectCheckin
+	isKickoff := IsProjectKickoffTask(task)
+	isAutopilotChat := task.AutopilotRunID.Valid
+	if !isCheckin && !isKickoff && !isAutopilotChat {
+		return nil
+	}
+
+	session, err := q.GetChatSession(ctx, task.ChatSessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrChatWakeupClaimForbidden
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.authorizeTurn(ctx, w); err != nil {
-		if errors.Is(err, errChatWakeupForbidden) {
+	if session.Status != "active" || session.AgentID != task.AgentID {
+		return ErrChatWakeupClaimForbidden
+	}
+	if session.IsProjectMain {
+		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+			WorkspaceID: util.UUIDToString(session.WorkspaceID),
+		})
+		if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, s.Tasks.FeatureFlags) {
 			return ErrChatWakeupClaimForbidden
 		}
-		return err
 	}
-	if w.Kind != "condition" {
-		return nil
+	agent, err := q.GetAgent(ctx, task.AgentID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
+		return ErrChatWakeupClaimForbidden
 	}
-	agent, err := q.GetAgent(ctx, w.AgentID)
 	if err != nil {
 		return err
 	}
-	if err := checkChatConditionAccess(ctx, q, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
-		if errors.Is(err, errChatConditionHidden) {
+	requester := chatTurnRequester(task, session)
+	if !requester.Valid {
+		return ErrChatWakeupClaimForbidden
+	}
+	if task.AutopilotRunID.Valid && session.IsProjectMain && requester != session.CreatorID {
+		return ErrChatWakeupClaimForbidden
+	}
+	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      requester,
+		WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrChatWakeupClaimForbidden
 		}
 		return err
+	}
+	allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, task.AgentID, requester)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrChatWakeupClaimForbidden
+	}
+
+	// Check private project visibility for both the bound session project and
+	// any project_id embedded in the kickoff/check-in task context.
+	projectIDs := make([]pgtype.UUID, 0, 2)
+	if session.ProjectID.Valid {
+		projectIDs = append(projectIDs, session.ProjectID)
+	}
+	if len(task.Context) > 0 {
+		var meta struct {
+			ProjectID string `json:"project_id"`
+		}
+		if json.Unmarshal(task.Context, &meta) == nil && meta.ProjectID != "" {
+			if pid, perr := util.ParseUUID(meta.ProjectID); perr == nil && pid.Valid && pid != session.ProjectID {
+				projectIDs = append(projectIDs, pid)
+			}
+		}
+	}
+	for _, pid := range projectIDs {
+		if err := checkProjectPrincipalsAccess(ctx, q, session.WorkspaceID, pid, requester, agent.OwnerID); err != nil {
+			if errors.Is(err, errChatConditionHidden) {
+				return ErrChatWakeupClaimForbidden
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -828,14 +1149,47 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 		return db.ChatWakeup{}, s.fail(ctx, w, reason, cause)
 	}
 	if err := s.authorizeTurn(ctx, w); err != nil {
-		if errors.Is(err, errChatWakeupForbidden) {
+		switch {
+		case errors.Is(err, errChatWakeupForbidden):
 			return refuse("permission_revoked", err)
+		case errors.Is(err, errChatWakeupAccessLost):
+			return refuse("access_lost", err)
+		case errors.Is(err, ErrChatSessionArchived):
+			if d.retry {
+				return db.ChatWakeup{}, chatWakeupInputError("this conversation is archived")
+			}
+			ended, endErr := s.end(ctx, w.ChatSessionID, w.ID, "cancelled", "session_archived")
+			return ended, endErr
+		case errors.Is(err, errChatSessionGone):
+			if d.retry {
+				return db.ChatWakeup{}, ErrChatWakeupNotFound
+			}
+			return db.ChatWakeup{}, s.Tasks.Queries.DeleteChatWakeup(ctx, w.ID)
+		default:
+			return db.ChatWakeup{}, err
 		}
-		return db.ChatWakeup{}, err
+	}
+	if w.Kind == "condition" {
+		agent, err := s.Tasks.Queries.GetAgent(ctx, w.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse("dispatch_failed", errChatWakeupNoAgent)
+		}
+		if err != nil {
+			return db.ChatWakeup{}, err
+		}
+		if err := checkChatConditionAccess(ctx, s.Tasks.Queries, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
+			if errors.Is(err, errChatConditionHidden) {
+				return refuse("access_lost", errChatWakeupAccessLost)
+			}
+			return db.ChatWakeup{}, err
+		}
 	}
 	prepared, err := s.Tasks.PrepareChatTaskEnqueue(ctx, w.AgentID, w.RequesterID)
 	if errors.Is(err, ErrChatTaskAgentArchived) || errors.Is(err, ErrChatTaskAgentNoRuntime) {
 		return refuse("dispatch_failed", errChatWakeupNoAgent)
+	}
+	if errors.Is(err, errChatWakeupForbidden) {
+		return refuse("permission_revoked", err)
 	}
 	if err != nil {
 		return db.ChatWakeup{}, err
@@ -889,6 +1243,9 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 	if errors.Is(err, ErrChatTaskAgentArchived) || errors.Is(err, ErrChatTaskAgentNoRuntime) {
 		return refuse("dispatch_failed", errChatWakeupNoAgent)
 	}
+	if errors.Is(err, errChatWakeupForbidden) {
+		return refuse("permission_revoked", err)
+	}
 	if err != nil {
 		return db.ChatWakeup{}, err
 	}
@@ -920,9 +1277,16 @@ func (s *ChatWakeupService) fail(ctx context.Context, w db.ChatWakeup, reason st
 }
 
 // WakeNow triggers an active wakeup immediately at the user's request ("立即唤醒"),
-// capturing the latest condition snapshot so the agent can report current progress.
-func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UUID) (db.ChatWakeup, error) {
+// capturing the latest condition snapshot only after re-verifying session state,
+// agent invocation permission, and private-project access for both the wakeup's
+// principals and the caller.
+func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UUID, actorUserID ...pgtype.UUID) (db.ChatWakeup, error) {
+	var caller pgtype.UUID
+	if len(actorUserID) > 0 {
+		caller = actorUserID[0]
+	}
 	var decision *chatWakeupDecision
+	var locked db.ChatWakeup
 	err := s.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		w, err := qtx.LockChatWakeupInSession(ctx, db.LockChatWakeupInSessionParams{ID: id, ChatSessionID: sessionID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -931,11 +1295,74 @@ func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UU
 		if err != nil {
 			return err
 		}
+		locked = w
 		if w.Status != "active" {
 			return ErrChatWakeupEnded
 		}
+		session, err := qtx.GetChatSession(ctx, sessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if session.Status != "active" {
+			return chatWakeupInputError("this conversation is archived")
+		}
+		if session.AgentID != w.AgentID {
+			return errChatWakeupForbidden
+		}
+		if _, err := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      w.RequesterID,
+			WorkspaceID: w.WorkspaceID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errChatWakeupForbidden
+			}
+			return err
+		}
+		allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, w.AgentID, w.RequesterID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errChatWakeupForbidden
+		}
+		agent, err := qtx.GetAgent(ctx, w.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errChatWakeupForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if session.ProjectID.Valid {
+			principals := []pgtype.UUID{w.RequesterID, agent.OwnerID}
+			if caller.Valid {
+				principals = append(principals, caller)
+			}
+			if err := checkProjectPrincipalsAccess(ctx, qtx, w.WorkspaceID, session.ProjectID, principals...); err != nil {
+				if errors.Is(err, errChatConditionHidden) {
+					return errChatWakeupAccessLost
+				}
+				return err
+			}
+		}
 		var observed map[string]any
 		if w.Kind == "condition" {
+			if err := checkChatConditionAccess(ctx, qtx, w.WorkspaceID, w.RequesterID, agent.OwnerID, w.Condition); err != nil {
+				if errors.Is(err, errChatConditionHidden) {
+					return errChatWakeupAccessLost
+				}
+				return err
+			}
+			if caller.Valid && caller != w.RequesterID {
+				if err := checkChatConditionAccess(ctx, qtx, w.WorkspaceID, caller, agent.OwnerID, w.Condition); err != nil {
+					if errors.Is(err, errChatConditionHidden) {
+						return errChatWakeupAccessLost
+					}
+					return err
+				}
+			}
 			if _, _, obs, evalErr := s.evaluateChatCondition(ctx, tx, qtx, w); evalErr == nil {
 				observed = obs
 			}
@@ -947,6 +1374,14 @@ func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UU
 		}
 		return nil
 	})
+	if errors.Is(err, errChatWakeupAccessLost) {
+		_ = s.fail(ctx, locked, "access_lost", err)
+		return db.ChatWakeup{}, chatWakeupInputError("%s", err.Error())
+	}
+	if errors.Is(err, errChatWakeupForbidden) {
+		_ = s.fail(ctx, locked, "permission_revoked", err)
+		return db.ChatWakeup{}, chatWakeupInputError("%s", err.Error())
+	}
 	if err != nil {
 		return db.ChatWakeup{}, err
 	}

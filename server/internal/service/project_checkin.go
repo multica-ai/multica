@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,8 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -59,8 +63,19 @@ func IsValidProjectCheckinInterval(seconds int32) bool {
 //  4. Advisory by default: prompt instructs Lead to summarize & propose, never
 //     batch-create issues or overwrite Overview without confirmation.
 type ProjectCheckinService struct {
-	Tasks *TaskService
-	now   func() time.Time
+	Tasks        *TaskService
+	FeatureFlags *featureflag.Service
+	now          func() time.Time
+}
+
+func (s *ProjectCheckinService) featureFlags() *featureflag.Service {
+	if s.FeatureFlags != nil {
+		return s.FeatureFlags
+	}
+	if s.Tasks != nil {
+		return s.Tasks.FeatureFlags
+	}
+	return nil
 }
 
 func (s *ProjectCheckinService) clock() time.Time {
@@ -94,12 +109,14 @@ func (s *ProjectCheckinService) Tick(ctx context.Context) error {
 }
 
 type projectCheckinChangeSummary struct {
-	ChangedIssues   []string
-	NewComments     int64
-	ResourcesMoved  bool
-	OverviewMoved   bool
-	StalledIssues   []string
-	HasAnyChange    bool
+	ChangedIssues []string
+	NewComments   int64
+	ResourcesMoved bool
+	OverviewMoved  bool
+	StalledIssues  []string
+	HasAnyChange   bool
+	OverviewHash   string
+	ResourcesHash  string
 }
 
 func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pgtype.UUID) error {
@@ -128,6 +145,27 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			interval = time.Duration(ProjectCheckinDefaultInterval) * time.Second
 		}
 		nextAt := now.Add(interval)
+
+		// Respect the workspace rollout gate: when project_workbench_v0 is
+		// disabled for this workspace, never evaluate or enqueue check-ins.
+		// Advance checkin_next_at without touching checkin_last_checked_at or
+		// hashes so disabled rows don't starve the due-list batch and pending
+		// changes survive a re-enable.
+		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+			WorkspaceID: util.UUIDToString(proj.WorkspaceID),
+		})
+		if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, s.featureFlags()) {
+			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+				ID:                   proj.ID,
+				CheckinEnabled:       proj.CheckinEnabled,
+				CheckinPausedReason:  proj.CheckinPausedReason,
+				CheckinLastCheckedAt: proj.CheckinLastCheckedAt,
+				CheckinLastOutcome:   proj.CheckinLastOutcome,
+				CheckinLastNote:      proj.CheckinLastNote,
+				CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
+			})
+			return err
+		}
 
 		// Guardrail 3a: archived or closed projects auto-disable check-in.
 		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || !proj.ChatSessionID.Valid {
@@ -195,42 +233,10 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			}
 		}
 
-		// Guardrail 1: Zero-token pre-check — skip completely if nothing changed.
-		since := proj.CreatedAt.Time
-		if proj.CheckinLastCheckedAt.Valid && proj.CheckinLastCheckedAt.Time.After(since) {
-			since = proj.CheckinLastCheckedAt.Time
-		}
-		var lastMsgAt pgtype.Timestamptz
-		_ = tx.QueryRow(ctx, `
-			SELECT MAX(created_at) FROM chat_message
-			WHERE chat_session_id = $1 AND message_kind NOT IN ('project_kickoff')`,
-			proj.ChatSessionID,
-		).Scan(&lastMsgAt)
-		if lastMsgAt.Valid && lastMsgAt.Time.After(since) {
-			since = lastMsgAt.Time
-		}
-
-		changes, err := s.precheckChanges(ctx, tx, proj, since, now)
-		if err != nil {
-			return err
-		}
-		if !changes.HasAnyChange {
-			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
-				ID:                   proj.ID,
-				CheckinEnabled:       true,
-				CheckinPausedReason:  pgtype.Text{},
-				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
-				CheckinLastOutcome:   pgtype.Text{String: "skipped_no_change", Valid: true},
-				CheckinLastNote:      pgtype.Text{String: "No changes, skipped", Valid: true},
-				CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
-			})
-			shouldBroadcast = err == nil
-			return err
-		}
-
-		// Verify session, agent authorization, and runtime online status.
+		// Verify session, agent invocation permission, and private-project scope
+		// BEFORE reading any project issues/comments/resources into a prompt.
 		session, err := qtx.GetChatSession(ctx, proj.ChatSessionID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && session.Status != "active") {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (session.Status != "active" || !session.IsProjectMain || session.WorkspaceID != proj.WorkspaceID)) {
 			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
 				ID:                   proj.ID,
 				CheckinEnabled:       false,
@@ -238,6 +244,24 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
 				CheckinLastOutcome:   pgtype.Text{String: "paused_closed", Valid: true},
 				CheckinLastNote:      pgtype.Text{String: "Project chat session is inactive", Valid: true},
+				CheckinNextAt:        pgtype.Timestamptz{},
+			})
+			shouldBroadcast = err == nil
+			return err
+		}
+		if err != nil {
+			return err
+		}
+
+		agent, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+				ID:                   proj.ID,
+				CheckinEnabled:       false,
+				CheckinPausedReason:  pgtype.Text{String: "project_closed", Valid: true},
+				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
+				CheckinLastOutcome:   pgtype.Text{String: "paused_closed", Valid: true},
+				CheckinLastNote:      pgtype.Text{String: "Lead Agent no longer exists", Valid: true},
 				CheckinNextAt:        pgtype.Timestamptz{},
 			})
 			shouldBroadcast = err == nil
@@ -265,17 +289,67 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			return err
 		}
 
-		// Check agent is not archived and has an online runtime (skip quietly if offline).
-		agent, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
+		if proj.Visibility == projectaccess.VisibilityPrivate {
+			principals := []pgtype.UUID{session.CreatorID}
+			if agent.OwnerID.Valid {
+				principals = append(principals, agent.OwnerID)
+			}
+			hidden, err := projectaccess.ForPrincipals(ctx, qtx, proj.WorkspaceID, principals...)
+			if err != nil {
+				return err
+			}
+			if !hidden.CanSeeProject(proj.ID) {
+				updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+					ID:                   proj.ID,
+					CheckinEnabled:       false,
+					CheckinPausedReason:  pgtype.Text{String: "permission_revoked", Valid: true},
+					CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
+					CheckinLastOutcome:   pgtype.Text{String: "paused_permission", Valid: true},
+					CheckinLastNote:      pgtype.Text{String: "Private project access revoked", Valid: true},
+					CheckinNextAt:        pgtype.Timestamptz{},
+				})
+				shouldBroadcast = err == nil
+				return err
+			}
+		}
+
+		// Guardrail 1: Zero-token pre-check — skip completely if nothing changed.
+		// Never advance `since` from ordinary chat messages: a casual message in
+		// the project chat must not swallow pending issue/overview/resource changes.
+		since := proj.CreatedAt.Time
+		if proj.CheckinLastCheckedAt.Valid && proj.CheckinLastCheckedAt.Time.After(since) {
+			since = proj.CheckinLastCheckedAt.Time
+		}
+
+		changes, err := s.precheckChanges(ctx, tx, proj, since, now)
 		if err != nil {
 			return err
 		}
+		if !changes.HasAnyChange {
+			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+				ID:                       proj.ID,
+				CheckinEnabled:           true,
+				CheckinPausedReason:      pgtype.Text{},
+				CheckinLastCheckedAt:     pgtype.Timestamptz{Time: now, Valid: true},
+				CheckinLastOutcome:       pgtype.Text{String: "skipped_no_change", Valid: true},
+				CheckinLastNote:          pgtype.Text{String: "No changes, skipped", Valid: true},
+				CheckinNextAt:            pgtype.Timestamptz{Time: nextAt, Valid: true},
+				CheckinLastOverviewHash:  pgtype.Text{String: changes.OverviewHash, Valid: true},
+				CheckinLastResourcesHash: pgtype.Text{String: changes.ResourcesHash, Valid: true},
+			})
+			shouldBroadcast = err == nil
+			return err
+		}
+
+		// Check agent is not archived and has an online runtime. On an offline
+		// skip, preserve CheckinLastCheckedAt and content hashes so pending
+		// changes are still picked up once the runtime returns online.
 		if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
 			updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
 				ID:                   proj.ID,
 				CheckinEnabled:       true,
 				CheckinPausedReason:  pgtype.Text{},
-				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
+				CheckinLastCheckedAt: proj.CheckinLastCheckedAt,
 				CheckinLastOutcome:   pgtype.Text{String: "skipped_offline", Valid: true},
 				CheckinLastNote:      pgtype.Text{String: "Lead Agent offline or unavailable, skipped", Valid: true},
 				CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
@@ -285,6 +359,19 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 		}
 		var runtimeStatus string
 		if err := tx.QueryRow(ctx, `SELECT status FROM agent_runtime WHERE id = $1`, agent.RuntimeID).Scan(&runtimeStatus); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
+					ID:                   proj.ID,
+					CheckinEnabled:       true,
+					CheckinPausedReason:  pgtype.Text{},
+					CheckinLastCheckedAt: proj.CheckinLastCheckedAt,
+					CheckinLastOutcome:   pgtype.Text{String: "skipped_offline", Valid: true},
+					CheckinLastNote:      pgtype.Text{String: "Lead Agent runtime unavailable, skipped", Valid: true},
+					CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
+				})
+				shouldBroadcast = err == nil
+				return err
+			}
 			return err
 		}
 		if runtimeStatus != "online" {
@@ -292,7 +379,7 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 				ID:                   proj.ID,
 				CheckinEnabled:       true,
 				CheckinPausedReason:  pgtype.Text{},
-				CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
+				CheckinLastCheckedAt: proj.CheckinLastCheckedAt,
 				CheckinLastOutcome:   pgtype.Text{String: "skipped_offline", Valid: true},
 				CheckinLastNote:      pgtype.Text{String: "Lead Agent runtime offline, skipped", Valid: true},
 				CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
@@ -301,7 +388,7 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			return err
 		}
 
-		// Build Guardrail 4 advisory-only prompt and enqueue hidden wakeup turn.
+		// Build Guardrail 4 advisory-only prompt and enqueue hidden project_checkin turn.
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, _ := json.Marshal(map[string]any{
 			"project_checkin": true,
@@ -311,7 +398,7 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 			ChatSessionID: proj.ChatSessionID,
 			RequesterID:   session.CreatorID,
 			Content:       prompt,
-			MessageKind:   protocol.ChatMessageKindWakeup,
+			MessageKind:   protocol.ChatMessageKindProjectCheckin,
 			TaskContext:   ctxMeta,
 			Priority:      1,
 		})
@@ -321,14 +408,16 @@ func (s *ProjectCheckinService) processProject(ctx context.Context, projectID pg
 		enqueuedTask = task
 
 		updatedProject, err = qtx.RecordProjectCheckinResult(ctx, db.RecordProjectCheckinResultParams{
-			ID:                   proj.ID,
-			CheckinEnabled:       true,
-			CheckinPausedReason:  pgtype.Text{},
-			CheckinLastCheckedAt: pgtype.Timestamptz{Time: now, Valid: true},
-			CheckinLastOutcome:   pgtype.Text{String: "triggered", Valid: true},
-			CheckinLastNote:      pgtype.Text{String: "Reviewing recent project changes", Valid: true},
-			CheckinLastTaskID:    task.ID,
-			CheckinNextAt:        pgtype.Timestamptz{Time: nextAt, Valid: true},
+			ID:                       proj.ID,
+			CheckinEnabled:           true,
+			CheckinPausedReason:      pgtype.Text{},
+			CheckinLastCheckedAt:     pgtype.Timestamptz{Time: now, Valid: true},
+			CheckinLastOutcome:       pgtype.Text{String: "triggered", Valid: true},
+			CheckinLastNote:          pgtype.Text{String: "Reviewing recent project changes", Valid: true},
+			CheckinLastTaskID:        task.ID,
+			CheckinNextAt:            pgtype.Timestamptz{Time: nextAt, Valid: true},
+			CheckinLastOverviewHash:  pgtype.Text{String: changes.OverviewHash, Valid: true},
+			CheckinLastResourcesHash: pgtype.Text{String: changes.ResourcesHash, Valid: true},
 		})
 		shouldBroadcast = err == nil
 		return err
@@ -360,6 +449,12 @@ func (s *ProjectCheckinService) resolveLastActivity(ctx context.Context, tx pgx.
 	latest := proj.CreatedAt.Time
 	if proj.CheckinLastActivityAt.Valid && proj.CheckinLastActivityAt.Time.After(latest) {
 		latest = proj.CheckinLastActivityAt.Time
+	}
+	if proj.OverviewUpdatedAt.Valid && proj.OverviewUpdatedAt.Time.After(latest) {
+		latest = proj.OverviewUpdatedAt.Time
+	}
+	if proj.ResourcesUpdatedAt.Valid && proj.ResourcesUpdatedAt.Time.After(latest) {
+		latest = proj.ResourcesUpdatedAt.Time
 	}
 	var maxIssueAt pgtype.Timestamptz
 	_ = tx.QueryRow(ctx, `SELECT MAX(GREATEST(updated_at, last_activity_at)) FROM issue WHERE workspace_id = $1 AND project_id = $2`, proj.WorkspaceID, proj.ID).Scan(&maxIssueAt)
@@ -425,15 +520,49 @@ func (s *ProjectCheckinService) precheckChanges(
 		return out, err
 	}
 
+	// Project resource change detection: project_resource has created_at (no
+	// updated_at column), and deletions remove rows entirely. Combine:
+	//   1) created_at > since (covers inserts from any path),
+	//   2) project.resources_updated_at > since (covers handler create/update/delete),
+	//   3) deterministic digest of current resources vs last-checked digest
+	//      (covers create/update/delete from any path after the first baseline).
+	var resourceCreatedAfter bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM project_resource
-			WHERE workspace_id = $1 AND project_id = $2 AND updated_at > $3
+			WHERE workspace_id = $1 AND project_id = $2 AND created_at > $3
 		)`,
 		proj.WorkspaceID, proj.ID, since,
-	).Scan(&out.ResourcesMoved); err != nil {
+	).Scan(&resourceCreatedAfter); err != nil {
 		return out, err
 	}
+	var currentResourcesHash string
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(
+			md5(string_agg(
+				id::text || '|' || resource_type || '|' || resource_ref::text || '|' || COALESCE(label, '') || '|' || position::text,
+				E'\n' ORDER BY id
+			)),
+			''
+		)
+		FROM project_resource
+		WHERE workspace_id = $1 AND project_id = $2`,
+		proj.WorkspaceID, proj.ID,
+	).Scan(&currentResourcesHash); err != nil {
+		return out, err
+	}
+	out.ResourcesHash = currentResourcesHash
+	out.ResourcesMoved = resourceCreatedAfter ||
+		(proj.ResourcesUpdatedAt.Valid && proj.ResourcesUpdatedAt.Time.After(since)) ||
+		(proj.CheckinLastResourcesHash.Valid && currentResourcesHash != proj.CheckinLastResourcesHash.String)
+
+	// Overview change detection: combine project.overview_updated_at (bumped on
+	// every UpdateProject description edit and EditProjectDescription) with a
+	// deterministic digest of project.description.
+	currentOverviewHash := fmt.Sprintf("%x", md5.Sum([]byte(proj.Description.String)))
+	out.OverviewHash = currentOverviewHash
+	out.OverviewMoved = (proj.OverviewUpdatedAt.Valid && proj.OverviewUpdatedAt.Time.After(since)) ||
+		(proj.CheckinLastOverviewHash.Valid && currentOverviewHash != proj.CheckinLastOverviewHash.String)
 
 	// Detect newly stalled in_progress issues (> 2h without activity, crossing the
 	// threshold since the previous check-in).
@@ -493,6 +622,9 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	if changes.ResourcesMoved {
 		b.WriteString("- Project resources were updated\n")
 	}
+	if changes.OverviewMoved {
+		b.WriteString("- Project Overview was updated\n")
+	}
 	if len(changes.StalledIssues) > 0 {
 		b.WriteString("- Newly stalled in_progress issues (>2h without updates):\n")
 		for _, line := range changes.StalledIssues {
@@ -539,6 +671,15 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	}
 	if !proj.ChatSessionID.Valid || proj.ChatSessionID != task.ChatSessionID {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent must be called from this project's main chat", ErrProjectCheckinInput)
+	}
+	if session.AgentID != task.AgentID {
+		return db.Project{}, fmt.Errorf("%w: checkin-silent must be called by the project's current Lead Agent", ErrProjectCheckinInput)
+	}
+	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+		WorkspaceID: util.UUIDToString(proj.WorkspaceID),
+	})
+	if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, s.featureFlags()) {
+		return db.Project{}, fmt.Errorf("%w: project workbench is not enabled for this workspace", ErrProjectCheckinInput)
 	}
 	if !proj.CheckinLastTaskID.Valid || (proj.CheckinLastTaskID != task.ID && proj.CheckinLastTaskID != chatInputOwnerID(task)) {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent can only be called from the turn started by a project check-in", ErrProjectCheckinInput)

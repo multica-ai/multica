@@ -18,7 +18,7 @@ UPDATE project SET
     archived_by_id = $4,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type ArchiveProjectParams struct {
@@ -63,6 +63,8 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -73,6 +75,8 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -85,7 +89,7 @@ INSERT INTO project (
 )
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type CreateProjectParams struct {
@@ -147,6 +151,8 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -157,6 +163,8 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -203,7 +211,7 @@ func (q *Queries) DetachProjectReferences(ctx context.Context, arg DetachProject
 }
 
 const getProjectByChatSessionID = `-- name: GetProjectByChatSessionID :one
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE workspace_id = $1 AND chat_session_id = $2
 `
 
@@ -240,6 +248,8 @@ func (q *Queries) GetProjectByChatSessionID(ctx context.Context, arg GetProjectB
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -250,12 +260,14 @@ func (q *Queries) GetProjectByChatSessionID(ctx context.Context, arg GetProjectB
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
 
 const getProjectInWorkspace = `-- name: GetProjectInWorkspace :one
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -292,6 +304,8 @@ func (q *Queries) GetProjectInWorkspace(ctx context.Context, arg GetProjectInWor
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -302,6 +316,8 @@ func (q *Queries) GetProjectInWorkspace(ctx context.Context, arg GetProjectInWor
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -599,7 +615,7 @@ func (q *Queries) ListProjectProgressIssues(ctx context.Context, arg ListProject
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE workspace_id = $1
   AND ($2::text IS NULL OR status = $2)
   AND ($3::text IS NULL OR priority = $3)
@@ -653,6 +669,8 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 			&i.LeadAgentID,
 			&i.ChatSessionID,
 			&i.DescriptionRevision,
+			&i.OverviewUpdatedAt,
+			&i.ResourcesUpdatedAt,
 			&i.CheckinEnabled,
 			&i.CheckinIntervalSeconds,
 			&i.CheckinPausedReason,
@@ -663,6 +681,8 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]P
 			&i.CheckinLastSilentTaskID,
 			&i.CheckinNextAt,
 			&i.CheckinLastActivityAt,
+			&i.CheckinLastOverviewHash,
+			&i.CheckinLastResourcesHash,
 		); err != nil {
 			return nil, err
 		}
@@ -715,7 +735,7 @@ func (q *Queries) LockProjectForChatSessionCreate(ctx context.Context, arg LockP
 }
 
 const lockProjectForCheckin = `-- name: LockProjectForCheckin :one
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE id = $1
 FOR UPDATE
 `
@@ -748,6 +768,8 @@ func (q *Queries) LockProjectForCheckin(ctx context.Context, id pgtype.UUID) (Pr
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -758,6 +780,8 @@ func (q *Queries) LockProjectForCheckin(ctx context.Context, id pgtype.UUID) (Pr
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -786,7 +810,7 @@ func (q *Queries) LockProjectForDelete(ctx context.Context, arg LockProjectForDe
 }
 
 const lockProjectForDescriptionUpdate = `-- name: LockProjectForDescriptionUpdate :one
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -824,6 +848,8 @@ func (q *Queries) LockProjectForDescriptionUpdate(ctx context.Context, arg LockP
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -834,6 +860,8 @@ func (q *Queries) LockProjectForDescriptionUpdate(ctx context.Context, arg LockP
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -847,20 +875,23 @@ UPDATE project SET
     checkin_last_note = $6,
     checkin_last_task_id = COALESCE($7, checkin_last_task_id),
     checkin_next_at = $8,
-    updated_at = now()
+    checkin_last_overview_hash = COALESCE($9, checkin_last_overview_hash),
+    checkin_last_resources_hash = COALESCE($10, checkin_last_resources_hash)
 WHERE id = $1
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type RecordProjectCheckinResultParams struct {
-	ID                   pgtype.UUID        `json:"id"`
-	CheckinEnabled       bool               `json:"checkin_enabled"`
-	CheckinLastCheckedAt pgtype.Timestamptz `json:"checkin_last_checked_at"`
-	CheckinPausedReason  pgtype.Text        `json:"checkin_paused_reason"`
-	CheckinLastOutcome   pgtype.Text        `json:"checkin_last_outcome"`
-	CheckinLastNote      pgtype.Text        `json:"checkin_last_note"`
-	CheckinLastTaskID    pgtype.UUID        `json:"checkin_last_task_id"`
-	CheckinNextAt        pgtype.Timestamptz `json:"checkin_next_at"`
+	ID                       pgtype.UUID        `json:"id"`
+	CheckinEnabled           bool               `json:"checkin_enabled"`
+	CheckinLastCheckedAt     pgtype.Timestamptz `json:"checkin_last_checked_at"`
+	CheckinPausedReason      pgtype.Text        `json:"checkin_paused_reason"`
+	CheckinLastOutcome       pgtype.Text        `json:"checkin_last_outcome"`
+	CheckinLastNote          pgtype.Text        `json:"checkin_last_note"`
+	CheckinLastTaskID        pgtype.UUID        `json:"checkin_last_task_id"`
+	CheckinNextAt            pgtype.Timestamptz `json:"checkin_next_at"`
+	CheckinLastOverviewHash  pgtype.Text        `json:"checkin_last_overview_hash"`
+	CheckinLastResourcesHash pgtype.Text        `json:"checkin_last_resources_hash"`
 }
 
 func (q *Queries) RecordProjectCheckinResult(ctx context.Context, arg RecordProjectCheckinResultParams) (Project, error) {
@@ -873,6 +904,8 @@ func (q *Queries) RecordProjectCheckinResult(ctx context.Context, arg RecordProj
 		arg.CheckinLastNote,
 		arg.CheckinLastTaskID,
 		arg.CheckinNextAt,
+		arg.CheckinLastOverviewHash,
+		arg.CheckinLastResourcesHash,
 	)
 	var i Project
 	err := row.Scan(
@@ -900,6 +933,8 @@ func (q *Queries) RecordProjectCheckinResult(ctx context.Context, arg RecordProj
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -910,6 +945,8 @@ func (q *Queries) RecordProjectCheckinResult(ctx context.Context, arg RecordProj
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -919,10 +956,9 @@ UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
     checkin_last_note = $3,
     checkin_last_silent_task_id = $4,
-    checkin_last_checked_at = now(),
-    updated_at = now()
+    checkin_last_checked_at = COALESCE(checkin_last_checked_at, now())
 WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type RecordProjectCheckinSilentParams struct {
@@ -965,6 +1001,8 @@ func (q *Queries) RecordProjectCheckinSilent(ctx context.Context, arg RecordProj
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -975,6 +1013,8 @@ func (q *Queries) RecordProjectCheckinSilent(ctx context.Context, arg RecordProj
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -986,7 +1026,7 @@ UPDATE project SET
     archived_by_id = NULL,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2 AND archived_at IS NOT NULL
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type RestoreProjectParams struct {
@@ -1022,6 +1062,8 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1032,6 +1074,8 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -1042,7 +1086,7 @@ UPDATE project SET
     chat_session_id = COALESCE($4, chat_session_id),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type SetProjectLeadAgentAndChatSessionParams struct {
@@ -1085,6 +1129,8 @@ func (q *Queries) SetProjectLeadAgentAndChatSession(ctx context.Context, arg Set
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1095,6 +1141,8 @@ func (q *Queries) SetProjectLeadAgentAndChatSession(ctx context.Context, arg Set
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -1116,7 +1164,7 @@ UPDATE project SET
         ELSE checkin_next_at
     END
 WHERE workspace_id = $1 AND chat_session_id = $2
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type TouchProjectCheckinActivityByChatSessionParams struct {
@@ -1152,6 +1200,8 @@ func (q *Queries) TouchProjectCheckinActivityByChatSession(ctx context.Context, 
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1162,8 +1212,26 @@ func (q *Queries) TouchProjectCheckinActivityByChatSession(ctx context.Context, 
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
+}
+
+const touchProjectResourcesUpdatedAt = `-- name: TouchProjectResourcesUpdatedAt :exec
+UPDATE project
+SET resources_updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+`
+
+type TouchProjectResourcesUpdatedAtParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) TouchProjectResourcesUpdatedAt(ctx context.Context, arg TouchProjectResourcesUpdatedAtParams) error {
+	_, err := q.db.Exec(ctx, touchProjectResourcesUpdatedAt, arg.ID, arg.WorkspaceID)
+	return err
 }
 
 const updateProject = `-- name: UpdateProject :one
@@ -1171,6 +1239,7 @@ UPDATE project SET
     title = COALESCE($2, title),
     description = CASE WHEN $3::boolean THEN $4 ELSE description END,
     description_revision = CASE WHEN $3::boolean THEN description_revision + 1 ELSE description_revision END,
+    overview_updated_at = CASE WHEN $3::boolean THEN now() ELSE overview_updated_at END,
     icon = CASE WHEN $5::boolean THEN $6 ELSE icon END,
     status = COALESCE($7, status),
     priority = COALESCE($8, priority),
@@ -1180,7 +1249,7 @@ UPDATE project SET
     due_date = CASE WHEN $15::boolean THEN $16 ELSE due_date END,
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type UpdateProjectParams struct {
@@ -1247,6 +1316,8 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1257,6 +1328,8 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -1270,7 +1343,7 @@ UPDATE project SET
     checkin_last_activity_at = COALESCE($7, checkin_last_activity_at),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type UpdateProjectCheckinConfigParams struct {
@@ -1319,6 +1392,8 @@ func (q *Queries) UpdateProjectCheckinConfig(ctx context.Context, arg UpdateProj
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1329,6 +1404,8 @@ func (q *Queries) UpdateProjectCheckinConfig(ctx context.Context, arg UpdateProj
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }
@@ -1337,9 +1414,10 @@ const updateProjectDescription = `-- name: UpdateProjectDescription :one
 UPDATE project SET
     description = $3,
     description_revision = description_revision + 1,
+    overview_updated_at = now(),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at
+RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
 
 type UpdateProjectDescriptionParams struct {
@@ -1376,6 +1454,8 @@ func (q *Queries) UpdateProjectDescription(ctx context.Context, arg UpdateProjec
 		&i.LeadAgentID,
 		&i.ChatSessionID,
 		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
 		&i.CheckinEnabled,
 		&i.CheckinIntervalSeconds,
 		&i.CheckinPausedReason,
@@ -1386,6 +1466,8 @@ func (q *Queries) UpdateProjectDescription(ctx context.Context, arg UpdateProjec
 		&i.CheckinLastSilentTaskID,
 		&i.CheckinNextAt,
 		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
 	)
 	return i, err
 }

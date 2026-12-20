@@ -18,6 +18,8 @@ ALTER TABLE chat_session
     DROP COLUMN IF EXISTS is_project_main;
 
 ALTER TABLE project
+    DROP COLUMN IF EXISTS checkin_last_resources_hash,
+    DROP COLUMN IF EXISTS checkin_last_overview_hash,
     DROP COLUMN IF EXISTS checkin_last_activity_at,
     DROP COLUMN IF EXISTS checkin_next_at,
     DROP COLUMN IF EXISTS checkin_last_silent_task_id,
@@ -28,6 +30,8 @@ ALTER TABLE project
     DROP COLUMN IF EXISTS checkin_paused_reason,
     DROP COLUMN IF EXISTS checkin_interval_seconds,
     DROP COLUMN IF EXISTS checkin_enabled,
+    DROP COLUMN IF EXISTS resources_updated_at,
+    DROP COLUMN IF EXISTS overview_updated_at,
     DROP COLUMN IF EXISTS description_revision,
     DROP COLUMN IF EXISTS chat_session_id,
     DROP COLUMN IF EXISTS lead_agent_id;

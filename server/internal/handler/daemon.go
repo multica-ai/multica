@@ -4578,6 +4578,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			started := time.Now()
 			missing, err := h.Queries.GetLatestChatTaskRolloutMissing(r.Context(), db.GetLatestChatTaskRolloutMissingParams{
 				ChatSessionID:          cs.ID,
+				AgentID:                task.AgentID,
 				ChannelContextRevision: contextRevision,
 			})
 			h.Metrics.ObserveChatClaimRolloutMissingQuery(time.Since(started).Seconds())
@@ -4647,7 +4648,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// starts a fresh provider session inside a Project main chat that
 		// already has prior conversation history, prepend a concise recent
 		// transcript so the incoming Lead picks up seamlessly with zero amnesia.
-		if cs.IsProjectMain && resp.PriorSessionID == "" {
+		if cs.IsProjectMain && resp.PriorSessionID == "" && !service.IsProjectKickoffTask(*task) {
 			if handoff := h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs); handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
@@ -4752,29 +4753,32 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.AutopilotTriggerPayload = json.RawMessage(run.TriggerPayload)
 		}
 		resp.AutopilotTitle = ap.Title
-		resp.ThreadName = ap.Title
+		if !task.ChatSessionID.Valid {
+			resp.ThreadName = ap.Title
+		}
 		if ap.Description.Valid {
 			resp.AutopilotDescription = ap.Description.String
 		}
 
-		// A run_only autopilot has no issue from which to inherit project
-		// context, so its configured project is hydrated here. That gives the
-		// daemon the same resource contract as issue-bound and quick-create
-		// tasks: project repositories scope the checkout, while local_directory
-		// lets the daemon select the bound path and write its managed manifest.
-		projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
-		if projectErr != nil {
-			slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
-				"task_id", uuidToString(task.ID),
-				"autopilot_id", uuidToString(run.AutopilotID),
-				"error", projectErr)
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
-				outcome: "error_project_context",
-				status:  http.StatusInternalServerError,
-				message: "failed to load project context",
+		// A run_only autopilot has no issue or chat session from which to
+		// inherit project context, so its configured project is hydrated here.
+		// A chat_turn autopilot already resolved its project context through
+		// chatRunProjectID (with private-project enforcement) above.
+		if !task.ChatSessionID.Valid {
+			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
+			if projectErr != nil {
+				slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
+					"task_id", uuidToString(task.ID),
+					"autopilot_id", uuidToString(run.AutopilotID),
+					"error", projectErr)
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+					outcome: "error_project_context",
+					status:  http.StatusInternalServerError,
+					message: "failed to load project context",
+				}
 			}
+			projectCtx.applyTo(&resp)
 		}
-		projectCtx.applyTo(&resp)
 	}
 
 	// Doc discussion run (MUL-9933): the workspace comes from the task

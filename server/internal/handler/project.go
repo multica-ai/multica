@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -74,6 +75,7 @@ type ProjectResponse struct {
 	// concurrency control and partial edits for Overview/Brief co-editing.
 	LeadAgentID            *string `json:"lead_agent_id"`
 	ChatSessionID          *string `json:"chat_session_id"`
+	ChatSessionOwnerID     *string `json:"chat_session_owner_id,omitempty"`
 	DescriptionRevision    int64   `json:"description_revision"`
 	CheckinEnabled         bool    `json:"checkin_enabled"`
 	CheckinIntervalSeconds int32   `json:"checkin_interval_seconds"`
@@ -396,6 +398,7 @@ func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		resp[i].ResourceCount = resourceCountMap[resp[i].ID]
 	}
+	h.fillProjectChatOwners(r.Context(), resp, projects)
 	sortProjectResponses(resp, query.sort, query.desc)
 	total := len(resp)
 	page := query.page(resp)
@@ -430,6 +433,7 @@ func (h *Handler) GetProject(w http.ResponseWriter, r *http.Request) {
 	resp := projectToResponse(project)
 	h.fillProjectIssueStats(r.Context(), &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
+	h.fillProjectChatOwner(r.Context(), &resp, project)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -658,6 +662,18 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
+	hasWorkbenchCreateFields := (req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "") ||
+		req.TriggerLeadKickoff ||
+		req.CheckinEnabled != nil ||
+		req.CheckinIntervalSeconds != nil
+	if hasWorkbenchCreateFields && !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	if req.CheckinIntervalSeconds != nil && !service.IsValidProjectCheckinInterval(*req.CheckinIntervalSeconds) {
+		writeError(w, http.StatusBadRequest, "checkin_interval_seconds must be one of 1800, 3600, 14400, or 86400")
+		return
+	}
+
 	var leadAgent *db.Agent
 	if req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "" {
 		a, ok := h.validateProjectLeadAgent(w, r, wsUUID, workspaceID, userID, *req.LeadAgentID)
@@ -725,6 +741,10 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		var bindErr error
 		bindingRes, bindErr = h.bindOrSwapProjectLeadAgentTx(r.Context(), qtx, project, *leadAgent, creator)
 		if bindErr != nil {
+			if errors.Is(bindErr, errLeadAgentProjectAccessDenied) {
+				h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+				return
+			}
 			slog.Error("bind project lead agent on create failed", append(logger.RequestAttrs(r), "error", bindErr)...)
 			writeError(w, http.StatusInternalServerError, "failed to bind lead agent")
 			return
@@ -773,6 +793,11 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := projectToResponse(project)
 	resp.ResourceCount = int64(len(resourceResp))
+	if bindingRes.Session != nil {
+		if owner := uuidToString(bindingRes.Session.CreatorID); owner != "" {
+			resp.ChatSessionOwnerID = &owner
+		}
+	}
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": resp})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if req.TriggerLeadKickoff && leadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
@@ -945,6 +970,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, leadAgentSet := rawFields["lead_agent_id"]
+	_, checkinEnabledSet := rawFields["checkin_enabled"]
+	_, checkinIntervalSet := rawFields["checkin_interval_seconds"]
+	if (leadAgentSet || checkinEnabledSet || checkinIntervalSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
 	var newLeadAgent *db.Agent
 	if leadAgentSet && req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "" {
 		a, ok := h.validateProjectLeadAgent(w, r, wsUUID, workspaceID, userID, *req.LeadAgentID)
@@ -957,8 +987,6 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "expected_description_revision must be non-negative")
 		return
 	}
-	_, checkinEnabledSet := rawFields["checkin_enabled"]
-	_, checkinIntervalSet := rawFields["checkin_interval_seconds"]
 	if checkinIntervalSet {
 		if req.CheckinIntervalSeconds == nil || !service.IsValidProjectCheckinInterval(*req.CheckinIntervalSeconds) {
 			writeError(w, http.StatusBadRequest, "checkin_interval_seconds must be one of 1800, 3600, 14400, or 86400")
@@ -998,6 +1026,15 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			writeProjectDescriptionConflict(w, *req.ExpectedDescriptionRevision, locked.DescriptionRevision, locked.Description.String)
 			return
 		}
+		creatorUUID, _ := h.parseUserUUIDOrZero(userID)
+		if locked.ChatSessionID.Valid && (leadAgentSet || checkinEnabledSet || checkinIntervalSet) {
+			if existingSession, sessErr := qtx.GetChatSession(r.Context(), locked.ChatSessionID); sessErr == nil {
+				if existingSession.CreatorID.Valid && creatorUUID.Valid && existingSession.CreatorID != creatorUUID {
+					writeError(w, http.StatusForbidden, "only the owner of this project's Lead chat can manage its Lead Agent and check-in settings")
+					return
+				}
+			}
+		}
 		updated, err := qtx.UpdateProject(r.Context(), params)
 		if err != nil {
 			h.writeProjectWriteError(w, r, err, "update")
@@ -1029,14 +1066,26 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if !access.empty() {
+			if err := touchProjectSearchIndex(r, qtx, updated); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update search index")
+				return
+			}
+		}
 		if leadAgentSet {
 			if newLeadAgent != nil {
-				creatorUUID, _ := h.parseUserUUIDOrZero(userID)
 				var bindErr error
 				bindingRes, bindErr = h.bindOrSwapProjectLeadAgentTx(r.Context(), qtx, updated, *newLeadAgent, creatorUUID)
 				if bindErr != nil {
-					slog.Error("bind or swap project lead agent failed", append(logger.RequestAttrs(r), "error", bindErr)...)
-					writeError(w, http.StatusInternalServerError, "failed to update lead agent")
+					switch {
+					case errors.Is(bindErr, errLeadAgentProjectAccessDenied):
+						h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+					case errors.Is(bindErr, errProjectChatNotOwner):
+						writeError(w, http.StatusForbidden, bindErr.Error())
+					default:
+						slog.Error("bind or swap project lead agent failed", append(logger.RequestAttrs(r), "error", bindErr)...)
+						writeError(w, http.StatusInternalServerError, "failed to update lead agent")
+					}
 					return
 				}
 				updated = bindingRes.Project
@@ -1050,6 +1099,20 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, "failed to clear lead agent")
 					return
+				}
+				if updated.CheckinEnabled {
+					updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
+						ID:                     updated.ID,
+						WorkspaceID:            updated.WorkspaceID,
+						CheckinEnabled:         false,
+						CheckinIntervalSeconds: projectCheckinIntervalOrDefault(updated.CheckinIntervalSeconds),
+						CheckinPausedReason:    pgtype.Text{String: "project_closed", Valid: true},
+						CheckinNextAt:          pgtype.Timestamptz{},
+					})
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to disable project check-in")
+						return
+					}
 				}
 			}
 		}
@@ -1092,6 +1155,13 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to commit project update")
 			return
 		}
+		if access.visibility != "" {
+			slog.Info("project visibility changed", append(logger.RequestAttrs(r),
+				"project_id", uuidToString(updated.ID), "visibility", updated.Visibility)...)
+		}
+		if len(access.addIDs) > 0 {
+			h.publishProjectMembersChanged(updated, parseUUIDOrInvalid(userID))
+		}
 		project = updated
 	}
 	admission.admitted(r.Context())
@@ -1099,6 +1169,13 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	resp := projectToResponse(project)
 	h.fillProjectIssueStats(r.Context(), &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
+	if bindingRes.Session != nil {
+		if owner := uuidToString(bindingRes.Session.CreatorID); owner != "" {
+			resp.ChatSessionOwnerID = &owner
+		}
+	} else {
+		h.fillProjectChatOwner(r.Context(), &resp, project)
+	}
 	h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{"project": resp})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
@@ -1151,6 +1228,71 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to lock project")
 		return
 	}
+	// Deactivate the project's canonical main chat session (if any) in lock
+	// order `project -> chat_session -> agent -> agent_task_queue`: cancel
+	// active tasks and archive the session so no background turn or wakeup can
+	// continue after the project is gone (MUL-11612). Active chat_wakeups are
+	// ended right after commit to preserve `chat_wakeup -> chat_session` order.
+	var archivedMainSession *db.ChatSession
+	var cancelledMainTasks []db.AgentTaskQueue
+	var cancelledReactionTargets map[string]*events.ChannelReactionTarget
+	if project.ChatSessionID.Valid {
+		if _, lockErr := qtx.LockChatSessionForDelete(r.Context(), project.ChatSessionID); lockErr == nil {
+			if mainSess, getErr := qtx.GetChatSession(r.Context(), project.ChatSessionID); getErr == nil {
+				if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), mainSess.AgentID); agErr != nil && !errors.Is(agErr, pgx.ErrNoRows) {
+					writeError(w, http.StatusInternalServerError, "failed to lock project chat agent")
+					return
+				}
+				cancelled, cancelErr := qtx.CancelAgentTasksByChatSession(r.Context(), mainSess.ID)
+				if cancelErr != nil {
+					writeError(w, http.StatusInternalServerError, "failed to cancel project chat tasks")
+					return
+				}
+				cancelledMainTasks = cancelled
+				if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to settle project chat tasks")
+					return
+				}
+				for _, t := range cancelled {
+					if err := qtx.AdvanceCancelledChatSessionPointer(r.Context(), t.ID); err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to settle project chat session pointer")
+						return
+					}
+					if err := qtx.AdvanceCancelledChatSessionAgentState(r.Context(), t.ID); err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to settle project chat agent state")
+						return
+					}
+				}
+				rt, rtErr := service.CaptureChannelReactionTargets(r.Context(), qtx, cancelled)
+				if rtErr != nil {
+					writeError(w, http.StatusInternalServerError, "failed to capture project chat reactions")
+					return
+				}
+				cancelledReactionTargets = rt
+				if _, appErr := qtx.CancelPendingAppActionRequestsForChatSession(r.Context(), db.CancelPendingAppActionRequestsForChatSessionParams{
+					WorkspaceID: mainSess.WorkspaceID, ChatSessionID: mainSess.ID,
+				}); appErr != nil {
+					writeError(w, http.StatusInternalServerError, "failed to cancel project chat app requests")
+					return
+				}
+				archSess, archErr := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
+					ID:       mainSess.ID,
+					Archived: true,
+				})
+				if archErr != nil {
+					writeError(w, http.StatusInternalServerError, "failed to archive project main chat")
+					return
+				}
+				archivedMainSession = &archSess
+			} else if !errors.Is(getErr, pgx.ErrNoRows) {
+				writeError(w, http.StatusInternalServerError, "failed to load project main chat")
+				return
+			}
+		} else if !errors.Is(lockErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to lock project main chat")
+			return
+		}
+	}
 	if err := qtx.ClearChatSessionProjectByProject(r.Context(), db.ClearChatSessionProjectByProjectParams{
 		ProjectID:   project.ID,
 		WorkspaceID: project.WorkspaceID,
@@ -1200,6 +1342,20 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project delete")
 		return
+	}
+	if h.TaskService != nil && len(cancelledMainTasks) > 0 {
+		h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelledMainTasks, cancelledReactionTargets)
+	}
+	if archivedMainSession != nil {
+		h.chatWakeups().EndForArchivedSession(r.Context(), archivedMainSession.ID)
+		resolvedSessionID := uuidToString(archivedMainSession.ID)
+		status := archivedMainSession.Status
+		h.publishChat(protocol.EventChatSessionUpdated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionUpdatedPayload{
+			ChatSessionID: resolvedSessionID,
+			Title:         archivedMainSession.Title,
+			Status:        &status,
+			UpdatedAt:     timestampToString(archivedMainSession.UpdatedAt),
+		})
 	}
 	h.publish(protocol.EventProjectDeleted, workspaceID, "member", userID, map[string]any{"project_id": uuidToString(project.ID)})
 	w.WriteHeader(http.StatusNoContent)

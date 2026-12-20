@@ -5097,8 +5097,12 @@ const getLatestChatTaskRolloutMissing = `-- name: GetLatestChatTaskRolloutMissin
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE chat_session_id = $1
   AND (
-    $2::bigint IS NULL
-    OR COALESCE(channel_context_revision, 1) = $2::bigint
+    $2::uuid IS NULL
+    OR agent_id = $2::uuid
+  )
+  AND (
+    $3::bigint IS NULL
+    OR COALESCE(channel_context_revision, 1) = $3::bigint
   )
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
@@ -5108,6 +5112,7 @@ LIMIT 1
 
 type GetLatestChatTaskRolloutMissingParams struct {
 	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
+	AgentID                pgtype.UUID `json:"agent_id"`
 	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
 }
 
@@ -5116,7 +5121,7 @@ type GetLatestChatTaskRolloutMissingParams struct {
 // session because the rollout was missing. When true the next chat claim resumed
 // an older session (or none), so it must disclose the continuity gap.
 func (q *Queries) GetLatestChatTaskRolloutMissing(ctx context.Context, arg GetLatestChatTaskRolloutMissingParams) (bool, error) {
-	row := q.db.QueryRow(ctx, getLatestChatTaskRolloutMissing, arg.ChatSessionID, arg.ChannelContextRevision)
+	row := q.db.QueryRow(ctx, getLatestChatTaskRolloutMissing, arg.ChatSessionID, arg.AgentID, arg.ChannelContextRevision)
 	var session_rollout_missing bool
 	err := row.Scan(&session_rollout_missing)
 	return session_rollout_missing, err

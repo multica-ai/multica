@@ -63,6 +63,7 @@ UPDATE project SET
     title = COALESCE(sqlc.narg('title'), title),
     description = CASE WHEN sqlc.arg('description_set')::boolean THEN sqlc.narg('description') ELSE description END,
     description_revision = CASE WHEN sqlc.arg('description_set')::boolean THEN description_revision + 1 ELSE description_revision END,
+    overview_updated_at = CASE WHEN sqlc.arg('description_set')::boolean THEN now() ELSE overview_updated_at END,
     icon = CASE WHEN sqlc.arg('icon_set')::boolean THEN sqlc.narg('icon') ELSE icon END,
     status = COALESCE(sqlc.narg('status'), status),
     priority = COALESCE(sqlc.narg('priority'), priority),
@@ -83,9 +84,15 @@ FOR UPDATE;
 UPDATE project SET
     description = sqlc.narg('description'),
     description_revision = description_revision + 1,
+    overview_updated_at = now(),
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
+
+-- name: TouchProjectResourcesUpdatedAt :exec
+UPDATE project
+SET resources_updated_at = now()
+WHERE id = $1 AND workspace_id = $2;
 
 -- name: SetProjectLeadAgentAndChatSession :one
 UPDATE project SET
@@ -214,7 +221,8 @@ UPDATE project SET
     checkin_last_note = sqlc.narg('checkin_last_note'),
     checkin_last_task_id = COALESCE(sqlc.narg('checkin_last_task_id'), checkin_last_task_id),
     checkin_next_at = sqlc.narg('checkin_next_at'),
-    updated_at = now()
+    checkin_last_overview_hash = COALESCE(sqlc.narg('checkin_last_overview_hash'), checkin_last_overview_hash),
+    checkin_last_resources_hash = COALESCE(sqlc.narg('checkin_last_resources_hash'), checkin_last_resources_hash)
 WHERE id = $1
 RETURNING *;
 
@@ -223,8 +231,7 @@ UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
     checkin_last_note = $3,
     checkin_last_silent_task_id = $4,
-    checkin_last_checked_at = now(),
-    updated_at = now()
+    checkin_last_checked_at = COALESCE(checkin_last_checked_at, now())
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 

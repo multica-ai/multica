@@ -1044,7 +1044,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain {
+	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
 		if resumed, touchErr := h.Queries.TouchProjectCheckinActivityByChatSession(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
 			WorkspaceID:   session.WorkspaceID,
 			ChatSessionID: session.ID,
@@ -1747,7 +1747,7 @@ func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedCh
 			MessageID: uuidToString(task.MessageID),
 			Content:   task.Content,
 		}
-		if task.MessageKind == protocol.ChatMessageKindWakeup {
+		if task.MessageKind == protocol.ChatMessageKindWakeup || task.MessageKind == protocol.ChatMessageKindProjectCheckin {
 			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
 		}
 		queued = append(queued, item)
@@ -2171,7 +2171,7 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff || kind == protocol.ChatMessageKindProjectKickoff {
 		return nil
 	}
-	if kind == protocol.ChatMessageKindWakeup {
+	if kind == protocol.ChatMessageKindWakeup || kind == protocol.ChatMessageKindProjectCheckin {
 		content = ""
 	}
 	return &ChatLastMessage{
@@ -2231,7 +2231,7 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {
-	if m.MessageKind == protocol.ChatMessageKindWakeup {
+	if m.MessageKind == protocol.ChatMessageKindWakeup || m.MessageKind == protocol.ChatMessageKindProjectCheckin {
 		m.Content = ""
 	}
 	return ChatMessageResponse{
@@ -2302,6 +2302,8 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindProjectNotice
 	case protocol.ChatMessageKindProjectKickoff:
 		return protocol.ChatMessageKindProjectKickoff
+	case protocol.ChatMessageKindProjectCheckin:
+		return protocol.ChatMessageKindProjectCheckin
 	default:
 		return protocol.ChatMessageKindMessage
 	}

@@ -3460,7 +3460,10 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if !cancelled.ChatSessionID.Valid {
 				return nil
 			}
-			return qtx.AdvanceCancelledChatSessionPointer(ctx, cancelled.ID)
+			if err := qtx.AdvanceCancelledChatSessionPointer(ctx, cancelled.ID); err != nil {
+				return err
+			}
+			return qtx.AdvanceCancelledChatSessionAgentState(ctx, cancelled.ID)
 		})
 	}
 	if errors.Is(err, ErrTaskNoLongerQueued) {
@@ -3903,10 +3906,19 @@ func (s *TaskService) RetireCancelledTaskSession(ctx context.Context, taskID pgt
 		}
 		if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
 			ID:        t.ChatSessionID,
+			AgentID:   t.AgentID,
 			SessionID: pgtype.Text{String: sessionID, Valid: true},
 			RuntimeID: t.RuntimeID,
 		}); err != nil {
 			return fmt.Errorf("clear retired chat session resume pointer: %w", err)
+		}
+		if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
+			ChatSessionID: t.ChatSessionID,
+			AgentID:       t.AgentID,
+			SessionID:     pgtype.Text{String: sessionID, Valid: true},
+			RuntimeID:     t.RuntimeID,
+		}); err != nil {
+			return fmt.Errorf("clear retired chat session agent state: %w", err)
 		}
 		return nil
 	})
@@ -5404,14 +5416,28 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				sessionRuntimeID = t.RuntimeID
 			}
 			// COALESCE in SQL guarantees empty inputs don't wipe the
-			// existing resume pointer; we still surface DB errors.
+			// existing resume pointer; scoping by agent_id guarantees a late
+			// completion from a swapped-out Lead Agent cannot overwrite the
+			// active Lead's chat_session pointer or work_dir (MUL-11612).
 			if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
 				ID:        t.ChatSessionID,
+				AgentID:   t.AgentID,
 				SessionID: pgtype.Text{String: sessionID, Valid: sessionID != ""},
 				WorkDir:   pgtype.Text{String: workDir, Valid: workDir != ""},
 				RuntimeID: sessionRuntimeID,
 			}); err != nil {
 				return fmt.Errorf("update chat session resume pointer: %w", err)
+			}
+			if sessionID != "" || workDir != "" {
+				if err := qtx.UpsertChatSessionAgentStateCoalesce(ctx, db.UpsertChatSessionAgentStateCoalesceParams{
+					ChatSessionID: t.ChatSessionID,
+					AgentID:       t.AgentID,
+					RuntimeID:     sessionRuntimeID,
+					SessionID:     pgtype.Text{String: sessionID, Valid: sessionID != ""},
+					WorkDir:       pgtype.Text{String: workDir, Valid: workDir != ""},
+				}); err != nil {
+					return fmt.Errorf("update chat session agent state: %w", err)
+				}
 			}
 			// A turn that recovered by abandoning its session still has to
 			// retire it here. The COALESCE above cannot: a fresh retry that
@@ -5422,10 +5448,19 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			if retiredSessionID != "" {
 				if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
 					ID:        t.ChatSessionID,
+					AgentID:   t.AgentID,
 					SessionID: pgtype.Text{String: retiredSessionID, Valid: true},
 					RuntimeID: t.RuntimeID,
 				}); err != nil {
 					return fmt.Errorf("clear retired chat session resume pointer: %w", err)
+				}
+				if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
+					ChatSessionID: t.ChatSessionID,
+					AgentID:       t.AgentID,
+					SessionID:     pgtype.Text{String: retiredSessionID, Valid: true},
+					RuntimeID:     t.RuntimeID,
+				}); err != nil {
+					return fmt.Errorf("clear retired chat session agent state: %w", err)
 				}
 			}
 
@@ -5963,10 +5998,19 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if deadSession != "" {
 				if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
 					ID:        t.ChatSessionID,
+					AgentID:   t.AgentID,
 					SessionID: pgtype.Text{String: deadSession, Valid: true},
 					RuntimeID: t.RuntimeID,
 				}); err != nil {
 					return fmt.Errorf("clear poisoned chat session resume pointer: %w", err)
+				}
+				if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
+					ChatSessionID: t.ChatSessionID,
+					AgentID:       t.AgentID,
+					SessionID:     pgtype.Text{String: deadSession, Valid: true},
+					RuntimeID:     t.RuntimeID,
+				}); err != nil {
+					return fmt.Errorf("clear poisoned chat session agent state: %w", err)
 				}
 			}
 		}
@@ -5977,10 +6021,19 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if t.ChatSessionID.Valid && report.RetiredSessionID != "" {
 			if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
 				ID:        t.ChatSessionID,
+				AgentID:   t.AgentID,
 				SessionID: pgtype.Text{String: report.RetiredSessionID, Valid: true},
 				RuntimeID: t.RuntimeID,
 			}); err != nil {
 				return fmt.Errorf("clear retired chat session resume pointer: %w", err)
+			}
+			if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
+				ChatSessionID: t.ChatSessionID,
+				AgentID:       t.AgentID,
+				SessionID:     pgtype.Text{String: report.RetiredSessionID, Valid: true},
+				RuntimeID:     t.RuntimeID,
+			}); err != nil {
+				return fmt.Errorf("clear retired chat session agent state: %w", err)
 			}
 		}
 
@@ -5998,11 +6051,23 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 			if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
 				ID:        t.ChatSessionID,
+				AgentID:   t.AgentID,
 				SessionID: pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
 				WorkDir:   pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
 				RuntimeID: sessionRuntimeID,
 			}); err != nil {
 				return fmt.Errorf("update chat session resume pointer: %w", err)
+			}
+			if report.SessionID != "" || report.WorkDir != "" {
+				if err := qtx.UpsertChatSessionAgentStateCoalesce(ctx, db.UpsertChatSessionAgentStateCoalesceParams{
+					ChatSessionID: t.ChatSessionID,
+					AgentID:       t.AgentID,
+					RuntimeID:     sessionRuntimeID,
+					SessionID:     pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
+					WorkDir:       pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
+				}); err != nil {
+					return fmt.Errorf("update chat session agent state: %w", err)
+				}
 			}
 		}
 

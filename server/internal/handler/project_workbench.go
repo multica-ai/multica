@@ -14,11 +14,95 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/collab"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+var (
+	errLeadAgentProjectAccessDenied = errors.New("lead agent owner cannot access private project")
+	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
+)
+
+func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+	ctx := r.Context()
+	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
+		if wsID := h.resolveWorkspaceID(r); wsID != "" {
+			ctx = featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+				WorkspaceID: wsID,
+				UserID:      r.Header.Get("X-User-ID"),
+			})
+		}
+	}
+	return featureflags.ProjectWorkbenchV0Enabled(ctx, h.FeatureFlags)
+}
+
+func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
+	if !h.projectWorkbenchEnabledForRequest(r) {
+		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "project workbench is not enabled for this workspace")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) fillProjectChatOwner(ctx context.Context, resp *ProjectResponse, project db.Project) {
+	if !project.ChatSessionID.Valid {
+		return
+	}
+	rows, err := h.Queries.ListChatSessionCreators(ctx, []pgtype.UUID{project.ChatSessionID})
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	owner := uuidToString(rows[0].CreatorID)
+	if owner != "" {
+		resp.ChatSessionOwnerID = &owner
+	}
+}
+
+func (h *Handler) fillProjectChatOwners(ctx context.Context, resps []ProjectResponse, projects []db.Project) {
+	sessionIDs := make([]pgtype.UUID, 0, len(projects))
+	for _, p := range projects {
+		if p.ChatSessionID.Valid {
+			sessionIDs = append(sessionIDs, p.ChatSessionID)
+		}
+	}
+	if len(sessionIDs) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListChatSessionCreators(ctx, sessionIDs)
+	if err != nil {
+		return
+	}
+	ownerBySession := make(map[string]string, len(rows))
+	for _, row := range rows {
+		if owner := uuidToString(row.CreatorID); owner != "" {
+			ownerBySession[uuidToString(row.ID)] = owner
+		}
+	}
+	for i := range resps {
+		if resps[i].ChatSessionID == nil {
+			continue
+		}
+		if owner, ok := ownerBySession[*resps[i].ChatSessionID]; ok {
+			o := owner
+			resps[i].ChatSessionOwnerID = &o
+		}
+	}
+}
+
+// truncateRunesWithEllipsis clips s to at most maxRunes Unicode code points so
+// multi-byte UTF-8 text (e.g. CJK) is never split mid-sequence.
+func truncateRunesWithEllipsis(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "..."
+}
 
 // EditProjectDescriptionRequest applies targeted old_string -> new_string edits
 // to a project's description (Overview / Brief), preventing full-document
@@ -95,6 +179,19 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 ) (projectWorkbenchBindingResult, error) {
 	var out projectWorkbenchBindingResult
 
+	// Private-project scope check: the Lead Agent's owner must be able to see
+	// the private project (evaluated against the in-tx member list so a
+	// simultaneous visibility/member update is honored).
+	if project.Visibility == projectaccess.VisibilityPrivate && agent.OwnerID.Valid {
+		hidden, err := projectaccess.ForPrincipals(ctx, qtx, project.WorkspaceID, agent.OwnerID)
+		if err != nil {
+			return out, fmt.Errorf("check lead agent project access: %w", err)
+		}
+		if !hidden.CanSeeProject(project.ID) {
+			return out, errLeadAgentProjectAccessDenied
+		}
+	}
+
 	if !project.ChatSessionID.Valid {
 		if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, project.WorkspaceID); err != nil {
 			return out, fmt.Errorf("lock workspace for project chat: %w", err)
@@ -139,6 +236,9 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, project, agent, creatorUserID)
 		}
 		return out, fmt.Errorf("load project chat session: %w", err)
+	}
+	if session.CreatorID.Valid && creatorUserID.Valid && session.CreatorID != creatorUserID {
+		return out, errProjectChatNotOwner
 	}
 
 	if session.AgentID != agent.ID {
@@ -214,6 +314,14 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 	if res.Session == nil {
 		return
 	}
+	if res.SessionUpdated && h.TaskService != nil {
+		if err := (&service.ChatWakeupService{Tasks: h.TaskService}).ReauthorizeForAgentSwap(context.Background(), res.Session.ID); err != nil {
+			slog.Warn("reauthorize chat wakeups after lead agent swap failed",
+				"chat_session_id", uuidToString(res.Session.ID),
+				"error", err,
+			)
+		}
+	}
 	sessResp := chatSessionToResponse(*res.Session)
 	ownerID := uuidToString(res.Session.CreatorID)
 	if ownerID == "" {
@@ -235,6 +343,9 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 // EditProjectDescription applies targeted old_string -> new_string edits to a
 // project's Overview/Brief under row lock + optional description revision check.
 func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "id")
 	workspaceID := h.resolveWorkspaceID(r)
 	idUUID, ok := parseUUIDOrBadRequest(w, id, "project id")
@@ -342,6 +453,7 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	resp := projectToResponse(updated)
 	h.fillProjectIssueStats(ctx, &resp, updated)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, updated.ID)
+	h.fillProjectChatOwner(ctx, &resp, updated)
 	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": resp})
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -364,7 +476,7 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	svc := &service.ProjectCheckinService{Tasks: h.TaskService}
+	svc := &service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
 	updated, err := svc.RecordSilentCheckin(r.Context(), task, projectID, body.Note)
 	if err != nil {
 		if errors.Is(err, service.ErrProjectCheckinInput) {
@@ -374,7 +486,9 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "failed to record silent project check-in")
 		return
 	}
-	writeJSON(w, http.StatusOK, projectToResponse(updated))
+	resp := projectToResponse(updated)
+	h.fillProjectChatOwner(r.Context(), &resp, updated)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 const (
@@ -426,6 +540,7 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 
 	var b strings.Builder
 	b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
+	totalRunes := utf8.RuneCountInString(b.String())
 	for _, row := range filtered {
 		label := "User"
 		if row.MessageKind == protocol.ChatMessageKindProjectNotice {
@@ -433,15 +548,14 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		} else if row.Role == "assistant" {
 			label = "Previous Lead"
 		}
-		snippet := strings.TrimSpace(row.Content)
-		if len(snippet) > 800 {
-			snippet = snippet[:800] + "..."
-		}
+		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), 800)
 		line := fmt.Sprintf("- %s: %s\n", label, snippet)
-		if b.Len()+len(line) > projectLeadHandoffMaxChars {
+		lineRunes := utf8.RuneCountInString(line)
+		if totalRunes+lineRunes > projectLeadHandoffMaxChars {
 			break
 		}
 		b.WriteString(line)
+		totalRunes += lineRunes
 	}
 	b.WriteString("[End Handoff Context]")
 	return b.String()
@@ -466,6 +580,29 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 ) {
 	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
 		return
+	}
+	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+		WorkspaceID: uuidToString(project.WorkspaceID),
+	})
+	if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, h.FeatureFlags) {
+		return
+	}
+	// Verify Lead Agent invocation permission AND private-project scope for
+	// both the session creator and the Lead Agent's owner BEFORE reading any
+	// private resources or issues into the opening prompt.
+	allowed, err := h.TaskService.MemberMayInvokeAgent(ctx, leadAgent.ID, session.CreatorID)
+	if err != nil || !allowed {
+		return
+	}
+	if project.Visibility == projectaccess.VisibilityPrivate {
+		principals := []pgtype.UUID{session.CreatorID}
+		if leadAgent.OwnerID.Valid {
+			principals = append(principals, leadAgent.OwnerID)
+		}
+		hidden, herr := projectaccess.ForPrincipals(ctx, h.Queries, project.WorkspaceID, principals...)
+		if herr != nil || !hidden.CanSeeProject(project.ID) {
+			return
+		}
 	}
 	// Online-only gate: if the Lead Agent's runtime is offline, silently skip
 	// kickoff so the workbench stays clean and no stale greeting fires hours later.
@@ -601,10 +738,7 @@ func buildProjectLeadKickoffPrompt(
 	b.WriteString("Project Snapshot:\n")
 	fmt.Fprintf(&b, "- Title: %s\n", project.Title)
 	if hasDesc {
-		clipped := desc
-		if len(clipped) > 2000 {
-			clipped = clipped[:2000] + "..."
-		}
+		clipped := truncateRunesWithEllipsis(desc, 2000)
 		fmt.Fprintf(&b, "- Initial Overview / Context:\n%s\n", clipped)
 	} else {
 		b.WriteString("- Initial Overview / Context: (none provided yet)\n")

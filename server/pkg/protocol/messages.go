@@ -437,6 +437,12 @@ const (
 	// of user-facing APIs and clients while kept in ListChatInputMessages so the
 	// runtime receives the immutable opening context cleanly.
 	ChatMessageKindProjectKickoff = "project_kickoff"
+	// ChatMessageKindProjectCheckin marks the server-authored input of a
+	// proactive Project check-in (or project chat_turn autopilot) turn. Its
+	// content is withheld on wire so internal prompts are never exposed, while
+	// the distinct kind lets clients render the Project check-in divider
+	// reliably across refreshes.
+	ChatMessageKindProjectCheckin = "project_checkin"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat
