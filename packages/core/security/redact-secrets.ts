@@ -30,6 +30,9 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // hyphen rule above does not match the underscore form. Publishable
   // pk_live_ keys are public and intentionally left unredacted.
   { re: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/g, replacement: "[REDACTED STRIPE KEY]" },
+  // npm access tokens (npm_ + 36 letters and digits). npm_* environment
+  // variable names such as npm_config_registry are left alone.
+  { re: /\bnpm_[0-9A-Za-z]{36}\b/g, replacement: "[REDACTED NPM TOKEN]" },
   // JWT tokens
   { re: /\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: "[REDACTED JWT]" },
   // Bearer tokens
@@ -45,7 +48,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
   String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|NPM TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );
 

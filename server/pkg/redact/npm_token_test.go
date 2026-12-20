@@ -1,0 +1,59 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRedactNPMAccessToken(t *testing.T) {
+	t.Parallel()
+	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	for _, input := range []string{
+		"npm token " + tok + " leaked",
+		"//registry.npmjs.org/:_authToken=" + tok,
+		"NPM_TOKEN=" + tok,
+		"token=\"" + tok + "\"",
+	} {
+		got := Text(input)
+		if strings.Contains(got, tok) {
+			t.Errorf("npm token not redacted: %q -> %q", input, got)
+		}
+		if !strings.Contains(got, "[REDACTED") {
+			t.Errorf("expected a redaction placeholder: %q -> %q", input, got)
+		}
+	}
+	// A second pass must leave the placeholder intact.
+	once := Text("npm token " + tok)
+	if twice := Text(once); twice != once {
+		t.Errorf("second pass changed %q to %q", once, twice)
+	}
+}
+
+func TestRedactNPMAccessTokenBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		"npm_0123456789abcdefghijklmnopqrstuvwxy",   // 35 chars: too short
+		"npm_0123456789abcdefghijklmnopqrstuvwxyz0", // 37 chars: too long
+		"npm_config_verify_deps_before_run_abcdefghijklmnop",
+		"npm_package_json_abcdefghijklmnopqrstuvwxyz0123",
+		"npm_lifecycle_script_abcdefghijklmnopqrstuvwxyz",
+		"npm_config_registry",
+		"Xnpm_0123456789abcdefghijklmnopqrstuvwxyz", // glued to a preceding word char
+	} {
+		if got := Text(input); got != input {
+			t.Errorf("non-token %q changed to %q", input, got)
+		}
+	}
+}
+
+func TestFindNPMAccessToken(t *testing.T) {
+	t.Parallel()
+	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	ms := FindBounded("publish with "+tok, 1<<20)
+	if len(ms) != 1 || ms[0].Rule != RuleNPMToken || ms[0].Value != tok {
+		t.Fatalf("FindBounded = %+v, want one npm_token match for %q", ms, tok)
+	}
+	if got, want := Mask(ms[0]), "npm_••••••••wxyz"; got != want {
+		t.Fatalf("Mask = %q, want %q", got, want)
+	}
+}

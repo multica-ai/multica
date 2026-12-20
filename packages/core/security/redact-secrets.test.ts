@@ -5,6 +5,28 @@ import { redactSecrets } from "./redact-secrets";
 describe("redactSecrets", () => {
   const multicaTokenBody = "0123456789abcdef".repeat(2) + "01234567";
 
+  it("redacts npm access tokens", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (const input of ["npm token " + tok, "//registry.npmjs.org/:_authToken=" + tok, "NPM_TOKEN=" + tok]) {
+      const result = redactSecrets(input);
+      expect(result).not.toContain(tok);
+      expect(result).toContain("[REDACTED");
+    }
+    const once = redactSecrets("npm token " + tok);
+    expect(redactSecrets(once)).toBe(once);
+  });
+
+  it("leaves npm_* names and wrong-length npm_ strings alone", () => {
+    for (const s of [
+      "npm_0123456789abcdefghijklmnopqrstuvwxy",
+      "npm_0123456789abcdefghijklmnopqrstuvwxyz0",
+      "npm_config_verify_deps_before_run_abcdefghijklmnop",
+      "npm_config_registry",
+    ]) {
+      expect(redactSecrets(s)).toBe(s);
+    }
+  });
+
   it("redacts AWS access key", () => {
     const result = redactSecrets("key: AKIAIOSFODNN7EXAMPLE");
     expect(result).not.toContain("AKIAIOSFODNN7EXAMPLE");

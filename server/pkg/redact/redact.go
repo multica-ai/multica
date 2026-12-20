@@ -147,6 +147,16 @@ var patterns = []secretPattern{
 		literals:    []string{"sk_live_", "rk_live_"},
 	},
 
+	// npm access tokens: `npm_` followed by exactly 36 letters and digits.
+	// npm_* environment variable names (npm_config_registry, ...) do not match
+	// because the body must be exactly 36 alphanumerics with no underscore.
+	{
+		re:          regexp.MustCompile(`\bnpm_[0-9A-Za-z]{36}\b`),
+		replacement: "[REDACTED NPM TOKEN]",
+		rule:        RuleNPMToken,
+		literals:    []string{"npm_"},
+	},
+
 	// JWT tokens (three base64url segments)
 	{
 		re:          regexp.MustCompile(`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
@@ -183,6 +193,7 @@ const (
 	RuleMulticaToken       = "multica_token"
 	RuleGoogleAPIKey       = "google_api_key"
 	RuleStripeKey          = "stripe_key"
+	RuleNPMToken           = "npm_token"
 	RuleConnectionPassword = "connection_string_password"
 )
 
@@ -499,7 +510,7 @@ func Mask(m Match) string {
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|NPM TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
 )
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
