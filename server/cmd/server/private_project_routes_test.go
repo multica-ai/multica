@@ -17,12 +17,14 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // A route parameter is keyed by the literal path segment before it and its
@@ -103,6 +105,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"mcp-servers/{serverId}":         {why: "a workspace MCP server"},
 	"squads/{id}":                    {why: "a workspace squad"},
 	"labels/{id}":                    {why: "a workspace label"},
+	"intents/{id}":                   {why: "a workspace intent; issues in private projects are left out of its rollups"},
 	"labels/{labelId}":               {why: "a workspace label", value: func(f *privateRouteFixture) string { return f.shared.labelID }},
 	"properties/{id}":                {why: "a workspace issue property definition"},
 	"properties/{propertyId}":        {why: "a workspace issue property definition", value: func(f *privateRouteFixture) string { return f.shared.propertyID }},
@@ -503,7 +506,13 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	// Flagged routes are probed with their flag on, or every answer would be
+	// the disabled 404 and prove nothing.
+	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set(featureflags.IntentsV1, featureflag.Rule{Default: true})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
+		FeatureFlags: featureflag.NewService(flagProvider),
+	})
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {

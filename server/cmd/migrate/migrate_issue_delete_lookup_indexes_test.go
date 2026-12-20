@@ -53,6 +53,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		"issue_notify_cursor", "issue_environment", "issue_environment_command",
 		"issue_environment_config", "task_context_receipt",
 		"issue_description_collab_state", "issue_description_revision",
+		"issue_intent",
 	} {
 		statements = append(statements, `CREATE TABLE `+table+` (issue_id UUID NOT NULL)`)
 	}

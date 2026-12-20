@@ -1215,6 +1215,35 @@ type InstanceTelemetryState struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type Intent struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	Title           string             `json:"title"`
+	Measure         string             `json:"measure"`
+	Status          string             `json:"status"`
+	StatusChangedAt pgtype.Timestamptz `json:"status_changed_at"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
+	TargetDate      pgtype.Date        `json:"target_date"`
+	ParentIntentID  pgtype.UUID        `json:"parent_intent_id"`
+	Position        float64            `json:"position"`
+	CreatedByType   string             `json:"created_by_type"`
+	CreatedByID     pgtype.UUID        `json:"created_by_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IntentEvent struct {
+	ID          pgtype.UUID        `json:"id"`
+	IntentID    pgtype.UUID        `json:"intent_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Kind        string             `json:"kind"`
+	FromStatus  pgtype.Text        `json:"from_status"`
+	ToStatus    pgtype.Text        `json:"to_status"`
+	ActorType   string             `json:"actor_type"`
+	ActorID     pgtype.UUID        `json:"actor_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type Issue struct {
 	ID                  pgtype.UUID        `json:"id"`
 	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
@@ -1350,6 +1379,15 @@ type IssueEnvironmentConfig struct {
 	RuntimeID    pgtype.UUID        `json:"runtime_id"`
 	Environments []byte             `json:"environments"`
 	ReportedAt   pgtype.Timestamptz `json:"reported_at"`
+}
+
+type IssueIntent struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	IntentID    pgtype.UUID        `json:"intent_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	SetByType   string             `json:"set_by_type"`
+	SetByID     pgtype.UUID        `json:"set_by_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
 type IssueLabel struct {

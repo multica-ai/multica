@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "워 테이블",
+    "create": "새 인텐트",
+    "error": "워 테이블을 불러오지 못했습니다.",
+    "retry": "다시 시도",
+    "empty_title": "아직 인텐트가 없습니다",
+    "empty_body": "인텐트는 한 묶음의 작업이 이루려는 결과입니다. 인텐트를 만들고 이슈에 지정하면 각각이 어디까지 왔는지 이 페이지에 표시됩니다.",
+    "updated": "{{time}} 업데이트",
+    "unavailable": "이 워크스페이스에서는 인텐트가 켜져 있지 않습니다."
+  },
+  "summary": {
+    "label": "한눈에 보기",
+    "waiting_on_you": "내 응답 대기",
+    "stuck": "정체된 인텐트",
+    "live_runs": "진행 중인 실행"
+  },
+  "status": {
+    "on_track": "순조로움",
+    "at_risk": "위험",
+    "stuck": "정체",
+    "met": "달성",
+    "paused": "일시 중지",
+    "unknown": "알 수 없음",
+    "for": "{{duration}}째",
+    "change": "상태 변경",
+    "error": "상태를 변경하지 못했습니다."
+  },
+  "duration": {
+    "minutes": "{{n}}분",
+    "hours": "{{n}}시간",
+    "days": "{{n}}일"
+  },
+  "bar": {
+    "label": "상태별 이슈",
+    "aria": "{{label}}: {{n}}",
+    "segments": {
+      "done_7d": "완료(최근 7일)",
+      "in_review": "검토 중",
+      "in_progress": "진행 중",
+      "todo": "할 일",
+      "blocked": "차단됨"
+    }
+  },
+  "card": {
+    "open_detail": "{{title}} 열기",
+    "working_now": "지금 작업 중",
+    "stalled": "멈춤",
+    "last_movement": "최근 움직임",
+    "waiting": "사람 응답 대기",
+    "you": "나",
+    "stuck": "정체 신호",
+    "blocked": "차단됨: {{n}}",
+    "stalled_runs": "멈춘 실행: {{n}}",
+    "stale_reviews": "3일 넘은 검토: {{n}}",
+    "tokens_7d": "토큰(최근 7일): {{n}}",
+    "open_issues": "열린 이슈: {{n}}",
+    "more": "+{{n}}개 더",
+    "sub_intents": "{{title}}의 하위 인텐트"
+  },
+  "movement": {
+    "handback": "반환됨",
+    "landed": "반영됨",
+    "pr_opened": "PR 열림",
+    "pr_merged": "PR 병합됨",
+    "done": "완료",
+    "in_review": "검토 요청됨",
+    "intent_created": "인텐트 생성됨",
+    "intent_status": "상태 변경됨",
+    "intent_updated": "인텐트 수정됨",
+    "other": "업데이트"
+  },
+  "waiting_kind": {
+    "review": "검토 필요",
+    "decision": "결정 필요",
+    "action": "조치 필요",
+    "blocked": "차단됨"
+  },
+  "unassigned": {
+    "title": "인텐트 없음",
+    "measure": "아직 어떤 인텐트에도 속하지 않은 열린 이슈입니다."
+  },
+  "detail": {
+    "issues": "이슈",
+    "timeline": "타임라인",
+    "decisions": "결정",
+    "decision_open": "미해결",
+    "decision_resolved": "해결됨",
+    "owner": "담당자",
+    "target_date": "목표일",
+    "parent": "상위 인텐트",
+    "measure": "측정 기준",
+    "inherited": "상속됨",
+    "edit": "편집",
+    "delete": "삭제",
+    "more": "추가 작업",
+    "delete_title": "이 인텐트를 삭제할까요?",
+    "delete_body": "이슈는 상위 이슈의 인텐트로 돌아가거나 인텐트가 없어집니다. 하위 인텐트는 상위 인텐트를 잃습니다.",
+    "delete_confirm": "삭제",
+    "delete_error": "인텐트를 삭제하지 못했습니다.",
+    "cancel": "취소",
+    "not_found": "이 인텐트는 없거나 삭제되었습니다.",
+    "status_change": "{{from}} → {{to}}",
+    "buckets": {
+      "todo": "할 일",
+      "in_progress": "진행 중",
+      "in_review": "검토 중",
+      "blocked": "차단됨",
+      "done": "완료(최근 7일)"
+    }
+  },
+  "form": {
+    "create_title": "새 인텐트",
+    "edit_title": "인텐트 편집",
+    "title": "결과",
+    "title_placeholder": "달성되면 참이 되는 것",
+    "measure": "측정 기준",
+    "measure_placeholder": "달성 여부를 확인하는 방법",
+    "status": "상태",
+    "owner": "담당자",
+    "target_date": "목표일",
+    "parent": "상위 인텐트",
+    "none": "없음",
+    "save": "저장",
+    "create": "만들기",
+    "cancel": "취소",
+    "title_required": "결과를 입력하세요.",
+    "save_error": "인텐트를 저장하지 못했습니다."
+  }
+}
