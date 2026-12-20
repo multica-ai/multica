@@ -1,7 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence } from "motion/react";
+import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
+import { hasFullscreenPreview } from "../../editor/preview-dock";
+import { captureListAnchor, ListAnchorContext, type ListAnchor } from "../../issues/components/list-anchor";
+import { CHAT_MIN, PROJECT_MIN, useWorkbenchWidth, WorkbenchDetail, WorkbenchLayer } from "./workbench-motion";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
   ArrowLeft,
@@ -66,6 +73,7 @@ import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
+import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
   readSavedWorkbenchExpanded,
@@ -137,6 +145,7 @@ interface ProjectWorkbenchProps {
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
   menu?: ReactNode;
+  adopted?: boolean;
 }
 
 /**
@@ -240,11 +249,13 @@ export function ProjectWorkbench({
   onStatusChange,
   onOpenWorkflow,
   menu,
+  adopted = false,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
   const qc = useQueryClient();
+  const overview = useMemo(() => createOverviewDraft(qc, wsId, project.id), [qc, wsId, project.id]);
   const openModal = useModalStore((s) => s.open);
   const statusCatalog = useIssueStatuses(wsId);
 
@@ -259,21 +270,16 @@ export function ProjectWorkbench({
   const [issueSearch, setIssueSearch] = useState("");
   const [swappingLead, setSwappingLead] = useState(false);
 
-  // Sync per-project saved tab & expanded state when navigating between projects.
-  useEffect(() => {
-    setRightTab(readSavedWorkbenchTab(project.id));
-    setExpanded(readSavedWorkbenchExpanded(project.id));
-    setSelectedIssueId(null);
-    setIssueSearch("");
-  }, [project.id]);
-
-  const handleSelectTab = useCallback(
-    (tab: WorkbenchRightTab) => {
-      setRightTab(tab);
-      saveWorkbenchTab(project.id, tab);
-    },
-    [project.id],
-  );
+  const { frame, narrow } = useWorkbenchWidth();
+  const rightRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const backChatRef = useRef<HTMLButtonElement>(null);
+  const [narrowRight, setNarrowRight] = useState(false);
+  const showRight = narrow ? narrowRight : rightPanelOpen;
+  const [openChatHint, setOpenChatHint] = useState(adopted);
+  const [edge, setEdge] = useState(48);
+  const [anchor, setAnchor] = useState<ListAnchor | null>(null);
+  const previousQuery = useRef<{ search: string; filters: FilterSnapshot } | null>(null);
 
   const issueScope = useMemo(
     () => ({ type: "project" as const, projectId: project.id }),
@@ -293,6 +299,27 @@ export function ProjectWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
+  const handleSelectTab = useCallback(
+    (tab: WorkbenchRightTab) => {
+      if (tab === "overview" && previousQuery.current) {
+        setIssueSearch(previousQuery.current.search);
+        workbenchIssueStore.setState(previousQuery.current.filters);
+        previousQuery.current = null;
+      }
+      setAnchor(null);
+      setRightTab(tab);
+      saveWorkbenchTab(project.id, tab);
+    },
+    [project.id, workbenchIssueStore],
+  );
+
+  const toggleNarrow = (open: boolean) => {
+    setNarrowRight(open);
+    requestAnimationFrame(() => {
+      (open ? backChatRef : toggleRef).current?.focus({ preventScroll: true });
+    });
+  };
+
   const handleExpandIssues = useCallback(() => {
     const hasPersistedSurface = Boolean(
       getIssueSurfaceViewStateRegistrySnapshot()[fullScopeKey],
@@ -302,52 +329,48 @@ export function ProjectWorkbench({
     fullStore.setState(
       hasPersistedSurface ? filters : { ...filters, viewMode: "list" },
     );
+    const root = frame.current;
+    const pane = rightRef.current;
+    if (root && pane && root.clientWidth) {
+      setEdge(100 * (pane.getBoundingClientRect().left - root.getBoundingClientRect().left) / root.clientWidth);
+    }
+    setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(pane) : null);
     setSelectedIssueId(null);
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
     setExpanded(true);
     saveWorkbenchExpanded(project.id, true);
-  }, [fullScopeKey, project.id, workbenchIssueStore]);
+  }, [frame, fullScopeKey, project.id, workbenchIssueStore]);
 
   const handleRestoreSplit = useCallback(() => {
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
+    setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(frame.current) : null);
+    setNarrowRight(true);
+    setOpenChatHint(false);
     workbenchIssueStore.setState(extractFilterSnapshot(fullStore.getState()));
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
-  }, [fullScopeKey, project.id, workbenchIssueStore]);
+  }, [frame, fullScopeKey, project.id, workbenchIssueStore]);
 
   const handleBreakdownFilter = useCallback(
     (filter: BreakdownFilter) => {
-      const applyToStore = (
-        store: ReturnType<typeof getIssueSurfaceViewStore>,
-        defaultToListIfUntouched: boolean,
-      ) => {
-        store.getState().clearFilters();
-        const patch: Partial<IssueViewState> = {};
-        if (filter.kind === "assignee") {
-          patch.assigneeFilters = [{ type: filter.type, id: filter.id }];
-        } else if (filter.kind === "unassigned") {
-          patch.includeNoAssignee = true;
-        } else {
-          patch.labelFilters = [filter.id];
-        }
-        if (defaultToListIfUntouched) {
-          patch.viewMode = "list";
-        }
-        store.setState(patch);
-      };
-
-      const hasPersistedSurface = Boolean(
-        getIssueSurfaceViewStateRegistrySnapshot()[fullScopeKey],
-      );
-      applyToStore(workbenchIssueStore, false);
-      applyToStore(getIssueSurfaceViewStore(fullScopeKey), !hasPersistedSurface);
+      const state = workbenchIssueStore.getState();
+      previousQuery.current = { search: issueSearch, filters: extractFilterSnapshot(state) };
+      setIssueSearch("");
+      state.clearFilters();
+      if (filter.kind === "assignee") {
+        workbenchIssueStore.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
+      } else if (filter.kind === "unassigned") {
+        workbenchIssueStore.setState({ includeNoAssignee: true });
+      } else {
+        workbenchIssueStore.setState({ labelFilters: [filter.id] });
+      }
       handleSelectTab("issues");
     },
-    [fullScopeKey, handleSelectTab, workbenchIssueStore],
+    [handleSelectTab, issueSearch, workbenchIssueStore],
   );
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -379,10 +402,12 @@ export function ProjectWorkbench({
     () => ({
       open: (issueId) => {
         setRightPanelOpen(true);
+        setNarrowRight(true);
         setSelectedIssueId(issueId);
       },
       toggle: (issueId) => {
         setRightPanelOpen(true);
+        setNarrowRight(true);
         setSelectedIssueId((prev) => (prev === issueId ? null : issueId));
       },
       close: () => setSelectedIssueId(null),
@@ -390,6 +415,32 @@ export function ProjectWorkbench({
     }),
     [],
   );
+
+  const focusBack = useCallback((button: HTMLButtonElement | null) => {
+    button?.focus({ preventScroll: true });
+  }, []);
+  const previousIssueId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (previousIssueId.current && !selectedIssueId && showRight && !expanded) {
+      const rows = rightRef.current?.querySelectorAll<HTMLElement>('[data-mc="issue-row"]');
+      const row = Array.from(rows ?? []).find((el) => el.dataset.peekTarget === previousIssueId.current);
+      row?.querySelector<HTMLElement>("a")?.focus({ preventScroll: true });
+    }
+    previousIssueId.current = selectedIssueId;
+  }, [selectedIssueId, showRight, expanded]);
+
+  useEffect(() => {
+    if (!selectedIssueId || !showRight || expanded) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
+      if (isEditableShortcutTarget(event.target) || isPortalLayerShortcutTarget(event.target)) return;
+      if (hasFullscreenPreview() || useModalStore.getState().modal) return;
+      event.preventDefault();
+      setSelectedIssueId(null);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedIssueId, showRight, expanded]);
 
   const handleSwapLeadAgent = useCallback(
     async (agentId: string) => {
@@ -447,6 +498,18 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
+  const renderLayout = (content: ReactNode) => (
+    <div ref={frame} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
+      <AnimatePresence initial={false}>
+        <WorkbenchLayer key={expanded ? "full" : "split"} expanded={expanded} split={edge}>
+          <ListAnchorContext.Provider value={anchor}>
+            {content}
+          </ListAnchorContext.Provider>
+        </WorkbenchLayer>
+      </AnimatePresence>
+    </div>
+  );
+
   // Expanded full-width mode: Issues-only native surface (no Overview tab), with Restore split in-place.
   if (expanded) {
     const restoreSplitButton = (
@@ -462,7 +525,7 @@ export function ProjectWorkbench({
               className="h-7 gap-1.5 px-2.5 text-caption"
             >
               <Minimize2 className="size-3.5 text-muted-foreground" />
-              <span>{t(($) => $.workbench.restore_split)}</span>
+              <span>{openChatHint ? t(($) => $.workbench.open_adopted_chat) : t(($) => $.workbench.restore_split)}</span>
             </Button>
           }
         />
@@ -485,100 +548,93 @@ export function ProjectWorkbench({
       </span>
     ) : null;
 
-    return (
-      <div
-        data-mc="object-page"
-        data-type="project"
-        data-testid="project-workbench-expanded"
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-page-canvas"
-      >
-        <IssueSurface
-          scope={issueScope}
-          modes={[...FULL_PROJECT_MODES]}
-          allowCreate={!isArchived}
-          search={issueSearch}
-          renderHeader={({ controller }) => (
-            <>
-              <IssueViewHeader
-                controller={controller}
-                base={{ kind: "project", project }}
-                baseBadge={isArchived ? <ArchivedProjectTag /> : undefined}
-                hideCreate={isArchived}
-                baseMenu={menu}
-                trailing={
-                  <div className="flex items-center gap-1.5">
-                    {searchChip}
-                    {restoreSplitButton}
-                  </div>
-                }
-              />
-              {isArchived && (
-                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                  <ArchivedProjectNotice project={project} />
+    return renderLayout(
+      <IssueSurface
+        scope={issueScope}
+        modes={[...FULL_PROJECT_MODES]}
+        allowCreate={!isArchived}
+        search={issueSearch}
+        renderHeader={({ controller }) => (
+          <>
+            <IssueViewHeader
+              controller={controller}
+              base={{ kind: "project", project }}
+              baseBadge={isArchived ? <ArchivedProjectTag /> : undefined}
+              hideCreate={isArchived}
+              baseMenu={menu}
+              trailing={
+                <div className="flex items-center gap-1.5">
+                  {searchChip}
+                  {restoreSplitButton}
                 </div>
-              )}
-            </>
-          )}
-        />
-      </div>
+              }
+            />
+            {isArchived && (
+              <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+                <ArchivedProjectNotice project={project} />
+              </div>
+            )}
+          </>
+        )}
+      />
     );
   }
 
   const rightPane = (
     <section
       aria-label={t(($) => $.workbench.tabs_aria)}
+      ref={rightRef}
       data-testid="project-workbench-right"
       className="@container/workbench-right relative flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-page-canvas"
     >
       {/* In-place IssueDetail Peek — overlays right pane at z-20 so the Issues
           list keeps its measured Virtuoso viewport, filters, and scroll position underneath. */}
-      {selectedIssueId && (
-        <div
-          className="absolute inset-0 z-20 flex h-full min-h-0 min-w-0 flex-col bg-page-canvas"
-          data-testid="project-workbench-issue-detail"
-        >
-          <IssueDetail
-            key={selectedIssueId}
-            issueId={selectedIssueId}
-            variant="peek"
-            defaultSidebarOpen={false}
-            onDelete={() => setSelectedIssueId(null)}
-            leadingAction={
-              <button
-                type="button"
-                data-testid="project-workbench-back-btn"
-                onClick={() => setSelectedIssueId(null)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
-              >
-                <ArrowLeft className="size-3.5" />
-                <span>
-                  {rightTab === "overview"
-                    ? t(($) => $.workbench.tab_overview)
-                    : t(($) => $.workbench.tab_issues)}
-                </span>
-              </button>
-            }
-            trailingActions={
-              selectedIssue ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <AppLink
-                        href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                        aria-label={t(($) => $.workbench.open_full_page)}
-                        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                      >
-                        <ArrowUpRight className="size-3.5" />
-                      </AppLink>
-                    }
-                  />
-                  <TooltipContent side="bottom">{t(($) => $.workbench.open_full_page)}</TooltipContent>
-                </Tooltip>
-              ) : undefined
-            }
-          />
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {selectedIssueId && (
+          <WorkbenchDetail key={selectedIssueId}>
+            <IssueDetail
+              issueId={selectedIssueId}
+              variant="peek"
+              defaultSidebarOpen={false}
+              onDelete={() => setSelectedIssueId(null)}
+              leadingAction={
+                <button
+                  type="button"
+                  ref={focusBack}
+                  data-testid="project-workbench-back-btn"
+                  onClick={() => setSelectedIssueId(null)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                >
+                  <ArrowLeft className="size-3.5" />
+                  <span>
+                    {rightTab === "overview"
+                      ? t(($) => $.workbench.tab_overview)
+                      : t(($) => $.workbench.tab_issues)}
+                  </span>
+                </button>
+              }
+              trailingActions={
+                selectedIssue ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <AppLink
+                          href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
+                          aria-label={t(($) => $.workbench.open_full_page)}
+                          className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                        >
+                          <ArrowUpRight className="size-3.5" />
+                        </AppLink>
+                      }
+                    />
+                    <TooltipContent side="bottom">{t(($) => $.workbench.open_full_page)}</TooltipContent>
+                  </Tooltip>
+                ) : undefined
+              }
+            />
+          </WorkbenchDetail>
+        )}
+      </AnimatePresence>
 
       {/* Main Tabs Surface */}
       <div
@@ -588,44 +644,45 @@ export function ProjectWorkbench({
       >
         {/* 48px Header — Overview + Issues | + New issue (+ Expand on Issues tab only) */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <div className="flex min-w-0 items-center gap-1">
-            {(
-              [
-                { id: "overview", label: t(($) => $.workbench.tab_overview), icon: FileText },
-                {
-                  id: "issues",
-                  label: t(($) => $.workbench.tab_issues),
-                  icon: CheckCircle2,
-                  count: totalIssueCount > 0 ? totalIssueCount : undefined,
-                },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = rightTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`project-workbench-tab-${tab.id}`}
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={cn(
-                    "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-label transition-colors cursor-pointer",
-                    active
-                      ? "bg-surface-selected font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-3.5 text-muted-foreground" />
-                  <span>{tab.label}</span>
-                  {"count" in tab && tab.count !== undefined && (
-                    <span className="text-micro tabular-nums text-faint-foreground">
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          {narrow && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              ref={backChatRef}
+              data-testid="project-workbench-back-chat"
+              aria-label={t(($) => $.workbench.lead_picker_back)}
+              onClick={() => toggleNarrow(false)}
+            >
+              <ArrowLeft />
+            </Button>
+          )}
+          <Tabs
+            value={rightTab}
+            onValueChange={(tab) => handleSelectTab(tab as WorkbenchRightTab)}
+            className="min-w-0"
+          >
+            <TabsList aria-label={t(($) => $.workbench.tabs_aria)} className="max-w-full">
+              <TabsTrigger
+                value="overview"
+                className="min-w-0 flex-initial px-2 text-label"
+                data-testid="project-workbench-tab-overview"
+              >
+                <FileText className="hidden size-3.5 @min-[360px]/workbench-right:block" />
+                <span className="truncate">{t(($) => $.workbench.tab_overview)}</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="issues"
+                className="min-w-0 flex-initial px-2 text-label"
+                data-testid="project-workbench-tab-issues"
+              >
+                <CheckCircle2 className="hidden size-3.5 @min-[360px]/workbench-right:block" />
+                <span className="truncate">{t(($) => $.workbench.tab_issues)}</span>
+                {totalIssueCount > 0 && (
+                  <span className="text-micro tabular-nums text-foreground">{totalIssueCount}</span>
+                )}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           <div className="flex shrink-0 items-center gap-1">
             {!isArchived && (
@@ -642,7 +699,7 @@ export function ProjectWorkbench({
                       className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
                       <Plus className="size-3.5" />
-                      <span className="hidden @min-[360px]/workbench-right:inline">
+                      <span className="hidden @min-[440px]/workbench-right:inline">
                         {t(($) => $.workbench.new_issue)}
                       </span>
                     </Button>
@@ -666,7 +723,7 @@ export function ProjectWorkbench({
                       className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
                       <Maximize2 className="size-3.5" />
-                      <span className="hidden @min-[480px]/workbench-right:inline">
+                      <span className="hidden @min-[540px]/workbench-right:inline">
                         {t(($) => $.workbench.expand_project)}
                       </span>
                     </Button>
@@ -684,6 +741,7 @@ export function ProjectWorkbench({
         {rightTab === "overview" && (
           <ProjectWorkbenchOverview
             project={project}
+            overview={overview}
             onUpdate={onUpdate}
             onStatusChange={onStatusChange}
             onOpenWorkflow={onOpenWorkflow}
@@ -714,23 +772,22 @@ export function ProjectWorkbench({
     </section>
   );
 
-  return (
+  // Keep both panes mounted across toggles. The chat reflows once at its
+  // destination width, while the right pane slides across the divider.
+  const single = !showRight || narrow;
+  return renderLayout(
     <IssuePeekActionsContext.Provider value={peekActions}>
       <IssuePeekIdContext.Provider value={selectedIssueId}>
         <IssuePeekPreferPlainClickContext.Provider value={true}>
-          <div
-            data-mc="object-page"
-            data-type="project"
-            data-testid="project-workbench"
-            className="flex h-full min-h-0 min-w-0 flex-1"
+          <ResizablePanelGroup
+            orientation="horizontal"
+            className="relative isolate min-h-0 flex-1 overflow-hidden"
+            defaultLayout={defaultLayout}
+            disabled={single}
+            onLayoutChanged={single ? undefined : onLayoutChanged}
           >
-            <ResizablePanelGroup
-              orientation="horizontal"
-              className="min-h-0 flex-1"
-              defaultLayout={rightPanelOpen ? defaultLayout : undefined}
-              onLayoutChanged={rightPanelOpen ? onLayoutChanged : undefined}
-            >
-              <ResizablePanel id="chat" defaultSize={rightPanelOpen ? 48 : 100} minSize={32}>
+            <ResizablePanel id="chat" defaultSize="48%" minSize={narrow ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+              <div inert={narrow && showRight} className={cn("h-full", single && "absolute inset-0")}>
                 <ProjectWorkbenchChat
                   project={project}
                   sessionId={sessionId}
@@ -738,20 +795,27 @@ export function ProjectWorkbench({
                   projectIssueStatusKey={projectIssueStatusKey}
                   swappingLead={swappingLead}
                   menu={menu}
-                  rightPanelOpen={rightPanelOpen}
-                  onToggleRightPanel={() => setRightPanelOpen((v) => !v)}
+                  visible={!narrow || !showRight}
+                  rightPanelOpen={showRight}
+                  toggleRef={toggleRef}
+                  onToggleRightPanel={() => narrow ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
                 />
-              </ResizablePanel>
-              {rightPanelOpen && (
-                <>
-                  <ResizableHandle />
-                  <ResizablePanel id="workspace" defaultSize={52} minSize={30}>
-                    {rightPane}
-                  </ResizablePanel>
-                </>
-              )}
-            </ResizablePanelGroup>
-          </div>
+              </div>
+            </ResizablePanel>
+            <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
+            <ResizablePanel id="workspace" defaultSize="52%" minSize={narrow ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+              <div
+                inert={!showRight}
+                className={cn(
+                  "z-10 h-full transition-[translate,visibility] duration-200 ease-ui-out motion-reduce:transition-none",
+                  narrow ? "absolute inset-0" : "relative",
+                  !showRight && "invisible translate-x-full",
+                )}
+              >
+                {rightPane}
+              </div>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         </IssuePeekPreferPlainClickContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>

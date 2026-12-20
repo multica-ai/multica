@@ -15,6 +15,7 @@ import {
   type WorkbenchLeadAgentOption,
 } from "./lead-agent-selector-list";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
   readSavedWorkbenchExpanded,
@@ -43,8 +44,8 @@ vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
 }));
 vi.mock("../../editor", () => ({
-  ContentEditor: ({ defaultValue }: { defaultValue?: string }) => (
-    <div data-testid="mock-content-editor">{defaultValue}</div>
+  ContentEditor: ({ value }: { value?: string }) => (
+    <div data-testid="mock-content-editor">{value}</div>
   ),
 }));
 vi.mock("./project-resources-section", () => ({
@@ -144,6 +145,26 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledWith("agent-12");
   });
 
+  it("chooses from the visible order and leaves composing Enter and empty results alone", () => {
+    const onSelect = vi.fn();
+    recordRecentLeadAgentId("ws-1", "agent-19");
+    render(wrap(
+      <LeadAgentSelectorList wsId="ws-1" options={makeOptions(20)} selectedId={null} onSelect={onSelect} />,
+    ));
+    const search = screen.getByRole("combobox");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(search.getAttribute("aria-activedescendant")).toBe(screen.getByTestId("lead-agent-option-agent-19").id);
+    fireEvent.change(search, { target: { value: "Agent 12" } });
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("agent-12");
+    fireEvent.change(search, { target: { value: "no match" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
   it("Block 2: legacy adoption popover discloses privacy, drills into selector, and confirms", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const agents = [makeAgent(1), makeAgent(2)];
@@ -183,6 +204,10 @@ describe("Project Workbench 4-block redesign", () => {
       screen.getByText(/Agent 1 will read the Overview and progress across 12 issues/),
     ).toBeTruthy();
     expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId("adopt-select-agent-row"));
+    fireEvent.keyDown(screen.getByTestId("lead-agent-picker-search"), { key: "Escape" });
+    expect(screen.getByTestId("adopt-select-agent-row").textContent).toContain("Agent 1");
 
     fireEvent.click(screen.getByTestId("adopt-confirm-btn"));
     expect(onSelect).toHaveBeenCalledWith("agent-1");
@@ -229,6 +254,7 @@ describe("Project Workbench 4-block redesign", () => {
       wrap(
         <ProjectWorkbenchOverview
           project={project}
+          overview={createOverviewDraft(qc, "ws-1", project.id)}
           onUpdate={vi.fn()}
           onStatusChange={vi.fn()}
           onOpenWorkflow={vi.fn()}

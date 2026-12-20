@@ -3,7 +3,8 @@
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 
-import { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { ListAnchorContext, useListAnchor } from "./list-anchor";
+import { memo, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { ChevronRight, Plus } from "@multica/ui/icons";
 import {
   Accordion,
@@ -380,7 +381,16 @@ function ListViewImpl({
   // Pull-based scroll restoration (MUL-4741): assign the saved offset when
   // the shared scroller attaches — the per-status seeds plus their estimate
   // spacers give it a truthful height on the first commit.
-  const restoreScrollRef = useRestoredScrollRef("list");
+  const anchor = useContext(ListAnchorContext);
+  const restoreScrollRef = useRestoredScrollRef("list", { disabled: !!anchor });
+  const locate = useCallback((id: string) => {
+    for (const status of visibleStatuses) {
+      const index = columns[statusGroupId(status)]?.indexOf(id) ?? -1;
+      if (index >= 0) return { status, index };
+    }
+    return undefined;
+  }, [columns, visibleStatuses]);
+  useListAnchor(scrollEl, anchor, locate);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       const row = el?.querySelector<HTMLElement>('[data-slot="issue-list-row"]');

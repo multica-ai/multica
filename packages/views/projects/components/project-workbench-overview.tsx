@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useStore } from "zustand";
+import type { createOverviewDraft } from "@multica/core/projects";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   Check,
-  ChevronDown,
   ChevronRight,
-  RefreshCw,
   User,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -17,14 +18,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { ApiError, api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   PROJECT_PRIORITY_ORDER,
   PROJECT_STATUS_CONFIG,
   PROJECT_STATUS_ORDER,
 } from "@multica/core/projects/config";
-import { projectKeys, projectProgressOptions } from "@multica/core/projects/queries";
+import { projectProgressOptions } from "@multica/core/projects/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type {
   Project,
@@ -65,6 +65,7 @@ const GRID_PROPERTY_TRIGGER =
 
 interface ProjectWorkbenchOverviewProps {
   project: Project;
+  overview: ReturnType<typeof createOverviewDraft>;
   onUpdate: (data: UpdateProjectRequest) => void;
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
@@ -81,6 +82,7 @@ interface ProjectWorkbenchOverviewProps {
  */
 export function ProjectWorkbenchOverview({
   project,
+  overview,
   onUpdate,
   onStatusChange,
   onOpenWorkflow,
@@ -89,7 +91,7 @@ export function ProjectWorkbenchOverview({
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
   const wsId = useWorkspaceId();
-  const qc = useQueryClient();
+  const draft = useStore(overview.draft);
   const { getActorName } = useActorName();
   const statusLabels = useProjectStatusLabels();
   const priorityLabels = useProjectPriorityLabels();
@@ -97,11 +99,7 @@ export function ProjectWorkbenchOverview({
 
   const [morePropertiesOpen, setMorePropertiesOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
-  const [overviewConflict, setOverviewConflict] = useState<{
-    currentRevision: number;
-    currentDescription: string;
-  } | null>(null);
-
+  const [comparing, setComparing] = useState(false);
   const overviewEditorRef = useRef<ContentEditorRef>(null);
 
   const { data: progressDetail } = useQuery(projectProgressOptions(wsId, project.id));
@@ -109,35 +107,8 @@ export function ProjectWorkbenchOverview({
 
   const isArchived = Boolean(project.archived_at);
 
-  const handleOverviewSave = useCallback(
-    async (md: string) => {
-      const nextDesc = md.trim() ? md : null;
-      if (nextDesc === (project.description ?? null)) return;
-      try {
-        const updated = await api.updateProject(project.id, {
-          description: nextDesc,
-          expected_description_revision: project.description_revision ?? 0,
-        });
-        setOverviewConflict(null);
-        qc.setQueryData(projectKeys.detail(wsId, project.id), updated);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          const refreshed = await api.getProject(project.id).catch(() => null);
-          setOverviewConflict({
-            currentRevision:
-              refreshed?.description_revision ?? (project.description_revision ?? 0) + 1,
-            currentDescription: refreshed?.description ?? "",
-          });
-          if (refreshed) {
-            qc.setQueryData(projectKeys.detail(wsId, project.id), refreshed);
-          }
-          return;
-        }
-        onUpdate({ description: nextDesc });
-      }
-    },
-    [onUpdate, project.description, project.description_revision, project.id, qc, wsId],
-  );
+  const conflict = draft.status === "conflict";
+  const version = project.description_revision ?? 0;
 
   return (
     <div
@@ -146,7 +117,7 @@ export function ProjectWorkbenchOverview({
     >
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Title + Flush-Left Core Properties Strip */}
-        <div className="space-y-2 border-b border-border/60 pb-4">
+        <div className="border-b border-border/60 pb-4">
           <h2 className="text-title font-semibold tracking-tight text-foreground">
             {project.title}
           </h2>
@@ -155,7 +126,7 @@ export function ProjectWorkbenchOverview({
               wrapped More properties toggle flush with the project title above. */}
           <div
             data-testid="project-overview-core-properties"
-            className="-mx-1.5 flex flex-wrap items-center gap-x-1 gap-y-1"
+            className="-mx-1.5 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1"
           >
             {/* Status */}
             <DropdownMenu>
@@ -248,148 +219,163 @@ export function ProjectWorkbenchOverview({
               )}
             >
               <span>{t(($) => $.workbench.more_properties)}</span>
-              <ChevronDown
+              <ChevronRight
                 aria-hidden="true"
                 className={cn(
                   "size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-                  morePropertiesOpen && "rotate-180",
+                  morePropertiesOpen && "rotate-90",
                 )}
               />
             </button>
           </div>
 
           {/* Collapsible More Properties 2-column grid */}
-          {morePropertiesOpen && (
-            <div
-              data-testid="project-overview-more-properties-panel"
-              className="mt-1 grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
-            >
-              {/* Priority */}
-              <div className="flex min-h-8 items-center gap-3 text-caption">
-                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
-                  {t(($) => $.table.priority)}
-                </span>
-                <div className="flex min-w-0 flex-1 items-center">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <button type="button" className={GRID_PROPERTY_TRIGGER}>
-                          <PriorityIcon priority={project.priority} />
-                          <span className="truncate">{priorityLabels[project.priority]}</span>
-                        </button>
-                      }
-                    />
-                    <DropdownMenuContent align="start" className="w-44">
-                      {PROJECT_PRIORITY_ORDER.map((p) => (
-                        <DropdownMenuItem
-                          key={p}
-                          onClick={() => onUpdate({ priority: p as ProjectPriority })}
-                        >
-                          <PriorityIcon priority={p} />
-                          <span>{priorityLabels[p]}</span>
-                          {p === project.priority && <Check className="ml-auto h-3.5 w-3.5" />}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </div>
-
-              {/* Start date */}
-              <div className="flex min-h-8 items-center gap-3 text-caption">
-                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
-                  {t(($) => $.detail.prop_start_date)}
-                </span>
-                <div className="flex min-w-0 flex-1 items-center">
-                  <ProjectStartDatePicker
-                    startDate={project.start_date}
-                    onUpdate={onUpdate}
-                    triggerRender={<button type="button" className={GRID_PROPERTY_TRIGGER} />}
-                  />
-                </div>
-              </div>
-
-              {/* Access */}
-              <div className="flex min-h-8 items-center gap-3 text-caption">
-                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
-                  {t(($) => $.access.label)}
-                </span>
-                <div className="flex min-w-0 flex-1 items-center">
-                  <ProjectAccessControl project={project} />
-                </div>
-              </div>
-
-              {/* Workflow */}
-              <div className="flex min-h-8 items-center gap-3 text-caption">
-                <span className="w-[72px] shrink-0 truncate text-muted-foreground">
-                  {tIssues(($) => $.workflows.project.label)}
-                </span>
-                <div className="flex min-w-0 flex-1 items-center">
-                  <ProjectWorkflowControl project={project} onOpen={onOpenWorkflow} />
-                </div>
-              </div>
-
-              {/* Archived (when applicable) */}
-              {project.archived_at && (
-                <div className="flex min-h-8 items-center gap-3 text-caption @min-[460px]/workbench-overview:col-span-2">
+          <PanelDisclosure open={morePropertiesOpen}>
+            <div className="pt-1">
+              <div
+                data-testid="project-overview-more-properties-panel"
+                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
+              >
+                {/* Priority */}
+                <div className="flex min-h-8 items-center gap-3 text-caption">
                   <span className="w-[72px] shrink-0 truncate text-muted-foreground">
-                    {t(($) => $.archive.prop_label)}
+                    {t(($) => $.table.priority)}
                   </span>
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
-                    <span className="tabular-nums">
-                      {formatRelativeDate(project.archived_at)}
-                    </span>
-                    {project.archived_by_type && project.archived_by_id && (
-                      <>
-                        <span className="text-muted-foreground">·</span>
-                        <ActorAvatar
-                          actorType={project.archived_by_type}
-                          actorId={project.archived_by_id}
-                          size="xs"
-                        />
-                        <span className="truncate">
-                          {getActorName(project.archived_by_type, project.archived_by_id)}
-                        </span>
-                      </>
-                    )}
+                  <div className="flex min-w-0 flex-1 items-center">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <button type="button" className={GRID_PROPERTY_TRIGGER}>
+                            <PriorityIcon priority={project.priority} />
+                            <span className="truncate">{priorityLabels[project.priority]}</span>
+                          </button>
+                        }
+                      />
+                      <DropdownMenuContent align="start" className="w-44">
+                        {PROJECT_PRIORITY_ORDER.map((p) => (
+                          <DropdownMenuItem
+                            key={p}
+                            onClick={() => onUpdate({ priority: p as ProjectPriority })}
+                          >
+                            <PriorityIcon priority={p} />
+                            <span>{priorityLabels[p]}</span>
+                            {p === project.priority && <Check className="ml-auto h-3.5 w-3.5" />}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
-              )}
+
+                {/* Start date */}
+                <div className="flex min-h-8 items-center gap-3 text-caption">
+                  <span className="w-[72px] shrink-0 truncate text-muted-foreground">
+                    {t(($) => $.detail.prop_start_date)}
+                  </span>
+                  <div className="flex min-w-0 flex-1 items-center">
+                    <ProjectStartDatePicker
+                      startDate={project.start_date}
+                      onUpdate={onUpdate}
+                      triggerRender={<button type="button" className={GRID_PROPERTY_TRIGGER} />}
+                    />
+                  </div>
+                </div>
+
+                {/* Access */}
+                <div className="flex min-h-8 items-center gap-3 text-caption">
+                  <span className="w-[72px] shrink-0 truncate text-muted-foreground">
+                    {t(($) => $.access.label)}
+                  </span>
+                  <div className="flex min-w-0 flex-1 items-center">
+                    <ProjectAccessControl project={project} />
+                  </div>
+                </div>
+
+                {/* Workflow */}
+                <div className="flex min-h-8 items-center gap-3 text-caption">
+                  <span className="w-[72px] shrink-0 truncate text-muted-foreground">
+                    {tIssues(($) => $.workflows.project.label)}
+                  </span>
+                  <div className="flex min-w-0 flex-1 items-center">
+                    <ProjectWorkflowControl project={project} onOpen={onOpenWorkflow} />
+                  </div>
+                </div>
+
+                {/* Archived (when applicable) */}
+                {project.archived_at && (
+                  <div className="flex min-h-8 items-center gap-3 text-caption @min-[460px]/workbench-overview:col-span-2">
+                    <span className="w-[72px] shrink-0 truncate text-muted-foreground">
+                      {t(($) => $.archive.prop_label)}
+                    </span>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">
+                      <span className="tabular-nums">
+                        {formatRelativeDate(project.archived_at)}
+                      </span>
+                      {project.archived_by_type && project.archived_by_id && (
+                        <>
+                          <span className="text-muted-foreground">·</span>
+                          <ActorAvatar
+                            actorType={project.archived_by_type}
+                            actorId={project.archived_by_id}
+                            size="xs"
+                          />
+                          <span className="truncate">
+                            {getActorName(project.archived_by_type, project.archived_by_id)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+          </PanelDisclosure>
         </div>
 
-        {/* Optimistic-concurrency conflict banner */}
-        {overviewConflict && (
+        {(conflict || draft.status === "error") && (
           <div
             data-testid="project-overview-conflict-banner"
-            className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
+            role="status"
+            className="space-y-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-caption"
           >
-            <div className="min-w-0 text-caption text-foreground">
-              {t(($) => $.workbench.overview_conflict, {
-                revision: overviewConflict.currentRevision,
-              })}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setOverviewConflict(null)}
-                className="h-7 px-2 text-caption text-muted-foreground"
-              >
-                {t(($) => $.workbench.overview_dismiss)}
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setOverviewConflict(null);
-                  qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, project.id) });
-                }}
-                className="h-7 gap-1 px-2.5 text-caption"
-              >
-                <RefreshCw className="size-3" />
-                {t(($) => $.workbench.overview_reload)}
-              </Button>
+            <p>{conflict
+              ? t(($) => $.workbench.overview_conflict, { revision: version })
+              : t(($) => $.workbench.overview_failed)}</p>
+            {conflict && comparing && (
+              <div className="space-y-1">
+                <p className="font-medium">{t(($) => $.workbench.overview_remote)}</p>
+                <pre className="max-h-48 overflow-auto font-sans whitespace-pre-wrap break-words text-muted-foreground">
+                  {project.description || "—"}
+                </pre>
+                <p className="font-medium">{t(($) => $.workbench.overview_local)}</p>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {conflict && (
+                <Button variant="outline" size="sm" aria-expanded={comparing}
+                  onClick={() => setComparing(!comparing)}>
+                  {comparing ? t(($) => $.workbench.overview_dismiss) : t(($) => $.workbench.overview_compare)}
+                </Button>
+              )}
+              {conflict && comparing && (
+                <Button variant="outline" size="sm" disabled={isArchived} onClick={() => {
+                  overviewEditorRef.current?.flushPendingUpdate();
+                  overviewEditorRef.current?.adoptContent(project.description ?? "");
+                  overview.discard();
+                  setComparing(false);
+                }}>
+                  {t(($) => $.workbench.overview_reload)}
+                </Button>
+              )}
+              {(!conflict || comparing) && (
+                <Button size="sm" disabled={isArchived} onClick={() => {
+                  const latest = overviewEditorRef.current?.flushPendingUpdate() ?? draft.text;
+                  if (latest !== null) void overview.retry(latest, conflict ? version : undefined);
+                  setComparing(false);
+                }}>
+                  {conflict ? t(($) => $.workbench.overview_keep) : t(($) => $.workbench.overview_retry)}
+                </Button>
+              )}
             </div>
           </div>
         )}
@@ -397,21 +383,22 @@ export function ProjectWorkbenchOverview({
         {/* Living Markdown Body */}
         <div className={cn("space-y-3", isArchived && "pointer-events-none opacity-75")}>
           <ContentEditor
-            key={`${project.id}-rev-${project.description_revision ?? 0}`}
             ref={overviewEditorRef}
-            defaultValue={project.description ?? ""}
+            value={draft.text !== null && (draft.status !== "idle" || (draft.acknowledged ?? 0) > version)
+              ? draft.text : project.description ?? ""}
             placeholder={t(($) => $.workbench.overview_placeholder)}
             enableSlashCommands
             slashCommandMode="blocks"
             showBlockHandles
             debounceMs={1500}
+            deferUpdateDuringComposition
             flushPendingOnUnmount
-            onUpdate={(md) => void handleOverviewSave(md)}
+            onUpdate={(md, base) => overview.edit(md, base, project)}
           />
-          <div className="text-micro text-faint-foreground">
-            {t(($) => $.workbench.overview_synced_footer, {
-              revision: project.description_revision ?? 0,
-            })}
+          <div className="text-micro text-muted-foreground">
+            {draft.status === "idle"
+              ? t(($) => $.workbench.overview_synced_footer, { revision: version })
+              : draft.status === "saving" ? t(($) => $.workbench.overview_saving) : null}
           </div>
         </div>
 
@@ -458,16 +445,18 @@ export function ProjectWorkbenchOverview({
               ) : undefined
             }
           >
-            <div className="space-y-4">
+            <div>
               <ProjectProgressSection project={project} readOnly={isArchived} />
-              {breakdownOpen && (
-                <div
-                  data-testid="project-overview-breakdown-panel"
-                  className="border-t border-border/50 pt-3"
-                >
-                  <ProjectBreakdown project={project} onFilter={onBreakdownFilter} />
+              <PanelDisclosure open={breakdownOpen}>
+                <div className="pt-4">
+                  <div
+                    data-testid="project-overview-breakdown-panel"
+                    className="border-t border-border/50 pt-3"
+                  >
+                    <ProjectBreakdown project={project} onFilter={onBreakdownFilter} />
+                  </div>
                 </div>
-              )}
+              </PanelDisclosure>
             </div>
           </ObjectSection>
         </div>

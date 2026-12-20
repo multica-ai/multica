@@ -11,6 +11,9 @@ type AnimatedHeightProps = {
   className?: string
   contentClassName?: string
   duration?: number
+  /** Reserve the last measured size between a DOM change and ResizeObserver
+   * delivery, e.g. when a popover also positions itself from that size. */
+  reserveHeight?: boolean
 } & Omit<ComponentProps<"div">, "children" | "className">
 
 function readLayoutHeight(el: HTMLElement, entry?: ResizeObserverEntry): number {
@@ -34,6 +37,7 @@ function AnimatedHeight({
   className,
   contentClassName,
   duration = UI_MOTION_DURATION.standard,
+  reserveHeight = false,
   ...props
 }: AnimatedHeightProps) {
   const reduceMotion = useUIReducedMotion()
@@ -63,10 +67,12 @@ function AnimatedHeight({
         // Initial mount observation: stay at `height: auto` with no spurious
         // height animation (especially important inside scale-in Popovers/Dialogs).
         lastHeightRef.current = next
+        if (reserveHeight) outer.style.height = `${next}px`
         return
       }
       if (Math.abs(next - prev) < 0.5) {
         lastHeightRef.current = next
+        if (reserveHeight && !animRef.current) outer.style.height = `${next}px`
         return
       }
 
@@ -89,7 +95,7 @@ function AnimatedHeight({
           if (animRef.current !== controls) return
           animRef.current = null
           currentHeightRef.current = null
-          outer.style.height = ""
+          outer.style.height = reserveHeight ? `${lastHeightRef.current}px` : ""
           outer.style.overflow = ""
         },
       })
@@ -99,13 +105,14 @@ function AnimatedHeight({
     observer.observe(inner)
     return () => {
       observer.disconnect()
+      lastHeightRef.current = null
       animRef.current?.stop()
       animRef.current = null
       currentHeightRef.current = null
       outer.style.height = ""
       outer.style.overflow = ""
     }
-  }, [duration, reduceMotion])
+  }, [duration, reduceMotion, reserveHeight])
 
   return (
     <div ref={outerRef} data-slot="animated-height" className={className} {...props}>

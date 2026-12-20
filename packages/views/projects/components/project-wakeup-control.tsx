@@ -115,7 +115,7 @@ function WakeupPanel({
   }, [current]);
 
   return (
-    <AnimatedHeight className="shrink-0">
+    <AnimatedHeight reserveHeight className="shrink-0 overflow-clip">
       <div ref={panel} key={current} className="animate-in fade-in-0 duration-150 ease-ui-out motion-reduce:animate-none">
         {selected ? (
           <FollowupDetail wakeup={selected} sessionId={sessionId} onBack={() => setSelectedId(null)} />

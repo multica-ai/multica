@@ -312,6 +312,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // An Overview title edit that has not been saved yet, lifted here so a
   // layout switch that remounts the page body keeps it. Once the title is
   // saved (or changed elsewhere) the project's own title is the source again.
+  const [adoptedId, setAdoptedId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
   const projectTitle = project?.title;
   useEffect(() => {
@@ -616,6 +617,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
               if (currentViewMode !== "list") {
                 saveWorkbenchExpanded(project.id, true);
+                setAdoptedId(project.id);
               }
             }
             handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
@@ -718,6 +720,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
+        key={project.id}
+        adopted={adoptedId === project.id}
         project={project}
         onUpdate={handleUpdateField}
         onStatusChange={handleStatusChange}
