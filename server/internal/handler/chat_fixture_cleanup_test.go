@@ -9,6 +9,9 @@ func TestDirectChatFixtureCleanupSurvivesCallerCancellation(t *testing.T) {
 	for _, mode := range []string{"explicit cancellation", "test context", "background control"} {
 		t.Run(mode, func(t *testing.T) {
 			var agentID, sessionID, runtimeID string
+			// Set only after setup returns, so a skipped or failed fixture
+			// subtest does not query the database with empty IDs.
+			setupDone := false
 			// Retain an independent cleanup even when the regression detects
 			// leaked rows, so the test cannot contaminate later cases.
 			t.Cleanup(func() {
@@ -33,7 +36,11 @@ func TestDirectChatFixtureCleanupSurvivesCallerCancellation(t *testing.T) {
 					defer cancel()
 				}
 				agentID, sessionID, runtimeID, _ = setupDirectChatSession(t, ctx, "fixture cleanup")
+				setupDone = true
 			})
+			if !setupDone {
+				return
+			}
 			for _, row := range []struct{ table, id string }{
 				{"chat_session", sessionID}, {"agent", agentID}, {"agent_runtime", runtimeID},
 			} {
