@@ -5,7 +5,7 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM squad_member
                WHERE custom_env_sealed IS NOT NULL OR custom_env <> '{}'::jsonb) THEN
-        RAISE EXCEPTION 'squad member environment variables are still present; clear them before rolling back migration 781';
+        RAISE EXCEPTION 'squad member environment variables are still present; clear them before rolling back migration 951';
     END IF;
 END
 $$;
