@@ -1085,7 +1085,7 @@ export function ChatInput({
             aria-hidden={voice.showStrip || undefined}
             inert={voice.showStrip}
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+              "flex min-w-0 flex-1 items-center gap-1 overflow-hidden transition-opacity duration-150 motion-reduce:transition-none",
               voice.showStrip && "pointer-events-none opacity-0",
             )}
           >
@@ -1103,7 +1103,10 @@ export function ChatInput({
               </div>
             )}
             {leftAdornment && (
-              <div className="flex min-w-0 shrink items-center overflow-hidden">
+              <div
+                className="flex min-w-12 max-w-full items-center overflow-hidden"
+                style={{ flexShrink: 100 }}
+              >
                 {leftAdornment}
               </div>
             )}
@@ -1112,7 +1115,7 @@ export function ChatInput({
                 <div
                   role="radiogroup"
                   aria-label={t(($) => $.input.run_mode_aria)}
-                  className="inline-flex shrink-0 items-center rounded-md bg-muted/75 p-0.5"
+                  className="inline-flex min-w-0 shrink items-center overflow-hidden rounded-md bg-muted/75 p-0.5"
                 >
                   <Tooltip>
                     <TooltipTrigger
@@ -1124,13 +1127,13 @@ export function ChatInput({
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => selectRunMode("steer")}
                           className={cn(
-                            "inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            "inline-flex h-5.5 min-w-0 shrink cursor-pointer items-center overflow-hidden rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                             willSteer
                               ? "bg-background text-brand shadow-surface dark:bg-brand/16 dark:text-brand"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          {t(($) => $.input.run_mode_steer)}
+                          <span className="truncate">{t(($) => $.input.run_mode_steer)}</span>
                         </button>
                       }
                     />
@@ -1156,13 +1159,13 @@ export function ChatInput({
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => selectRunMode("after_run")}
                           className={cn(
-                            "inline-flex h-5.5 cursor-pointer items-center whitespace-nowrap rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            "inline-flex h-5.5 min-w-0 shrink cursor-pointer items-center overflow-hidden rounded-sm px-1.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                             !willSteer
                               ? "bg-background text-foreground shadow-surface dark:bg-surface-raised"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          {t(($) => $.input.run_mode_queue)}
+                          <span className="truncate">{t(($) => $.input.run_mode_queue)}</span>
                         </button>
                       }
                     />
@@ -1185,9 +1188,9 @@ export function ChatInput({
                     render={
                       <span
                         role="status"
-                        className="inline-flex h-6 shrink-0 cursor-default items-center whitespace-nowrap rounded-md px-1.5 text-caption text-muted-foreground"
+                        className="inline-flex h-6 min-w-0 shrink cursor-default items-center overflow-hidden rounded-md px-1.5 text-caption text-muted-foreground"
                       >
-                        {t(($) => $.input.run_mode_queue)}
+                        <span className="truncate">{t(($) => $.input.run_mode_queue)}</span>
                       </span>
                     }
                   />

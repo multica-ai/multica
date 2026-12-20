@@ -1094,6 +1094,49 @@ describe("ChatInput project context", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Queue");
   });
 
+  it("keeps leftAdornment above its avatar floor and contains long run-mode labels inside the left footer group", () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({
+      isRunning: true,
+      allowSubmitWhileRunning: true,
+      canSteerWhileRunning: true,
+      onSend,
+      leftAdornment: <button type="button">Fixture Agent</button>,
+      pageContext: {
+        id: "issue-1",
+        label: "MUL-11633",
+        description: "Chat run mode",
+        type: "issue",
+        group: "current",
+      },
+    });
+
+    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
+    const leftAdornmentSlot = agentTrigger.parentElement!;
+    expect(leftAdornmentSlot).toHaveClass("min-w-12", "overflow-hidden");
+    expect(leftAdornmentSlot.style.flexShrink).toBe("100");
+
+    const runModeGroup = screen.getByRole("radiogroup");
+    expect(runModeGroup).toHaveClass("min-w-0", "shrink", "overflow-hidden");
+    expect(runModeGroup.parentElement).toHaveClass("min-w-0", "flex-1", "overflow-hidden");
+
+    const queueRadio = screen.getByRole("radio", { name: "Queue" });
+    expect(queueRadio).toHaveClass("min-w-0", "shrink", "overflow-hidden");
+    expect(queueRadio.firstElementChild).toHaveClass("truncate");
+
+    // Switching to Queue leaves page context unattached and queues the next send.
+    fireEvent.click(queueRadio);
+    expect(queueRadio).toHaveAttribute("aria-checked", "true");
+    const pageContextBtn = screen.getByRole("button", { name: "Add this page as context" });
+    expect(pageContextBtn).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "queued follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    expect(onSend).toHaveBeenCalledWith("queued follow-up", undefined, expect.any(Function), [], {
+      queue: true,
+    });
+  });
+
   it("does not clear session B's queue override when session A's delayed send resolves", async () => {
     let resolveSessionASend!: (accepted: boolean) => void;
     const onSend = vi.fn<ChatInputOnSend>(
