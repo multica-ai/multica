@@ -3749,9 +3749,32 @@ func (d *Daemon) workspaceCoAuthoredByEnabled(workspaceID string) bool {
 	return *s.CoAuthoredByEnabled
 }
 
-// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
-// Managed Bot Git identity (with GitHub enabled) and "host" otherwise.
-func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+// workspaceGitHubEnabled reports whether workspace GitHub features are enabled
+// (default true unless explicitly paused via github_enabled=false).
+func (d *Daemon) workspaceGitHubEnabled(workspaceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok || len(ws.settings) == 0 {
+		return true
+	}
+	var s struct {
+		GitHubEnabled *bool `json:"github_enabled"`
+	}
+	if err := json.Unmarshal(ws.settings, &s); err != nil {
+		return true
+	}
+	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
+		return false
+	}
+	return true
+}
+
+// workspaceConfiguredGitIdentityMode returns the workspace's configured agent
+// Git identity choice ("bot" or "host") independent of whether GitHub features
+// are paused. Pausing GitHub must not downgrade Managed Bot isolation or permit
+// cross-user/cloud/unattended tasks to borrow host credentials.
+func (d *Daemon) workspaceConfiguredGitIdentityMode(workspaceID string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ws, ok := d.workspaces[workspaceID]
@@ -3759,19 +3782,39 @@ func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
 		return "host"
 	}
 	var s struct {
-		GitHubEnabled        *bool  `json:"github_enabled"`
 		AgentGitIdentityMode string `json:"agent_git_identity_mode"`
 	}
 	if err := json.Unmarshal(ws.settings, &s); err != nil {
-		return "host"
-	}
-	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
 		return "host"
 	}
 	if s.AgentGitIdentityMode == "bot" {
 		return "bot"
 	}
 	return "host"
+}
+
+func (d *Daemon) taskConfiguredGitIdentityMode(task Task) string {
+	mode := d.workspaceConfiguredGitIdentityMode(task.WorkspaceID)
+	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasSettings {
+			mode = "bot"
+		}
+	}
+	return mode
+}
+
+// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
+// Managed Bot Git identity AND GitHub features are enabled, and "host"
+// otherwise.
+func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+	if !d.workspaceGitHubEnabled(workspaceID) {
+		return "host"
+	}
+	return d.workspaceConfiguredGitIdentityMode(workspaceID)
 }
 
 func (d *Daemon) isTaskBotGitIdentityMode(task Task) bool {
@@ -10201,7 +10244,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
 	var daemonManagedEnvKeys []string
-	botMode := d.isTaskBotGitIdentityMode(task)
+	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
 	var ghShimDir, ghShimPath, realGHPath string
 	ghShimReady := false
 	if d.cfg.HealthPort > 0 {
@@ -10316,20 +10359,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			agentEnv["PATH"] = ghShimDir
 		}
 	}
-	// In Managed Bot mode, isolate GH_CONFIG_DIR to a constant read-only empty
-	// directory:
-	//  - prevents cross-user/unattended/cloud tasks from touching ~/.config/gh;
+	// In Managed Bot mode (even when GitHub features are paused), isolate
+	// GH_CONFIG_DIR to a constant read-only empty directory and mark
+	// MULTICA_ISOLATED_GH_CONFIG_DIR so agent process env merging strips
+	// inherited host GH_TOKEN / GITHUB_TOKEN / GH_CONFIG_DIR:
+	//  - prevents cross-user/unattended/cloud tasks from touching ~/.config/gh
+	//    or inherited host tokens;
 	//  - prevents macOS login shells (whose path_helper reorders PATH past
 	//    .multica-shims) from silently running bare `gh` as the host owner;
 	//  - keeps the path constant across tasks so warm-pooled sessions keep
 	//    reusing cleanly.
-	// When the proxy confirms personal local fallback, it unsets this isolated
-	// GH_CONFIG_DIR (restoring MULTICA_HOST_GH_CONFIG_DIR if the host set one).
-	if botMode && (ghShimReady || !canUsePersonalLocalFallback(activeRepoCheckoutTask{
-		RuntimeMode:    task.RuntimeMode,
-		RuntimeOwnerID: task.RuntimeOwnerID,
-		InitiatorID:    task.InitiatorID,
-	})) {
+	// Explicit host compatibility mode leaves host GH_CONFIG_DIR and tokens
+	// untouched. When the proxy confirms personal local fallback, it unsets
+	// this isolated GH_CONFIG_DIR (restoring MULTICA_HOST_GH_CONFIG_DIR if set).
+	if configuredBotMode {
 		if emptyGHConfig := d.ensureEmptyGHConfigDir(taskTempDir); emptyGHConfig != "" {
 			if origHostGHConfig := strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")); origHostGHConfig != "" && origHostGHConfig != emptyGHConfig {
 				agentEnv["MULTICA_HOST_GH_CONFIG_DIR"] = origHostGHConfig

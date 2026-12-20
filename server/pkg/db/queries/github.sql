@@ -147,9 +147,11 @@ RETURNING *;
 
 -- name: UpsertLocalGitHubPullRequest :one
 -- Atomic local-gh PR upsert (installation_id = 0). Never overwrites a row
--- owned by a connected GitHub App installation (installation_id > 0), even
--- under concurrent webhook delivery. Returns no row when an App-managed row
--- or newer local row already exists.
+-- owned by a connected GitHub App installation (installation_id > 0), and on
+-- conflict with an already-linked local PR requires the calling daemon owner
+-- to have linked/synced that PR themselves so one member cannot mutate or
+-- merge-close another member's local PR. Returns no row when unauthorized,
+-- App-managed, or older than the stored update.
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
     title, state, html_url, branch, author_login, author_avatar_url,
@@ -181,6 +183,17 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
   AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (
+      EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+            AND ipr.linked_by_id = sqlc.arg('owner_id')
+      )
+      OR NOT EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+      )
+  )
 RETURNING *;
 
 -- name: GetGitHubPullRequest :one

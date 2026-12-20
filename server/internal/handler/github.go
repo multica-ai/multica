@@ -390,9 +390,22 @@ func signState(workspaceID string) (string, error) {
 	return signGitHubState(workspaceID, false)
 }
 
-func signGitHubState(workspaceID string, desktop bool) (string, error) {
+func signGitHubStateWithConnectionID(workspaceID, connectionID string) (string, error) {
 	secret := githubWebhookSecret()
 	if secret == "" {
+		return "", errors.New("github integration is not configured")
+	}
+	if workspaceID == "" || connectionID == "" || strings.Contains(connectionID, ".") {
+		return "", errors.New("invalid github state inputs")
+	}
+	payload := workspaceID + "." + connectionID
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func signGitHubState(workspaceID string, desktop bool) (string, error) {
+	if githubWebhookSecret() == "" {
 		return "", errors.New("github integration is not configured")
 	}
 	nonceBytes := make([]byte, 12)
@@ -404,10 +417,7 @@ func signGitHubState(workspaceID string, desktop bool) (string, error) {
 	if desktop {
 		nonce = "desktop-" + nonce
 	}
-	payload := workspaceID + "." + nonce
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+	return signGitHubStateWithConnectionID(workspaceID, nonce)
 }
 
 func verifyState(token string) (string, bool) {
@@ -456,7 +466,8 @@ func githubSettingsURL(frontend string) string {
 // repos. The state token binds the resulting setup callback to this workspace.
 func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
-	if _, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id"); !ok {
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
 		return
 	}
 	if !isGitHubConfigured() {
@@ -464,7 +475,22 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	desktop := r.URL.Query().Get("desktop") == "1"
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mode")), "existing") {
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+
+	// First-time connection (0 installations bound to this workspace) starts
+	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
+	// directly without hitting GitHub's non-redirecting Configure page; if the
+	// user has no unbound installation yet, the callback redirects straight to
+	// installations/new carrying the exact same connection_id. Workspaces that
+	// already have an installation go straight to installations/new for adding
+	// another account unless mode=existing is explicitly requested.
+	useExistingFlow := mode == "existing"
+	if mode == "" && h.Queries != nil {
+		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {
+			useExistingFlow = true
+		}
+	}
+	if useExistingFlow {
 		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to sign state")

@@ -1172,6 +1172,17 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
   AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (
+      EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+            AND ipr.linked_by_id = $19
+      )
+      OR NOT EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+      )
+  )
 RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at
 `
 
@@ -1194,12 +1205,15 @@ type UpsertLocalGitHubPullRequestParams struct {
 	AuthorAvatarUrl pgtype.Text        `json:"author_avatar_url"`
 	MergedAt        pgtype.Timestamptz `json:"merged_at"`
 	ClosedAt        pgtype.Timestamptz `json:"closed_at"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
 }
 
 // Atomic local-gh PR upsert (installation_id = 0). Never overwrites a row
-// owned by a connected GitHub App installation (installation_id > 0), even
-// under concurrent webhook delivery. Returns no row when an App-managed row
-// or newer local row already exists.
+// owned by a connected GitHub App installation (installation_id > 0), and on
+// conflict with an already-linked local PR requires the calling daemon owner
+// to have linked/synced that PR themselves so one member cannot mutate or
+// merge-close another member's local PR. Returns no row when unauthorized,
+// App-managed, or older than the stored update.
 func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLocalGitHubPullRequestParams) (GithubPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertLocalGitHubPullRequest,
 		arg.WorkspaceID,
@@ -1220,6 +1234,7 @@ func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLo
 		arg.AuthorAvatarUrl,
 		arg.MergedAt,
 		arg.ClosedAt,
+		arg.OwnerID,
 	)
 	var i GithubPullRequest
 	err := row.Scan(

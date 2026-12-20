@@ -301,6 +301,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		Additions:       item.Additions,
 		Deletions:       item.Deletions,
 		ChangedFiles:    item.ChangedFiles,
+		OwnerID:         ownerUUID,
 	})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -309,9 +310,23 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		return false
 	}
 
-	// Persist CI and mergeability snapshot atomically when available.
+	// Persist CI and mergeability snapshot atomically when available, verifying
+	// inside the transaction that the PR still belongs to local sync
+	// (installation_id = 0) and head_sha still matches. If a GitHub App webhook
+	// took ownership concurrently, stop immediately without mutating checks,
+	// links, or issue status.
 	if pr.HeadSha != "" && (item.Mergeable != "" || item.MergeStateStatus != "" || item.ChecksRollupState != "" || len(item.CheckRuns) > 0) {
-		h.writeLocalGitHubPRSnapshot(ctx, pr.ID, pr.HeadSha, item)
+		if _, lostOwnership := h.writeLocalGitHubPRSnapshot(ctx, pr.ID, pr.HeadSha, item); lostOwnership {
+			return false
+		}
+	}
+
+	// Re-verify local ownership before mutating links or triggering status
+	// transitions in case a GitHub App webhook took over between upsert and now.
+	if latest, getErr := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID); getErr != nil || latest.InstallationID > 0 {
+		return false
+	} else {
+		pr = latest
 	}
 
 	touched := map[pgtype.UUID]struct{}{}
@@ -378,13 +393,13 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	return true
 }
 
-func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UUID, headSHA string, item daemonSyncGitHubPRItem) {
+func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UUID, headSHA string, item daemonSyncGitHubPRItem) (applied bool, lostOwnership bool) {
 	if h.TxStarter == nil {
-		return
+		return false, false
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return
+		return false, false
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
@@ -402,7 +417,7 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 		rollup = pgtype.Text{String: v, Valid: true}
 	}
 
-	rows, err := qtx.UpdateGitHubPRSnapshot(ctx, db.UpdateGitHubPRSnapshotParams{
+	rows, err := qtx.UpdateLocalGitHubPRSnapshot(ctx, db.UpdateLocalGitHubPRSnapshotParams{
 		PrID:                prID,
 		HeadSha:             headSHA,
 		ApiMergeable:        mergeable,
@@ -410,11 +425,17 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 		ChecksRollupState:   rollup,
 		FetchedAt:           pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
 	})
-	if err != nil || rows == 0 {
-		return
+	if err != nil {
+		return false, false
+	}
+	if rows == 0 {
+		if current, getErr := qtx.GetGitHubPullRequestByID(ctx, prID); getErr == nil && current.InstallationID > 0 {
+			return false, true
+		}
+		return false, false
 	}
 	if err := qtx.DeleteGitHubPRCheckRuns(ctx, prID); err != nil {
-		return
+		return false, false
 	}
 	runs := item.CheckRuns
 	if len(runs) > maxLocalPRCheckRuns {
@@ -447,10 +468,13 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 			DetailsUrl:      details,
 			IsStatusContext: cr.IsStatusContext,
 		}); err != nil {
-			return
+			return false, false
 		}
 	}
-	_ = tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, false
+	}
+	return true, false
 }
 
 func normalizeLocalPRState(state string, draft, merged bool) string {
@@ -490,7 +514,7 @@ func parseGitHubPRURL(raw string) (owner, repo string, number int32, ok bool) {
 // hydrateExternalGitHubPRForLink resolves a pasted GitHub PR URL that has not
 // yet been mirrored via webhooks (for example an external open-source repo
 // without the GitHub App installed, #8111, or a historical PR #12381).
-func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceID pgtype.UUID, rawURL string) (linkedPR, bool) {
+func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceID, actorUUID pgtype.UUID, rawURL string) (linkedPR, bool) {
 	owner, repo, number, ok := parseGitHubPRURL(rawURL)
 	if !ok {
 		return linkedPR{}, false
@@ -611,6 +635,7 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 			Additions:       payload.Additions,
 			Deletions:       payload.Deletions,
 			ChangedFiles:    payload.ChangedFiles,
+			OwnerID:         actorUUID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Concurrent App webhook or newer row won — load existing row.

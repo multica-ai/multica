@@ -145,6 +145,7 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 
 	var installationsPayload []map[string]any
 	var adminByInstall = map[int64]bool{}
+	var statusByInstall = map[int64]int{}
 	mockGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -158,6 +159,10 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 			var instID int64
 			_, _ = fmt.Sscanf(parts[2], "%d", &instID)
+			if code := statusByInstall[instID]; code != 0 {
+				http.Error(w, "upstream unavailable", code)
+				return
+			}
 			isAdmin := adminByInstall[instID]
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"total_count": 1,
@@ -204,27 +209,48 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 	// (0, 1, >1 unbound installations) are tested cleanly.
 	ws := createTestWorkspaceForBindExisting(t)
 
-	// 1. Connect endpoint returns OAuth URL with bind-existing state.
-	connectReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect?mode=existing", nil), "id", ws)
+	// 1. First-time Connect (NO mode param, 0 installations bound) automatically
+	// uses the existing-install OAuth flow (#6280) and preserves desktop connection_id.
+	connectReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect?desktop=1", nil), "id", ws)
 	cw := testutil.Call(t, testHandler.GitHubConnect, connectReq).Want(http.StatusOK)
 	var connectResp GitHubConnectResponse
 	if err := json.NewDecoder(cw.Body).Decode(&connectResp); err != nil {
 		t.Fatalf("decode connect response: %v", err)
 	}
-	if !connectResp.Configured || !strings.Contains(connectResp.URL, "/login/oauth/authorize?") {
-		t.Fatalf("unexpected connect response: %+v", connectResp)
+	if !connectResp.Configured || !strings.Contains(connectResp.URL, "/login/oauth/authorize?") || !strings.HasPrefix(connectResp.ConnectionID, "desktop-") {
+		t.Fatalf("unexpected first-connect response: %+v", connectResp)
 	}
 	parsedConnect, err := url.Parse(connectResp.URL)
 	if err != nil {
 		t.Fatalf("parse connect URL: %v", err)
 	}
 	state := parsedConnect.Query().Get("state")
-	if gotWS, _, ok := verifyGitHubBindExistingState(state); !ok || gotWS != ws {
-		t.Fatalf("verifyGitHubBindExistingState = (%q, %v), want (%q, true)", gotWS, ok, ws)
+	if gotWS, gotConn, ok := verifyGitHubBindExistingState(state); !ok || gotWS != ws || gotConn != connectResp.ConnectionID {
+		t.Fatalf("verifyGitHubBindExistingState = (%q, %q, %v), want (%q, %q, true)", gotWS, gotConn, ok, ws, connectResp.ConnectionID)
 	}
 
-	// 2. 0 manageable installations (including a non-admin org that must be filtered out)
-	// redirects cleanly to GitHub's install page with a valid signed workspace state.
+	// 1b. Incomplete org verification (HTTP 503 on org repo check while personal
+	// install passes) MUST abort with verification_failed and NEVER auto-bind
+	// the remaining personal installation.
+	installationsPayload = []map[string]any{
+		{"id": 910002, "account": map[string]any{"id": 5001, "login": "alice", "type": "User"}},
+		{"id": 910099, "account": map[string]any{"id": 8099, "login": "flaky-org", "type": "Organization"}},
+	}
+	statusByInstall[910099] = http.StatusServiceUnavailable
+	cb503 := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-503&state="+url.QueryEscape(state), nil)
+	rec503 := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(rec503, cb503)
+	if rec503.Code != http.StatusFound || !strings.Contains(rec503.Header().Get("Location"), "github_error=verification_failed") {
+		t.Fatalf("503 incomplete verification response = (%d, %q), want verification_failed redirect", rec503.Code, rec503.Header().Get("Location"))
+	}
+	if rows503, err := testHandler.Queries.ListGitHubInstallationsByWorkspace(context.Background(), parseUUID(ws)); err != nil || len(rows503) != 0 {
+		t.Fatalf("expected 0 installations bound after 503 org check, got %+v (err=%v)", rows503, err)
+	}
+	delete(statusByInstall, 910099)
+
+	// 2. 0 manageable installations (including a confirmed non-admin org that must
+	// be filtered out) redirects cleanly to GitHub's install page carrying the
+	// EXACT SAME desktop connection_id so Desktop opens the repo picker on return.
 	installationsPayload = []map[string]any{
 		{"id": 910001, "account": map[string]any{"id": 8001, "login": "viewer-only-org", "type": "Organization"}},
 	}
@@ -235,8 +261,16 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 	if recZero.Code != http.StatusFound {
 		t.Fatalf("0-unbound status = %d, want 302", recZero.Code)
 	}
-	if loc := recZero.Header().Get("Location"); !strings.Contains(loc, "https://github.com/apps/multica-test-app/installations/new?state=") {
-		t.Fatalf("0-unbound redirect = %q, want install page fallback", loc)
+	locZero := recZero.Header().Get("Location")
+	if !strings.Contains(locZero, "https://github.com/apps/multica-test-app/installations/new?state=") {
+		t.Fatalf("0-unbound redirect = %q, want install page fallback", locZero)
+	}
+	parsedZero, err := url.Parse(locZero)
+	if err != nil {
+		t.Fatalf("parse 0-unbound redirect: %v", err)
+	}
+	if gotWS, gotConn, ok := verifyGitHubState(parsedZero.Query().Get("state")); !ok || gotWS != ws || gotConn != connectResp.ConnectionID {
+		t.Fatalf("0-unbound install redirect lost desktop connection_id: got (%q, %q, %v), want (%q, %q, true)", gotWS, gotConn, ok, ws, connectResp.ConnectionID)
 	}
 
 	// 3. 1 unbound manageable installation binds immediately without visiting the install page.
@@ -246,17 +280,38 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 	cbOne := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-one&state="+url.QueryEscape(state), nil)
 	recOne := httptest.NewRecorder()
 	testHandler.GitHubSetupCallback(recOne, cbOne)
-	if recOne.Code != http.StatusFound || !strings.Contains(recOne.Header().Get("Location"), "github_connected=1") {
-		t.Fatalf("1-unbound response = (%d, %q), want 302 with github_connected=1", recOne.Code, recOne.Header().Get("Location"))
+	// Desktop flow renders the close-tab confirmation HTML.
+	if recOne.Code != http.StatusOK || !strings.Contains(recOne.Body.String(), "GitHub connected") {
+		t.Fatalf("1-unbound desktop response = (%d, %q), want 200 desktop confirmation", recOne.Code, recOne.Body.String())
 	}
 	rows, err := testHandler.Queries.ListGitHubInstallationsByWorkspace(context.Background(), parseUUID(ws))
 	if err != nil || len(rows) != 1 || rows[0].InstallationID != 910002 {
 		t.Fatalf("expected installation 910002 bound, got %+v (err=%v)", rows, err)
 	}
 
-	// 4. 2 additional unbound manageable installations render the picker HTML
-	// with signed proofs; confirming one via POST /api/github/setup/bind binds it,
-	// while a tampered proof is rejected.
+	// 3b. Once at least one installation is connected, default GET /github/connect
+	// ("Add account or organization") goes straight to installations/new.
+	addReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect", nil), "id", ws)
+	aw := testutil.Call(t, testHandler.GitHubConnect, addReq).Want(http.StatusOK)
+	var addResp GitHubConnectResponse
+	if err := json.NewDecoder(aw.Body).Decode(&addResp); err != nil {
+		t.Fatalf("decode add-account connect response: %v", err)
+	}
+	if !strings.Contains(addResp.URL, "https://github.com/apps/multica-test-app/installations/new?state=") {
+		t.Fatalf("add-account default connect URL = %q, want direct installations/new", addResp.URL)
+	}
+
+	// 4. 2 additional unbound manageable installations (via explicit mode=existing,
+	// preserving desktop connection_id in picker & install-another link).
+	existingWebReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect?mode=existing", nil), "id", ws)
+	ew := testutil.Call(t, testHandler.GitHubConnect, existingWebReq).Want(http.StatusOK)
+	var existingWebResp GitHubConnectResponse
+	if err := json.NewDecoder(ew.Body).Decode(&existingWebResp); err != nil {
+		t.Fatalf("decode mode=existing response: %v", err)
+	}
+	parsedExistingWeb, _ := url.Parse(existingWebResp.URL)
+	webState := parsedExistingWeb.Query().Get("state")
+
 	installationsPayload = []map[string]any{
 		{"id": 910002, "account": map[string]any{"id": 5001, "login": "alice", "type": "User"}},
 		{"id": 910003, "account": map[string]any{"id": 8003, "login": "org-one", "type": "Organization"}},
@@ -274,8 +329,24 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 	if !strings.Contains(bodyHTML, "org-one") || !strings.Contains(bodyHTML, "org-two") || !strings.Contains(bodyHTML, "Install on another account or organization") {
 		t.Fatalf("picker HTML missing expected options:\n%s", bodyHTML)
 	}
+	// Verify the picker's "Install on another account or organization" link
+	// preserves the exact desktop connection_id.
+	installAnotherRe := regexp.MustCompile(`href="https://github\.com/apps/multica-test-app/installations/new\?state=([^"]+)"`)
+	anotherMatch := installAnotherRe.FindStringSubmatch(bodyHTML)
+	if len(anotherMatch) != 2 {
+		t.Fatalf("picker HTML missing install-another link with state:\n%s", bodyHTML)
+	}
+	unescapedState, _ := url.QueryUnescape(anotherMatch[1])
+	if gotWS, gotConn, ok := verifyGitHubState(unescapedState); !ok || gotWS != ws || gotConn != connectResp.ConnectionID {
+		t.Fatalf("picker install-another lost desktop connection_id: got (%q, %q, %v), want (%q, %q, true)", gotWS, gotConn, ok, ws, connectResp.ConnectionID)
+	}
+
+	// Now verify web picker POST confirm + tampered proof rejection.
+	cbMultiWeb := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-multi-web&state="+url.QueryEscape(webState), nil)
+	recMultiWeb := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(recMultiWeb, cbMultiWeb)
 	proofRe := regexp.MustCompile(`name="proof" value="([^"]+)"`)
-	matches := proofRe.FindAllStringSubmatch(bodyHTML, -1)
+	matches := proofRe.FindAllStringSubmatch(recMultiWeb.Body.String(), -1)
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 signed proofs in picker HTML, got %d", len(matches))
 	}

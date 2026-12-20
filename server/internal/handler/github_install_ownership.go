@@ -274,13 +274,19 @@ func listUserManageableInstallations(
 					})
 				}
 			case "Organization":
-				if err := assertUserAdministersInstallationRepositories(ctx, client, userToken, inst.ID); err == nil {
+				err := assertUserAdministersInstallationRepositories(ctx, client, userToken, inst.ID)
+				if err == nil {
 					out = append(out, githubManageableInstallation{
 						InstallationID: inst.ID,
 						AccountLogin:   strings.TrimSpace(inst.Account.Login),
 						AccountType:    "Organization",
 						AvatarURL:      strings.TrimSpace(inst.Account.AvatarURL),
 					})
+				} else if !errors.Is(err, errGitHubInstallationNotAuthorized) {
+					// Distinguish confirmed non-admin from transient GitHub
+					// API failures (e.g. HTTP 503): never drop an unverified
+					// org and accidentally auto-bind a remaining installation.
+					return nil, err
 				}
 			}
 		}

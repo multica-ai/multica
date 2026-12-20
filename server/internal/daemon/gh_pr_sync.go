@@ -57,6 +57,24 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 			http.Error(w, "repo_owner, repo_name, and number are required", http.StatusBadRequest)
 			return
 		}
+		// Enforce the exact same authorization invariants as /repo/gh-auth and
+		// owner-scoped polling: GitHub must not be paused, the run must be a
+		// confirmed personal local run (never cross-user, unattended autopilot,
+		// ownerless, or cloud), and the target repo must be authorized for local
+		// gh (not a GitHub App Bot-managed repo and not blocked).
+		if !d.workspaceGitHubEnabled(activeTask.WorkspaceID) || !canUsePersonalLocalFallback(activeTask) {
+			http.Error(w, "local pull request sync is only permitted on direct personal local runs while GitHub features are enabled", http.StatusForbidden)
+			return
+		}
+		repoURL := fmt.Sprintf("https://github.com/%s/%s", item.RepoOwner, item.RepoName)
+		authResp := d.resolveGHAuth(r.Context(), activeTask, ghAuthRequest{
+			RepoURL:       repoURL,
+			OperationKind: "repo",
+		})
+		if authResp.Mode != "host" && authResp.Mode != "host_fallback" {
+			http.Error(w, "local pull request sync is not authorized for this repository", http.StatusForbidden)
+			return
+		}
 
 		syncCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
@@ -130,6 +148,9 @@ func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
 	for _, wsID := range wsIDs {
 		if ctx.Err() != nil {
 			return
+		}
+		if !d.workspaceGitHubEnabled(wsID) {
+			continue
 		}
 		cursor := d.localPRCursorFor(wsID)
 		listCtx, cancel := context.WithTimeout(ctx, 8*time.Second)

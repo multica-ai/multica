@@ -58,6 +58,60 @@ func TestClassifyGHInvocation(t *testing.T) {
 			wantPRNum: 12,
 		},
 		{
+			name:      "pr merge -m with URL treats -m as boolean merge strategy",
+			args:      []string{"pr", "merge", "-m", "https://github.com/org/repo-b/pull/73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-b",
+			wantOp:    "repo",
+			wantPRMut: true,
+			wantPRNum: 73,
+		},
+		{
+			name:      "pr view -c with URL treats -c as boolean comments flag",
+			args:      []string{"pr", "view", "-c", "https://github.com/org/repo-b/pull/73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-b",
+			wantOp:    "repo",
+			wantPRMut: false,
+			wantPRNum: 73,
+		},
+		{
+			name:      "pr merge -s -d 73 preserves PR number",
+			args:      []string{"pr", "merge", "-s", "-d", "73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-a",
+			wantOp:    "repo",
+			wantPRMut: true,
+			wantPRNum: 73,
+		},
+		{
+			name:      "pr merge -r 73 treats -r as boolean rebase flag",
+			args:      []string{"pr", "merge", "-r", "73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-a",
+			wantOp:    "repo",
+			wantPRMut: true,
+			wantPRNum: 73,
+		},
+		{
+			name:      "attached short -Rowner/repo overrides cwd",
+			args:      []string{"pr", "view", "-Rorg/repo-b", "73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-b",
+			wantOp:    "repo",
+			wantPRMut: false,
+			wantPRNum: 73,
+		},
+		{
+			name:      "pr merge with attached -R and boolean short flags",
+			args:      []string{"pr", "merge", "-Rorg/repo-b", "-s", "-d", "73"},
+			cwd:       repoADir,
+			wantRepo:  "https://github.com/org/repo-b",
+			wantOp:    "repo",
+			wantPRMut: true,
+			wantPRNum: 73,
+		},
+		{
 			name:      "pr close comment referencing another repo PR does not hijack target",
 			args:      []string{"pr", "close", "12", "-c", "superseded by https://github.com/org/repo-b/pull/29"},
 			cwd:       repoADir,
@@ -165,6 +219,18 @@ func TestResolveObservedPRTarget(t *testing.T) {
 	owner, repo, num = resolveObservedPRTarget(closeInfo, "superseded by https://github.com/org/repo-b/pull/29\n")
 	if owner != "org" || repo != "repo-a" || num != 12 {
 		t.Fatalf("got (%q, %q, %d), want (org, repo-a, 12)", owner, repo, num)
+	}
+
+	// gh pr merge with boolean short flags (-m / -s -d) and attached -R resolves the exact same target for sync.
+	mergeURLInfo := classifyGHInvocation([]string{"pr", "merge", "-m", "https://github.com/org/repo-b/pull/73"}, "", repoADir)
+	owner, repo, num = resolveObservedPRTarget(mergeURLInfo, "")
+	if owner != "org" || repo != "repo-b" || num != 73 {
+		t.Fatalf("pr merge -m URL got (%q, %q, %d), want (org, repo-b, 73)", owner, repo, num)
+	}
+	mergeShortInfo := classifyGHInvocation([]string{"pr", "merge", "-Rorg/repo-b", "-s", "-d", "73"}, "", repoADir)
+	owner, repo, num = resolveObservedPRTarget(mergeShortInfo, "")
+	if owner != "org" || repo != "repo-b" || num != 73 {
+		t.Fatalf("pr merge -Rorg/repo-b -s -d 73 got (%q, %q, %d), want (org, repo-b, 73)", owner, repo, num)
 	}
 
 	// gh pr merge with explicit repo flag uses unified target resolution.

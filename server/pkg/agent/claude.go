@@ -2022,13 +2022,24 @@ func envHasSandbox(env []string) bool {
 }
 
 func mergeEnv(base []string, extra map[string]string) []string {
+	isolateGH := strings.TrimSpace(extra["MULTICA_ISOLATED_GH_CONFIG_DIR"]) != ""
 	env := make([]string, 0, len(base)+len(extra))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(key)
 		// MULTICA_* in the daemon's own environment is not task context. Drop
 		// the inherited namespace for every backend and append only the values
 		// daemon.go explicitly assembled for this task below.
-		if isFilteredChildEnvKey(key) || strings.HasPrefix(strings.ToUpper(key), "MULTICA_") {
+		if isFilteredChildEnvKey(key) || strings.HasPrefix(upper, "MULTICA_") {
+			continue
+		}
+		// In Managed Bot tasks (marked via MULTICA_ISOLATED_GH_CONFIG_DIR),
+		// filter inherited host GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR so
+		// neither a login-shell `gh` bypass nor a warm-pooled child can borrow
+		// the host user's personal GitHub token. Daemon-authorized Bot tokens
+		// supplied in `extra` are appended below, and explicit host-mode tasks
+		// keep inherited host values intact.
+		if isolateGH && (upper == "GH_TOKEN" || upper == "GITHUB_TOKEN" || upper == "GH_CONFIG_DIR") {
 			continue
 		}
 		env = append(env, entry)

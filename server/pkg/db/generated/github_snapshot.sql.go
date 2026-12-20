@@ -821,3 +821,45 @@ func (q *Queries) UpdateGitHubPRSnapshot(ctx context.Context, arg UpdateGitHubPR
 	}
 	return result.RowsAffected(), nil
 }
+
+const updateLocalGitHubPRSnapshot = `-- name: UpdateLocalGitHubPRSnapshot :execrows
+UPDATE github_pull_request
+SET api_mergeable          = $1,
+    api_merge_state_status = $2,
+    checks_rollup_state    = $3,
+    snapshot_head_sha      = $4,
+    snapshot_fetched_at    = $5,
+    updated_at             = now()
+WHERE id = $6
+  AND installation_id = 0
+  AND head_sha = $4
+`
+
+type UpdateLocalGitHubPRSnapshotParams struct {
+	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
+	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
+	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+	HeadSha             string             `json:"head_sha"`
+	FetchedAt           pgtype.Timestamptz `json:"fetched_at"`
+	PrID                pgtype.UUID        `json:"pr_id"`
+}
+
+// Atomic local-gh snapshot write: only succeeds while the PR still belongs to
+// local sync (installation_id = 0) AND head_sha matches. If a GitHub App
+// webhook took ownership (installation_id > 0) for the same head while this
+// local snapshot was in flight, 0 rows are updated and the transaction aborts
+// without replacing check runs.
+func (q *Queries) UpdateLocalGitHubPRSnapshot(ctx context.Context, arg UpdateLocalGitHubPRSnapshotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateLocalGitHubPRSnapshot,
+		arg.ApiMergeable,
+		arg.ApiMergeStateStatus,
+		arg.ChecksRollupState,
+		arg.HeadSha,
+		arg.FetchedAt,
+		arg.PrID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

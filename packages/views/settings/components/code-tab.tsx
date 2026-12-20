@@ -218,46 +218,44 @@ export function CodeTab() {
                       ? t(($) => $.github.add_account)
                       : t(($) => $.github.connect_github)}
                 </Button>
-                {/* Offer connecting an already-installed GitHub App (#6280) and
-                    pausing/resuming GitHub features in the overflow menu so the
-                    main row stays uncluttered. */}
-                {configured || connected || !flags.enabled ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <IconButton
-                          variant="ghost"
-                          size="icon-sm"
-                          label={t(($) => $.code.github_actions)}
-                        />
-                      }
+                {/* Always expose Pause/Resume GitHub features for workspace
+                    admins — even with zero installations or without an App
+                    configured — so local gh PR sync/polling can be paused too.
+                    Offer connecting an already-installed GitHub App (#6280)
+                    when the App is configured. */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        label={t(($) => $.code.github_actions)}
+                      />
+                    }
+                  >
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto">
+                    {configured ? (
+                      <DropdownMenuItem
+                        disabled={connecting}
+                        onClick={handleConnectExisting}
+                      >
+                        <Link2 />
+                        {t(($) => $.github.connect_existing)}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem
+                      disabled={savingKey === "github_enabled"}
+                      onClick={() => persistSetting("github_enabled", !flags.enabled)}
                     >
-                      <MoreHorizontal />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-auto">
-                      {configured ? (
-                        <DropdownMenuItem
-                          disabled={connecting}
-                          onClick={handleConnectExisting}
-                        >
-                          <Link2 />
-                          {t(($) => $.github.connect_existing)}
-                        </DropdownMenuItem>
-                      ) : null}
-                      {connected || !flags.enabled ? (
-                        <DropdownMenuItem
-                          disabled={savingKey === "github_enabled"}
-                          onClick={() => persistSetting("github_enabled", !flags.enabled)}
-                        >
-                          {flags.enabled ? <Pause /> : <Play />}
-                          {flags.enabled
-                            ? t(($) => $.github.pause)
-                            : t(($) => $.github.resume)}
-                        </DropdownMenuItem>
-                      ) : null}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
+                      {flags.enabled ? <Pause /> : <Play />}
+                      {flags.enabled
+                        ? t(($) => $.github.pause)
+                        : t(($) => $.github.resume)}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </span>
             ) : null}
           </SettingsRow>

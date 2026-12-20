@@ -282,6 +282,11 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			explicitRepo = strings.TrimPrefix(arg, "-R=")
 			continue
 		}
+		// Attached short form `-Rowner/repo` supported by pflag/cobra in `gh`.
+		if strings.HasPrefix(arg, "-R") && len(arg) > 2 {
+			explicitRepo = arg[2:]
+			continue
+		}
 		if arg == "-X" || arg == "--method" {
 			if i+1 < len(args) {
 				apiMethod = strings.ToUpper(strings.TrimSpace(args[i+1]))
@@ -293,11 +298,28 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			apiMethod = strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(arg, "--method=")))
 			continue
 		}
+		if strings.HasPrefix(arg, "-X=") {
+			apiMethod = strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(arg, "-X=")))
+			continue
+		}
+		if len(positionals) >= 1 && strings.EqualFold(positionals[0], "api") && strings.HasPrefix(arg, "-X") && len(arg) > 2 {
+			apiMethod = strings.ToUpper(strings.TrimSpace(arg[2:]))
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
-			// Skip flag value completely without inspecting its contents so
-			// links mentioned in --body / --comment / -c / --title are never
-			// mistaken for the target repository or PR.
-			if ghFlagTakesValue(arg) && i+1 < len(args) {
+			// Skip flag value according to the active (topCmd, subCmd) so
+			// boolean short flags like `pr merge -m/-r/-s/-d` or `pr view -c`
+			// never swallow a positional PR URL/number, while text flags like
+			// `pr close -c <comment>` or `pr create --body <text>` never hijack
+			// target resolution.
+			var curTop, curSub string
+			if len(positionals) >= 1 {
+				curTop = strings.ToLower(positionals[0])
+			}
+			if len(positionals) >= 2 {
+				curSub = strings.ToLower(positionals[1])
+			}
+			if ghFlagTakesValueFor(curTop, curSub, arg) && i+1 < len(args) {
 				i++
 			}
 			continue
@@ -377,20 +399,170 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 	return info
 }
 
-func ghFlagTakesValue(flag string) bool {
+// ghFlagTakesValueFor reports whether flag consumes the next argv token for
+// the given `gh <topCmd> <subCmd>` invocation. Short flags are dispatched per
+// subcommand because `gh` reuses letters across commands (e.g. `-m/-r/-s/-d`
+// are boolean on `pr merge` and `-c` is boolean on `pr view`, whereas `-c`
+// takes a comment value on `pr close`).
+func ghFlagTakesValueFor(topCmd, subCmd, flag string) bool {
 	if strings.Contains(flag, "=") {
 		return false
 	}
+	// Attached short flags like `-b"body"` or `-sd` carry their value inline
+	// or are bundled booleans and never consume the next argv token.
+	if strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") && len(flag) > 2 {
+		return false
+	}
+
+	switch topCmd {
+	case "pr":
+		switch subCmd {
+		case "merge":
+			switch flag {
+			case "-b", "--body", "-F", "--body-file", "-t", "--subject", "--author-email", "--match-head-commit":
+				return true
+			}
+			return false
+		case "view":
+			switch flag {
+			case "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		case "close", "reopen":
+			switch flag {
+			case "-c", "--comment":
+				return true
+			}
+			return false
+		case "create":
+			switch flag {
+			case "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-H", "--head",
+				"-a", "--assignee", "-l", "--label", "-m", "--milestone", "-p", "--project",
+				"-r", "--reviewer", "-T", "--template", "--recover":
+				return true
+			}
+			return false
+		case "edit":
+			switch flag {
+			case "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base",
+				"--add-assignee", "--remove-assignee", "--add-label", "--remove-label",
+				"--add-project", "--remove-project", "--add-reviewer", "--remove-reviewer",
+				"-m", "--milestone":
+				return true
+			}
+			return false
+		case "comment", "review":
+			switch flag {
+			case "-b", "--body", "-F", "--body-file":
+				return true
+			}
+			return false
+		case "checkout":
+			switch flag {
+			case "-b", "--branch":
+				return true
+			}
+			return false
+		case "list":
+			switch flag {
+			case "-A", "--author", "-a", "--assignee", "-B", "--base", "-H", "--head",
+				"-l", "--label", "-L", "--limit", "-S", "--search", "-s", "--state",
+				"--app", "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		case "checks":
+			switch flag {
+			case "-i", "--interval", "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		case "diff":
+			return flag == "--color"
+		case "ready":
+			return false
+		}
+	case "issue":
+		switch subCmd {
+		case "view":
+			switch flag {
+			case "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		case "close", "reopen":
+			switch flag {
+			case "-c", "--comment", "-r", "--reason":
+				return true
+			}
+			return false
+		case "comment":
+			switch flag {
+			case "-b", "--body", "-F", "--body-file":
+				return true
+			}
+			return false
+		case "create", "edit":
+			switch flag {
+			case "-t", "--title", "-b", "--body", "-F", "--body-file",
+				"-a", "--assignee", "-l", "--label", "-m", "--milestone", "-p", "--project",
+				"-T", "--template",
+				"--add-assignee", "--remove-assignee", "--add-label", "--remove-label",
+				"--add-project", "--remove-project":
+				return true
+			}
+			return false
+		case "list":
+			switch flag {
+			case "-A", "--author", "-a", "--assignee", "-l", "--label", "-L", "--limit",
+				"-m", "--milestone", "-S", "--search", "-s", "--state", "--mention",
+				"--app", "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		}
+	case "api":
+		switch flag {
+		case "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input",
+			"-q", "--jq", "-t", "--template", "--cache", "--hostname", "--preview":
+			return true
+		}
+		return false
+	case "repo":
+		switch subCmd {
+		case "view":
+			switch flag {
+			case "-b", "--branch", "--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		case "create":
+			switch flag {
+			case "-d", "--description", "-g", "--gitignore", "-h", "--homepage",
+				"-l", "--license", "-p", "--template", "-r", "--remote", "-s", "--source", "-t", "--team":
+				return true
+			}
+			return false
+		case "list":
+			switch flag {
+			case "-l", "--language", "-L", "--limit", "--topic", "--visibility",
+				"--json", "-q", "--jq", "-t", "--template":
+				return true
+			}
+			return false
+		}
+	}
+
+	// Fallback for other subcommands (release, run, workflow, secret, etc.):
+	// match unambiguous long value flags only so boolean short flags never eat
+	// positional arguments.
 	switch flag {
-	case "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-H", "--head",
-		"-c", "--comment", "--subject", "--author-email", "--match-head-commit",
-		"-l", "--label", "--add-label", "--remove-label",
-		"-a", "--assignee", "--add-assignee", "--remove-assignee",
-		"-r", "--reviewer", "--add-reviewer", "--remove-reviewer",
-		"-m", "--milestone", "--remove-milestone", "-p", "--project", "--add-project", "--remove-project",
-		"-f", "--field", "--raw-field", "--header", "--input", "-q", "--jq", "--template", "--json", "--hostname",
-		"-L", "--limit", "-S", "--search", "--state", "--author", "-e", "--env", "-o", "--org",
-		"-n", "--notes", "--notes-file", "-d", "--description", "--homepage", "--source", "--remote":
+	case "--title", "--body", "--body-file", "--comment", "--subject",
+		"--notes", "--notes-file", "--description", "--homepage", "--source", "--remote",
+		"--field", "--raw-field", "--header", "--input", "--jq", "--template", "--json",
+		"--hostname", "--limit", "--search", "--state", "--author", "--env", "--org",
+		"--branch", "--workflow":
 		return true
 	}
 	return false

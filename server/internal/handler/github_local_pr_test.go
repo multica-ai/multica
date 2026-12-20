@@ -292,6 +292,167 @@ func TestSyncAndListDaemonLocalGitHubPRs_OwnerlessCrossMemberAndPagination(t *te
 	if len(seenA) != 52 {
 		t.Fatalf("member A paginated %d distinct alpha PRs, want 52", len(seenA))
 	}
+
+	// 3. Unauthorized member write guard (A5): Member B did NOT link Member A's
+	// alpha-org/alpha-repo#1 and MUST NOT be able to mark it merged or move
+	// issueA to done.
+	memberBMergeAttempt := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "alpha-org",
+			"repo_name":  "alpha-repo",
+			"number":     1,
+			"title":      issueA.Identifier + ": hijacked merge",
+			"state":      "merged",
+			"merged":     true,
+			"created_at": "2026-12-20T11:00:00Z",
+			"updated_at": "2026-12-20T12:00:00Z",
+			"merged_at":  "2026-12-20T12:00:00Z",
+		}},
+	}, testWorkspaceID, "daemon-b", memberBID), "workspaceId", testWorkspaceID)
+	mw := testutil.Call(t, testHandler.SyncDaemonGitHubPRs, memberBMergeAttempt).Want(http.StatusOK)
+	var mBody struct {
+		Synced int `json:"synced"`
+	}
+	if err := json.NewDecoder(mw.Body).Decode(&mBody); err != nil || mBody.Synced != 0 {
+		t.Fatalf("member B unauthorized merge synced = %+v (err=%v), want synced=0", mBody, err)
+	}
+	storedAlpha1, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		RepoOwner:   "alpha-org",
+		RepoName:    "alpha-repo",
+		PrNumber:    1,
+	})
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequest alpha #1: %v", err)
+	}
+	if storedAlpha1.State != "open" {
+		t.Fatalf("member B mutated member A's PR state to %q, want open", storedAlpha1.State)
+	}
+	if got := issueStatusForTest(t, issueA.ID); got == "done" {
+		t.Fatalf("member B's unauthorized sync closed member A's issueA")
+	}
+
+	// Member B CAN legitimately update and merge their own PR (zeta-org#901), moving issueB to done.
+	memberBOwnMerge := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "zeta-org",
+			"repo_name":  "zeta-repo",
+			"number":     901,
+			"title":      issueB.Identifier + ": beta PR",
+			"state":      "merged",
+			"merged":     true,
+			"created_at": "2026-12-20T11:05:00Z",
+			"updated_at": "2026-12-20T12:05:00Z",
+			"merged_at":  "2026-12-20T12:05:00Z",
+		}},
+	}, testWorkspaceID, "daemon-b", memberBID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, memberBOwnMerge).Want(http.StatusOK)
+	if got := issueStatusForTest(t, issueB.ID); got != "done" {
+		t.Fatalf("issueB status after member B merged own PR = %q, want done", got)
+	}
+}
+
+func TestWriteLocalGitHubPRSnapshot_AppTakeoverSameHeadPreservesAppCI(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	const appInstallationID int64 = 30990016
+	created := prAutoCompleteTestIssue(t, "same-head snapshot race", appInstallationID)
+	wsUUID := parseUUID(testWorkspaceID)
+	headSHA := "sameheaddeadbeef01"
+	t0 := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+
+	// 1. Local sync inserts the PR row first (installation_id = 0).
+	localRow, err := testHandler.Queries.UpsertLocalGitHubPullRequest(ctx, db.UpsertLocalGitHubPullRequestParams{
+		WorkspaceID: wsUUID,
+		RepoOwner:   "race-org",
+		RepoName:    "race-repo",
+		PrNumber:    88,
+		Title:       created.Identifier + ": race PR",
+		State:       "open",
+		HtmlUrl:     "https://github.com/race-org/race-repo/pull/88",
+		PrCreatedAt: pgtype.Timestamptz{Time: t0, Valid: true},
+		PrUpdatedAt: pgtype.Timestamptz{Time: t0, Valid: true},
+		HeadSha:     headSHA,
+		OwnerID:     parseUUID(testUserID),
+	})
+	if err != nil {
+		t.Fatalf("UpsertLocalGitHubPullRequest: %v", err)
+	}
+
+	// 2. App webhook takes ownership of the SAME head SHA and writes FAILURE CI.
+	if _, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID:    wsUUID,
+		InstallationID: appInstallationID,
+		RepoOwner:      "race-org",
+		RepoName:       "race-repo",
+		PrNumber:       88,
+		Title:          created.Identifier + ": race PR",
+		State:          "open",
+		HtmlUrl:        "https://github.com/race-org/race-repo/pull/88",
+		PrCreatedAt:    pgtype.Timestamptz{Time: t0, Valid: true},
+		PrUpdatedAt:    pgtype.Timestamptz{Time: t0.Add(time.Minute), Valid: true},
+		HeadSha:        headSHA,
+	}); err != nil {
+		t.Fatalf("App UpsertGitHubPullRequest: %v", err)
+	}
+	tx, err := testHandler.TxStarter.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin app snapshot tx: %v", err)
+	}
+	qtx := testHandler.Queries.WithTx(tx)
+	if _, err := qtx.UpdateGitHubPRSnapshot(ctx, db.UpdateGitHubPRSnapshotParams{
+		PrID:              localRow.ID,
+		HeadSha:           headSHA,
+		ChecksRollupState: pgtype.Text{String: "FAILURE", Valid: true},
+		FetchedAt:         pgtype.Timestamptz{Time: t0.Add(2 * time.Minute), Valid: true},
+	}); err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("App UpdateGitHubPRSnapshot: %v", err)
+	}
+	if err := qtx.InsertGitHubPRCheckRun(ctx, db.InsertGitHubPRCheckRunParams{
+		PrID:       localRow.ID,
+		HeadSha:    headSHA,
+		Ordinal:    0,
+		Name:       "app/ci",
+		Status:     "completed",
+		Conclusion: pgtype.Text{String: "failure", Valid: true},
+	}); err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("App InsertGitHubPRCheckRun: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit app snapshot tx: %v", err)
+	}
+
+	// 3. Delayed local snapshot for the SAME head tries to write SUCCESS.
+	// UpdateLocalGitHubPRSnapshot must abort inside the transaction, report
+	// lostOwnership=true, and preserve the App's FAILURE CI & check runs.
+	applied, lostOwnership := testHandler.writeLocalGitHubPRSnapshot(ctx, localRow.ID, headSHA, daemonSyncGitHubPRItem{
+		ChecksRollupState: "SUCCESS",
+		CheckRuns: []daemonSyncGitHubPRCheckRun{
+			{Name: "local/ci", Status: "completed", Conclusion: "success"},
+		},
+	})
+	if applied || !lostOwnership {
+		t.Fatalf("writeLocalGitHubPRSnapshot = (applied=%v, lostOwnership=%v), want (false, true)", applied, lostOwnership)
+	}
+
+	after, err := testHandler.Queries.GetGitHubPullRequestByID(ctx, localRow.ID)
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequestByID: %v", err)
+	}
+	if after.InstallationID != appInstallationID || after.ChecksRollupState.String != "FAILURE" {
+		t.Fatalf("App snapshot was corrupted: installation_id=%d rollup=%q", after.InstallationID, after.ChecksRollupState.String)
+	}
+	checks, err := testHandler.Queries.ListGitHubPRCheckRunsForCompare(ctx, localRow.ID)
+	if err != nil {
+		t.Fatalf("ListGitHubPRCheckRunsForCompare: %v", err)
+	}
+	if len(checks) != 1 || checks[0].Name != "app/ci" {
+		t.Fatalf("App check runs were replaced by delayed local snapshot: %+v", checks)
+	}
 }
 
 func TestSyncDaemonGitHubPRs_AutoLinkOffRemovalAndAppPriority(t *testing.T) {

@@ -466,4 +466,24 @@ describe("CodeTab — pull requests", () => {
       expect(mockConnectExistingGitHub).toHaveBeenCalledTimes(1);
     });
   });
+
+  it.each([true, false])(
+    "lets workspace admins pause GitHub features with zero installations when configured=%s",
+    async (configured) => {
+      installationsRef.current = { installations: [], configured, can_manage: true };
+      workspaceRef.current.settings = {};
+      const user = userEvent.setup();
+
+      render(<CodeTab />, { wrapper: Wrapper });
+
+      await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Pause GitHub features" }));
+
+      await waitFor(() => {
+        expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
+          settings: { github_enabled: false },
+        });
+      });
+    },
+  );
 });

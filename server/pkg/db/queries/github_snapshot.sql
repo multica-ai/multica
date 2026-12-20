@@ -95,6 +95,23 @@ SET api_mergeable          = sqlc.narg('api_mergeable'),
     updated_at             = now()
 WHERE id = sqlc.arg('pr_id') AND head_sha = sqlc.arg('head_sha');
 
+-- name: UpdateLocalGitHubPRSnapshot :execrows
+-- Atomic local-gh snapshot write: only succeeds while the PR still belongs to
+-- local sync (installation_id = 0) AND head_sha matches. If a GitHub App
+-- webhook took ownership (installation_id > 0) for the same head while this
+-- local snapshot was in flight, 0 rows are updated and the transaction aborts
+-- without replacing check runs.
+UPDATE github_pull_request
+SET api_mergeable          = sqlc.narg('api_mergeable'),
+    api_merge_state_status = sqlc.narg('api_merge_state_status'),
+    checks_rollup_state    = sqlc.narg('checks_rollup_state'),
+    snapshot_head_sha      = sqlc.arg('head_sha'),
+    snapshot_fetched_at    = sqlc.arg('fetched_at'),
+    updated_at             = now()
+WHERE id = sqlc.arg('pr_id')
+  AND installation_id = 0
+  AND head_sha = sqlc.arg('head_sha');
+
 -- name: DeleteGitHubPRCheckRuns :exec
 -- First half of the atomic per-check replace. Runs inside the same transaction
 -- as UpdateGitHubPRSnapshot and the inserts below.

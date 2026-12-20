@@ -157,7 +157,9 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 }
 
 func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask, req ghAuthRequest) ghAuthResponse {
-	if d.checkoutGitIdentityMode(task) != "bot" {
+	// Respect explicit host compatibility mode, but never let pausing GitHub
+	// downgrade a Managed Bot workspace into unrestricted host mode.
+	if d.checkoutConfiguredGitIdentityMode(task) != "bot" {
 		return ghAuthResponse{Mode: "host"}
 	}
 	allowPersonalFallback := canUsePersonalLocalFallback(task)
@@ -172,6 +174,19 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 		return ghAuthResponse{
 			Mode:   "host_fallback",
 			Reason: "operation requires account or repository administration access beyond GitHub App scope",
+		}
+	}
+
+	if !d.workspaceGitHubEnabled(task.WorkspaceID) {
+		if !allowPersonalFallback {
+			return ghAuthResponse{
+				Mode:   "blocked",
+				Reason: "GitHub features are paused for this workspace, and only direct personal local runs can fall back to local gh credentials",
+			}
+		}
+		return ghAuthResponse{
+			Mode:   "host_fallback",
+			Reason: "GitHub features are paused for this workspace",
 		}
 	}
 

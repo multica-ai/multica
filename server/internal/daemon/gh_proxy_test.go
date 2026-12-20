@@ -193,7 +193,48 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 		t.Fatalf("post-disconnect cross-user task = %+v, want blocked (must not reuse cached bot token)", got)
 	}
 
-	// 6. Explicit host compatibility mode passes straight through.
+	// 6. Pausing GitHub features mid-task on a Managed Bot workspace MUST NOT
+	// downgrade it to unrestricted host mode: cross-user, unattended autopilot,
+	// cloud, and ownerless runs remain blocked (both admin and repo ops), and
+	// new tasks still stay in configured bot isolation; only explicit host
+	// compatibility mode returns "host".
+	d.mu.Lock()
+	d.workspaces["ws-1"].settings = json.RawMessage(`{"agent_git_identity_mode":"bot","github_enabled":false}`)
+	d.mu.Unlock()
+	if got := d.taskConfiguredGitIdentityMode(Task{WorkspaceID: "ws-1", AgentGitIdentityMode: "bot"}); got != "bot" {
+		t.Fatalf("taskConfiguredGitIdentityMode while paused = %q, want bot", got)
+	}
+	for name, tok := range map[string]string{
+		"cross-user": crossToken,
+		"cloud":      cloudToken,
+		"ownerless":  ownerlessToken,
+		"autopilot":  autopilotToken,
+	} {
+		if got := call(tok, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "host_only"}); got.Mode != "blocked" {
+			t.Fatalf("paused GitHub %s admin op = %+v, want blocked", name, got)
+		}
+		if got := call(tok, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"}); got.Mode != "blocked" {
+			t.Fatalf("paused GitHub %s repo op = %+v, want blocked", name, got)
+		}
+	}
+	pausedOwnerToken := "task-tok-owner-paused"
+	d.registerActiveRepoCheckoutTask(pausedOwnerToken, activeRepoCheckoutTask{
+		WorkspaceID:          "ws-1",
+		TaskID:               "task-owner-paused",
+		RuntimeMode:          "local",
+		RuntimeOwnerID:       "user-owner",
+		InitiatorID:          "user-owner",
+		AgentGitIdentityMode: "bot",
+	})
+	prevTokenReqs := tokenRequests.Load()
+	if got := call(pausedOwnerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"}); got.Mode != "host_fallback" {
+		t.Fatalf("paused GitHub personal local repo op = %+v, want host_fallback", got)
+	}
+	if tokenRequests.Load() != prevTokenReqs {
+		t.Fatalf("paused GitHub should not mint Bot tokens; upstream calls grew from %d to %d", prevTokenReqs, tokenRequests.Load())
+	}
+
+	// 7. Explicit host compatibility mode passes straight through.
 	d.workspaces["ws-host"] = newWorkspaceState("ws-host", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"host"}`))
 	d.registerActiveRepoCheckoutTask("task-tok-host", activeRepoCheckoutTask{
 		WorkspaceID:          "ws-host",
@@ -298,51 +339,118 @@ func TestEmptyGHConfigDir_StableWarmPoolFingerprintAndReadOnly(t *testing.T) {
 	}
 }
 
-func TestGHSyncPRHandler_ForwardsWithoutClientIssueLink(t *testing.T) {
+func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
+	var mu sync.Mutex
 	var received []SyncGitHubPRItem
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/daemon/workspaces/ws-1/github/sync-prs" {
+		switch r.URL.Path {
+		case "/api/daemon/workspaces/ws-1/github/repo-token":
+			var body struct {
+				RepoURL string `json:"repo_url"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			w.Header().Set("Content-Type", "application/json")
+			if strings.EqualFold(body.RepoURL, "https://github.com/connected-org/app") {
+				_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_connected"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+		case "/api/daemon/workspaces/ws-1/github/sync-prs":
+			var body struct {
+				PullRequests []SyncGitHubPRItem `json:"pull_requests"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			received = append(received, body.PullRequests...)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"synced":1}`))
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		var body struct {
-			PullRequests []SyncGitHubPRItem `json:"pull_requests"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		received = append(received, body.PullRequests...)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"synced":1}`))
 	}))
 	t.Cleanup(srv.Close)
 
 	d := New(Config{ServerBaseURL: srv.URL, HealthPort: 19514}, discardLogger())
 	d.client = NewClient(srv.URL)
-	d.registerActiveRepoCheckoutTask("tok-1", activeRepoCheckoutTask{
-		WorkspaceID:    "ws-1",
-		TaskID:         "task-1",
-		IssueID:        "issue-123",
-		InitiatorID:    "user-owner",
-		RuntimeOwnerID: "user-owner",
-		RuntimeMode:    "local",
-	})
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot","github_enabled":true}`))
 
-	payload, _ := json.Marshal(SyncGitHubPRItem{
-		RepoOwner: "n8n-io",
-		RepoName:  "n8n",
-		Number:    99,
-		Title:     "Fix workflow",
-		State:     "open",
-		HTMLURL:   "https://github.com/n8n-io/n8n/pull/99",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/repo/gh-sync-pr", bytes.NewReader(payload))
-	req.Header.Set("Authorization", "Bearer tok-1")
-	rec := httptest.NewRecorder()
-	d.ghSyncPRHandler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	tasks := map[string]activeRepoCheckoutTask{
+		"tok-owner": {
+			WorkspaceID: "ws-1", TaskID: "t-owner", RuntimeMode: "local",
+			RuntimeOwnerID: "user-owner", InitiatorID: "user-owner", AgentGitIdentityMode: "bot",
+		},
+		"tok-cross": {
+			WorkspaceID: "ws-1", TaskID: "t-cross", RuntimeMode: "local",
+			RuntimeOwnerID: "user-owner", InitiatorID: "user-colleague", AgentGitIdentityMode: "bot",
+		},
+		"tok-autopilot": {
+			WorkspaceID: "ws-1", TaskID: "t-auto", RuntimeMode: "local",
+			RuntimeOwnerID: "user-owner", InitiatorID: "", AgentGitIdentityMode: "bot",
+		},
+		"tok-cloud": {
+			WorkspaceID: "ws-1", TaskID: "t-cloud", RuntimeMode: "cloud",
+			RuntimeOwnerID: "user-owner", InitiatorID: "user-owner", AgentGitIdentityMode: "bot",
+		},
+		"tok-ownerless": {
+			WorkspaceID: "ws-1", TaskID: "t-ownerless", RuntimeMode: "local",
+			RuntimeOwnerID: "", InitiatorID: "user-owner", AgentGitIdentityMode: "bot",
+		},
 	}
+	for tok, task := range tasks {
+		d.registerActiveRepoCheckoutTask(tok, task)
+	}
+
+	postSync := func(tok string, item SyncGitHubPRItem) int {
+		payload, _ := json.Marshal(item)
+		req := httptest.NewRequest(http.MethodPost, "/repo/gh-sync-pr", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		d.ghSyncPRHandler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	extPR := SyncGitHubPRItem{
+		RepoOwner: "n8n-io", RepoName: "n8n", Number: 99,
+		Title: "Fix workflow", State: "open", HTMLURL: "https://github.com/n8n-io/n8n/pull/99",
+	}
+
+	// Cross-user, unattended autopilot, cloud, and ownerless tasks are all rejected with 403 and zero forwards.
+	for _, tok := range []string{"tok-cross", "tok-autopilot", "tok-cloud", "tok-ownerless"} {
+		if code := postSync(tok, extPR); code != http.StatusForbidden {
+			t.Fatalf("%s status = %d, want 403", tok, code)
+		}
+	}
+	// Personal local task targeting a Bot-managed GitHub App repo is also rejected (App webhooks stay authoritative).
+	connectedPR := SyncGitHubPRItem{
+		RepoOwner: "connected-org", RepoName: "app", Number: 10,
+		Title: "App PR", State: "open", HTMLURL: "https://github.com/connected-org/app/pull/10",
+	}
+	if code := postSync("tok-owner", connectedPR); code != http.StatusForbidden {
+		t.Fatalf("connected App repo status = %d, want 403", code)
+	}
+	mu.Lock()
+	if len(received) != 0 {
+		t.Fatalf("expected 0 forwards for rejected tasks/repos, got %+v", received)
+	}
+	mu.Unlock()
+
+	// Personal local task targeting an external unconnected repo succeeds and forwards once.
+	if code := postSync("tok-owner", extPR); code != http.StatusNoContent {
+		t.Fatalf("personal local external repo status = %d, want 204", code)
+	}
+	mu.Lock()
 	if len(received) != 1 || received[0].RepoOwner != "n8n-io" || received[0].Number != 99 {
 		t.Fatalf("received = %+v", received)
+	}
+	mu.Unlock()
+
+	// Pausing GitHub rejects local PR sync even for personal local runs.
+	d.mu.Lock()
+	d.workspaces["ws-1"].settings = json.RawMessage(`{"agent_git_identity_mode":"bot","github_enabled":false}`)
+	d.mu.Unlock()
+	if code := postSync("tok-owner", extPR); code != http.StatusForbidden {
+		t.Fatalf("paused GitHub personal local sync status = %d, want 403", code)
 	}
 }
 
@@ -421,6 +529,17 @@ printf '{"number":2,"title":"MUL-2 ok","state":"OPEN","isDraft":false,"url":"htt
 	}
 	if len(syncedNumbers) != 1 || syncedNumbers[0] != 2 {
 		t.Fatalf("expected PR #2 synced on tick 2, got %v", syncedNumbers)
+	}
+
+	// Pausing GitHub stops local polling for this workspace completely.
+	d.mu.Lock()
+	d.workspaces["ws-1"].settings = json.RawMessage(`{"github_enabled":false}`)
+	d.mu.Unlock()
+	mu.Unlock()
+	d.pollLocalGitHubPRsOnce(context.Background())
+	mu.Lock()
+	if len(queries) != 2 {
+		t.Fatalf("expected paused workspace to skip polling, queries = %v", queries)
 	}
 }
 
