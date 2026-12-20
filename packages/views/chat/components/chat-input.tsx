@@ -1103,10 +1103,7 @@ export function ChatInput({
               </div>
             )}
             {leftAdornment && (
-              <div
-                className="flex min-w-12 max-w-full items-center overflow-hidden"
-                style={{ flexShrink: 100 }}
-              >
+              <div className="flex min-w-12 max-w-max basis-12 grow shrink-0 items-center overflow-hidden">
                 {leftAdornment}
               </div>
             )}

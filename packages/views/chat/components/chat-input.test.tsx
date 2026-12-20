@@ -1113,8 +1113,14 @@ describe("ChatInput project context", () => {
 
     const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
     const leftAdornmentSlot = agentTrigger.parentElement!;
-    expect(leftAdornmentSlot).toHaveClass("min-w-12", "overflow-hidden");
-    expect(leftAdornmentSlot.style.flexShrink).toBe("100");
+    expect(leftAdornmentSlot).toHaveClass(
+      "min-w-12",
+      "max-w-max",
+      "basis-12",
+      "grow",
+      "shrink-0",
+      "overflow-hidden",
+    );
 
     const runModeGroup = screen.getByRole("radiogroup");
     expect(runModeGroup).toHaveClass("min-w-0", "shrink", "overflow-hidden");
