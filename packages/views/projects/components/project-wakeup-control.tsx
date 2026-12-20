@@ -77,7 +77,7 @@ export function ProjectWakeupControl({
         sideOffset={6}
         finalFocus={() => !arranging.current}
         data-testid="project-wakeup-panel"
-        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(var(--anchor-width)-32px))] gap-0 overflow-y-auto p-0"
+        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(var(--anchor-width,402px)-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
       >
         <WakeupPanel
           project={project}
