@@ -1653,7 +1653,15 @@ describe("deliverable inventory freshness", () => {
 });
 
 describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
+  afterEach(() => {
+    cleanup();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
   it("invalidates issue-wakeup-summaries on wakeup activity, issue_unread:changed, and terminal issue task events", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
@@ -1665,24 +1673,29 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
 
     qc.setQueryData(key, []);
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
-    await new Promise((r) => setTimeout(r, 350));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
     expect(isStale()).toBe(false);
 
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(isStale()).toBe(true);
 
     qc.setQueryData(key, []);
     act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(isStale()).toBe(true);
 
     qc.setQueryData(key, []);
     act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(isStale()).toBe(true);
 
     qc.clear();
   });
 
   it("refreshes the summary when an issue it lists changes status (closing disables rules without wakeup activity)", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
@@ -1696,12 +1709,69 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
     // An issue without rules, or an edit that is not a status change, leaves it alone.
     act(() => handler({ issue: { id: "other", status: "done" }, status_changed: true }));
     act(() => handler({ issue: { id: "waiting", title: "Renamed" }, title_changed: true }));
-    await new Promise((r) => setTimeout(r, 350));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
     expect(isStale()).toBe(false);
 
     act(() => handler({ issue: { id: "waiting", status: "done" }, status_changed: true }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(isStale()).toBe(true);
     qc.clear();
+  });
+
+  it("coalesces workspace wakeup-summary refetches across issues and wakeup activity, and defers while hidden", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const handler = (event: string) =>
+      vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const summariesFn = vi.fn(async () => []);
+    qc.setQueryData(key, []);
+    const unsubscribe = new QueryObserver(qc, { queryKey: key, queryFn: summariesFn }).subscribe(() => {});
+
+    try {
+      // Multiple distinct issues finishing within 1s share one workspace refetch.
+      act(() => {
+        onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never);
+        onAny({ type: "task:completed", payload: { task_id: "t-2", issue_id: "i-2", agent_id: "a-2" } } as never);
+        onAny({ type: "task:failed", payload: { task_id: "t-3", issue_id: "i-3", agent_id: "a-3" } } as never);
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(summariesFn).toHaveBeenCalledTimes(1);
+
+      // Wakeup activity + terminal task within 1s share the same coalesced batch.
+      act(() => {
+        handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } });
+        onAny({ type: "task:completed", payload: { task_id: "t-4", issue_id: "i-4", agent_id: "a-1" } } as never);
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(summariesFn).toHaveBeenCalledTimes(2);
+
+      // Hidden tab performs 0 refetches and catches up once when shown.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      act(() => {
+        onAny({ type: "task:completed", payload: { task_id: "t-5", issue_id: "i-5", agent_id: "a-1" } } as never);
+        handler("activity:created")({ issue_id: "i-2", entry: { action: "wakeup_disabled" } });
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expect(summariesFn).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(summariesFn).toHaveBeenCalledTimes(3);
+    } finally {
+      unsubscribe();
+      qc.clear();
+    }
   });
 });
 
