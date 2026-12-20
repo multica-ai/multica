@@ -297,6 +297,7 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 		owner pgtype.UUID
 	}
 	rulesByKey := make(map[ruleBucketKey][]db.AppActionRule)
+	overridesBySlug := make(map[string]map[string]string)
 	if len(allowedSlugs) > 0 && s.q != nil {
 		if allRules, ruleErr := s.q.ListAppActionRulesForRun(ctx, db.ListAppActionRulesForRunParams{
 			WorkspaceID:  agent.WorkspaceID,
@@ -306,6 +307,18 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			for _, r := range allRules {
 				k := ruleBucketKey{slug: NormalizeSlug(r.ToolkitSlug), owner: r.OwnerUserID}
 				rulesByKey[k] = append(rulesByKey[k], r)
+			}
+		}
+		if allOverrides, ovErr := s.q.ListAppToolClassOverridesForRun(ctx, db.ListAppToolClassOverridesForRunParams{
+			WorkspaceID:  agent.WorkspaceID,
+			ToolkitSlugs: allowedSlugs,
+		}); ovErr == nil {
+			for _, ov := range allOverrides {
+				slug := NormalizeSlug(ov.ToolkitSlug)
+				if overridesBySlug[slug] == nil {
+					overridesBySlug[slug] = make(map[string]string)
+				}
+				overridesBySlug[slug][strings.ToUpper(ov.ToolSlug)] = ov.ActionClass
 			}
 		}
 	}
@@ -332,12 +345,11 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 			servers[remote.Slug] = gatewayServer{Type: "http", URL: s.remoteGatewayURL(remote.Slug)}
 			if acct, row, err := s.resolveRemoteConnection(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
 				status = "connected"
-				overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
 				policyDigest = computeActionPolicyDigest(
 					acct.scope, level, util.UUIDToString(acct.connectionID), "",
 					remoteConnectionRevision(row), acct.owner,
 					rulesByKey[ruleBucketKey{slug: slug, owner: acct.owner}],
-					overrides,
+					overridesBySlug[slug],
 				)
 			}
 		} else if s.IsCLIApp(slug) {
@@ -353,22 +365,20 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 		} else if app.AccountScope == ScopeTeam {
 			if row, ok := team[app.ToolkitSlug]; ok {
 				status = "connected"
-				overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
 				policyDigest = computeActionPolicyDigest(
 					ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
 					composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), pgtype.UUID{},
 					rulesByKey[ruleBucketKey{slug: slug, owner: pgtype.UUID{}}],
-					overrides,
+					overridesBySlug[slug],
 				)
 			}
 		} else if row, ok := personal[app.ToolkitSlug]; ok {
 			status = "connected"
-			overrides := s.ClassOverrides(ctx, agent.WorkspaceID, slug)
 			policyDigest = computeActionPolicyDigest(
 				ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
 				composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), originatorUserID,
 				rulesByKey[ruleBucketKey{slug: slug, owner: originatorUserID}],
-				overrides,
+				overridesBySlug[slug],
 			)
 		}
 		meta = append(meta, runtimeapps.ConnectedApp{

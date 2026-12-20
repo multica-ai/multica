@@ -97,19 +97,24 @@ func canonicalConnectedAppsHash(apps []runtimeapps.ConnectedApp) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func buildSessionContextSnapshot(task Task) sessionContextSnapshot {
+func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthMode) sessionContextSnapshot {
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
 	agentName := ""
 	if task.Agent != nil {
 		agentName = task.Agent.Name
 	}
-	gitIdentity := execenv.BuildGitIdentityBlock(
+	mode := execenv.GitHubCLIAuthDefault
+	if len(ghAuthMode) > 0 {
+		mode = ghAuthMode[0]
+	}
+	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
 		task.AgentGitIdentityMode,
 		agentName,
 		task.InitiatorName,
 		task.InitiatorGitHubLogin,
 		task.IssueIdentifier,
 		task.AutopilotTitle,
+		mode,
 	)
 	return sessionContextSnapshot{
 		OnBehalfOfHash:    hashNonEmptyContext(onBehalfOf),

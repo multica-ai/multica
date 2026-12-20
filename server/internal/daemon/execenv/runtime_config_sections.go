@@ -157,10 +157,38 @@ func BuildOnBehalfOfBlock(name, email string) string {
 	return b.String()
 }
 
+// GitHubCLIAuthMode describes how `gh` CLI commands authenticate in the
+// current Managed Bot turn so per-turn prompt instructions match the exact
+// entrypoint and isolation behavior actually wired into the child process.
+type GitHubCLIAuthMode string
+
+const (
+	// GitHubCLIAuthDefault emits only commit-authoring and PR-attribution rules
+	// without advertising a managed `gh` relay entrypoint.
+	GitHubCLIAuthDefault GitHubCLIAuthMode = ""
+	// GitHubCLIAuthManagedRelay indicates that MULTICA_GH_PATH and `multica gh`
+	// are provisioned with a daemon-minted Managed Bot GH_TOKEN for this turn.
+	GitHubCLIAuthManagedRelay GitHubCLIAuthMode = "managed_relay"
+	// GitHubCLIAuthCustomEnv indicates that the agent's explicit custom_env
+	// supplies GitHub CLI credentials instead of the managed bot relay.
+	GitHubCLIAuthCustomEnv GitHubCLIAuthMode = "custom_env"
+	// GitHubCLIAuthUnavailable indicates that Managed Bot GH token minting
+	// failed on a cross-user/unattended task and host GitHub credentials are
+	// isolated fail-closed.
+	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
+)
+
 // BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
-// so commits and PRs follow the workspace's chosen identity model without
-// polluting the cached runtime brief prefix (MUL-10855).
+// with default GitHub CLI guidance (no managed relay entrypoint).
 func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	return BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle, GitHubCLIAuthDefault)
+}
+
+// BuildGitIdentityBlockWithAuth renders per-turn Managed Bot Git identity
+// instructions matched to ghAuthMode so commits, PR attribution, and GitHub
+// CLI entrypoint instructions stay consistent with the turn's actual runtime
+// auth setup (MUL-10855, MUL-11662).
+func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string, ghAuthMode GitHubCLIAuthMode) string {
 	if mode != "bot" {
 		return ""
 	}
@@ -183,7 +211,16 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. For GitHub CLI commands, invoke `\"$MULTICA_GH_PATH\"` (or `\"$MULTICA_CLI_PATH\" gh`) so shell PATH changes cannot bypass the managed bot token.\n\n", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.", strings.Join(parts, " · "))
+	switch ghAuthMode {
+	case GitHubCLIAuthManagedRelay:
+		b.WriteString(" For GitHub CLI commands, invoke `\"$MULTICA_GH_PATH\"` (or `\"$MULTICA_CLI_PATH\" gh`) so shell PATH changes cannot bypass the managed bot token.")
+	case GitHubCLIAuthCustomEnv:
+		b.WriteString(" For GitHub CLI commands, invoke `gh` directly using this agent's configured environment credentials.")
+	case GitHubCLIAuthUnavailable:
+		b.WriteString(" Managed Bot GitHub CLI authentication is unavailable for this turn and host GitHub credentials are isolated; `gh` commands will not authenticate.")
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
 

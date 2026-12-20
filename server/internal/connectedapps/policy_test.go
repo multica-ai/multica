@@ -1,10 +1,16 @@
 package connectedapps
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -267,5 +273,194 @@ func TestPolicyDigestsDetectPermissionAndLarkScopeChanges(t *testing.T) {
 	conn2Reordered.GrantedScopes = "docx:document im:chat:readonly im:message"
 	if l2 != larkPolicyDigest(ScopePersonal, LevelWrite, conn2Reordered) {
 		t.Fatal("expected larkPolicyDigest to be invariant to scope token ordering")
+	}
+}
+
+type stubOverlayRows struct {
+	pgx.Rows
+	rows [][]any
+	idx  int
+}
+
+func (r *stubOverlayRows) Close()     {}
+func (r *stubOverlayRows) Err() error { return nil }
+func (r *stubOverlayRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+func (r *stubOverlayRows) Scan(dest ...any) error {
+	row := r.rows[r.idx-1]
+	for i := range dest {
+		switch d := dest[i].(type) {
+		case *pgtype.UUID:
+			*d = row[i].(pgtype.UUID)
+		case *string:
+			*d = row[i].(string)
+		case *pgtype.Timestamptz:
+			*d = row[i].(pgtype.Timestamptz)
+		case *[]byte:
+			if row[i] != nil {
+				*d = row[i].([]byte)
+			}
+		default:
+			return errors.New("unsupported scan dest")
+		}
+	}
+	return nil
+}
+
+type stubOverlayRow struct {
+	row []any
+	err error
+}
+
+func (r stubOverlayRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	sr := &stubOverlayRows{rows: [][]any{r.row}, idx: 1}
+	return sr.Scan(dest...)
+}
+
+type stubOverlayDB struct {
+	agentApps      []db.AgentApp
+	remoteConns    map[string]db.RemoteAppConnection
+	classOverrides []db.AppToolClassOverride
+
+	rulesBatchCalls      atomic.Int32
+	rulesSingleCalls     atomic.Int32
+	overridesBatchCalls  atomic.Int32
+	overridesSingleCalls atomic.Int32
+}
+
+func (s *stubOverlayDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (s *stubOverlayDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	switch {
+	case strings.Contains(sql, "FROM agent_app"):
+		rows := make([][]any, 0, len(s.agentApps))
+		for _, a := range s.agentApps {
+			rows = append(rows, []any{a.ID, a.WorkspaceID, a.AgentID, a.ToolkitSlug, a.AccountScope, a.Level, a.CreatedBy, a.CreatedAt, a.UpdatedAt})
+		}
+		return &stubOverlayRows{rows: rows}, nil
+	case strings.Contains(sql, "FROM workspace_composio_connection"):
+		return &stubOverlayRows{}, nil
+	case strings.Contains(sql, "FROM app_action_rule"):
+		if strings.Contains(sql, "ANY(") {
+			s.rulesBatchCalls.Add(1)
+		} else {
+			s.rulesSingleCalls.Add(1)
+		}
+		return &stubOverlayRows{}, nil
+	case strings.Contains(sql, "FROM app_tool_class_override"):
+		if strings.Contains(sql, "ANY(") {
+			s.overridesBatchCalls.Add(1)
+		} else {
+			s.overridesSingleCalls.Add(1)
+		}
+		rows := make([][]any, 0, len(s.classOverrides))
+		for _, ov := range s.classOverrides {
+			rows = append(rows, []any{ov.WorkspaceID, ov.ToolkitSlug, ov.ToolSlug, ov.ActionClass, ov.UpdatedBy, ov.UpdatedAt})
+		}
+		return &stubOverlayRows{rows: rows}, nil
+	default:
+		return &stubOverlayRows{}, nil
+	}
+}
+
+func (s *stubOverlayDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	switch {
+	case strings.Contains(sql, "FROM workspace_app_setting"):
+		return stubOverlayRow{err: pgx.ErrNoRows}
+	case strings.Contains(sql, "FROM remote_app_connection"):
+		slug, _ := args[0].(string)
+		c, ok := s.remoteConns[slug]
+		if !ok {
+			return stubOverlayRow{err: pgx.ErrNoRows}
+		}
+		return stubOverlayRow{row: []any{
+			c.ID, c.AppSlug, c.Scope, c.OwnerID, c.ConnectedBy, c.OauthClientID,
+			c.AccessToken, c.RefreshToken, c.ExpiresAt, c.Status,
+			c.ConnectedAt, c.LastUsedAt, c.CreatedAt, c.UpdatedAt, c.WorkspaceID,
+		}}
+	default:
+		return stubOverlayRow{err: pgx.ErrNoRows}
+	}
+}
+
+func TestBuildTaskOverlayBatchesRulesAndToolClassOverrides(t *testing.T) {
+	t.Parallel()
+
+	wsID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	agentID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	slugs := []string{"app1", "app2", "app3", "app4", "app5"}
+	stub := &stubOverlayDB{remoteConns: make(map[string]db.RemoteAppConnection, len(slugs))}
+	remoteApps := make(map[string]RemoteApp, len(slugs))
+	for i, slug := range slugs {
+		stub.agentApps = append(stub.agentApps, db.AgentApp{
+			ID:           pgtype.UUID{Bytes: [16]byte{byte(i + 10)}, Valid: true},
+			WorkspaceID:  wsID,
+			AgentID:      agentID,
+			ToolkitSlug:  slug,
+			AccountScope: ScopeTeam,
+			Level:        LevelRead,
+		})
+		stub.remoteConns[slug] = db.RemoteAppConnection{
+			ID:          pgtype.UUID{Bytes: [16]byte{byte(i + 30)}, Valid: true},
+			WorkspaceID: wsID,
+			AppSlug:     slug,
+			Scope:       ScopeTeam,
+			OwnerID:     wsID,
+			ConnectedAt: pgtype.Timestamptz{Time: t0, Valid: true},
+		}
+		remoteApps[slug] = RemoteApp{Slug: slug, Name: strings.ToUpper(slug)}
+	}
+	svc := &Service{
+		q:          db.New(stub),
+		gatewayURL: "https://api.example.com/api/apps/mcp",
+		remote:     &remoteSupport{apps: remoteApps},
+	}
+
+	res1, err := svc.BuildTaskOverlay(context.Background(), pgtype.UUID{}, db.Agent{ID: agentID, WorkspaceID: wsID})
+	if err != nil {
+		t.Fatalf("BuildTaskOverlay #1: %v", err)
+	}
+	if stub.rulesBatchCalls.Load() != 1 || stub.rulesSingleCalls.Load() != 0 {
+		t.Fatalf("rules query counts = (batch=%d, single=%d), want (1, 0)", stub.rulesBatchCalls.Load(), stub.rulesSingleCalls.Load())
+	}
+	if stub.overridesBatchCalls.Load() != 1 || stub.overridesSingleCalls.Load() != 0 {
+		t.Fatalf("class override query counts = (batch=%d, single=%d), want (1, 0)", stub.overridesBatchCalls.Load(), stub.overridesSingleCalls.Load())
+	}
+
+	// Add a tool class override on app3: must still run 1 batch query (0 single)
+	// and alter ONLY app3's PolicyDigest.
+	stub.classOverrides = []db.AppToolClassOverride{{
+		WorkspaceID: wsID,
+		ToolkitSlug: "app3",
+		ToolSlug:    "custom_tool",
+		ActionClass: ClassRead,
+	}}
+	res2, err := svc.BuildTaskOverlay(context.Background(), pgtype.UUID{}, db.Agent{ID: agentID, WorkspaceID: wsID})
+	if err != nil {
+		t.Fatalf("BuildTaskOverlay #2: %v", err)
+	}
+	if stub.overridesBatchCalls.Load() != 2 || stub.overridesSingleCalls.Load() != 0 {
+		t.Fatalf("class override query counts after #2 = (batch=%d, single=%d), want (2, 0)", stub.overridesBatchCalls.Load(), stub.overridesSingleCalls.Load())
+	}
+	for i, slug := range slugs {
+		d1, d2 := res1.ConnectedApps[i].PolicyDigest, res2.ConnectedApps[i].PolicyDigest
+		if slug == "app3" && d1 == d2 {
+			t.Fatalf("expected app3 PolicyDigest to change after class override, both %q", d1)
+		}
+		if slug != "app3" && d1 != d2 {
+			t.Fatalf("expected %s PolicyDigest to stay unchanged, %q vs %q", slug, d1, d2)
+		}
 	}
 }

@@ -112,13 +112,14 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.Agent != nil {
 		agentName = task.Agent.Name
 	}
-	gitIdentity := execenv.BuildGitIdentityBlock(
+	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
 		task.AgentGitIdentityMode,
 		agentName,
 		task.InitiatorName,
 		task.InitiatorGitHubLogin,
 		task.IssueIdentifier,
 		task.AutopilotTitle,
+		opts.gitHubCLIAuthMode,
 	)
 	gitIdentityHash := hashNonEmptyContext(gitIdentity)
 	switch {
@@ -236,6 +237,7 @@ type promptOpts struct {
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
 	forFreshFallback            bool
+	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -305,6 +307,13 @@ func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 // resumed-session "no longer active" clear notices for empty fields.
 func WithFreshFallbackContext() PromptOption {
 	return func(o *promptOpts) { o.forFreshFallback = true }
+}
+
+// WithGitHubCLIAuthMode records the turn's effective GitHub CLI authentication
+// mechanism so the Managed Git Identity prompt instructions match the exact
+// entrypoint wired into the child process.
+func WithGitHubCLIAuthMode(mode execenv.GitHubCLIAuthMode) PromptOption {
+	return func(o *promptOpts) { o.gitHubCLIAuthMode = mode }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.

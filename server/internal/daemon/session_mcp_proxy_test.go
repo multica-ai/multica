@@ -1545,3 +1545,517 @@ done
 		t.Fatalf("idle multica gh must fail closed, got: %s", out)
 	}
 }
+
+// TestRunTaskClaudeCrossUserManagedBotMintFailureIsolatesHostCredentials
+// verifies that when Managed Bot token minting fails (e.g. HTTP 503) on a
+// cross-user task, BOTH warm-pooled and cold runs decouple host credential
+// isolation from token minting: all inherited host GitHub tokens and host
+// GH_CONFIG_DIR are stripped/isolated, `gh` / MULTICA_GH_PATH / `multica gh`
+// fail closed, and the prompt matches reality (does not advertise managed
+// relay entrypoints).
+func TestRunTaskClaudeCrossUserManagedBotMintFailureIsolatesHostCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell scripts")
+	}
+
+	for _, warmEnabled := range []bool{true, false} {
+		name := "warm_pool_off"
+		if warmEnabled {
+			name = "warm_pool_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			hostGHConfig := filepath.Join(t.TempDir(), "host-gh-config")
+			if err := os.MkdirAll(hostGHConfig, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_file_secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+			t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+			t.Setenv("GH_ENTERPRISE_TOKEN", "ghp_host_ent_token")
+			t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghp_host_github_ent_token")
+			t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+			realGHBinDir := t.TempDir()
+			realGH := filepath.Join(realGHBinDir, "gh")
+			realGHScript := `#!/bin/sh
+has_host_cfg="no"
+if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+  has_host_cfg="yes"
+fi
+printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
+  "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" "$has_host_cfg"
+`
+			if err := os.WriteFile(realGH, []byte(realGHScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			captureDir := t.TempDir()
+			fakeClaude := filepath.Join(t.TempDir(), "fake-claude-503.sh")
+			script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "2.1.78 (Claude Code)"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  printf '%s\n' "$line" > "` + captureDir + `/prompt.txt"
+  has_host_cfg="no"
+  if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+    has_host_cfg="yes"
+  fi
+  printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|CFG_SET=%s|HOST_CFG=%s\n' \
+    "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" "$([ -n "$GH_CONFIG_DIR" ] && echo yes || echo no)" "$has_host_cfg" > "` + captureDir + `/env.txt"
+  if gh auth status >/dev/null 2>&1; then echo "ok" > "` + captureDir + `/plain-gh.txt"; else echo "denied" > "` + captureDir + `/plain-gh.txt"; fi
+  if "$MULTICA_GH_PATH" auth status >/dev/null 2>&1; then echo "ok" > "` + captureDir + `/managed-path.txt"; else echo "denied" > "` + captureDir + `/managed-path.txt"; fi
+  if "$MULTICA_CLI_PATH" gh auth status >/dev/null 2>&1; then echo "ok" > "` + captureDir + `/multica-gh.txt"; else echo "denied" > "` + captureDir + `/multica-gh.txt"; fi
+  PATH="` + realGHBinDir + `:$PATH" ` + realGH + ` auth status > "` + captureDir + `/raw-gh.txt"
+  printf '{"type":"system","subtype":"init","session_id":"sess-503"}\n'
+  printf '{"type":"result","subtype":"success","session_id":"sess-503","result":"ok"}\n'
+done
+`
+			if err := os.WriteFile(fakeClaude, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			// Server always returns 503 for Bot token minting.
+			var mintCalls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "github/repo-token") {
+					mintCalls.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"error":"github app temporarily unavailable"}`))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var pool *agent.WarmSessionPool
+			if warmEnabled {
+				pool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{
+					IdleTTL: 5 * time.Minute,
+					MaxIdle: 4,
+					Logger:  logger,
+				})
+				defer pool.Close()
+			}
+			workspacesRoot := t.TempDir()
+			if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+				workspacesRoot = resolved
+			}
+			d := &Daemon{
+				cfg: Config{
+					ServerBaseURL:  srv.URL,
+					WorkspacesRoot: workspacesRoot,
+					AgentTimeout:   30 * time.Second,
+					CLIVersion:     "test",
+					Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+				},
+				client:          NewClient(srv.URL),
+				sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+				workspaces: map[string]*workspaceState{
+					"ws-503": {settings: json.RawMessage(`{"agent_git_identity_mode":"bot"}`)},
+				},
+				activeEnvRoots: make(map[string]int),
+				warmPool:       pool,
+				logger:         logger,
+			}
+			defer d.closeSessionMCPProxy()
+
+			task := Task{
+				ID:                   "task-503-" + name,
+				AuthToken:            "mat_503_" + name,
+				WorkspaceID:          "ws-503",
+				RuntimeID:            "rt-503",
+				IssueID:              "issue-503",
+				AgentID:              "agent-503",
+				InitiatorID:          "user-requester",
+				RuntimeOwnerID:       "user-runtime-owner",
+				AgentGitIdentityMode: "bot",
+				Repos:                []RepoData{{URL: "https://github.com/example/repo"}},
+				Agent:                &AgentData{ID: "agent-503", Name: "BotAgent"},
+			}
+			res, err := d.runTask(t.Context(), task, "claude", 0, logger)
+			if err != nil || res.Status != "completed" {
+				t.Fatalf("runTask (%s) failed: %q %v", name, res.Status, err)
+			}
+			if mintCalls.Load() == 0 {
+				t.Fatalf("%s expected github/repo-token endpoint to be called", name)
+			}
+
+			envGot, err := os.ReadFile(filepath.Join(captureDir, "env.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantEnv := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|CFG_SET=yes|HOST_CFG=no"
+			if got := strings.TrimSpace(string(envGot)); got != wantEnv {
+				t.Fatalf("%s child env leaked host credentials: got %q, want %q", name, got, wantEnv)
+			}
+			for _, f := range []string{"plain-gh.txt", "managed-path.txt", "multica-gh.txt"} {
+				got, err := os.ReadFile(filepath.Join(captureDir, f))
+				if err != nil {
+					t.Fatalf("read %s: %v", f, err)
+				}
+				if strings.TrimSpace(string(got)) != "denied" {
+					t.Fatalf("%s %s = %q, want denied", name, f, strings.TrimSpace(string(got)))
+				}
+			}
+			rawGH, err := os.ReadFile(filepath.Join(captureDir, "raw-gh.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRaw := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no"
+			if got := strings.TrimSpace(string(rawGH)); got != wantRaw {
+				t.Fatalf("%s raw gh after PATH reorder leaked host credentials: got %q, want %q", name, got, wantRaw)
+			}
+
+			promptRaw, err := os.ReadFile(filepath.Join(captureDir, "prompt.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			promptText := string(promptRaw)
+			if strings.Contains(promptText, "MULTICA_GH_PATH") {
+				t.Fatalf("%s prompt must not advertise MULTICA_GH_PATH when minting failed:\n%s", name, promptText)
+			}
+			if !strings.Contains(promptText, "unavailable") {
+				t.Fatalf("%s prompt should report managed GitHub CLI auth unavailable:\n%s", name, promptText)
+			}
+		})
+	}
+}
+
+// TestRunTaskOpenCodeManagedGHAuthWithWarmPoolEnabled verifies that non-pooled
+// providers like OpenCode select cold Managed Bot GH initialization even when
+// the daemon's warm pool is enabled by default, so MULTICA_GH_PATH, isolated
+// GH_CONFIG_DIR, `multica gh`, and prompt instructions all align.
+func TestRunTaskOpenCodeManagedGHAuthWithWarmPoolEnabled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell scripts")
+	}
+
+	hostGHConfig := filepath.Join(t.TempDir(), "host-gh-config")
+	if err := os.MkdirAll(hostGHConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_file_secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+	t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+	t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+	realGHBinDir := t.TempDir()
+	realGH := filepath.Join(realGHBinDir, "gh")
+	realGHScript := `#!/bin/sh
+has_host_cfg="no"
+if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+  has_host_cfg="yes"
+fi
+printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|HOST_CFG=%s\n' "$GH_TOKEN" "$GITHUB_TOKEN" "$has_host_cfg"
+`
+	if err := os.WriteFile(realGH, []byte(realGHScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	captureDir := t.TempDir()
+	fakeOpenCode := filepath.Join(t.TempDir(), "fake-opencode.sh")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "1.2.15"
+  exit 0
+fi
+cat > "` + captureDir + `/prompt.txt"
+printf '%s\n' "$MULTICA_GH_PATH" > "` + captureDir + `/managed-gh-path.txt"
+printf '%s\n' "$GH_CONFIG_DIR" > "` + captureDir + `/gh-config-dir.txt"
+PATH="` + realGHBinDir + `:$PATH" "$MULTICA_GH_PATH" auth status > "` + captureDir + `/via-managed-path.txt"
+PATH="` + realGHBinDir + `:$PATH" "$MULTICA_CLI_PATH" gh auth status > "` + captureDir + `/via-multica-gh.txt"
+gh auth status > "` + captureDir + `/via-plain-gh.txt"
+printf '{"type":"step_start","timestamp":1000,"sessionID":"ses_oc_1","part":{"type":"step-start"}}\n'
+printf '{"type":"text","timestamp":1001,"sessionID":"ses_oc_1","part":{"type":"text","text":"ok"}}\n'
+printf '{"type":"step_finish","timestamp":1002,"sessionID":"ses_oc_1","part":{"type":"step-finish","reason":"stop"}}\n'
+`
+	if err := os.WriteFile(fakeOpenCode, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var mintCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "github/repo-token") {
+			mintCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_opencode_bot_1"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	// Daemon warm pool is ENABLED (the default production setting).
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{
+		IdleTTL: 5 * time.Minute,
+		MaxIdle: 4,
+		Logger:  logger,
+	})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+	d := &Daemon{
+		cfg: Config{
+			ServerBaseURL:  srv.URL,
+			WorkspacesRoot: workspacesRoot,
+			AgentTimeout:   30 * time.Second,
+			CLIVersion:     "test",
+			Agents:         map[string]AgentEntry{"opencode": {Path: fakeOpenCode}},
+		},
+		client:          NewClient(srv.URL),
+		sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+		workspaces: map[string]*workspaceState{
+			"ws-oc": {settings: json.RawMessage(`{"agent_git_identity_mode":"bot"}`)},
+		},
+		activeEnvRoots: make(map[string]int),
+		warmPool:       pool,
+		logger:         logger,
+	}
+	defer d.closeSessionMCPProxy()
+
+	task := Task{
+		ID:                   "task-oc-1",
+		AuthToken:            "mat_oc_1",
+		WorkspaceID:          "ws-oc",
+		RuntimeID:            "rt-oc",
+		IssueID:              "issue-oc",
+		AgentID:              "agent-oc",
+		AgentGitIdentityMode: "bot",
+		Repos:                []RepoData{{URL: "https://github.com/example/repo"}},
+		Agent:                &AgentData{ID: "agent-oc", Name: "BotAgent"},
+	}
+	res, err := d.runTask(t.Context(), task, "opencode", 0, logger)
+	if err != nil || res.Status != "completed" {
+		t.Fatalf("opencode runTask failed: %q %v", res.Status, err)
+	}
+	if mintCalls.Load() == 0 {
+		t.Fatal("opencode expected github/repo-token endpoint to be called")
+	}
+
+	ghPathBytes, _ := os.ReadFile(filepath.Join(captureDir, "managed-gh-path.txt"))
+	ghCfgBytes, _ := os.ReadFile(filepath.Join(captureDir, "gh-config-dir.txt"))
+	if strings.TrimSpace(string(ghPathBytes)) == "" {
+		t.Fatal("opencode run with default warmPool enabled must populate MULTICA_GH_PATH")
+	}
+	if cfgDir := strings.TrimSpace(string(ghCfgBytes)); cfgDir == "" || cfgDir == hostGHConfig {
+		t.Fatalf("opencode run with default warmPool enabled must isolate GH_CONFIG_DIR, got %q", cfgDir)
+	}
+	wantLine := "GH_TOKEN=ghs_opencode_bot_1|GITHUB_TOKEN=|HOST_CFG=no"
+	for _, f := range []string{"via-managed-path.txt", "via-multica-gh.txt", "via-plain-gh.txt"} {
+		gotBytes, err := os.ReadFile(filepath.Join(captureDir, f))
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		if got := strings.TrimSpace(string(gotBytes)); got != wantLine {
+			t.Fatalf("opencode %s = %q, want %q", f, got, wantLine)
+		}
+	}
+	promptBytes, _ := os.ReadFile(filepath.Join(captureDir, "prompt.txt"))
+	if !strings.Contains(string(promptBytes), `"$MULTICA_GH_PATH"`) || !strings.Contains(string(promptBytes), `"$MULTICA_CLI_PATH" gh`) {
+		t.Fatalf("opencode prompt missing managed gh instructions:\n%s", string(promptBytes))
+	}
+}
+
+// TestRunTaskClaudeCustomEnvGHTokenPreservedAndMatchesPrompt verifies that when
+// an agent explicitly sets custom_env.GH_TOKEN under a Managed Bot workspace,
+// the static token is preserved on both warm-pooled and cold runs, host
+// credentials remain isolated on cross-user runs, warm pool reuse still hits,
+// and the prompt tells the agent to invoke `gh` directly rather than pointing
+// at unavailable MULTICA_GH_PATH / `multica gh` entrypoints.
+func TestRunTaskClaudeCustomEnvGHTokenPreservedAndMatchesPrompt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell scripts")
+	}
+
+	for _, warmEnabled := range []bool{true, false} {
+		name := "warm_pool_off"
+		if warmEnabled {
+			name = "warm_pool_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			hostGHConfig := filepath.Join(t.TempDir(), "host-gh-config")
+			if err := os.MkdirAll(hostGHConfig, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_file_secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+			t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+			t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+			realGHBinDir := t.TempDir()
+			realGH := filepath.Join(realGHBinDir, "gh")
+			realGHScript := `#!/bin/sh
+has_host_cfg="no"
+if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+  has_host_cfg="yes"
+fi
+printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|HOST_CFG=%s\n' "$GH_TOKEN" "$GITHUB_TOKEN" "$has_host_cfg"
+`
+			if err := os.WriteFile(realGH, []byte(realGHScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			captureDir := t.TempDir()
+			fakeClaude := filepath.Join(t.TempDir(), "fake-claude-custom-gh.sh")
+			script := `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "2.1.78 (Claude Code)"
+    exit 0
+  fi
+done
+turn=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  turn=$((turn + 1))
+  echo "$$" >> "` + captureDir + `/pids.log"
+  printf '%s\n' "$line" > "` + captureDir + `/prompt-${turn}.txt"
+  gh auth status > "` + captureDir + `/gh-${turn}.txt"
+  printf '%s\n' "$MULTICA_GH_PATH" > "` + captureDir + `/managed-path-${turn}.txt"
+  printf '{"type":"system","subtype":"init","session_id":"sess-custom-gh"}\n'
+  printf '{"type":"result","subtype":"success","session_id":"sess-custom-gh","result":"ok"}\n'
+done
+`
+			if err := os.WriteFile(fakeClaude, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			var mintCalls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "github/repo-token") {
+					mintCalls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_bot_should_be_overridden"})
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			var pool *agent.WarmSessionPool
+			if warmEnabled {
+				pool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{
+					IdleTTL: 5 * time.Minute,
+					MaxIdle: 4,
+					Logger:  logger,
+				})
+				defer pool.Close()
+			}
+			workspacesRoot := t.TempDir()
+			if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+				workspacesRoot = resolved
+			}
+			d := &Daemon{
+				cfg: Config{
+					ServerBaseURL:  srv.URL,
+					WorkspacesRoot: workspacesRoot,
+					AgentTimeout:   30 * time.Second,
+					CLIVersion:     "test",
+					Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+				},
+				client:          NewClient(srv.URL),
+				sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+				workspaces: map[string]*workspaceState{
+					"ws-cgh": {settings: json.RawMessage(`{"agent_git_identity_mode":"bot"}`)},
+				},
+				activeEnvRoots: make(map[string]int),
+				warmPool:       pool,
+				logger:         logger,
+			}
+			defer d.closeSessionMCPProxy()
+
+			makeTask := func(taskID, priorSess, priorDir string) Task {
+				return Task{
+					ID:                   taskID,
+					AuthToken:            "mat_" + taskID,
+					WorkspaceID:          "ws-cgh",
+					RuntimeID:            "rt-cgh",
+					IssueID:              "issue-cgh",
+					AgentID:              "agent-cgh",
+					PriorSessionID:       priorSess,
+					PriorWorkDir:         priorDir,
+					InitiatorID:          "user-requester",
+					RuntimeOwnerID:       "user-runtime-owner",
+					AgentGitIdentityMode: "bot",
+					Repos:                []RepoData{{URL: "https://github.com/example/repo"}},
+					Agent: &AgentData{
+						ID:        "agent-cgh",
+						Name:      "BotAgent",
+						CustomEnv: map[string]string{"GH_TOKEN": "ghp_custom_static_999"},
+					},
+				}
+			}
+
+			res1, err := d.runTask(t.Context(), makeTask("cgh-1", "", ""), "claude", 0, logger)
+			if err != nil || res1.Status != "completed" {
+				t.Fatalf("%s turn 1 failed: %q %v", name, res1.Status, err)
+			}
+			if mintCalls.Load() == 0 {
+				t.Fatalf("%s expected github/repo-token endpoint to be called", name)
+			}
+
+			wantGH := "GH_TOKEN=ghp_custom_static_999|GITHUB_TOKEN=|HOST_CFG=no"
+			gotGH1, err := os.ReadFile(filepath.Join(captureDir, "gh-1.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(gotGH1)); got != wantGH {
+				t.Fatalf("%s turn 1 gh = %q, want %q", name, got, wantGH)
+			}
+			if mp, _ := os.ReadFile(filepath.Join(captureDir, "managed-path-1.txt")); strings.TrimSpace(string(mp)) != "" {
+				t.Fatalf("%s custom_env run must not set MULTICA_GH_PATH, got %q", name, strings.TrimSpace(string(mp)))
+			}
+			p1Bytes, _ := os.ReadFile(filepath.Join(captureDir, "prompt-1.txt"))
+			p1 := string(p1Bytes)
+			if strings.Contains(p1, "MULTICA_GH_PATH") {
+				t.Fatalf("%s prompt must not advertise MULTICA_GH_PATH when custom_env.GH_TOKEN overrides managed relay:\n%s", name, p1)
+			}
+			if !strings.Contains(p1, "configured environment credentials") {
+				t.Fatalf("%s prompt should direct direct gh invocation with configured credentials:\n%s", name, p1)
+			}
+
+			if warmEnabled {
+				res2, err := d.runTask(t.Context(), makeTask("cgh-2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
+				if err != nil || res2.Status != "completed" {
+					t.Fatalf("%s turn 2 failed: %q %v", name, res2.Status, err)
+				}
+				rawPids, _ := os.ReadFile(filepath.Join(captureDir, "pids.log"))
+				pids := strings.Fields(strings.TrimSpace(string(rawPids)))
+				if len(pids) != 2 || pids[0] != pids[1] {
+					t.Fatalf("%s expected warm PID reuse with static custom_env.GH_TOKEN, got pids=%v", name, pids)
+				}
+				gotGH2, _ := os.ReadFile(filepath.Join(captureDir, "gh-2.txt"))
+				if got := strings.TrimSpace(string(gotGH2)); got != wantGH {
+					t.Fatalf("%s turn 2 gh = %q, want %q", name, got, wantGH)
+				}
+				p2Bytes, _ := os.ReadFile(filepath.Join(captureDir, "prompt-2.txt"))
+				if strings.Contains(string(p2Bytes), "## Managed Git Identity") {
+					t.Fatalf("%s turn 2 should deduplicate unchanged Managed Git Identity block:\n%s", name, string(p2Bytes))
+				}
+			}
+		})
+	}
+}

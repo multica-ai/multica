@@ -10235,30 +10235,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	curContextSnap := buildSessionContextSnapshot(task)
-	basePromptOptions := append([]PromptOption(nil), promptOptions...)
-	priorContextUsed := false
-	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
-		if prevSnap, ok := d.contextLedger().Get(provider, task.PriorSessionID); ok {
-			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
-			priorContextUsed = true
-		}
-	}
-	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
-		// Too long for this runtime's command line: open with the reads instead.
-		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
-		task.FirstTurnIssue = nil
-		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-	}
-	var freshFallbackPrompt string
-	if priorContextUsed || task.PriorSessionID != "" {
-		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
-		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
-	}
-
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
+	// Assemble the task environment (including Managed Bot GitHub CLI auth and
+	// custom_env layering) before rendering the per-turn prompt so the Managed
+	// Git Identity instructions match the exact `gh` entrypoint wired into the
+	// child process.
 	// MULTICA_TASK_SLOT is allocated from the daemon-wide concurrency pool, not
 	// per-agent. When one daemon hosts multiple agents, slots index shared
 	// daemon-level resources such as GPUs.
@@ -10281,19 +10263,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
 	var daemonManagedEnvKeys []string
-	var managedGHToken string
-	if ghToken, botMode := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
-		managedGHToken = ghToken
-		agentEnv["GH_TOKEN"] = ghToken
-		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
-	} else if botMode && isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID) {
-		// Prevent gh CLI from silently borrowing the runtime owner's host
-		// ~/.config/gh credentials when Managed Bot mode could not mint a token
-		// for a cross-user or unattended task.
-		emptyGHConfig := filepath.Join(taskTempDir, "gh-config")
-		if mkErr := os.MkdirAll(emptyGHConfig, 0o700); mkErr == nil {
-			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
-		}
+	managedGHToken, botMode := d.resolveTaskManagedGitHubToken(ctx, task)
+	crossUser := isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
+	if managedGHToken != "" {
+		agentEnv["GH_TOKEN"] = managedGHToken
 	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
 	// command stamps the new issue with origin_type=quick_create +
@@ -10358,8 +10331,30 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	if managedGHToken != "" && agentEnv["GH_TOKEN"] == managedGHToken {
+	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
+	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
+	managedGHActive := managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
+	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
+	switch {
+	case managedGHActive:
 		agentEnv[agent.ManagedGHAuthEnv] = "1"
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedRelay
+	case botMode && customHasGHCred:
+		// Preserve the agent's explicit custom_env GitHub credentials without
+		// advertising managed relay entrypoints. On cross-user/unattended runs,
+		// still strip ambient host credentials and isolate ~/.config/gh.
+		if crossUser {
+			agentEnv[agent.IsolateHostGHEnv] = "1"
+		}
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthCustomEnv
+	case botMode && crossUser:
+		// Decouple cross-user host GitHub credential isolation from whether
+		// Bot token minting succeeded: strip inherited host tokens, isolate
+		// GH_CONFIG_DIR, and reject managed `gh` invocations fail-closed.
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
@@ -10391,25 +10386,25 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshSessionRoot
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
-	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil)
-	if taskWarmPool == nil && managedGHToken != "" && agentEnv[agent.ManagedGHAuthEnv] == "1" {
+	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if taskWarmPool == nil && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
 		}
 	}
 	codexShellEnv := agentEnv
-	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHAuthEnv] == "1") {
+	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		// Ensure Codex's managed shell_environment_policy allowlist permits
 		// MULTICA_TASK_ENV_FILE and managed GH isolation variables so warm
 		// pooled sessions and PATH-independent managed `gh` calls work cleanly.
-		codexShellEnv = make(map[string]string, len(agentEnv)+4)
+		codexShellEnv = make(map[string]string, len(agentEnv)+5)
 		for k, v := range agentEnv {
 			codexShellEnv[k] = v
 		}
 		if taskWarmPool != nil {
 			codexShellEnv[agent.TaskEnvFileEnv] = "1"
 		}
-		if agentEnv[agent.ManagedGHAuthEnv] == "1" {
+		if agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1" {
 			codexShellEnv["GH_CONFIG_DIR"] = "1"
 			codexShellEnv[agent.ManagedGHPathEnv] = "1"
 			codexShellEnv[agent.ManagedGHRealBinEnv] = "1"
@@ -10417,6 +10412,31 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
 		return TaskResult{}, err
+	}
+
+	if gitHubCLIAuthMode != execenv.GitHubCLIAuthDefault {
+		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
+	}
+	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
+	basePromptOptions := append([]PromptOption(nil), promptOptions...)
+	priorContextUsed := false
+	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
+		if prevSnap, ok := d.contextLedger().Get(provider, task.PriorSessionID); ok {
+			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
+			priorContextUsed = true
+		}
+	}
+	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
+		// Too long for this runtime's command line: open with the reads instead.
+		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
+		task.FirstTurnIssue = nil
+		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	}
+	var freshFallbackPrompt string
+	if priorContextUsed || task.PriorSessionID != "" {
+		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
+		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
 	}
 	// The overlay is authoritative once built, so nothing on the command line
 	// may re-point HERMES_HOME out of it. Both argv regions are stripped
@@ -13030,6 +13050,31 @@ func layerCustomEnvAndHermesHome(agentEnv, customEnv map[string]string, overlayH
 	}
 }
 
+func customEnvHasNonEmptyKey(customEnv map[string]string, targetUpper string) bool {
+	for k, v := range customEnv {
+		if isBlockedEnvKey(k) {
+			continue
+		}
+		if strings.ToUpper(k) == targetUpper && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func customEnvHasExplicitGHCredential(customEnv map[string]string) bool {
+	for k, v := range customEnv {
+		if isBlockedEnvKey(k) || strings.TrimSpace(v) == "" {
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN":
+			return true
+		}
+	}
+	return false
+}
+
 // prepareReasonixTaskStateHome isolates persisted transcripts and leases per
 // (runtime, agent) while leaving REASONIX_HOME untouched. Current Reasonix
 // reads credentials/config from REASONIX_HOME and state from
@@ -13134,8 +13179,8 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 // CLI-backed apps (e.g. Feishu / Lark) activate lazily via `multica app` and
 // the daemon-level shared proxy rather than per-task env sidecars, so agents
 // bound to Feishu remain fully eligible for warm session pooling.
-func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
-	if usesCustomProfileCommand || worktreeMode {
+func selectTaskWarmPool(pool *agent.WarmSessionPool, provider string, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
+	if pool == nil || !agent.SupportsWarmPool(provider) || usesCustomProfileCommand || worktreeMode {
 		return nil
 	}
 	return pool

@@ -28,6 +28,12 @@ const (
 	// fingerprint lets Managed Bot token rotation reuse warm processes while
 	// still invalidating the pool if Managed Bot auth turns on/off.
 	ManagedGHAuthEnv = "MULTICA_MANAGED_GH_AUTH"
+	// IsolateHostGHEnv decouples host GitHub credential isolation from whether
+	// Managed Bot token minting succeeded. Whenever set to "1" (active Managed
+	// Bot runs and cross-user/unattended Managed Bot runs even when token
+	// minting fails), child processes strip all inherited host GitHub
+	// credential/config variables from os.Environ() and isolate GH_CONFIG_DIR.
+	IsolateHostGHEnv = "MULTICA_ISOLATE_HOST_GH_AUTH"
 	// ManagedGHPathEnv points directly at the absolute managed `gh` shim path
 	// so callers can invoke `"$MULTICA_GH_PATH"` regardless of login shell PATH
 	// reordering.
@@ -42,10 +48,32 @@ func isManagedGHEnv(env map[string]string) bool {
 	return strings.TrimSpace(env[ManagedGHAuthEnv]) == "1"
 }
 
+func isIsolatedHostGHEnv(env map[string]string) bool {
+	return strings.TrimSpace(env[IsolateHostGHEnv]) == "1"
+}
+
+func shouldStripHostGHEnv(env map[string]string) bool {
+	return isManagedGHEnv(env) || isIsolatedHostGHEnv(env)
+}
+
+func hasExplicitGHCredential(env map[string]string) bool {
+	for k, v := range env {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN":
+			return true
+		}
+	}
+	return false
+}
+
 // isManagedGHBlockedHostKey reports whether upperKey is a host GitHub CLI
 // credential or config environment variable that must be stripped whenever
-// Managed Bot GitHub auth is active so neither `gh` nor a reordered-PATH shell
-// can silently fall back to the runtime host's personal GitHub account.
+// Managed Bot GitHub auth or host GitHub isolation is active so neither `gh`
+// nor a reordered-PATH shell nor a failed token mint can silently fall back to
+// the runtime host's personal GitHub account.
 func isManagedGHBlockedHostKey(upperKey string) bool {
 	switch upperKey {
 	case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR":
@@ -81,9 +109,19 @@ func RunGHRelay(args []string) int {
 
 // RunManagedGH provides a PATH-independent `multica gh <args...>` entrypoint
 // for Managed Bot tasks (both warm-pooled and cold runs). It refuses execution
-// whenever Managed Bot auth is inactive or the real `gh` binary cannot be found
-// and never falls back to host GitHub credentials.
+// whenever Managed Bot auth is inactive (including isolated cross-user mint
+// failures and explicit custom_env runs) or the real `gh` binary cannot be
+// found, and never falls back to host GitHub credentials.
 func RunManagedGH(args []string) int {
+	if strings.TrimSpace(os.Getenv(ManagedGHAuthEnv)) != "1" {
+		if strings.TrimSpace(os.Getenv(IsolateHostGHEnv)) == "1" {
+			fmt.Fprintln(os.Stderr, "multica gh: managed GitHub token is unavailable for this task and host credentials are isolated")
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "multica gh: managed GitHub auth is not active for this environment")
+		return 1
+	}
+
 	var token string
 	if strings.TrimSpace(os.Getenv(TaskEnvFileEnv)) != "" {
 		tok, active, err := readActiveTaskEnvValue("GH_TOKEN")
@@ -96,15 +134,12 @@ func RunManagedGH(args []string) int {
 			return 1
 		}
 		token = tok
-	} else if strings.TrimSpace(os.Getenv(ManagedGHAuthEnv)) == "1" {
+	} else {
 		token = strings.TrimSpace(os.Getenv("GH_TOKEN"))
 		if token == "" {
 			fmt.Fprintln(os.Stderr, "multica gh: GH_TOKEN is unavailable for this task")
 			return 1
 		}
-	} else {
-		fmt.Fprintln(os.Stderr, "multica gh: managed GitHub auth is not active for this environment")
-		return 1
 	}
 
 	realGH := strings.TrimSpace(os.Getenv(ManagedGHRealBinEnv))
@@ -171,27 +206,49 @@ func buildManagedGHChildEnv(base []string, token string) []string {
 }
 
 // prepareWarmGHShim sets up isolated Managed Bot GitHub CLI execution inside
-// sessionDir whenever MULTICA_MANAGED_GH_AUTH=1 is set:
-//   - Always creates an empty 0o700 <sessionDir>/gh-config and sets
-//     GH_CONFIG_DIR so even a shell that resets PATH cannot fall back to host
-//     ~/.config/gh credentials.
-//   - Fails closed (returns an error) if MULTICA_CLI_PATH is unavailable or the
-//     managed shim cannot be written.
-//   - Exports MULTICA_GH_PATH pointing directly to the managed shim (and
-//     MULTICA_GH_REAL_BIN when host `gh` is present) so callers have a
-//     PATH-independent managed entrypoint in addition to prepending
-//     <sessionDir>/bin to PATH.
-//   - When host `gh` is not installed, writes a fail-closed stub so invocations
-//     exit non-zero instead of silently borrowing host credentials.
+// sessionDir whenever MULTICA_MANAGED_GH_AUTH=1 or MULTICA_ISOLATE_HOST_GH_AUTH=1
+// is set:
+//   - Active Managed Bot (MULTICA_MANAGED_GH_AUTH=1 with non-empty GH_TOKEN):
+//     creates an empty 0o700 <sessionDir>/gh-config, fails closed if
+//     MULTICA_CLI_PATH is missing, writes the per-turn rotating relay shim at
+//     <sessionDir>/bin/gh, exports MULTICA_GH_PATH + MULTICA_GH_REAL_BIN, and
+//     prepends <sessionDir>/bin to PATH.
+//   - Isolated host GH without explicit credentials (e.g. cross-user Managed
+//     Bot task whose token minting failed): creates an empty 0o700
+//     <sessionDir>/gh-config, writes a fail-closed shim at <sessionDir>/bin/gh,
+//     exports MULTICA_GH_PATH, and prepends <sessionDir>/bin to PATH so `gh`
+//     and managed invocations explicitly reject instead of reading host auth.
+//   - Isolated host GH with explicit custom_env credentials: isolates
+//     GH_CONFIG_DIR when custom_env did not set one, while preserving direct
+//     `gh` execution with the agent's explicit custom_env token.
 func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) error {
-	if !isManagedGHEnv(baseEnv) || strings.TrimSpace(baseEnv["GH_TOKEN"]) == "" {
+	managedActive := isManagedGHEnv(baseEnv) && strings.TrimSpace(baseEnv["GH_TOKEN"]) != ""
+	isolatedHost := isIsolatedHostGHEnv(baseEnv)
+	if !managedActive && !isolatedHost {
 		return nil
 	}
-	ghConfigDir := filepath.Join(sessionDir, "gh-config")
-	if err := os.MkdirAll(ghConfigDir, 0o700); err != nil {
-		return fmt.Errorf("create warm gh-config dir: %w", err)
+
+	if managedActive || strings.TrimSpace(baseEnv["GH_CONFIG_DIR"]) == "" {
+		ghConfigDir := filepath.Join(sessionDir, "gh-config")
+		if err := os.MkdirAll(ghConfigDir, 0o700); err != nil {
+			return fmt.Errorf("create warm gh-config dir: %w", err)
+		}
+		childEnv["GH_CONFIG_DIR"] = ghConfigDir
 	}
-	childEnv["GH_CONFIG_DIR"] = ghConfigDir
+
+	if !managedActive {
+		if hasExplicitGHCredential(baseEnv) {
+			return nil
+		}
+		binDir := filepath.Join(sessionDir, "bin")
+		shimPath, err := writeFailClosedGHShim(binDir, "multica gh: managed GitHub token is unavailable for this task and host credentials are isolated")
+		if err != nil {
+			return fmt.Errorf("write warm fail-closed gh shim: %w", err)
+		}
+		childEnv[ManagedGHPathEnv] = shimPath
+		prependPathDir(childEnv, binDir)
+		return nil
+	}
 
 	multicaCLI := strings.TrimSpace(baseEnv["MULTICA_CLI_PATH"])
 	if multicaCLI == "" {
@@ -209,26 +266,22 @@ func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) e
 		return fmt.Errorf("create warm gh shim dir: %w", err)
 	}
 	var shimPath string
-	if runtime.GOOS == "windows" {
-		shimPath = filepath.Join(binDir, "gh.cmd")
-		var script string
-		if realGH != "" {
-			script = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", multicaCLI, GHRelayHelperArg, realGH)
-		} else {
-			script = "@echo off\r\necho multica gh relay unavailable: gh executable not found 1>&2\r\nexit /b 1\r\n"
+	if realGH == "" {
+		var err error
+		shimPath, err = writeFailClosedGHShim(binDir, "multica gh relay unavailable: gh executable not found")
+		if err != nil {
+			return fmt.Errorf("write warm gh shim: %w", err)
 		}
+	} else if runtime.GOOS == "windows" {
+		shimPath = filepath.Join(binDir, "gh.cmd")
+		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", multicaCLI, GHRelayHelperArg, realGH)
 		if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
 			return fmt.Errorf("write warm gh shim: %w", err)
 		}
 	} else {
 		shimPath = filepath.Join(binDir, "gh")
-		var script string
-		if realGH != "" {
-			script = fmt.Sprintf("#!/bin/sh\nexec %s %s %s \"$@\"\n",
-				posixSingleQuote(multicaCLI), GHRelayHelperArg, posixSingleQuote(realGH))
-		} else {
-			script = "#!/bin/sh\necho 'multica gh relay unavailable: gh executable not found' >&2\nexit 1\n"
-		}
+		script := fmt.Sprintf("#!/bin/sh\nexec %s %s %s \"$@\"\n",
+			posixSingleQuote(multicaCLI), GHRelayHelperArg, posixSingleQuote(realGH))
 		if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
 			return fmt.Errorf("write warm gh shim: %w", err)
 		}
@@ -237,27 +290,50 @@ func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) e
 	if realGH != "" {
 		childEnv[ManagedGHRealBinEnv] = realGH
 	}
-	if searchPath != "" {
-		childEnv["PATH"] = binDir + string(os.PathListSeparator) + searchPath
-	} else {
-		childEnv["PATH"] = binDir
-	}
+	prependPathDir(childEnv, binDir)
 	return nil
 }
 
-// PrepareColdManagedGHEnv creates an isolated empty GH_CONFIG_DIR and a
-// PATH-independent MULTICA_GH_PATH shim inside taskTempDir for non-warm runs
-// using Managed Bot GitHub auth so cold and warm runs expose the exact same
-// managed entrypoint and host-credential isolation.
+// PrepareColdManagedGHEnv mirrors prepareWarmGHShim for non-warm runs (cold
+// Claude/Codex, worktree mode, custom profile commands, and all non-pooled
+// providers such as OpenCode and Hermes):
+//   - Active Managed Bot: creates isolated empty GH_CONFIG_DIR, writes
+//     PATH-independent MULTICA_GH_PATH shim, caches MULTICA_GH_REAL_BIN, and
+//     prepends the shim directory to PATH.
+//   - Isolated host GH without explicit credentials (e.g. cross-user mint
+//     failure): creates isolated empty GH_CONFIG_DIR and writes a fail-closed
+//     shim at MULTICA_GH_PATH + prepends it to PATH.
+//   - Isolated host GH with explicit custom_env credentials: isolates
+//     GH_CONFIG_DIR when custom_env did not set one while leaving `gh` free to
+//     use the agent's explicit custom_env token.
 func PrepareColdManagedGHEnv(taskTempDir string, env map[string]string) error {
-	if !isManagedGHEnv(env) || strings.TrimSpace(env["GH_TOKEN"]) == "" {
+	managedActive := isManagedGHEnv(env) && strings.TrimSpace(env["GH_TOKEN"]) != ""
+	isolatedHost := isIsolatedHostGHEnv(env)
+	if !managedActive && !isolatedHost {
 		return nil
 	}
-	ghConfigDir := filepath.Join(taskTempDir, "gh-config")
-	if err := os.MkdirAll(ghConfigDir, 0o700); err != nil {
-		return fmt.Errorf("create managed gh-config dir: %w", err)
+
+	if managedActive || strings.TrimSpace(env["GH_CONFIG_DIR"]) == "" {
+		ghConfigDir := filepath.Join(taskTempDir, "gh-config")
+		if err := os.MkdirAll(ghConfigDir, 0o700); err != nil {
+			return fmt.Errorf("create managed gh-config dir: %w", err)
+		}
+		env["GH_CONFIG_DIR"] = ghConfigDir
 	}
-	env["GH_CONFIG_DIR"] = ghConfigDir
+
+	if !managedActive {
+		if hasExplicitGHCredential(env) {
+			return nil
+		}
+		binDir := filepath.Join(taskTempDir, "gh-bin")
+		shimPath, err := writeFailClosedGHShim(binDir, "multica gh: managed GitHub token is unavailable for this task and host credentials are isolated")
+		if err != nil {
+			return fmt.Errorf("write fail-closed gh shim: %w", err)
+		}
+		env[ManagedGHPathEnv] = shimPath
+		prependPathDir(env, binDir)
+		return nil
+	}
 
 	multicaCLI := strings.TrimSpace(env["MULTICA_CLI_PATH"])
 	if multicaCLI == "" {
@@ -276,7 +352,13 @@ func PrepareColdManagedGHEnv(taskTempDir string, env map[string]string) error {
 		return fmt.Errorf("create managed gh bin dir: %w", err)
 	}
 	var shimPath string
-	if runtime.GOOS == "windows" {
+	if realGH == "" {
+		var err error
+		shimPath, err = writeFailClosedGHShim(binDir, "multica gh: gh executable not found on host")
+		if err != nil {
+			return fmt.Errorf("write managed gh shim: %w", err)
+		}
+	} else if runtime.GOOS == "windows" {
 		shimPath = filepath.Join(binDir, "gh.cmd")
 		script := fmt.Sprintf("@echo off\r\n\"%s\" gh %%*\r\n", multicaCLI)
 		if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
@@ -290,7 +372,40 @@ func PrepareColdManagedGHEnv(taskTempDir string, env map[string]string) error {
 		}
 	}
 	env[ManagedGHPathEnv] = shimPath
+	prependPathDir(env, binDir)
 	return nil
+}
+
+func writeFailClosedGHShim(binDir, message string) (string, error) {
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		shimPath := filepath.Join(binDir, "gh.cmd")
+		script := fmt.Sprintf("@echo off\r\necho %s 1>&2\r\nexit /b 1\r\n", message)
+		if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
+			return "", err
+		}
+		return shimPath, nil
+	}
+	shimPath := filepath.Join(binDir, "gh")
+	script := fmt.Sprintf("#!/bin/sh\necho %s >&2\nexit 1\n", posixSingleQuote(message))
+	if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
+		return "", err
+	}
+	return shimPath, nil
+}
+
+func prependPathDir(env map[string]string, binDir string) {
+	searchPath := env["PATH"]
+	if searchPath == "" {
+		searchPath = os.Getenv("PATH")
+	}
+	if searchPath != "" {
+		env["PATH"] = binDir + string(os.PathListSeparator) + searchPath
+	} else {
+		env["PATH"] = binDir
+	}
 }
 
 func posixSingleQuote(s string) string {

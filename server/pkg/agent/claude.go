@@ -2075,7 +2075,7 @@ func envHasSandbox(env []string) bool {
 }
 
 func mergeEnv(base []string, extra map[string]string) []string {
-	managedGH := isManagedGHEnv(extra)
+	stripHostGH := shouldStripHostGHEnv(extra)
 	_, extraHasPath := extra["PATH"]
 	env := make([]string, 0, len(base)+len(extra))
 	for _, entry := range base {
@@ -2085,14 +2085,17 @@ func mergeEnv(base []string, extra map[string]string) []string {
 		// demand by `multica app feishu` only onto the child lark-cli process).
 		// Drop the inherited namespaces for every backend and append only the
 		// values daemon.go explicitly assembled for this task below.
-		// When Managed Bot GH auth is active, drop ALL inherited host GitHub
-		// credential/config env vars (GH_TOKEN, GITHUB_TOKEN,
-		// GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GH_CONFIG_DIR) so even
-		// a shell that reorders PATH cannot fall back to host GitHub accounts.
+		// When Managed Bot GH auth or cross-user host GH isolation is active,
+		// drop ALL inherited host GitHub credential/config env vars (GH_TOKEN,
+		// GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN,
+		// GH_CONFIG_DIR) so neither a reordered PATH nor a failed token mint
+		// can fall back to the runtime owner's host GitHub account. Explicit
+		// task/agent keys in `extra` (such as custom_env.GH_TOKEN or isolated
+		// GH_CONFIG_DIR) are appended below and remain intact.
 		upper := strings.ToUpper(key)
 		if isFilteredChildEnvKey(key) || strings.HasPrefix(upper, "MULTICA_") ||
 			strings.HasPrefix(upper, "LARKSUITE_CLI_") || upper == "LARK_CLI_PATH" ||
-			(managedGH && isManagedGHBlockedHostKey(upper)) ||
+			(stripHostGH && isManagedGHBlockedHostKey(upper)) ||
 			(extraHasPath && upper == "PATH") {
 			continue
 		}

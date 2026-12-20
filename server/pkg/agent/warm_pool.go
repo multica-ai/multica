@@ -27,6 +27,14 @@ const (
 	warmPoolEnvMaxIdle = "MULTICA_WARM_POOL_MAX_IDLE"
 )
 
+// SupportsWarmPool reports whether provider implements WarmSessionPool process
+// reuse (including prepareWarmSessionDir / prepareWarmGHShim). Providers that
+// return false always launch cold and must use cold per-task preparation even
+// when the daemon has a warm pool enabled.
+func SupportsWarmPool(provider string) bool {
+	return provider == "claude" || provider == "codex"
+}
+
 type warmPoolKey struct {
 	provider  string
 	sessionID string
