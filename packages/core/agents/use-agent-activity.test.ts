@@ -20,11 +20,14 @@ function bucket(
   failedCount = 0,
   cancelledCount = 0,
 ): AgentActivityBucket {
+  // Step back by calendar days, not fixed 24h, so a DST change inside the
+  // window cannot land the bucket on a different local date.
   const t = new Date(NOW);
   t.setHours(0, 0, 0, 0);
+  t.setDate(t.getDate() - daysAgo);
   return {
     agent_id: agentId,
-    bucket_at: new Date(t.getTime() - daysAgo * DAY).toISOString(),
+    bucket_at: t.toISOString(),
     task_count: taskCount,
     failed_count: failedCount,
     completed_count: taskCount - failedCount - cancelledCount,
