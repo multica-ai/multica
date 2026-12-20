@@ -377,6 +377,8 @@ func TestFailTaskDefersUnstartedWorktreePrerequisiteRetry(t *testing.T) {
 		{name: "last retry", attempt: 3, maxAttempts: 3, wantMax: 4, delay: 15 * time.Minute},
 		{name: "larger configured budget", attempt: 2, maxAttempts: 5, wantMax: 5, delay: 5 * time.Minute},
 		{name: "exhausted", attempt: 4, maxAttempts: 4},
+		{name: "preparation exhausted before task budget", attempt: 4, maxAttempts: 5},
+		{name: "orphan preparation exhausted before task budget", attempt: 4, maxAttempts: 5, recovery: true},
 		{name: "disabled", attempt: 1, maxAttempts: 1},
 		{name: "already started", attempt: 1, maxAttempts: 2, started: true},
 	} {

@@ -6320,9 +6320,9 @@ const (
 )
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
-// a failure reason. It only ever WIDENS the task's generic max_attempts, and
-// only for reasons with a bespoke schedule; everything else keeps the column's
-// value (default 2 = first run + one retry).
+// a failure reason. Provider network failures can extend the task budget.
+// Worktree preparation has exactly three retry slots regardless of the
+// enabled task budget. Other reasons keep the task's configured limit.
 //
 // max_attempts <= 1 explicitly disables auto-retry (055_task_lease_and_retry.up
 // .sql: "1 disables retry"), so it is never overridden — a disabled task must
@@ -6334,7 +6334,7 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
 		return providerNetworkMaxAttempts
 	}
-	if reason == taskfailure.ReasonLocalWorktreePrerequisiteMissing.String() && taskMaxAttempts < localWorktreeMaxAttempts {
+	if reason == taskfailure.ReasonLocalWorktreePrerequisiteMissing.String() {
 		return localWorktreeMaxAttempts
 	}
 	return taskMaxAttempts
@@ -6552,10 +6552,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		runtimeMCPOverlay = overlay
 	}
-	// Mirror FailTask's in-tx backoff + effective-budget persistence: defer the
-	// final provider_network attempt ~5s via fire_at (zero delay leaves fire_at
-	// NULL for an immediate child), and write the reason-aware ceiling into the
-	// child's max_attempts so the retry chain stays self-consistent.
+	// Mirror FailTask's backoff and child budget. A zero delay leaves fire_at
+	// NULL so the child can be claimed immediately.
 	var retryFireAt pgtype.Timestamptz
 	if delay := retryDelayForAttempt(reason, parent.Attempt); delay > 0 {
 		retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}

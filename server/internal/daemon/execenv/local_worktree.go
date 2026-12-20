@@ -1194,6 +1194,14 @@ func deleteBranch(gitRoot, branch string, logger *slog.Logger) {
 	}
 }
 
+// Git reports a different discovery failure when it stops at a filesystem
+// boundary. Other errors, such as an invalid gitfile, need a different fix.
+func isMissingGitRepository(diagnostic string) bool {
+	diagnostic = strings.TrimSpace(diagnostic)
+	return strings.HasPrefix(diagnostic, "fatal: not a git repository (or any of the parent directories)") ||
+		strings.HasPrefix(diagnostic, "fatal: not a git repository (or any parent up to mount point ")
+}
+
 // resolveGitRoot returns the repository root containing dir. Worktree mode is
 // opt-in per resource, so a non-git directory here is a misconfiguration the
 // user needs to see and fix — we fail closed with an actionable message rather
@@ -1203,7 +1211,7 @@ func resolveGitRoot(dir string) (string, error) {
 	output, err := runGitTrimmed(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		diagnostic, _ := runGitEnv(dir, []string{"LC_ALL=C"}, "rev-parse", "--show-toplevel")
-		if strings.HasPrefix(strings.TrimSpace(diagnostic), "fatal: not a git repository (or any of the parent directories)") {
+		if isMissingGitRepository(diagnostic) {
 			return "", &preparationKindError{
 				kind: ErrLocalWorktreeRepositoryMissing,
 				msg: fmt.Sprintf("execenv: local_directory %q is not a git repository, "+

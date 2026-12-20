@@ -318,6 +318,22 @@ func TestPrepareLocalWorktreeSubdirectory(t *testing.T) {
 	}
 }
 
+func TestIsMissingGitRepository(t *testing.T) {
+	for _, tc := range []struct {
+		diagnostic string
+		want       bool
+	}{
+		{"fatal: not a git repository (or any of the parent directories): .git", true},
+		{"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).", true},
+		{"fatal: not a git repository: /broken/gitdir", false},
+		{"fatal: detected dubious ownership in repository at '/repo'", false},
+	} {
+		if got := isMissingGitRepository(tc.diagnostic); got != tc.want {
+			t.Errorf("isMissingGitRepository(%q) = %t, want %t", tc.diagnostic, got, tc.want)
+		}
+	}
+}
+
 // Worktree mode is opt-in per resource, so a non-git directory means the user
 // configured something that cannot work. Fail with an actionable message rather
 // than silently running in-place, which would leave them wondering why their
