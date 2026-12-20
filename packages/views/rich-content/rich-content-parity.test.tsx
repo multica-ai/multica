@@ -659,9 +659,29 @@ describe("streaming fence gate in Chat", () => {
     expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
   });
 
-  it("does not duplicate Stopped. when a normal reply literally says Stopped.", async () => {
+  it("does not duplicate Stopped. or leak progress narration when a completed reply ends with Stopped.", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
     const client = makeClient();
-    seedTimeline(client, "Stopped.");
+    client.setQueryData(taskMessagesOptions(TASK_ID).queryKey, [
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 1,
+        type: "text",
+        content: "Stopping the preview server.",
+      },
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 2,
+        type: "text",
+        content: "Stopped.",
+      },
+    ] as never);
     const { container } = render(
       withClient(
         <ChatMessageList
@@ -675,7 +695,13 @@ describe("streaming fence gate in Chat", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Stopped.")).toHaveLength(1);
     });
+    expect(container.textContent).not.toContain("Stopping the preview server.");
     expect(container.querySelector("code")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("Stopped.");
+    });
   });
 
   it("buffers partial first-line fence openers inside blockquotes and lists without flashing raw markers", async () => {

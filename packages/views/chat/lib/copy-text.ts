@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
+import { hasUnclosedRichFence } from "../../rich-content/streaming-fence";
 import { stripChatQuickActionsProtocol } from "./quick-actions";
 
 /**
@@ -89,14 +90,17 @@ export interface SettledAnswerResolution {
 /**
  * Resolve the display and copy answer for a settled assistant turn.
  *
- * When a user clicks Stop mid-stream, the server persists a synthetic
- * `"Stopped."` assistant row while the streamed partial output remains in
- * `task_message` (`final`). Display and Copy share this exact rule:
+ * When a user clicks Stop mid-stream while a Dynamic block (`html` / `mermaid`)
+ * is still open, the server persists a synthetic `"Stopped."` assistant row
+ * while the streamed partial block remains in `task_message` (`final`). Display
+ * and Copy share this exact rule:
  *   - Recover ONLY `final` (never folded `preface` narration).
- *   - Require `final` to be non-empty AND distinct from `"Stopped."`, so a
- *     normal reply whose text is literally `"Stopped."` neither duplicates the
- *     word nor triggers stop recovery, and a stop before post-tool prose
- *     preserves `"Stopped."` for both display and Copy (MUL-11654).
+ *   - Require `final` to actually contain an unclosed `html` / `mermaid` fence
+ *     (and no `quick_actions`), so a normal completed turn whose transcript
+ *     holds progress narration followed by a literal `"Stopped."` reply never
+ *     duplicates `"Stopped."` or leaks the progress line into Copy (MUL-11654).
+ *   - When `final` has no unclosed Dynamic block, keep `canonical` for both
+ *     display and Copy.
  */
 export function resolveSettledAnswer(
   canonical: string,
@@ -106,13 +110,10 @@ export function resolveSettledAnswer(
   const { final } = splitTimeline(timeline);
   const finalText = final.map((item) => item.content ?? "").join("");
 
-  // A cancelled run never receives follow-up quick actions, and its synthetic
-  // `"Stopped."` row differs from the streamed trailing draft in `final`.
   if (
     !opts?.hasQuickActions &&
     canonical.trim() === "Stopped." &&
-    finalText.trim().length > 0 &&
-    finalText.trim() !== "Stopped."
+    hasUnclosedRichFence(finalText)
   ) {
     return {
       answer: finalText,

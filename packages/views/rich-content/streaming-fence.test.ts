@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeClosedFences,
   computeFences,
+  hasUnclosedRichFence,
   trimTrailingPendingFenceOpener,
 } from "./streaming-fence";
 
@@ -259,5 +260,18 @@ describe("trimTrailingPendingFenceOpener", () => {
     // Released immediately once newline finishes the opening line.
     expect(trimTrailingPendingFenceOpener('> ```html title="Q3"\n')).toBe('> ```html title="Q3"\n');
     expect(trimTrailingPendingFenceOpener('- ```html title="Q3"\n')).toBe('- ```html title="Q3"\n');
+  });
+});
+
+describe("hasUnclosedRichFence", () => {
+  it("detects unclosed html and mermaid fences while ignoring closed, ordinary, or plain text", () => {
+    expect(hasUnclosedRichFence('```html title="Chart"\n<div>partial')).toBe(true);
+    expect(hasUnclosedRichFence("```mermaid\nflowchart LR\n  A --> B")).toBe(true);
+    expect(hasUnclosedRichFence("> ```html\n> <div>quoted partial")).toBe(true);
+    expect(hasUnclosedRichFence("```html\n<div>done</div>\n```")).toBe(false);
+    expect(hasUnclosedRichFence("```ts\nconst x = 1;")).toBe(false);
+    expect(hasUnclosedRichFence("```html-template\n<div>x</div>")).toBe(false);
+    expect(hasUnclosedRichFence("````md\n```html\n<div>nested")).toBe(false);
+    expect(hasUnclosedRichFence("Stopping the preview server.\n\nStopped.")).toBe(false);
   });
 });

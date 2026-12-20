@@ -182,9 +182,21 @@ describe("extractCopyText", () => {
       extractCopyText(message("Stopped."), [text(1, "Stopped.")]),
     ).toBe("Stopped.");
 
+    // Codex-style completed turn: progress narration immediately followed by
+    // final reply "Stopped." (persisted content is only "Stopped."). Must keep
+    // "Stopped." once for both display and Copy, never leaking progress text.
+    const progressPlusStopped = [
+      text(1, "Stopping the preview server."),
+      text(2, "Stopped."),
+    ];
+    expect(resolveSettledAnswer("Stopped.", progressPlusStopped)).toEqual({
+      answer: "Stopped.",
+    });
+    expect(extractCopyText(message("Stopped."), progressPlusStopped)).toBe("Stopped.");
+
     // Completed turn carrying quick actions is never treated as stopped even if text is "Stopped.".
     expect(
-      resolveSettledAnswer("Stopped.", [text(1, "other")], { hasQuickActions: true }),
+      resolveSettledAnswer("Stopped.", [text(1, "```html\n<div>partial")], { hasQuickActions: true }),
     ).toEqual({ answer: "Stopped." });
     expect(extractCopyText(message("Stopped."), [])).toBe("Stopped.");
   });

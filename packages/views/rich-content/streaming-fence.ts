@@ -270,3 +270,28 @@ export function computeClosedFences(source: string): Map<number, ClosedFence> {
   }
   return closed;
 }
+
+/**
+ * True when `source` contains at least one unclosed Dynamic block (`html` or
+ * `mermaid`) fence. Used to restrict stopped-turn draft recovery to runs
+ * actually interrupted mid-Dynamic-block instead of misclassifying a normal
+ * completed reply that happens to end with `"Stopped."` (MUL-11654).
+ */
+export function hasUnclosedRichFence(source: string): boolean {
+  if (!source) return false;
+  let tree: Root;
+  try {
+    tree = fromMarkdown(source);
+  } catch {
+    return false;
+  }
+  const codes: Code[] = [];
+  collectCodeNodes(tree, codes);
+  for (const node of codes) {
+    if (!(RICH_FENCE_LANGUAGES as readonly string[]).includes(node.lang ?? "")) {
+      continue;
+    }
+    if (!isFencedCodeClosed(source, node)) return true;
+  }
+  return false;
+}

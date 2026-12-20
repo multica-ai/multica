@@ -14,6 +14,7 @@ export {
 export {
   computeClosedFences,
   computeFences,
+  hasUnclosedRichFence,
   trimTrailingPendingFenceOpener,
   type ClosedFence,
   type FenceInfo,
