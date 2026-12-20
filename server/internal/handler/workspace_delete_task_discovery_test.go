@@ -498,8 +498,8 @@ func TestSweepTasksForOwner_FailsClosedWhenTasksKeepArriving(t *testing.T) {
 	if err == nil {
 		t.Fatal("sweep succeeded while tasks kept arriving; teardown would commit a partial cleanup")
 	}
-	if !strings.Contains(err.Error(), "refusing to commit a partial teardown") {
-		t.Errorf("error = %v, want a fail-closed partial-teardown error", err)
+	if !strings.Contains(err.Error(), "refusing to commit a partial delete") {
+		t.Errorf("error = %v, want a fail-closed partial-delete error", err)
 	}
 }
 
