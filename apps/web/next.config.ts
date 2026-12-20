@@ -40,6 +40,9 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
 
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
+  // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
+  // lives in the root AGENTS.md.
+  agentRules: false,
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
@@ -90,8 +93,48 @@ const nextConfig: NextConfig = {
               destination: `${remoteApiUrl}/ws`,
             },
             {
+              source: "/collab",
+              destination: `${remoteApiUrl}/collab`,
+            },
+            {
               source: "/health",
               destination: `${remoteApiUrl}/health`,
+            },
+            {
+              source: "/mcp",
+              destination: `${remoteApiUrl}/mcp`,
+            },
+            {
+              source: "/w/:slug/mcp",
+              destination: `${remoteApiUrl}/w/:slug/mcp`,
+            },
+            {
+              source: "/.well-known/oauth-protected-resource",
+              destination: `${remoteApiUrl}/.well-known/oauth-protected-resource`,
+            },
+            {
+              source: "/.well-known/oauth-protected-resource/:path*",
+              destination: `${remoteApiUrl}/.well-known/oauth-protected-resource/:path*`,
+            },
+            {
+              source: "/.well-known/oauth-authorization-server",
+              destination: `${remoteApiUrl}/.well-known/oauth-authorization-server`,
+            },
+            {
+              source: "/.well-known/openid-configuration",
+              destination: `${remoteApiUrl}/.well-known/openid-configuration`,
+            },
+            {
+              source: "/oauth/register",
+              destination: `${remoteApiUrl}/oauth/register`,
+            },
+            {
+              source: "/oauth/token",
+              destination: `${remoteApiUrl}/oauth/token`,
+            },
+            {
+              source: "/oauth/revoke",
+              destination: `${remoteApiUrl}/oauth/revoke`,
             },
             {
               source: "/auth/:path*",

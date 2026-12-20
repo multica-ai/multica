@@ -20,9 +20,10 @@
  *
  *   density — CSS only. Never switches parser, plugins, components map or the
  *             semantic DOM; `compact` and `document` produce the same blocks.
- *   phase   — lifecycle only. Does NOT decide whether a fence upgrades; that is
- *             the fence's real closed state (see streaming-fence.ts), so a
- *             settled-but-malformed fence still renders as source.
+ *   phase   — streaming lifecycle. Closed rich fences always render as live
+ *             previews; open rich fences render in the quiet generating
+ *             DynamicBlock frame while `streaming` and fall back to source
+ *             once `settled` (see streaming-fence.ts).
  */
 
 import { createContext, isValidElement, memo, useContext, useMemo, useRef, type ReactElement } from "react";
@@ -43,12 +44,14 @@ import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useConfigStore } from "@multica/core/config";
 import type { Attachment } from "@multica/core/types";
+// Subpath imports, not the @multica/ui/markdown barrel: the barrel also
+// exports the shiki-based CodeBlock, which would pull shiki into the chunk.
+import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
+import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
 import {
-  isAllowedFileCardHref,
-  isIssueIdentifier,
   markdownSanitizeSchema,
   markdownUrlTransform,
-} from "@multica/ui/markdown";
+} from "@multica/ui/markdown/sanitize";
 import {
   resolveClickIntent,
   useAppOrigin,
@@ -70,17 +73,29 @@ import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
 import { Attachment as AttachmentRenderer } from "../editor/attachment";
-import { computeClosedFences, type ClosedFence } from "./streaming-fence";
+import {
+  computeFences,
+  trimTrailingPendingFenceOpener,
+  type FenceInfo,
+} from "./streaming-fence";
 import { remarkRepairCjkStrongTrailingWhitespace } from "./cjk-emphasis";
 import {
   CodeBlockShell,
   RichFenceBlock,
   StaticCodeBody,
+  extractFenceLanguage,
   isRichFenceLanguage,
-  shouldUpgradeFence,
+  resolveRichFenceMode,
 } from "./rich-code-block";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
+import { rendersAsPlainText } from "./markdown-limit";
+import { downloadBlob } from "../editor/utils/mermaid-export";
+import { useT } from "../i18n";
+import { Download, ChevronRight } from "@multica/ui/icons";
+import { CALLOUT_TONE_ICONS } from "../editor/extensions/callout";
+import { isCalloutTone, type CalloutTone } from "../editor/schema/callout";
+import { remarkCallout } from "./remark-callout";
 import "katex/dist/katex.min.css";
 import "../editor/styles/index.css";
 import "./rich-content.css";
@@ -96,16 +111,30 @@ export type RichContentPhase = "streaming" | "settled";
 // every highlighted <code>'s innerHTML and collapses an active text selection
 // inside a code block (MUL-3621).
 
-const ClosedFenceContext = createContext<ReadonlyMap<number, ClosedFence>>(
-  new Map<number, ClosedFence>(),
-);
+interface FenceGateContextValue {
+  fences: ReadonlyMap<number, FenceInfo>;
+  phase: RichContentPhase;
+}
 
-/** The closed fence at this source offset, or undefined while it is still open. */
-function useClosedFence(offset: number | undefined): ClosedFence | undefined {
-  const closed = useContext(ClosedFenceContext);
+const EMPTY_FENCE_GATE: FenceGateContextValue = {
+  fences: new Map<number, FenceInfo>(),
+  phase: "settled",
+};
+
+const FenceGateContext = createContext<FenceGateContextValue>(EMPTY_FENCE_GATE);
+
+/** The fence state at this source offset plus the surrounding streaming phase. */
+function useFenceGate(offset: number | undefined): {
+  fence: FenceInfo | undefined;
+  phase: RichContentPhase;
+} {
+  const { fences, phase } = useContext(FenceGateContext);
   // An offset-less node cannot be matched to a source fence; refusing to
   // upgrade is the safe direction (source instead of a possibly partial block).
-  return offset == null ? undefined : closed.get(offset);
+  return {
+    fence: offset == null ? undefined : fences.get(offset),
+    phase,
+  };
 }
 
 // Mention / link renderers
@@ -226,7 +255,8 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const desktopTabs = !!useOptionalNavigation()?.openInNewTab;
 
   if (href?.startsWith("slash://skill/")) {
-    return <span className="slash-command">{children}</span>;
+    const rawLabel = (childrenToLabel(children) ?? "").replace(/^[/$]/, "");
+    return <span className="slash-command">${rawLabel || "?"}</span>;
   }
 
   // A link to one of this deployment's attachments — the stable download URL
@@ -240,7 +270,7 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const isAttachmentLink = href ? !!attachmentLink.resolve(href) : false;
 
   if (isMentionHref(href)) {
-    const match = href.match(/^mention:\/\/(member|agent|issue|project|doc|all)\/(.+)$/);
+    const match = href.match(/^mention:\/\/(member|agent|squad|issue|project|doc|all)\/(.+)$/);
     if (match?.[1] === "issue" && match[2]) {
       // A bare identifier (from the autolink preprocessor) is carried as the id
       // segment; a real mention carries a UUID. Dispatch on the id shape.
@@ -372,6 +402,13 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
   return position != null && position.start.line !== position.end.line;
 }
 
+/** Normalize a react-markdown `<code>` child into plain text (`undefined` → `""`). */
+function codeChildrenToText(children: ReactNode): string {
+  if (children == null || typeof children === "boolean") return "";
+  if (Array.isArray(children)) return children.map(codeChildrenToText).join("");
+  return String(children);
+}
+
 /**
  * `code` renderer. Returns the rich leaf directly for an upgraded fence and
  * relies on the `pre` renderer below to unwrap it — react-markdown otherwise
@@ -379,22 +416,22 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
  * diagram or preview iframe.
  */
 function RichCode({ className, children, node, ...props }: RichCodeProps) {
-  const language = /language-(\w+)/.exec(className || "")?.[1];
-  const isBlock = isMultiLineNode(node);
-  const fence = useClosedFence(nodeStartOffset(node));
+  const language = extractFenceLanguage(className);
+  const { fence, phase } = useFenceGate(nodeStartOffset(node));
+  // CommonMark `code` nodes exist in `fences` even for an empty just-opened
+  // fence (` ```html\n `), whereas inline code never enters `fences`.
+  const isBlock = isMultiLineNode(node) || fence != null;
+  const mode = isBlock ? resolveRichFenceMode(language, fence, phase) : "code";
 
-  if (isBlock && shouldUpgradeFence(language, fence != null)) {
-    // isRichFenceLanguage is re-checked for the type narrow; shouldUpgradeFence
-    // already required it.
-    if (isRichFenceLanguage(language)) {
-      return (
-        <RichFenceBlock
-          language={language}
-          body={String(children).replace(/\n$/, "")}
-          title={fence?.title}
-        />
-      );
-    }
+  if (mode !== "code" && isRichFenceLanguage(language)) {
+    return (
+      <RichFenceBlock
+        language={language}
+        body={codeChildrenToText(children).replace(/\n$/, "")}
+        title={fence?.title}
+        generating={mode === "generating"}
+      />
+    );
   }
 
   if (!isBlock && !language) {
@@ -402,7 +439,7 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return <code {...props}>{children}</code>;
   }
 
-  return <StaticCodeBody language={language} body={String(children)} />;
+  return <StaticCodeBody language={language} body={codeChildrenToText(children)} />;
 }
 
 /**
@@ -417,8 +454,7 @@ function readFencedCodeChild(children: ReactNode): {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
-    // Whole class token only: `language-htmlbars` must not read as `html`.
-    language: /(?:^|\s)language-(\w+)(?:\s|$)/.exec(child.props.className ?? "")?.[1],
+    language: extractFenceLanguage(child.props.className),
     offset: nodeStartOffset(child.props.node),
   };
 }
@@ -432,12 +468,13 @@ function readFencedCodeChild(children: ReactNode): {
  */
 function RichPre({ children }: RichPreProps) {
   const { language, offset } = readFencedCodeChild(children);
-  const isFenceClosed = useClosedFence(offset) != null;
+  const { fence, phase } = useFenceGate(offset);
 
-  // Upgraded fences escape the <pre><code> envelope entirely. An OPEN
-  // mermaid/html fence deliberately falls through to the normal code shell, so
-  // a half-streamed diagram reads as ordinary source with copy chrome.
-  if (shouldUpgradeFence(language, isFenceClosed)) {
+  // Closed rich fences and still-streaming open rich fences both escape the
+  // <pre><code> envelope to render inside the shared DynamicBlock frame.
+  // Ordinary languages and settled-but-unclosed fences fall through to the
+  // normal code shell.
+  if (resolveRichFenceMode(language, fence, phase) !== "code") {
     return <>{children}</>;
   }
 
@@ -451,11 +488,117 @@ function RichPre({ children }: RichPreProps) {
   );
 }
 
+function RichSummary({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"summary"> & ExtraProps) {
+  return (
+    <summary {...props} className="toggle-readonly-summary">
+      <span className="toggle-readonly-chevron-wrap" aria-hidden="true">
+        <ChevronRight className="toggle-chevron size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </summary>
+  );
+}
+
+function RichDetails({
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"details"> & ExtraProps) {
+  const childArray = Array.isArray(children) ? children : [children];
+  const summaryChildren: ReactNode[] = [];
+  const bodyChildren: ReactNode[] = [];
+  for (const child of childArray) {
+    if (isValidElement(child) && (child.type === RichSummary || child.type === "summary")) {
+      summaryChildren.push(child);
+    } else if (child !== "\n" && child !== null && child !== undefined) {
+      bodyChildren.push(child);
+    }
+  }
+  return (
+    <details {...props} className="toggle-readonly">
+      {summaryChildren}
+      {bodyChildren.length > 0 && (
+        <div className="toggle-readonly-body">{bodyChildren}</div>
+      )}
+    </details>
+  );
+}
+
+type HastChild = NonNullable<ExtraProps["node"]>["children"][number];
+
+/**
+ * True when a remark-gfm `li.task-list-item` starts (after its checkbox input
+ * and whitespace) with an issue mention link AND has non-whitespace inline
+ * content following it (ignoring nested lists). Matches the editor's
+ * `TaskPrefixChipExtension` rule so readonly and editable renders stay aligned.
+ */
+function hasLeadingTaskIssuePrefix(node: ExtraProps["node"]): boolean {
+  if (!node?.children?.length) return false;
+  const firstEl = node.children.find(
+    (c): c is Extract<HastChild, { type: "element" }> => c.type === "element",
+  );
+  // Loose task items wrap their inline content in a leading `<p>`.
+  const inlineChildren: HastChild[] =
+    firstEl?.tagName === "p" ? firstEl.children : node.children;
+
+  let sawLeadingIssue = false;
+  for (const child of inlineChildren) {
+    if (child.type === "element" && child.tagName === "input") continue;
+    if (child.type === "element" && (child.tagName === "ul" || child.tagName === "ol")) {
+      break;
+    }
+    if (!sawLeadingIssue) {
+      if (child.type === "text" && !child.value.trim()) continue;
+      if (
+        child.type === "element" &&
+        child.tagName === "a" &&
+        typeof child.properties?.href === "string" &&
+        child.properties.href.startsWith("mention://issue/")
+      ) {
+        sawLeadingIssue = true;
+        continue;
+      }
+      return false;
+    }
+    if (child.type === "text") {
+      if (child.value.trim().length > 0) return true;
+    } else if (child.type === "element") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function RichListItem({
+  node,
+  className,
+  children,
+  ...props
+}: ComponentPropsWithoutRef<"li"> & ExtraProps) {
+  const isTaskItem =
+    typeof className === "string" && className.split(/\s+/).includes("task-list-item");
+  const hasPrefixChip = isTaskItem && hasLeadingTaskIssuePrefix(node);
+  return (
+    <li
+      {...props}
+      className={className}
+      data-task-prefix-chip={hasPrefixChip ? "true" : undefined}
+    >
+      {children}
+    </li>
+  );
+}
+
 // The components map is module-level and static: it never depends on density,
 // phase or the fence gate, so its identity is stable for the lifetime of the
 // app and react-markdown can bail out of unchanged subtrees.
 const COMPONENTS: Partial<Components> = {
   a: RichLink,
+  li: RichListItem,
 
   // Images — unified through <Attachment>. The resolver context provided by
   // AttachmentDownloadProvider turns a CDN URL into a full record when
@@ -463,20 +606,33 @@ const COMPONENTS: Partial<Components> = {
   // -modal. forceKind is mandatory: markdown `![]()` carries no content-type
   // and alt is commonly empty, so without it images fall through to file-card
   // chrome.
-  img: ({ src, alt }) => (
-    <AttachmentRenderer
-      attachment={{
-        kind: "url",
-        url: typeof src === "string" ? src : "",
-        filename: alt ?? "",
-        forceKind: "image",
-      }}
-    />
-  ),
+  img: ({ src, alt, title, width }) => {
+    const parsedWidth =
+      typeof width === "number"
+        ? width
+        : typeof width === "string"
+          ? parseInt(width, 10)
+          : NaN;
+    const displayWidth =
+      Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined;
+    return (
+      <AttachmentRenderer
+        attachment={{
+          kind: "url",
+          url: typeof src === "string" ? src : "",
+          filename: alt ?? "",
+          displayWidth,
+          caption: typeof title === "string" && title.trim() ? title : undefined,
+          forceKind: "image",
+        }}
+      />
+    );
+  },
 
-  // FileCard — intercept <div data-type="fileCard"> from preprocessMarkdown
+  // FileCard & Callout — intercept <div data-type="...">
   div: ({ node, children, ...props }) => {
-    if (stringProperty(node, "dataType") === "fileCard") {
+    const dataType = stringProperty(node, "dataType");
+    if (dataType === "fileCard") {
       const rawHref = stringProperty(node, "dataHref");
       const href = isAllowedFileCardHref(rawHref) ? rawHref : "";
       return (
@@ -489,8 +645,27 @@ const COMPONENTS: Partial<Components> = {
         />
       );
     }
+    if (dataType === "callout") {
+      const rawTone = stringProperty(node, "dataTone");
+      const tone: CalloutTone = isCalloutTone(rawTone) ? rawTone : "note";
+      const Icon = CALLOUT_TONE_ICONS[tone];
+      return (
+        <div className="callout-node" data-type="callout" data-tone={tone}>
+          <span className="callout-icon-slot" aria-hidden="true">
+            <span className="callout-icon-static">
+              <Icon className="size-4" />
+            </span>
+          </span>
+          <div className="callout-content">{children}</div>
+        </div>
+      );
+    }
     return <div {...props}>{children}</div>;
   },
+
+  // Toggle (<details> / <summary>) — mirrors the editor's frameless disclosure.
+  details: RichDetails,
+  summary: RichSummary,
 
   // Tables keep Tiptap's tableWrapper (border/radius/scroll) and add column
   // resizing, an expanded view and copy.
@@ -505,6 +680,7 @@ const COMPONENTS: Partial<Components> = {
 // being silenced.
 const REMARK_PLUGINS = [
   [remarkMath, { singleDollarTextMath: false }],
+  remarkCallout,
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],
   remarkCjkFriendly,
@@ -528,23 +704,30 @@ const REHYPE_PLUGINS = [
  */
 interface RenderedMarkdown {
   processed: string;
-  closedFences: ReturnType<typeof computeClosedFences>;
+  fences: ReturnType<typeof computeFences>;
   element: ReactElement;
 }
 
 const RENDERED_MARKDOWN_LIMIT = 150;
 const renderedMarkdown = new Map<string, RenderedMarkdown>();
 
-function renderMarkdown(content: string, cdnDomain: string): RenderedMarkdown {
+function renderMarkdown(
+  content: string,
+  cdnDomain: string,
+  streaming = false,
+): RenderedMarkdown {
+  const visibleContent = streaming
+    ? trimTrailingPendingFenceOpener(content)
+    : content;
   const processed = highlightToHtml(
-    preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true }),
+    preprocessMarkdown(visibleContent, { cdnDomain, autolinkIssueIdentifiers: true }),
   );
   return {
     processed,
     // Derived from the SAME string handed to ReactMarkdown, so offsets line up
     // with the hast node positions the `code`/`pre` renderers observe. Computing
     // it from the raw pre-preprocess text would mis-match every rewritten node.
-    closedFences: computeClosedFences(processed),
+    fences: computeFences(processed),
     // react-markdown's synchronous renderer is a plain function of its options.
     element: ReactMarkdown({
       children: processed,
@@ -587,6 +770,8 @@ export interface RichContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  /** True while the caller's attachment inventory is still being fetched. */
+  attachmentsLoading?: boolean;
   /** CSS density only — never changes the semantic DOM. */
   density?: RichContentDensity;
   /**
@@ -597,13 +782,58 @@ export interface RichContentProps {
   className?: string;
 }
 
-export const RichContent = memo(function RichContent({
-  content,
-  attachments,
-  density = "document",
-  phase = "settled",
-  className,
-}: RichContentProps) {
+export const RichContent = memo(function RichContent(props: RichContentProps) {
+  return rendersAsPlainText(props.content) ? <PlainTextContent {...props} /> : <MarkdownContent {...props} />;
+});
+
+/** The wrapper both renderings share: density, phase and the readonly styles. */
+function contentWrapperProps({ density = "document", phase = "settled", className }: RichContentProps) {
+  return {
+    "data-rich-content": "",
+    "data-mc": "content",
+    "data-density": density,
+    "data-phase": phase,
+    className: cn(
+      "rich-text-editor readonly text-body",
+      density === "compact" && "rich-content-compact",
+      className,
+    ),
+  };
+}
+
+/**
+ * A body too long to format (see `./markdown-limit`), shown as its raw text in
+ * a bounded, scrollable code block so it neither freezes the page nor makes it
+ * thousands of screens tall.
+ */
+function PlainTextContent(props: RichContentProps) {
+  const { content } = props;
+  const { t } = useT("editor");
+  return (
+    <div {...contentWrapperProps(props)}>
+      <div
+        data-find-ignore
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground"
+      >
+        <span>{t(($) => $.plain_text.notice)}</span>
+        <button
+          type="button"
+          onClick={() => downloadBlob(new Blob([content], { type: "text/plain;charset=utf-8" }), "content.txt")}
+          className="flex items-center gap-1 transition-colors hover:text-foreground"
+        >
+          <Download className="size-3 shrink-0" />
+          {t(($) => $.plain_text.download)}
+        </button>
+      </div>
+      <pre data-testid="rich-content-plain-text" className="max-h-[60vh] overflow-y-auto [overflow-wrap:anywhere]">
+        <code>{content}</code>
+      </pre>
+    </div>
+  );
+}
+
+function MarkdownContent(props: RichContentProps) {
+  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -613,11 +843,15 @@ export const RichContent = memo(function RichContent({
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
   const settled = phase === "settled";
-  const { processed, closedFences, element } = useMemo(
-    () => (settled ? cachedRenderMarkdown : renderMarkdown)(content, cdnDomain),
+  const { processed, fences, element } = useMemo(
+    () =>
+      settled
+        ? cachedRenderMarkdown(content, cdnDomain)
+        : renderMarkdown(content, cdnDomain, true),
     [content, cdnDomain, settled],
   );
   const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
+  const fenceGate = useMemo<FenceGateContextValue>(() => ({ fences, phase }), [fences, phase]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
@@ -631,32 +865,21 @@ export const RichContent = memo(function RichContent({
   // code block (MUL-3621). A stable element reference lets React bail out.
   const markdown = useMemo(
     () => (
-      <ClosedFenceContext.Provider value={closedFences}>
+      <FenceGateContext.Provider value={fenceGate}>
         <RichTableSourceContext.Provider value={tableSource}>
           {element}
         </RichTableSourceContext.Provider>
-      </ClosedFenceContext.Provider>
+      </FenceGateContext.Provider>
     ),
-    [element, closedFences, tableSource],
+    [element, fenceGate, tableSource],
   );
 
   return (
-    <AttachmentDownloadProvider attachments={attachments}>
-      <div
-        ref={wrapperRef}
-        data-rich-content=""
-        data-mc="content"
-        data-density={density}
-        data-phase={phase}
-        className={cn(
-          "rich-text-editor readonly text-body",
-          density === "compact" && "rich-content-compact",
-          className,
-        )}
-      >
+    <AttachmentDownloadProvider attachments={attachments} loading={attachmentsLoading}>
+      <div ref={wrapperRef} {...contentWrapperProps(props)}>
         {markdown}
         <LinkHoverCard {...hover} />
       </div>
     </AttachmentDownloadProvider>
   );
-});
+}

@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Clock,
   Link2,
-  Loader2,
   Pencil,
   Pin,
   PinOff,
@@ -18,6 +17,7 @@ import {
   Trash2,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -83,8 +83,8 @@ function toPreview(content: string): string {
  * name + last-message preview + time, with a red unread *count* badge. An
  * in-flight agent shows a "typing…" indicator; a failed last reply shows a
  * destructive hint. Rows are rendered in the server's order (most-recent
- * activity first). Renaming lives in the conversation header's ⋯ menu, not
- * here.
+ * activity first). A row can be renamed from its ⋯/right-click menu or by
+ * double-clicking its title.
  *
  * Two views, toggled locally: the default "history" view lists active chats and
  * hovering a row reveals pin + archive (or stop, while running) — archiving is
@@ -100,6 +100,7 @@ export function ChatThreadList({
   activeSessionId,
   onSelectSession,
   onArchive,
+  onPrefetchSession,
 }: {
   sessions: ChatSession[];
   agents: Agent[];
@@ -109,6 +110,8 @@ export function ChatThreadList({
   // aware (desktop advances to the next chat; mobile drops back to the list)
   // and routes through the shared controller — see ChatPage.handleArchive.
   onArchive: (session: ChatSession) => void;
+  /** Warm a session's messages and context on pointer hover or keyboard focus. */
+  onPrefetchSession?: (sessionId: string) => void;
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
@@ -357,8 +360,8 @@ export function ChatThreadList({
       );
     } else if (isRunning) {
       previewNode = (
-        <span className="flex min-w-0 items-center gap-1.5 text-emerald-500">
-          <Loader2 className="size-3 shrink-0 animate-spin" />
+        <span className="flex min-w-0 items-center gap-1.5 text-success">
+          <Spinner aria-hidden className="size-3" />
           <span className="truncate">{t(($) => $.list.typing)}</span>
         </span>
       );
@@ -396,8 +399,15 @@ export function ChatThreadList({
     return (
       <div
         key={session.id}
+        data-chat-thread-row={session.id}
         aria-current={isCurrent ? "true" : undefined}
         tabIndex={0}
+        onPointerEnter={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
+        onFocus={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
         onClick={(e) => {
           if (isConfirmingAction || isRenaming || e.defaultPrevented) return;
           // Plain click keeps the master-detail selection. On web, a modifier
@@ -478,7 +488,22 @@ export function ChatThreadList({
                 />
               </div>
             ) : (
-              <span className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}>
+              <span
+                // Archived chats keep the menu's "rename" entry hidden (see
+                // menuActionsFor), so the double-click shortcut stays off too.
+                // The two clicks that precede dblclick still select the row;
+                // stopPropagation here only keeps the dblclick itself local.
+                onDoubleClick={
+                  view === "archived" || isConfirmingAction
+                    ? undefined
+                    : (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setRenamingId(session.id);
+                      }
+                }
+                className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}
+              >
                 {titleText}
               </span>
             )}
@@ -608,7 +633,12 @@ export function ChatThreadList({
           </span>
         </button>
         <div className="min-h-0 flex-1">
-          <SessionHistoryList sessions={archivedSessions} renderRow={renderRow} />
+          <SessionHistoryList
+            key="archived"
+            sessions={archivedSessions}
+            renderRow={renderRow}
+            animateExit
+          />
         </div>
         {rowContextMenu}
       </div>
@@ -645,9 +675,11 @@ export function ChatThreadList({
   return (
     <>
       <SessionHistoryList
+        key="history"
         sessions={historySessions}
         renderRow={renderRow}
         footer={archivedEntry}
+        animateExit
       />
       {rowContextMenu}
     </>

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -12,9 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/inbox"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
-	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -23,16 +20,14 @@ import (
 // Doc comments are discussions on a doc's text (MUL-8370). A root comment
 // carries the anchor — the quoted text and a little context on each side,
 // which clients re-locate by text after every save — and replies hang off the
-// root, one level deep. Writing is human-only for now; agents join in a later
-// change.
+// root, one level deep. Agents take part by replying (MUL-9933): an agent can
+// answer in an existing discussion but cannot start one, and resolving,
+// reopening and deleting stay with people.
 
 const (
 	docCommentMaxContent = 20000
 	docCommentMaxQuote   = 4000
 	docCommentMaxContext = 64
-
-	inboxTypeDocComment   = "doc_comment"
-	inboxTypeDocMentioned = "doc_mentioned"
 )
 
 type DocCommentResponse struct {
@@ -105,32 +100,59 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
+	// The body is read and checked before the transaction opens, but a
+	// rejected body is reported only after the access check below, so a
+	// caller who cannot see the doc gets 404 before any 400 or 403.
+	var req CreateDocCommentRequest
+	var reqStatus int
+	var reqError string
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		reqStatus, reqError = http.StatusBadRequest, "invalid request body"
+	}
+	content := strings.TrimSpace(strings.ReplaceAll(req.Content, "\x00", ""))
+	if reqError == "" && (content == "" || utf8.RuneCountInString(content) > docCommentMaxContent) {
+		reqStatus, reqError = http.StatusBadRequest, "content must be 1 to 20000 characters"
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if reqError == "" && actorType != "member" && req.ParentID == nil {
+		reqStatus, reqError = http.StatusForbidden, "agents can only reply in an existing discussion"
+	}
+	// Everything read through the pool (the viewer, the run's task) is read
+	// before the transaction opens, so the request never holds the doc row
+	// lock while waiting for a second connection.
+	viewer := h.docViewerID(r)
+	sourceTaskID, _ := h.docTaskContext(r, actorType)
+	// The access check and the insert share one transaction holding the doc
+	// row, so a doc made private (or deleted) concurrently is either seen here
+	// or waits for this write.
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to create comment")
 	if !ok {
 		return
 	}
-	var req CreateDocCommentRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if reqError != "" {
+		writeError(w, reqStatus, reqError)
 		return
 	}
-	content := strings.TrimSpace(strings.ReplaceAll(req.Content, "\x00", ""))
-	if content == "" || utf8.RuneCountInString(content) > docCommentMaxContent {
-		writeError(w, http.StatusBadRequest, "content must be 1 to 20000 characters")
-		return
-	}
-
 	params := db.CreateDocCommentParams{
 		ID: dbid.NewV7(), WorkspaceID: wsUUID, DocID: doc.ID, Content: content,
 	}
 	var root db.DocComment
+	var replyTo *db.DocComment
 	if req.ParentID != nil {
 		parentUUID, ok := parseUUIDOrBadRequest(w, *req.ParentID, "parent_id")
 		if !ok {
 			return
 		}
-		parent, err := h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: parentUUID, DocID: doc.ID, WorkspaceID: wsUUID})
+		parent, err := qtx.GetDocComment(ctx, db.GetDocCommentParams{ID: parentUUID, DocID: doc.ID, WorkspaceID: wsUUID})
 		if err != nil {
 			if isNotFound(err) {
 				writeError(w, http.StatusBadRequest, "parent comment not found")
@@ -139,9 +161,12 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		// One level of replies: answering a reply joins its discussion.
+		// One level of replies: answering a reply joins its discussion. The
+		// comment answered still decides which agent a plain reply is for.
+		answered := parent
+		replyTo = &answered
 		if parent.ParentID.Valid {
-			parent, err = h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: parent.ParentID, DocID: doc.ID, WorkspaceID: wsUUID})
+			parent, err = qtx.GetDocComment(ctx, db.GetDocCommentParams{ID: parent.ParentID, DocID: doc.ID, WorkspaceID: wsUUID})
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "parent comment not found")
 				return
@@ -160,95 +185,35 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		params.AnchorSuffix = firstRunes(strings.ReplaceAll(req.AnchorSuffix, "\x00", ""), docCommentMaxContext)
 	}
 
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	params.AuthorType = actorType
 	params.AuthorID = parseUUID(actorID)
-	comment, err := h.Queries.CreateDocComment(r.Context(), params)
+	params.SourceTaskID = sourceTaskID
+	comment, err := qtx.CreateDocComment(ctx, params)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create comment")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
 	if !params.ParentID.Valid {
 		root = comment
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
-	h.notifyDocComment(r.Context(), doc, root, comment, actorType, actorID)
+	service.NotifyDocComment(r.Context(), h.Queries, h.Bus, doc, root, comment, actorType, actorID)
+	h.triggerDocCommentAgents(r, doc, root, replyTo, comment, actorType, actorID)
 	writeJSON(w, http.StatusCreated, docCommentToResponse(comment))
 }
 
-// notifyDocComment tells the members a new comment is for: everyone it
-// @mentions, and everyone who already wrote in the discussion. The author and
-// guests are never notified, and a member gets one item even when both apply.
-func (h *Handler) notifyDocComment(ctx context.Context, doc db.Doc, root, comment db.DocComment, actorType, actorID string) {
-	author := uuidToString(comment.AuthorID)
-	mentioned := map[string]bool{}
-	for _, m := range util.ParseMentions(comment.Content) {
-		if m.Type == "member" && m.ID != author {
-			mentioned[m.ID] = true
-		}
-	}
-	participants := map[string]bool{}
-	if ids, err := h.Queries.ListDocThreadParticipants(ctx, db.ListDocThreadParticipantsParams{
-		WorkspaceID: doc.WorkspaceID, DocID: doc.ID, RootID: root.ID,
-	}); err == nil {
-		for _, id := range ids {
-			if s := uuidToString(id); s != author && !mentioned[s] {
-				participants[s] = true
-			}
-		}
-	}
-	details, _ := json.Marshal(map[string]string{
-		"doc_id":     uuidToString(doc.ID),
-		"thread_id":  uuidToString(root.ID),
-		"comment_id": uuidToString(comment.ID),
-		"quote":      firstRunes(root.AnchorQuote, 200),
-	})
-	body := firstRunes(comment.Content, 500)
-	deliver := func(recipient, kind string) {
-		recipientUUID, err := util.ParseUUID(recipient)
-		if err != nil {
-			return
-		}
-		// Docs are closed to guests (and to anyone outside the workspace), so
-		// a notification carrying the doc's title and text must not reach them.
-		member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-			UserID: recipientUUID, WorkspaceID: doc.WorkspaceID,
-		})
-		if err != nil || projectaccess.IsGuestRole(member.Role) {
-			return
-		}
-		if _, _, err := inbox.Deliver(ctx, h.Queries, h.Bus, inbox.Notification{Params: db.CreateInboxItemParams{
-			ID:            dbid.NewV7(),
-			WorkspaceID:   doc.WorkspaceID,
-			RecipientType: "member",
-			RecipientID:   recipientUUID,
-			Type:          kind,
-			Severity:      "info",
-			Title:         doc.Title,
-			Body:          pgtype.Text{String: body, Valid: true},
-			ActorType:     pgtype.Text{String: actorType, Valid: true},
-			ActorID:       parseUUID(actorID),
-			Details:       details,
-		}}); err != nil {
-			slog.Warn("doc comment notification failed", "doc_id", uuidToString(doc.ID), "recipient_id", recipient, "error", err)
-		}
-	}
-	for id := range mentioned {
-		deliver(id, inboxTypeDocMentioned)
-	}
-	for id := range participants {
-		deliver(id, inboxTypeDocComment)
-	}
-}
-
-func (h *Handler) loadDocComment(w http.ResponseWriter, r *http.Request, doc db.Doc) (db.DocComment, bool) {
+func (h *Handler) loadDocComment(w http.ResponseWriter, r *http.Request, q *db.Queries, doc db.Doc) (db.DocComment, bool) {
 	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "docCommentId"), "comment id")
 	if !ok {
 		return db.DocComment{}, false
 	}
-	comment, err := h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: commentUUID, DocID: doc.ID, WorkspaceID: doc.WorkspaceID})
+	comment, err := q.GetDocComment(r.Context(), db.GetDocCommentParams{ID: commentUUID, DocID: doc.ID, WorkspaceID: doc.WorkspaceID})
 	if err != nil {
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "comment not found")
@@ -265,11 +230,22 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
+	// Read pool data before the transaction; see CreateDocComment.
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	viewer := h.docViewerID(r)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to update comment")
 	if !ok {
 		return
 	}
-	comment, ok := h.loadDocComment(w, r, doc)
+	comment, ok := h.loadDocComment(w, r, qtx, doc)
 	if !ok {
 		return
 	}
@@ -277,19 +253,22 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "only a discussion's first comment can be resolved")
 		return
 	}
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	params := db.SetDocCommentResolutionParams{ID: comment.ID, DocID: doc.ID, WorkspaceID: wsUUID}
 	if resolve {
 		params.ResolvedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
 		params.ResolvedByType = pgtype.Text{String: actorType, Valid: true}
 		params.ResolvedByID = parseUUID(actorID)
 	}
-	updated, err := h.Queries.SetDocCommentResolution(r.Context(), params)
+	updated, err := qtx.SetDocCommentResolution(ctx, params)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update comment")
+		return
+	}
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(updated.ID),
 	})
 	writeJSON(w, http.StatusOK, docCommentToResponse(updated))
@@ -310,26 +289,47 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
-	if !ok {
-		return
-	}
-	comment, ok := h.loadDocComment(w, r, doc)
-	if !ok {
-		return
-	}
+	// Read pool data before the transaction; see CreateDocComment.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	viewer := h.docViewerID(r)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to delete comment")
+	if !ok {
+		return
+	}
+	comment, ok := h.loadDocComment(w, r, qtx, doc)
+	if !ok {
+		return
+	}
 	if comment.AuthorType != actorType || uuidToString(comment.AuthorID) != actorID {
 		writeError(w, http.StatusForbidden, "only the author can delete a comment")
 		return
 	}
-	if err := h.Queries.DeleteDocCommentThread(r.Context(), db.DeleteDocCommentThreadParams{
+	if err := qtx.DeleteDocCommentThread(ctx, db.DeleteDocCommentThreadParams{
 		WorkspaceID: wsUUID, DocID: doc.ID, ID: comment.ID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete comment")
 		return
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	// Runs answering a deleted discussion have nothing left to answer. A run
+	// triggered by a deleted reply still has the discussion to read.
+	if !comment.ParentID.Valid {
+		if err := h.TaskService.CancelTasksForDocThread(r.Context(), doc.ID, comment.ID); err != nil {
+			slog.Warn("delete doc discussion: cancel runs failed", "doc_id", uuidToString(doc.ID), "thread_id", uuidToString(comment.ID), "error", err)
+		}
+	}
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
 	w.WriteHeader(http.StatusNoContent)

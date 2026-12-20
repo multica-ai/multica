@@ -16,6 +16,7 @@ import type {
   ListIssuesResponse,
 } from "../types";
 import { findIssueLocation, removeIssueFromBuckets } from "./cache-helpers";
+import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import { issueKeys } from "./queries";
 import { useRecentIssuesStore } from "./stores/recent-issues-store";
 
@@ -173,7 +174,6 @@ export function invalidateIssueScopedCaches(
   issueId: string,
 ) {
   qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
-  qc.invalidateQueries({ queryKey: issueKeys.reactions(issueId) });
   qc.invalidateQueries({ queryKey: issueKeys.subscribers(issueId) });
   qc.invalidateQueries({ queryKey: issueKeys.usage(issueId) });
   qc.invalidateQueries({ queryKey: issueKeys.attachments(issueId) });
@@ -194,7 +194,6 @@ export function cleanupDeletedIssueCaches(
 
   qc.removeQueries({ queryKey: issueKeys.detail(wsId, issueId) });
   qc.removeQueries({ queryKey: issueKeys.timeline(issueId) });
-  qc.removeQueries({ queryKey: issueKeys.reactions(issueId) });
   qc.removeQueries({ queryKey: issueKeys.subscribers(issueId) });
   qc.removeQueries({ queryKey: issueKeys.usage(issueId) });
   qc.removeQueries({ queryKey: issueKeys.attachments(issueId) });
@@ -206,12 +205,12 @@ export function cleanupDeletedIssueCaches(
   qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
+  refreshIssueTableQueries(qc, wsId);
   // Project Gantt cache lives outside `myAll`, so it needs an explicit
   // refresh when an issue is removed — the deleted row may have been a
   // scheduled bar visible right now.
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+  refreshSidebarIssueQueries(qc, wsId);
   invalidateDeletedIssueDependentCaches(qc, wsId);
 
   // Recent Issues store persists to localStorage and survives reloads, so a

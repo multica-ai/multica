@@ -32,6 +32,7 @@ interface SummaryFixture {
   availableActions: AvailableActions;
   entitlement?: { plan: string };
   autopilotAddon?: { purchasedRuns: number } | null;
+  trial?: { state: string } | null;
 }
 
 const mockPush = vi.hoisted(() => vi.fn());
@@ -80,7 +81,7 @@ vi.mock("@multica/core/billing", () => ({
 
 vi.mock("../billing/autopilot-addon-dialog", () => ({
   AutopilotAddonDialog: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog" aria-label="Buy more automation runs" /> : null,
+    open ? <div role="dialog" aria-label="Buy more autopilot runs" /> : null,
 }));
 
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
@@ -206,7 +207,7 @@ describe("LimitRecoveryDialog", () => {
     expect(queryRecoveryDialog()).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Checking the billing actions available for this workspace…",
+        "Checking the billing actions available for this workspace...",
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
@@ -248,6 +249,9 @@ describe("LimitRecoveryDialog", () => {
     renderPrompt({ layered: true });
     const user = await openPrompt();
 
+    await waitFor(() =>
+      expect(queryRecoveryDialog()).toContainElement(document.activeElement as HTMLElement | null),
+    );
     await user.keyboard("{Escape}");
 
     await waitFor(() => expect(queryRecoveryDialog()).not.toBeInTheDocument());
@@ -321,6 +325,36 @@ describe("LimitRecoveryDialog", () => {
 
     expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=billing");
     await waitFor(() => expect(queryRecoveryDialog()).not.toBeInTheDocument());
+  });
+
+  it("tells a trial manager that subscribing resumes runs, not to upgrade to Pro", async () => {
+    summaryState.value = {
+      availableActions: actions({ checkout: true }),
+      trial: { state: "active" },
+    };
+    renderPrompt();
+    const user = await openPrompt();
+
+    expect(
+      await screen.findByText(
+        "Subscribing restarts this month's allowance, so autopilot runs resume right away. Or wait for the allowance to reset.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upgrade to Pro" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+    expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=billing");
+  });
+
+  it("asks a trial member's admin to subscribe", async () => {
+    summaryState.value = { availableActions: actions(), trial: { state: "active" } };
+    renderPrompt();
+    await openPrompt();
+
+    expect(
+      await screen.findByText(
+        "Ask a workspace owner or admin to subscribe — that restarts this month's allowance. Or wait for the allowance to reset.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("opens Billing Portal for a past-due manager authorized for portal", async () => {
@@ -446,7 +480,7 @@ describe("LimitRecoveryDialog", () => {
     await user.click(screen.getByRole("button", { name: "Buy more runs" }));
     await waitFor(() => expect(queryRecoveryDialog()).not.toBeInTheDocument());
     expect(
-      screen.getByRole("dialog", { name: "Buy more automation runs" }),
+      screen.getByRole("dialog", { name: "Buy more autopilot runs" }),
     ).toBeInTheDocument();
   });
 

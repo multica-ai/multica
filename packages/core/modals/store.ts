@@ -11,12 +11,17 @@ type ModalType =
   | "issue-set-parent"
   | "issue-mark-duplicate"
   | "issue-add-child"
+  | "issue-add-blocker"
+  | "issue-add-blocking"
   | "project-add-issue"
   | "project-rename"
   | "issue-rename"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "inbox-snooze"
   | "issue-workflow-handoff"
+  | "keyboard-shortcuts"
+  | "theme-store"
   | null;
 
 // Each reason is a Cloud-enforced limit whose recovery dialog offers billing

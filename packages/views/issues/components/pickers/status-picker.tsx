@@ -29,6 +29,7 @@ export function StatusPicker({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   align,
+  side,
   onMarkDuplicate,
   isDuplicate,
   projectId,
@@ -42,7 +43,10 @@ export function StatusPicker({
    * status.
    */
   status: IssueStatus | null;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement;
   /** Hover tooltip naming the property; hidden while the picker is open. */
@@ -50,6 +54,7 @@ export function StatusPicker({
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   align?: "start" | "center" | "end";
+  side?: React.ComponentProps<typeof PropertyPicker>["side"];
   /**
    * Adds the "Mark as duplicate" action. It is an action, not a status: it
    * opens a picker for the original and only writes once one is chosen. Pass
@@ -87,7 +92,7 @@ export function StatusPicker({
   // detail, table, board batch toolbar, create-issue modal), so the provider
   // is guaranteed here.
   const wsId = useWorkspaceId();
-  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
+  const { categoryOf, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
 
   // The project workflow's steps, or the catalog in canonical category order
@@ -143,6 +148,7 @@ export function StatusPicker({
       }}
       width={workflow ? "w-60" : "w-52"}
       align={align}
+      side={side}
       triggerRender={triggerRender}
       tooltip={tooltip}
       searchable={searchable}
@@ -165,44 +171,69 @@ export function StatusPicker({
         ) : null)
       }
     >
-      {options.map((option) => (
-        <PickerItem
-          key={option.key}
-          selected={option.key === status}
-          hoverClassName={STATUS_CONFIG[option.category].hoverBg}
-          onClick={() => {
-            setOpen(false);
-            setQuery("");
-            if (workflow && issue && option.key !== status && stepHandsOff(workflowStep(workflow, option.key))) {
-              setPendingStatus(option.key);
-              return;
-            }
-            onUpdate({ status: option.key });
-          }}
-        >
-          <StatusIcon
-            status={option.key}
-            category={option.category}
-            color={option.color}
-            icon={option.icon}
-            className="h-3.5 w-3.5"
-          />
-          <span className="min-w-12 truncate">{option.label}</span>
-          {workflow && option.key !== status && (
-            <StepHandoffHint step={workflowStep(workflow, option.key)} project={project} />
-          )}
-        </PickerItem>
-      ))}
+      {options.map((option) => {
+        const step = workflow ? workflowStep(workflow, option.key) : undefined;
+        const showsHandoff = Boolean(workflow && option.key !== status && stepHandsOff(step));
+        const parkedOption = isParked(option.key);
+        return (
+          <PickerItem
+            key={option.key}
+            selected={option.key === status}
+            hoverClassName={STATUS_CONFIG[option.category].hoverBg}
+            onClick={() => {
+              setOpen(false);
+              setQuery("");
+              if (workflow && issue && option.key !== status && stepHandsOff(step)) {
+                setPendingStatus(option.key);
+                return;
+              }
+              onUpdate({ status: option.key });
+            }}
+          >
+            <StatusIcon
+              status={option.key}
+              category={option.category}
+              color={option.color}
+              icon={option.icon}
+              className="h-3.5 w-3.5"
+            />
+            <span className="min-w-12 truncate">{option.label}</span>
+            {workflow && option.key !== status && (
+              <StepHandoffHint step={step} project={project} />
+            )}
+            {!showsHandoff && parkedOption && (
+              <span className="ml-auto shrink-0 pl-2 text-micro text-muted-foreground">
+                {t(($) => $.parked_status.picker_hint)}
+              </span>
+            )}
+          </PickerItem>
+        );
+      })}
     </PropertyPicker>
     {workflow && issue && (
       <WorkflowHandoffConfirmDialog
         issue={pendingStatus ? issue : null}
         toStatus={pendingStatus ?? ""}
+        allowSuppressRun
         onCancel={() => setPendingStatus(null)}
-        onConfirm={({ stopPreviousRuns }) => {
+        onNoHandoff={() => {
           const next = pendingStatus;
           setPendingStatus(null);
-          if (next) onUpdate({ status: next, ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}) });
+          if (next) onUpdate({ status: next });
+        }}
+        onConfirm={({ stopPreviousRuns, suppressRun }) => {
+          const next = pendingStatus;
+          setPendingStatus(null);
+          if (next) {
+            onUpdate(
+              {
+                status: next,
+                ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
+                ...(suppressRun ? { suppress_run: true } : {}),
+              },
+              { skipRunConfirm: true },
+            );
+          }
         }}
       />
     )}

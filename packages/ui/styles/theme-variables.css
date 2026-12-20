@@ -27,6 +27,9 @@
     --radius-board-column: var(--board-column-radius, calc(var(--radius) * 1.5));
     --radius-board-card: var(--board-card-radius, var(--radius));
 
+    --shadow-page: var(--page-shadow, var(--surface-shadow));
+    --shadow-board-card: var(--board-card-shadow, var(--surface-shadow));
+
     --color-page-border: var(--page-border-color, var(--surface-border));
     --color-floating-border: var(--floating-border-color, color-mix(in oklab, var(--surface-border), var(--foreground) 6%));
     --color-menu-item-hover: var(--menu-item-hover-background, var(--accent));

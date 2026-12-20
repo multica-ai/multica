@@ -55,7 +55,7 @@ func (p *Patcher) patchMediaReplyCard(ctx context.Context, creds InstallationCre
 		return errors.New("invalid uploaded image key")
 	}
 	images := append(append([]uploadedCardImage(nil), card.images...), uploadedCardImage{uuidString(row.ID), row.Url, row.Filename, key})
-	body, err := markdownCardJSON(mixedMediaMarkdown(card.markdown, images), "")
+	body, err := markdownCardContent(card.markdown, "", images)
 	if err != nil {
 		return err
 	}
@@ -105,12 +105,16 @@ func (p imageSpanParser) CloseBlock(parent ast.Node, reader text.Reader, pc pars
 	p.InlineParser.(parser.CloseBlocker).CloseBlock(parent, reader, pc)
 }
 
-func mixedMediaMarkdown(markdown string, images []uploadedCardImage) string {
+// newImageSpanParser parses Markdown with image nodes carrying source_end.
+func newImageSpanParser() parser.Parser {
 	inlines := parser.DefaultInlineParsers()
 	inlines[1].Value = imageSpanParser{parser.NewLinkParser()}
-	p := parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...), parser.WithInlineParsers(inlines...), parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...))
+	return parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...), parser.WithInlineParsers(inlines...), parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...))
+}
+
+func mixedMediaMarkdown(markdown string, images []uploadedCardImage) string {
 	source := []byte(markdown)
-	doc := p.Parse(text.NewReader(source))
+	doc := newImageSpanParser().Parse(text.NewReader(source))
 	var out strings.Builder
 	last := 0
 	used := map[string]bool{}

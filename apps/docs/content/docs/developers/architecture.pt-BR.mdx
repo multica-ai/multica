@@ -1,0 +1,131 @@
+---
+title: Arquitetura do projeto
+description: Entenda como os clientes, o serviço em Go, o daemon de execução e os pacotes compartilhados de frontend do Multica trabalham juntos.
+---
+
+O Multica é composto por um backend em Go, múltiplos clientes e um daemon que roda nos computadores de execução. O PostgreSQL armazena os dados de colaboração; o daemon reivindica tarefas internas e aciona as ferramentas locais de código com IA.
+
+Esta página voltada à implementação usa **task** para o agendador interno, a API e a entidade de banco de dados por trás de uma **Execução** do produto. A interface e a documentação do produto chamam isso de Execução; identificadores como `TaskService` e `task_id` permanecem inalterados por compatibilidade.
+
+```text
+Web / Desktop / Mobile / CLI
+             │
+       HTTP + WebSocket
+             │
+      Go API ───────── PostgreSQL
+             │
+      daemon WebSocket
+             │
+     daemon local ─── ferramentas de código com IA
+```
+
+Para uma explicação voltada ao produto, consulte [Como o Multica funciona](/how-multica-works). Esta página foca em como o código está organizado em camadas.
+
+## Estrutura do repositório
+
+| Diretório | Responsabilidade | Principais tecnologias |
+| --- | --- | --- |
+| `server/` | API, agendamento de tasks, autenticação, integrações, CLI e daemon | Go, Chi, sqlc, gorilla/websocket |
+| `apps/web/` | Cliente web no navegador e landing page | Next.js App Router |
+| `apps/desktop/` | Cliente Desktop e gerenciamento de processos locais | Electron, electron-vite |
+| `apps/mobile/` | Cliente iOS independente | Expo, React Native |
+| `apps/docs/` | Site de documentação multilíngue | Next.js, Fumadocs |
+| `packages/core/` | Cliente de API, tipos, queries, mutations e lógica de negócios independente de plataforma | TanStack Query, Zustand |
+| `packages/ui/` | Componentes base de interface sem lógica de negócios | shadcn, Base UI |
+| `packages/views/` | Páginas e componentes de negócios compartilhados entre Web e Desktop | React |
+| `packages/tsconfig/`, `packages/eslint-config/` | Configurações compartilhadas de ferramentas | TypeScript, ESLint |
+
+Os pacotes compartilhados exportam diretamente os arquivos-fonte `.ts` e `.tsx` e são compilados pelos aplicativos consumidores. A direção de dependência é `views → core + ui`; `core` e `ui` não dependem um do outro.
+
+## Compartilhamento de código entre Web e Desktop
+
+Web e Desktop compartilham três camadas:
+
+1. `packages/core` lida com APIs, cache, permissões e estado independente de plataforma.
+2. `packages/ui` fornece os componentes fundamentais de interface.
+3. `packages/views` compõe as páginas de negócios.
+
+Recursos específicos de plataforma, como roteamento, cookies e IPC do Electron, ficam na camada do aplicativo. Páginas compartilhadas navegam por meio de `NavigationAdapter` e não importam `next/*` nem `react-router-dom` diretamente.
+
+Por exemplo, um recurso de tarefas necessário tanto na Web quanto no Desktop normalmente envolve:
+
+```text
+packages/core/issues/      queries, mutations e atualizações de cache
+packages/views/issues/     páginas e componentes de negócios
+apps/web/platform/         adaptador de roteamento Next.js
+apps/desktop/.../platform/ adaptador de roteamento Electron
+```
+
+O Mobile não reutiliza essas páginas React. Ele pode importar tipos e funções puras de `@multica/core`, mas é dono de sua própria interface, chaves de query, estado, assinaturas em tempo real e processo de publicação.
+
+## Estado no frontend
+
+Dados do servidor e estado do cliente são gerenciados separadamente:
+
+- **TanStack Query** gerencia dados do servidor, como tarefas, agentes, membros e itens da caixa de entrada.
+- **Zustand** gerencia estado do cliente, como filtros, rascunhos, diálogos e layout.
+- O espaço de trabalho atual é orientado pela rota e é espelhado na camada de plataforma apenas onde requisições, namespaces persistidos ou reconexões exigem isso.
+- O React Context carrega apenas infraestrutura de plataforma, como o ID do espaço de trabalho e o adaptador de navegação.
+
+Eventos WebSocket devem atualizar ou invalidar o cache do TanStack Query. Não copie objetos do servidor para o Zustand. Mutations que navegam, como criar, excluir ou sair de um espaço de trabalho, devem aguardar a confirmação do servidor antes de limpar o estado local.
+
+As respostas da API são validadas com schemas zod na fronteira de `packages/core/api/`. Um cliente Desktop instalado pode se conectar a um backend mais recente, portanto o JSON recebido pela rede nunca deve receber cast direto para um tipo TypeScript.
+
+## Camadas do backend
+
+Os principais pontos de entrada ficam em `server/cmd/`:
+
+| Ponto de entrada | Finalidade |
+| --- | --- |
+| `server` | Inicia a API HTTP, serviços WebSocket, agendador e workers de integração |
+| `multica` | CLI e daemon local |
+| `migrate` | Executa migrações de banco de dados |
+| `backfill_*` | Ferramentas de preenchimento retroativo de dados para versões específicas |
+
+As requisições geralmente fluem nesta direção:
+
+```text
+router → middleware → handler → service → sqlc query → PostgreSQL
+```
+
+- `internal/middleware/` cuida de autenticação, espaço de trabalho e fronteiras de requisição.
+- `internal/handler/` interpreta a entrada HTTP e produz as respostas.
+- `internal/service/` concentra fluxos de negócios entre múltiplas consultas e transações.
+- `pkg/db/queries/` contém SQL escrito à mão.
+- `pkg/db/generated/` é gerado pelo sqlc e não deve ser editado diretamente.
+- `internal/integrations/` processa eventos externos do GitHub, Slack, Feishu e outros serviços.
+- `internal/storage/` gerencia anexos locais e em S3.
+
+O PostgreSQL é a fonte de verdade para os dados de negócios. O Redis é opcional e é usado para eventos em tempo real entre instâncias, cache ou coordenação temporária. Sem Redis, um ambiente de desenvolvimento de instância única usa implementações em processo.
+
+## Conexões em tempo real
+
+O Multica possui dois caminhos WebSocket distintos:
+
+- `internal/realtime/` envia atualizações de tarefas, comentários, caixa de entrada e outras mudanças para os clientes dos usuários.
+- `internal/daemonws/` conecta daemons para acordar runtimes e executar RPC do daemon.
+
+O WebSocket reduz a latência, mas o banco de dados continua sendo o estado final. Os clientes devem recalibrar por meio de queries após reconectar. O daemon também mantém um caminho de polling para que uma desconexão nunca deixe uma task enfileirada presa indefinidamente.
+
+## Fluxo de código de uma execução
+
+1. Um usuário atribui uma tarefa, menciona um agente ou uma automação é disparada.
+2. O `TaskService` cria uma task na fila e notifica o runtime correspondente.
+3. O daemon reivindica a task por meio da API do daemon.
+4. O servidor emite credenciais temporárias vinculadas à task e ao agente.
+5. O daemon prepara um diretório local e invoca o backend do provedor correspondente em `pkg/agent`.
+6. A ferramenta roda localmente enquanto o daemon envia progresso, mensagens e o status final.
+7. O servidor atualiza a task e a tarefa e, em seguida, atualiza os clientes via eventos em tempo real.
+
+A camada de adaptadores de provedor normaliza inicialização, eventos em streaming, cancelamento e dados de uso entre as ferramentas de código com IA, enquanto o daemon continua responsável pelos diretórios e sessões locais.
+
+## Fronteiras entre múltiplos espaços de trabalho
+
+Consultas de negócios devem ter escopo por `workspace_id`, e a associação ao espaço de trabalho é verificada antes de uma requisição entrar em uma rota de espaço de trabalho. `X-Workspace-ID` seleciona o espaço de trabalho atual, mas não substitui verificações de autorização.
+
+O responsável de uma tarefa é polimórfico e pode apontar para um membro, um agente ou um squad. Novas consultas, chaves de cache e eventos em tempo real devem preservar tanto o espaço de trabalho quanto o tipo de responsável, em vez de presumir que o ID de um recurso seja um contexto globalmente único.
+
+## Próximos passos
+
+- [Contribuindo](/developers/contributing) — Ambientes locais, worktrees e onde ficam os testes.
+- [Convenções de desenvolvimento](/developers/conventions) — Contratos do repositório para nomenclatura, terminologia e textos em chinês.

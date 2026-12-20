@@ -18,7 +18,8 @@ import {
  * registry checks. On top of what import enforces (the manifest and the CSS
  * sanitizer), it reports what import lets through but a theme should not
  * do: set variables that are not public, name generic families in Latin
- * font stacks, or paint text without enough contrast. Contrast is measured
+ * font stacks, paint text without enough contrast, or highlight popover rows
+ * with an --accent the popover hides. Contrast is measured
  * with the options at their defaults, then once per other value of each
  * `select` and `toggle` with the rest at their defaults. With a backdrop,
  * the frame and the page are measured as the glass the app paints over
@@ -69,6 +70,12 @@ export interface ThemeCheckReport {
 
 const TEXT = 4.5;
 const NON_TEXT = 3;
+/**
+ * Popover lists mark the selected and hovered row with --accent on --popover.
+ * The built-in themes keep it 1.09:1 or more off the popover; below this the
+ * row is hard to tell from the rest.
+ */
+const POPOVER_HIGHLIGHT = 1.05;
 
 /** Surfaces text is painted on; borders and inputs are left out. */
 const BACKGROUNDS = [
@@ -500,7 +507,7 @@ function measureContrast(
   chosen: ThemeOptionValues | undefined,
   base: BasePalette,
   variant: ContrastVariant | undefined,
-): { results: ContrastCheck[]; unresolved: Set<string>; backdrop: Map<string, ThemeCheckIssue["level"]> } {
+): { results: ContrastCheck[]; unresolved: Set<string>; notices: Map<string, ThemeCheckIssue["level"]> } {
   // The cascade on <html>, per mode: the base tokens (`:root` and `.dark`),
   // then the theme's root and mode rules by specificity and order.
   const cascade = {
@@ -553,7 +560,7 @@ function measureContrast(
   const options = theme ? themeOptionVariables(theme, chosen) : { light: {}, dark: {} };
   const results: ContrastCheck[] = [];
   const unresolved = new Set<string>();
-  const backdrop = new Map<string, ThemeCheckIssue["level"]>();
+  const notices = new Map<string, ThemeCheckIssue["level"]>();
   const read = new Set<string>();
 
   for (const m of ["light", "dark"] as const) {
@@ -566,10 +573,10 @@ function measureContrast(
       const fill = inFrame ? fills.get(name) : undefined;
       return fill && surface.get(name) === palette.get(name) ? { color: fill } : resolveColor(surface, name);
     };
-    if (glassed && "error" in glassed) backdrop.set(`Backdrop, ${m} mode: ${glassed.error}`, "error");
+    if (glassed && "error" in glassed) notices.set(`Backdrop, ${m} mode: ${glassed.error}`, "error");
     if (glassed && "unresolved" in glassed) unresolved.add(`${m}: the backdrop's glass, because ${glassed.unresolved}`);
     if (glassed && "solid" in glassed && glassed.solid) {
-      backdrop.set(
+      notices.set(
         `Backdrop, ${m} mode: --glass-opacity and --frame-glass-opacity are 100%, so the frame and the page cover the backdrop completely.`,
         "warning",
       );
@@ -692,6 +699,21 @@ function measureContrast(
     const chipFill = popover.has("--display-chip-pressed-background") ? "--display-chip-pressed-background" : "--input";
     measure("display chip", popover, chipText, [chipFill], TEXT, { under: "--surface-raised", portal: true });
 
+    // Popover lists (pickers, search, editor suggestions) highlight the selected
+    // and hovered row with --accent on the popover's own fill.
+    const highlight = resolveColor(popover, "--accent");
+    const popoverFill = resolveColor(popover, "--popover");
+    if ("color" in highlight && "color" in popoverFill && popoverFill.color.a === 1) {
+      const row = highlight.color.a < 1 ? paintOver(highlight.color, popoverFill.color) : highlight.color;
+      const ratio = contrastRatio(row, popoverFill.color);
+      if (ratio < POPOVER_HIGHLIGHT) {
+        notices.set(
+          `Popover highlight, ${m} mode: --accent is ${ratio.toFixed(2)}:1 against --popover, so the selected row in pickers and search is hard to see. Keep --accent a step off --popover, the way the built-in themes set it with --surface-hover above --surface-raised.`,
+          "warning",
+        );
+      }
+    }
+
     // A label paints its slot's colour behind --label-chip-color. When that is
     // unset the app picks dark or light text by the colour as picked, and every
     // slot holds both light and dark picks, so either text can land on it: the
@@ -716,7 +738,7 @@ function measureContrast(
   for (const [name, where] of unmodelled) {
     if (read.has(name)) unresolved.add(`${where}, which the check does not follow`);
   }
-  return { results, unresolved, backdrop };
+  return { results, unresolved, notices };
 }
 
 const pairKey = (c: ContrastCheck) => `${c.mode} ${c.area} ${c.foreground} ${c.background}`;
@@ -755,7 +777,7 @@ function checkContrast(
   const parsed = rules(clean);
   const defaults = measureContrast(clean, parsed, theme, undefined, base, undefined);
   reportFailing(defaults.results, issues);
-  for (const [message, level] of defaults.backdrop) issues.push({ level, message });
+  for (const [message, level] of defaults.notices) issues.push({ level, message });
   const failingByDefault = new Set(defaults.results.filter((c) => c.ratio < c.required).map(pairKey));
   const results = [...defaults.results];
   const unresolvedWith = new Map<string, string[]>();
@@ -763,8 +785,8 @@ function checkContrast(
     const run = measureContrast(clean, parsed, theme, chosen, base, variant);
     results.push(...run.results);
     reportFailing(run.results.filter((c) => !failingByDefault.has(pairKey(c))), issues);
-    for (const [message, level] of run.backdrop) {
-      if (!defaults.backdrop.has(message)) issues.push({ level, message: `${message} (${variant.label})` });
+    for (const [message, level] of run.notices) {
+      if (!defaults.notices.has(message)) issues.push({ level, message: `${message} (${variant.label})` });
     }
     for (const reason of run.unresolved) {
       if (!defaults.unresolved.has(reason)) unresolvedWith.set(reason, [...(unresolvedWith.get(reason) ?? []), variant.label]);

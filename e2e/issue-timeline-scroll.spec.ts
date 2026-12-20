@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { createTestApi, loginAsDefault } from "./helpers";
+import { hashSource } from "../packages/views/editor/utils/source-hash";
 
 async function readingPosition(page: Page, commentId?: string) {
   return page.evaluate((id) => {
@@ -19,6 +20,64 @@ async function readingPosition(page: Page, commentId?: string) {
     };
   }, commentId);
 }
+
+test("a preview finishing above the reader compensates only once in a long timeline", async ({
+  page, baseURL,
+}) => {
+  test.setTimeout(60_000);
+  const api = await createTestApi();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const slug = await loginAsDefault(page);
+    const issue = await api.createIssue("Delayed preview in a long timeline");
+    const paragraph = "Each row contains text that wraps over several lines. ".repeat(7);
+    for (let i = 0; i < 13; i++) await api.createComment(issue.id, `Context ${i}\n\n${paragraph}`);
+    // Block parsing until the reader is past the preview. The cached 280px
+    // body then shrinks to 126px, the same path as a short cold Mermaid.
+    const html = `<style>body{margin:0}</style>
+<script src="${baseURL}/delayed-preview.js"></script>
+<main style="height:126px">Loaded</main>`;
+    const preview = await api.createComment(issue.id, ["```html", html, "```"].join("\n"));
+    const target = await api.createComment(issue.id, `Keep this paragraph in view.\n\n${paragraph}`);
+    for (let i = 0; i < 14; i++) await api.createComment(issue.id, `Follow-up ${i}\n\n${paragraph}`);
+    await page.addInitScript((hash) => {
+      if (window === top) sessionStorage.setItem("multica:html-block:height:" + hash, "280");
+    }, hashSource(html));
+    await page.route("**/delayed-preview.js", async (route) => {
+      await pending;
+      await route.fulfill({ contentType: "text/javascript", body: "void 0" });
+    });
+    await page.goto(`/${slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const root = page.locator('[data-tab-scroll-root^="main:"]').first();
+    const shell = page.locator(`#comment-${preview.id} [data-rich-block-shell]`);
+    await expect(page.getByText("Context 0", { exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await root.evaluate((el) => { el.scrollTop = (el.scrollHeight - el.clientHeight) / 2; });
+    await expect(shell).toHaveCSS("min-height", "318px");
+    await page.locator(`#comment-${target.id}`).evaluate((el) =>
+      el.scrollIntoView({ block: "start", behavior: "instant" }),
+    );
+    // Virtuoso only compensates on an upward scroll with item zero unmounted.
+    await root.evaluate((el) => { el.scrollTop -= 12; });
+    await page.waitForTimeout(200);
+    const first = root.locator("[data-item-index]").first();
+    expect(Number(await first.getAttribute("data-index"))).toBeGreaterThan(0);
+    const before = await readingPosition(page, target.id);
+    expect(before?.visible).toBe(true);
+    const height = await root.evaluate((el) => el.scrollHeight);
+    finish();
+    await expect(shell).toHaveCSS("height", "164px");
+    // Wait for the list to process the change, not just the React commit.
+    await expect.poll(() => root.evaluate((el) => el.scrollHeight)).toBeLessThan(height);
+    const after = await readingPosition(page, target.id);
+    expect(Math.abs(after!.offset - before!.offset)).toBeLessThan(1);
+  } finally {
+    finish();
+    await api.cleanup();
+  }
+});
 
 test("Inbox restores the current reply after leaving a virtualized long thread", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
@@ -48,13 +107,32 @@ test("Inbox restores the current reply after leaving a virtualized long thread",
     await notification.click();
     const target = page.locator(`#comment-${targetId}`);
     await expect(target).toBeVisible();
-    await expect.poll(() => readingPosition(page, targetId).then((p) => p?.mounted)).toBe(true);
-    await expect.poll(() => readingPosition(page, targetId).then((p) => p?.visible)).toBe(true);
-    const before = (await readingPosition(page, targetId))!;
+    const waitForSettledPosition = async (commentId?: string) => {
+      let last: { id: string; offset: number } | null = null;
+      let stable = 0;
+      await expect.poll(async () => {
+        const current = await readingPosition(page, commentId);
+        if (!current?.mounted || !current.visible) {
+          last = null;
+          stable = 0;
+          return 0;
+        }
+        if (last && last.id === current.id && Math.abs(current.offset - last.offset) < 2) {
+          stable += 1;
+        } else {
+          stable = 1;
+        }
+        last = { id: current.id, offset: current.offset };
+        return stable;
+      }, { timeout: 10_000, intervals: [100] }).toBeGreaterThanOrEqual(3);
+      return last!;
+    };
+    const before = await waitForSettledPosition(targetId);
 
     const leaveAndReturn = async () => {
       await page.locator(`a[href="/${slug}/issues"]`).first().click();
       await expect(page).toHaveURL((url) => url.pathname === `/${slug}/issues`);
+      await expect(page.getByRole("heading", { name: "All issues" })).toBeVisible();
       await page.goBack();
     };
     const expectRestored = async (position: { id: string; offset: number }) => {
@@ -76,12 +154,13 @@ test("Inbox restores the current reply after leaving a virtualized long thread",
     await container.hover();
     await page.mouse.wheel(0, -1800);
     await expect.poll(async () => (await readingPosition(page))?.id).not.toBe(targetId);
-    const reading = (await readingPosition(page))!;
+    const reading = await waitForSettledPosition();
     expect(reading).not.toBeNull();
     await leaveAndReturn();
     await expectRestored(reading);
     await page.locator(`a[href="/${slug}/issues"]`).first().click();
     await expect(page).toHaveURL((url) => url.pathname === `/${slug}/issues`);
+    await expect(page.getByRole("heading", { name: "All issues" })).toBeVisible();
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.goBack();
     await expectRestored(reading);
@@ -157,14 +236,14 @@ test("scrolling up a virtualized long thread keeps the reading position steady",
     await page.goto(`/${slug}/inbox`);
     await page.getByText(title, { exact: true }).first().click();
     await expect(page.locator(`#comment-${targetId}`)).toBeVisible();
-    await expect.poll(() => readingPosition(page, targetId).then((p) => p?.mounted && p.visible)).toBe(true);
+    await expect.poll(() => readingPosition(page, targetId).then((p) => p?.mounted && p.visible), { timeout: 10_000 }).toBe(true);
     await page.waitForTimeout(1000);
     const fromInbox = await scrollUpShifts(page, 40);
     expect(fromInbox.length).toBeGreaterThan(30);
     expect.soft(fromInbox.filter((s) => Math.abs(s) > 2), `Inbox landing shifts: ${fromInbox}`).toEqual([]);
 
     // 2. Open the issue normally, go to the end of the discussion, read upward.
-    await page.goto(`/${slug}/issues/${mixed.issue.id}`);
+    await page.goto(`/${slug}/issues/${mixed.issue.identifier}`);
     await expect(page.getByText("Long discussion root")).toBeVisible();
     const toEnd = () => page.evaluate(() => {
       const c = document.querySelector<HTMLElement>('[data-tab-scroll-root^="main:"]')!;
