@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -333,6 +333,15 @@ func (s *TaskService) ReassignQueuedIssueTask(
 				})
 				if err != nil {
 					return fmt.Errorf("update issue assignee: %w", err)
+				}
+				// Switching a queued run moves the card, and a card's reviewer pair
+				// moves with its assignee: this is an assign write like any other, so it
+				// arms in the same transaction and a pair that cannot be armed fails the
+				// switch instead of leaving the card watched for the agent it left.
+				if _, err := (&IssueWakeupService{Tasks: s}).ArmContinuationReview(ctx, qtx, ContinuationReviewArmInput{
+					Issue: updated, PrevAssigneeID: liveIssue.AssigneeID,
+				}); err != nil {
+					return fmt.Errorf("arm continuation review: %w", err)
 				}
 				prev := liveIssue
 				result.AssigneeUpdated = true
