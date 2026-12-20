@@ -482,3 +482,109 @@ func TestNothingTheRendererDropsJoinsAKey(t *testing.T) {
 		})
 	}
 }
+
+// Multica's own credentials (mat_, mul_, mdt_, mcn_ + 40 hex chars) are
+// lowercase hex — only two character classes — so isHighEntropyRun does not
+// catch them. And Slack's rotated/refresh/legacy token prefixes (xoxe-, xoxe.,
+// xoxr-, xoxo-, xoxs-) must be masked alongside xoxb-/xoxp-/xoxa-/xapp-.
+//
+// REVERSE VERIFICATION: remove isMulticaToken or the added Slack prefixes from
+// progress_secrets.go and every corresponding subtest fails.
+func TestMulticaAndSlackTokensNeverReachTheBubble(t *testing.T) {
+	t.Parallel()
+	const hex40 = "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		name   string
+		in     string
+		gone   string
+		intact string
+	}{
+		{
+			name:   "bare multica task token",
+			in:     "multica status --header mat_" + hex40 + " --json",
+			gone:   "mat_" + hex40,
+			intact: "--json",
+		},
+		{
+			name:   "bare multica personal access token",
+			in:     "echo mul_" + hex40 + " | pbcopy",
+			gone:   "mul_" + hex40,
+			intact: "pbcopy",
+		},
+		{
+			name:   "bare multica daemon token in url",
+			in:     "curl https://api.example.com/ws?auth=mdt_" + hex40 + "&v=1",
+			gone:   "mdt_" + hex40,
+			intact: "api.example.com",
+		},
+		{
+			name:   "bare multica cloud node token",
+			in:     "connect mcn_" + hex40 + " --region us",
+			gone:   "mcn_" + hex40,
+			intact: "--region us",
+		},
+		{
+			name:   "slack rotated xoxe- token",
+			in:     "curl -H " + "xoxe" + "-1-a1b2c3d4e5f6g7h8i9j0 https://slack.com/api/auth.test",
+			gone:   "xoxe" + "-1-a1b2c3d4e5f6g7h8i9j0",
+			intact: "slack.com/api/auth.test",
+		},
+		{
+			name:   "slack rotated xoxe.xoxp- token",
+			in:     "curl -H " + "xoxe" + ".xoxp-1-a1b2c3d4e5f6g7h8 https://slack.com/api/auth.test",
+			gone:   "xoxe" + ".xoxp-1-a1b2c3d4e5f6g7h8",
+			intact: "slack.com/api/auth.test",
+		},
+		{
+			name:   "slack refresh xoxr- token",
+			in:     "slack-cli refresh " + "xoxr" + "-1-a1b2c3d4e5f6g7h8 --dry-run",
+			gone:   "xoxr" + "-1-a1b2c3d4e5f6g7h8",
+			intact: "--dry-run",
+		},
+		{
+			name:   "slack legacy xoxo- token",
+			in:     "slack-cli check " + "xoxo" + "-1234567890-abcdefghij --verbose",
+			gone:   "xoxo" + "-1234567890-abcdefghij",
+			intact: "--verbose",
+		},
+		{
+			name:   "slack legacy xoxs- token",
+			in:     "slack-cli check " + "xoxs" + "-1234567890-abcdefghij --verbose",
+			gone:   "xoxs" + "-1234567890-abcdefghij",
+			intact: "--verbose",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := safeFragment(tc.in)
+			if strings.Contains(got, tc.gone) {
+				t.Fatalf("the credential reached the bubble: %q", got)
+			}
+			if !strings.Contains(got, tc.intact) {
+				t.Fatalf("the line no longer says what the agent is doing: %q", got)
+			}
+			if !strings.Contains(got, secretMask) {
+				t.Fatalf("the value vanished with no sign it was redacted: %q", got)
+			}
+		})
+	}
+}
+
+// Ordinary identifiers sharing the 4-char Multica prefixes must not be masked:
+// only exact 44-char prefix+40-hex tokens are credentials.
+func TestMulticaLikeIdentifiersSurviveIntact(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{
+		"func mat_multiply(a, b Matrix)",
+		"SELECT mul_workspace_id FROM issues",
+		"cat mdt_config_file.yaml",
+		"check mcn_node_status",
+		"short mat_0123456789abcdef",
+		"nonhex mat_0123456789abcdef0123456789abcdef0123456g",
+	} {
+		t.Run(in, func(t *testing.T) {
+			if got := safeFragment(in); strings.Contains(got, secretMask) {
+				t.Fatalf("an ordinary identifier was redacted: %q -> %q", in, got)
+			}
+		})
+	}
+}
