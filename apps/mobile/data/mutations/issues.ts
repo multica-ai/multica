@@ -88,7 +88,7 @@ export function useCreateComment(issueId: string) {
       const key = issueKeys.timeline(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<TimelineEntry[]>(key);
-      if (!userId) return { prev, key, optimisticId: null };
+      if (!userId) return { prev, key, optimistic: null };
 
       const optimisticId = `optimistic-${Date.now()}`;
       const optimistic: TimelineEntry = {
@@ -110,7 +110,7 @@ export function useCreateComment(issueId: string) {
         old ? [...old, optimistic] : [optimistic],
       );
 
-      return { prev, key, optimisticId };
+      return { prev, key, optimistic };
     },
     onError: (err, vars, ctx) => {
       // Deliberately do NOT roll back here — the optimistic entry stays in
@@ -120,8 +120,19 @@ export function useCreateComment(issueId: string) {
       // payload needed to re-fire the same submission. Note: this is the
       // only mutation in the issues file that intentionally avoids
       // rollback — every other path treats error as "undo the optimism".
-      if (ctx?.optimisticId) {
-        useFailedCommentsStore.getState().markFailed(ctx.optimisticId, {
+      if (ctx?.optimistic) {
+        const optimistic = ctx.optimistic;
+        // A `comment:created` broadcast with the same author, reply target
+        // and content can arrive before the POST fails and replace this row
+        // (`appendCreatedComment`). Put the row back so the failed send
+        // still has Retry / Discard; the broadcast comment stays as well.
+        qc.setQueryData<TimelineEntry[]>(ctx.key, (old) => {
+          if (!old) return old;
+          return old.some((e) => e.id === optimistic.id)
+            ? old
+            : [...old, optimistic];
+        });
+        useFailedCommentsStore.getState().markFailed(optimistic.id, {
           content: vars.content,
           parentId: vars.parentId,
           attachmentIds: vars.attachmentIds,

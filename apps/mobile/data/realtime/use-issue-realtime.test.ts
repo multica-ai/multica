@@ -201,6 +201,7 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
     state.qc = new QueryClient();
     state.subscriptionSetups.length = 0;
     useFailedCommentsStore.setState({ failed: {} });
+    vi.mocked(api.createComment).mockReset();
   });
 
   it("replaces the in-flight optimistic row with the broadcast comment", () => {
@@ -262,5 +263,37 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
 
     stopWatching();
     state.qc.clear();
+  });
+
+  it("keeps a failed row for Retry / Discard when the POST fails after a matching broadcast", async () => {
+    state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [earlier]);
+    let fail!: (err: Error) => void;
+    vi.mocked(api.createComment).mockReturnValue(
+      new Promise<Comment>((_, reject) => {
+        fail = reject;
+      }),
+    );
+
+    useIssueRealtime(issueId);
+    const emit = connect();
+    const sending = useCreateComment(issueId).mutateAsync({
+      content: confirmed.content,
+    });
+    await vi.waitFor(() => expect(api.createComment).toHaveBeenCalledOnce());
+    const optimisticId = rows()?.[1];
+    expect(optimisticId).toMatch(/^optimistic-/);
+
+    // The broadcast pairs with the in-flight row, then the POST times out.
+    emit("comment:created", { comment: confirmed, issue_revision: confirmed.issue_revision });
+    expect(rows()).toEqual(["comment-1", "comment-2"]);
+    fail(new Error("timeout"));
+    await expect(sending).rejects.toThrow("timeout");
+
+    expect(rows()).toEqual(["comment-1", "comment-2", optimisticId]);
+    expect(useFailedCommentsStore.getState().failed[optimisticId!]).toMatchObject({
+      content: confirmed.content,
+      error: "timeout",
+    });
   });
 });
