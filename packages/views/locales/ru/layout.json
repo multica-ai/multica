@@ -220,6 +220,7 @@
       "system": "Системная"
     },
     "mode": "Режим",
+    "get_more_themes": "Найти больше тем...",
     "appearance_settings": "Настройки внешнего вида",
     "language": "Язык",
     "shortcuts": "Сочетания клавиш"
