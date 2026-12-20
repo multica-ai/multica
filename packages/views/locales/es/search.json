@@ -139,7 +139,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Oscuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar tienda de temas..."
   },
   "delegate": {
     "row": "Encargar a un agente: «{{prompt}}»",

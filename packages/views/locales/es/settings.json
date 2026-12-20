@@ -220,7 +220,6 @@
       "title": "Tema",
       "description": "Colores, bordes, sombras y esquinas de toda la app.",
       "default": "Predeterminado",
-      "pop": "Pop",
       "built_in": "Integrados",
       "installed": "Instalados",
       "remove": "Quitar {{name}}",
@@ -254,8 +253,10 @@
     },
     "store": {
       "manage": "Gestionar",
+      "open": "Tienda de temas",
+      "browse": "Explorar tienda de temas...",
       "title": "Temas",
-      "description": "Los temas que has instalado y temas creados por la comunidad.",
+      "description": "Los temas que instalaste, además de temas oficiales y de la comunidad.",
       "description_local": "Los temas que has instalado.",
       "search": "Buscar temas",
       "installed_only": "Mostrar solo instalados",
@@ -283,7 +284,7 @@
       "installed_toast": "Se instaló «{{name}}».",
       "updated": "«{{name}}» se actualizó a {{version}}.",
       "install_failed": "No se pudo instalar «{{name}}»",
-      "warning": "Un tema puede cambiar el estilo de todas las páginas, incluidos los diálogos y las advertencias. Los temas de la tienda se revisan automáticamente, pero los crea la comunidad."
+      "warning": "Los temas pueden cambiar el estilo de cualquier página, incluidos los cuadros de diálogo y avisos. Los temas de la tienda se comprueban automáticamente antes de publicarse."
     },
     "updates": {
       "title": "Temas de la tienda",

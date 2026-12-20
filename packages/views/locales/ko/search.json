@@ -115,7 +115,8 @@
   "theme": {
     "light": "라이트",
     "dark": "다크",
-    "system": "시스템"
+    "system": "시스템",
+    "browse_store": "테마 스토어 둘러보기..."
   },
   "toast": {
     "link_copied": "링크를 복사했습니다",
