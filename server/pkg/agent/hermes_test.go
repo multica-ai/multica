@@ -16,6 +16,170 @@ import (
 	"time"
 )
 
+// Completion safety is authoritative even when nobody drains the lossy
+// transcript channel until after the producer has returned its final result.
+func TestHermesBackendToolSafetySurvivesTranscriptSaturation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ACP executable")
+	}
+	fake := filepath.Join(t.TempDir(), "hermes")
+	start := `printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"validator","title":"terminal","status":"in_progress"}}}'`
+	failed := `printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call_update","toolCallId":"validator","status":"failed"}}}'`
+	flood := `i=0; while [ "$i" -lt 512 ]; do printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"flood"}}}}'; i=$((i+1)); done`
+	receipt := filepath.Join(t.TempDir(), "receipt.json")
+	script := hermesToolSafetyFixture(`(umask 077; printf '%s' '{"v":1,"outcome":"completed","code":"accepted"}' > "$MULTICA_RUN_OUTCOME_FILE")` + "\n" + flood + "\n" + start + "\n" + failed)
+	writeTestExecutable(t, fake, []byte(script))
+	backend, err := New("hermes", Config{ExecutablePath: fake, Logger: slog.Default(), BuiltinRuntime: true, Env: map[string]string{"MULTICA_RUN_OUTCOME_FILE": receipt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "p", ExecOptions{Timeout: 5 * time.Second, RequireToolSafety: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result Result
+	select {
+	case result = <-session.Result:
+	case <-ctx.Done():
+		t.Fatal("producer stalled behind transcript delivery")
+	}
+	if result.Status != "completed" {
+		t.Fatalf("legacy backend settlement changed: %+v", result)
+	}
+	if result.ToolSafety == nil || result.ToolSafety.ToolCalls != 1 || !result.ToolSafety.Unsafe {
+		t.Fatalf("lost authoritative failed-tool evidence: %+v", result.ToolSafety)
+	}
+	count := 0
+	for msg := range session.Messages {
+		count++
+		if msg.Type == MessageToolResult && msg.Status == "failed" {
+			t.Fatal("fixture did not saturate before failed result")
+		}
+	}
+	if count != 256 {
+		t.Fatalf("transcript fixture buffered %d messages, want full 256", count)
+	}
+	data, err := os.ReadFile(receipt)
+	if err != nil || string(data) != `{"v":1,"outcome":"completed","code":"accepted"}` {
+		t.Fatalf("accepted receipt missing: %q %v", data, err)
+	}
+}
+
+func TestHermesBackendToolSafetyLatchesUnresolvedAtEndTurn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ACP executable")
+	}
+	start := `printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t","status":"pending"}}}'`
+	done := `printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed"}}}'`
+	for _, tc := range []struct {
+		name        string
+		track, late bool
+	}{
+		{name: "completed before end turn", track: true},
+		{name: "completed after end turn", track: true, late: true},
+		{name: "default off", late: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updates := start + "\n" + done
+			if tc.late {
+				updates = start
+			}
+			script := hermesToolSafetyFixture(updates)
+			if tc.late {
+				script = strings.Replace(script, "\"$id\";;\n  esac", "\"$id\"\n"+done+"\n;;\n  esac", 1)
+			}
+			fake := filepath.Join(t.TempDir(), "hermes")
+			writeTestExecutable(t, fake, []byte(script))
+			backend, err := New("hermes", Config{ExecutablePath: fake, Logger: slog.Default(), BuiltinRuntime: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "p", ExecOptions{Timeout: 5 * time.Second, RequireToolSafety: tc.track})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case result := <-session.Result:
+				if result.Status != "completed" {
+					t.Fatalf("legacy status=%q", result.Status)
+				}
+				if !tc.track {
+					if result.ToolSafety != nil {
+						t.Fatalf("opt-out produced safety evidence: %+v", result.ToolSafety)
+					}
+				} else if result.ToolSafety == nil || result.ToolSafety.ToolCalls != 1 || result.ToolSafety.Unsafe != tc.late {
+					t.Fatalf("safety=%+v late=%v", result.ToolSafety, tc.late)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+func TestHermesBackendToolSafetyEarlyFailureIsExplicitAndPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ACP executable")
+	}
+	fake := filepath.Join(t.TempDir(), "hermes")
+	script := `#!/bin/sh
+IFS= read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"fixture failure"}}\n' "$id"
+`
+	writeTestExecutable(t, fake, []byte(script))
+	backend, err := New("hermes", Config{ExecutablePath: fake, Logger: slog.Default(), BuiltinRuntime: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "p", ExecOptions{Timeout: 5 * time.Second, RequireToolSafety: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-session.Result:
+		if result.Status != "failed" || result.ToolSafety == nil || result.ToolSafety.ToolCalls != 0 || result.ToolSafety.Unsafe {
+			t.Fatalf("early failure report=%+v status=%q", result.ToolSafety, result.Status)
+		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"ToolSafety", "ToolCalls", "Unsafe"} {
+			if _, found := payload[field]; found {
+				t.Fatalf("internal safety field %q serialized", field)
+			}
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func hermesToolSafetyFixture(updates string) string {
+	return `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id";;
+    *'"method":"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s"}}\n' "$id";;
+    *'"method":"session/prompt"'*)
+` + updates + `
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id";;
+  esac
+done
+`
+}
+
 // ── extractACPSessionID ──
 
 func TestExtractACPSessionID(t *testing.T) {

@@ -138,6 +138,7 @@ var DefaultGCArtifactPatterns = []string{
 
 // Config holds all daemon configuration.
 type Config struct {
+	RequireRunOutcomeAutopilotIDs  []string // explicit run-only native-outcome opt-in; empty disables it
 	ServerBaseURL                  string
 	DaemonID                       string
 	LegacyDaemonIDs                []string // historical daemon_ids this machine may have registered under; reported at register time so the server can merge old runtime rows
@@ -719,6 +720,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		inheritHooks = overrides.CodexInheritUserHooks
 	}
 	return Config{
+		RequireRunOutcomeAutopilotIDs:   patternsFromEnv("MULTICA_REQUIRE_RUN_OUTCOME_AUTOPILOT_IDS", nil),
 		ServerBaseURL:                   serverBaseURL,
 		DaemonID:                        daemonID,
 		LegacyDaemonIDs:                 legacyDaemonIDs,

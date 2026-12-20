@@ -9162,6 +9162,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if !ok {
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
+	outcomeRequired := taskRequiresRunOutcome(d.cfg, task)
+	if outcomeRequired && (provider != "hermes" || usesCustomProfileCommand || task.RegenerateQuickActionsFor != "") {
+		return TaskResult{Status: "blocked", Comment: "run_outcome_runtime_unsupported", FailureReason: "agent_blocked"}, nil
+	}
 
 	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
 	// runtime that can load them; see managed_mcp.go. Decided here, before the
@@ -10364,6 +10368,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
+	var outcomePolicy *runOutcomePolicy
+	if outcomeRequired {
+		outcomePolicy = &runOutcomePolicy{tempDir: taskTempDir, env: agentEnv}
+	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can
 		// execute tools with the preceding task's frozen environment.
@@ -10678,7 +10686,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, task.RuntimeID, taskLog)
 	execOpts.OnRateLimits = observeRateLimits
 	defer stopRateLimitFlush()
-	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
+	result, tools, outcomeAttempt, err := d.executeRunOutcomeAttempt(ctx, outcomePolicy, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
+	defer outcomeAttempt.remove()
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -10766,7 +10775,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			d.reportContextReceipt(receiptCtx, task.ID, retryReceipt, taskLog)
 		}(ctx)
 
-		retryResult, retryTools, retryErr := d.executeAndDrain(ctx, backend, freshPrompt, withPriorTaskUsage(execOpts, firstUsage), taskLog, task.ID, env.CodexHome, &msgSeq)
+		retryResult, retryTools, retryAttempt, retryErr := d.executeRunOutcomeAttempt(ctx, outcomePolicy, backend, freshPrompt, withPriorTaskUsage(execOpts, firstUsage), taskLog, task.ID, env.CodexHome, &msgSeq)
+		defer retryAttempt.remove()
 		if retryErr != nil {
 			taskLog.Error("fresh session also failed to start; keeping the original poisoned result", "error", retryErr)
 		} else if retryResult.Status != "completed" && retryResult.SessionID == "" {
@@ -10781,7 +10791,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// session wins with its own id; a retry that fails without a new
 		// session keeps firstResult so the bad session stays excluded rather
 		// than being relabeled resumable by a benign-looking second error.
-		result, tools = reconcileFreshRetryResult(firstResult, firstUsage, firstTools, retryResult, retryTools, retryErr)
+		result, tools, outcomeAttempt = reconcileRunOutcomeRetry(firstResult, outcomeAttempt, firstUsage, firstTools, retryResult, retryAttempt, retryTools, retryErr)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
@@ -10791,9 +10801,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// pass the very same check in Finalize.
 	if env.LocalWorktree != nil && result.Status == "completed" {
 		if problem := env.LocalWorktree.CheckDelivery(); problem != nil {
-			result, tools = d.repairWorktreeDelivery(ctx, backend, execOpts, result, tools, problem, env, taskLog, task.ID, &msgSeq)
+			repairCtx := ctx
+			if outcomeAttempt != nil {
+				repairCtx = context.WithValue(ctx, runOutcomeAttemptKey{}, outcomeAttempt)
+			}
+			result, tools = d.repairWorktreeDelivery(repairCtx, backend, execOpts, result, tools, problem, env, taskLog, task.ID, &msgSeq)
 		}
 	}
+	// Capture preceded repair. Only structured repair failures/unsafe cleanup
+	// may change that decision; housekeeping cannot supply a new acceptance.
+	outcomeAttempt.remove()
+	result = outcomeAttempt.settle(result)
 	phaseRecorder.Mark(taskPhaseTurnCompleted)
 
 	stopCursorMcpAuthMirror()
@@ -10859,6 +10877,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer func() { taskResult.SessionRolloutMissing = sessionRolloutMissing }()
 
 	switch result.Status {
+	case "run_outcome_rejected":
+		return TaskResult{
+			Status: "blocked", Comment: result.Error, SessionID: result.SessionID,
+			WorkDir: env.WorkDir, EnvRoot: env.RootDir, Usage: usageEntries,
+			FailureReason: "agent_blocked",
+		}, nil
 	case "cleanup_unconfirmed":
 		return TaskResult{
 			Status: "blocked", Comment: result.Error, SessionID: result.SessionID,
@@ -11420,7 +11444,32 @@ func (d *Daemon) startUsageFlush(ctx context.Context, taskID string, live *atomi
 // sequence instead of restarting at 1 — the server orders the transcript by
 // seq alone, and duplicate seqs would interleave the two attempts' rows.
 func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, prompt string, opts agent.ExecOptions, taskLog *slog.Logger, taskID, codexHome string, msgSeq *atomic.Int32) (finalResult agent.Result, finalTools int32, finalErr error) {
+	outcomeAttempt, _ := ctx.Value(runOutcomeAttemptKey{}).(*runOutcomeAttempt)
+	opts.RequireToolSafety = outcomeAttempt != nil
 	defer func() {
+		if outcomeAttempt != nil {
+			if safety := finalResult.ToolSafety; safety == nil {
+				// A lossy transcript cannot establish either acceptance or zero
+				// tool activity. Missing producer evidence is not a clean report.
+				outcomeAttempt.unsafeExecution.Store(true)
+				if finalTools == 0 {
+					finalTools = 1
+				}
+			} else {
+				if safety.Unsafe {
+					outcomeAttempt.toolFailed.Store(true)
+				}
+				if safety.ToolCalls > finalTools {
+					finalTools = safety.ToolCalls
+				}
+			}
+		}
+		if outcomeAttempt != nil && (finalErr != nil || finalResult.Status != "completed") {
+			outcomeAttempt.unsafeExecution.Store(true)
+		}
+		if outcomeAttempt != nil && finalResult.Status == "cleanup_unconfirmed" {
+			outcomeAttempt.cleanupUnconfirmed.Store(true)
+		}
 		if finalResult.Status == "cleanup_unconfirmed" {
 			d.cleanupUnconfirmed.Store(true)
 		}
@@ -11808,6 +11857,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageToolResult:
+					if outcomeAttempt != nil && msg.Status != "completed" {
+						outcomeAttempt.toolFailed.Store(true)
+					}
 					// Decrement only when the count would stay >= 0. A stray
 					// tool_result with no matching tool_use (backend bug or
 					// reconnect mid-stream) shouldn't push the counter
