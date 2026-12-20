@@ -12,6 +12,7 @@ package secretrekey
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -52,6 +53,10 @@ type Target struct {
 	Encoding Encoding
 	// Optional skips the target when the table does not exist.
 	Optional bool
+	// AADFields name JSON fields from Column that form the original GCM
+	// additional data. AADPrefix, when present, precedes them with a NUL.
+	AADFields []string
+	AADPrefix string
 }
 
 // Name labels the target in logs and reports.
@@ -103,6 +108,10 @@ var Targets = []Target{
 	// Telegram
 	channelConfig("MULTICA_TELEGRAM_SECRET_KEY", "telegram", "bot_token_encrypted"),
 
+	// MAX and eXpress bind ciphertext to the bot identity and CTS origin.
+	{KeyEnv: "MULTICA_MAX_SECRET_KEY", Table: "channel_installation", KeyColumns: []string{"id"}, Column: "config", JSONField: "credentials_encrypted", Where: "channel_type = 'max'", Encoding: Base64, AADFields: []string{"app_id"}},
+	{KeyEnv: "MULTICA_EXPRESS_SECRET_KEY", Table: "channel_installation", KeyColumns: []string{"id"}, Column: "config", JSONField: "bot_secret_encrypted", Where: "channel_type = 'express'", Encoding: Base64, AADFields: []string{"app_id", "server_url"}, AADPrefix: "express"},
+
 	// Connected Apps
 	{KeyEnv: "MULTICA_APPS_SECRET_KEY", Table: "remote_app_oauth_client", KeyColumns: []string{"id"}, Column: "client_secret", Encoding: Raw},
 	{KeyEnv: "MULTICA_APPS_SECRET_KEY", Table: "remote_app_connection", KeyColumns: []string{"id"}, Column: "access_token", Encoding: Raw},
@@ -126,6 +135,8 @@ var Integrations = map[string]string{
 	"wecom":    "MULTICA_WECOM_SECRET_KEY",
 	"weixin":   "MULTICA_WEIXIN_SECRET_KEY",
 	"telegram": "MULTICA_TELEGRAM_SECRET_KEY",
+	"max":      "MULTICA_MAX_SECRET_KEY",
+	"express":  "MULTICA_EXPRESS_SECRET_KEY",
 	"apps":     "MULTICA_APPS_SECRET_KEY",
 	"vcs":      "MULTICA_VCS_SECRET_KEY",
 }
@@ -313,8 +324,15 @@ func processRow(ctx context.Context, pool *pgxpool.Pool, t Target, box *secretbo
 		lock = " FOR UPDATE"
 	}
 	var stored any
+	var configJSON []byte
+	columns := t.valueExpr()
+	destinations := []any{&stored}
+	if len(t.AADFields) > 0 {
+		columns += ", " + pgx.Identifier{t.Column}.Sanitize()
+		destinations = append(destinations, &configJSON)
+	}
 	err = tx.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE %s AND %s%s`,
-		t.valueExpr(), pgx.Identifier{t.Table}.Sanitize(), t.keyMatch(1), t.filter(), lock), args...).Scan(&stored)
+		columns, pgx.Identifier{t.Table}.Sanitize(), t.keyMatch(1), t.filter(), lock), args...).Scan(destinations...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Deleted or cleared since listing.
 		return outcomeEmpty, nil
@@ -330,10 +348,29 @@ func processRow(ctx context.Context, pool *pgxpool.Pool, t Target, box *secretbo
 	if len(sealed) == 0 {
 		return outcomeEmpty, nil
 	}
-	if box.SealedWithCurrent(sealed) {
+	var aad []byte
+	if len(t.AADFields) > 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(configJSON, &fields) != nil {
+			return outcomeUnreadable, nil
+		}
+		parts := []string{}
+		if t.AADPrefix != "" {
+			parts = append(parts, t.AADPrefix)
+		}
+		for _, field := range t.AADFields {
+			var value string
+			if json.Unmarshal(fields[field], &value) != nil || value == "" {
+				return outcomeUnreadable, nil
+			}
+			parts = append(parts, value)
+		}
+		aad = []byte(strings.Join(parts, "\x00"))
+	}
+	if box.SealedWithCurrentAAD(sealed, aad) {
 		return outcomeCurrent, nil
 	}
-	plaintext, err := box.Open(sealed)
+	plaintext, err := box.OpenWithAAD(sealed, aad)
 	if err != nil {
 		return outcomeUnreadable, nil
 	}
@@ -341,7 +378,7 @@ func processRow(ctx context.Context, pool *pgxpool.Pool, t Target, box *secretbo
 		return outcomePrevious, nil
 	}
 
-	resealed, err := box.Seal(plaintext)
+	resealed, err := box.SealWithAAD(plaintext, aad)
 	if err != nil {
 		return 0, err
 	}

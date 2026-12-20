@@ -5,8 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import type { Agent } from "@multica/core/types";
 import { dingtalkAgentGroupsOptions } from "@multica/core/dingtalk";
 import { Button } from "@multica/ui/components/ui/button";
+import { copyText } from "@multica/ui/lib/clipboard";
+import { toast } from "sonner";
 import { IconButton } from "@multica/ui/components/common/icon-button";
-import { ExternalLink, MoreHorizontal, Plus } from "@multica/ui/icons";
+import { Copy, ExternalLink, MoreHorizontal, Plus } from "@multica/ui/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,7 +70,9 @@ function AgentChannelContact({
   const name =
     connection.channel === "wecom"
       ? connection.installation.bot_name
-      : (data?.bot_identities?.[installation.id]?.bot_name ??
+      : connection.channel === "express"
+        ? connection.installation.bot_username || connection.installation.bot_id
+        : (data?.bot_identities?.[installation.id]?.bot_name ??
         getDingTalkBotIdentity(data?.groups ?? [], installation.id)?.bot_name);
   const href = channelChatLink(connection);
   return href ? (
@@ -216,10 +220,16 @@ function AgentChannelRow({
       ? identity?.bot_name
       : connection.channel === "wecom"
         ? connection.installation.bot_name
-        : connection.channel === "telegram" &&
-            connection.installation.bot_username
-          ? `@${connection.installation.bot_username}`
-          : undefined;
+        : connection.channel === "express"
+          ? connection.installation.bot_username || connection.installation.bot_id
+          : (connection.channel === "telegram" || connection.channel === "max") &&
+              connection.installation.bot_username
+            ? `@${connection.installation.bot_username}`
+            : undefined;
+  const callbackUrl =
+    connection.channel === "express" && canManage
+      ? connection.installation.webhook_url
+      : undefined;
   const pending =
     connection.channel === "lark" &&
     !connection.installation.first_message_received_at;
@@ -333,6 +343,28 @@ function AgentChannelRow({
           </DropdownMenu>
         ) : null}
       </div>
+      {callbackUrl ? (
+        <div className="mt-2 space-y-1">
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.express.callback_hint)}
+          </p>
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 break-all font-mono text-caption" translate="no">
+              {callbackUrl}
+            </code>
+            <IconButton
+              size="icon-xs"
+              label={t(($) => $.express.copy_callback_url)}
+              onClick={() => void copyText(callbackUrl).then((copied) => {
+                if (copied) toast.success(t(($) => $.express.callback_url_copied));
+                else toast.error(t(($) => $.express.callback_url_copy_failed));
+              })}
+            >
+              <Copy />
+            </IconButton>
+          </div>
+        </div>
+      ) : null}
       {missingChatPermission && canManage ? (
         <p role="status" className="mt-2 text-caption text-muted-foreground">
           {t(($) => $.dingtalk.bot_permission_tooltip_prefix)}{" "}

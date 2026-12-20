@@ -103,6 +103,20 @@
     "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
     "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
   },
+  "bot_channel_bind": {
+    "page_title": "绑定你的 {{platform}} 账号",
+    "redeeming": "正在关联账号...",
+    "needs_auth_description": "登录 Multica，将你的 {{platform}} 账号关联到当前账号。",
+    "sign_in": "登录",
+    "done_title": "关联成功",
+    "done_description": "下次在 {{platform}} 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
+    "error_title": "绑定未完成",
+    "error_missing_token": "链接缺少 token。请在 {{platform}} 中再给机器人发一条消息以获取新链接。",
+    "error_expired": "链接无效或已过期。请再给机器人发一条消息以获取新链接。",
+    "error_already_bound": "该 {{platform}} 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
+    "error_not_member": "当前登录的 Multica 账号不是该工作区的成员。",
+    "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
+  },
   "telegram_bind": {
     "page_title": "绑定你的 Telegram 账号",
     "redeeming": "正在关联账号...",

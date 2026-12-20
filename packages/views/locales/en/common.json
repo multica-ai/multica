@@ -103,6 +103,20 @@
     "error_not_member": "You're signed in to a Multica account that isn't a member of this workspace.",
     "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
   },
+  "bot_channel_bind": {
+    "page_title": "Link your {{platform}} account",
+    "redeeming": "Linking your account...",
+    "needs_auth_description": "Sign in to connect your {{platform}} account to your Multica account.",
+    "sign_in": "Sign in",
+    "done_title": "Account linked",
+    "done_description": "Your next message to the bot in {{platform}} will go straight to the agent. You can close this tab.",
+    "error_title": "Couldn't complete the link",
+    "error_missing_token": "The link is missing its token. Message the bot again in {{platform}} to get a new one.",
+    "error_expired": "This link is invalid or expired. Message the bot again to get a new one.",
+    "error_already_bound": "This {{platform}} account is already linked to another Multica account. Unlink it from that account first before linking it here.",
+    "error_not_member": "You're signed in to a Multica account that isn't a member of this workspace.",
+    "error_unknown": "Something went wrong. Try again, and if the problem persists, contact the workspace admin."
+  },
   "telegram_bind": {
     "page_title": "Link your Telegram account",
     "redeeming": "Linking your account...",

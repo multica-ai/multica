@@ -17,6 +17,8 @@ it("enables only a valid GA4 measurement ID", () => {
 
 it("strips credentials from URLs but keeps campaign params", () => {
   expect(sanitizeAnalyticsUrl("https://multica.ai/wecom/bind?token=t")).toBe("https://multica.ai/wecom/bind");
+  expect(sanitizeAnalyticsUrl("https://multica.ai/max/bind?token=t")).toBe("https://multica.ai/max/bind");
+  expect(sanitizeAnalyticsUrl("https://multica.ai/express/bind?token=t")).toBe("https://multica.ai/express/bind");
   expect(sanitizeAnalyticsUrl("https://multica.ai/invite/inv_1")).toBe("https://multica.ai/invite/[id]");
   expect(sanitizeAnalyticsUrl("https://multica.ai/?utm_source=x&code=c")).toBe("https://multica.ai/?utm_source=x");
   expect(sanitizeAnalyticsUrl("javascript:alert(1)")).toBe("");
