@@ -27,7 +27,7 @@ describe("AppearanceSync", () => {
     localStorage.clear();
     sessionStorage.clear();
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
-    useInstalledThemesStore.setState({ themes: [] });
+    useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {}, legacyBuiltInsMigrated: false });
     useThemeSafeMode.setState({ active: false });
   });
   afterEach(cleanup);
@@ -72,7 +72,55 @@ describe("AppearanceSync", () => {
     expect(html().classList.contains("is-focused")).toBe(false);
   });
 
+  it("migrates an active retired built-in theme synchronously on first mount with zero flash", () => {
+    useAppearanceStore.setState({
+      theme: "pop",
+      themeOptions: { pop: { signal: "mint", "status-blocks": false } },
+    });
+    render(<AppearanceSync />);
+    expect(html().getAttribute("data-theme")).toBe("pop");
+    expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+    expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+    expect(html().getAttribute("data-theme-option-outlined-chips")).toBe("on");
+    expect(themeCss()?.textContent).toContain("--button-primary:");
+    expect(useInstalledThemesStore.getState().themes.map((t) => t.id)).toEqual(["pop"]);
+    expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
+    expect(useInstalledThemesStore.getState().legacyBuiltInsMigrated).toBe(true);
+  });
+
   it("mirrors the theme, its options, type and density onto <html>", () => {
+    const POP_FIXTURE = {
+      apiVersion: 1 as const,
+      id: "pop",
+      name: "Pop",
+      css: '.theme-light { --button-primary: #ffe047; }\n[data-mc="issue-group-header"] { box-shadow: none; }',
+      options: [
+        {
+          id: "signal",
+          type: "select" as const,
+          label: "Signal",
+          default: "yellow",
+          choices: [
+            { value: "yellow", label: "Yellow" },
+            { value: "mint", label: "Mint" },
+          ],
+        },
+        { id: "status-blocks", type: "toggle" as const, label: "Status blocks", default: true },
+        { id: "outlined-chips", type: "toggle" as const, label: "Outlined chips", default: true },
+      ],
+    };
+    const GITHUB_FIXTURE = {
+      apiVersion: 1 as const,
+      id: "github",
+      name: "GitHub",
+      css: ".theme-light { --page-canvas: #ffffff; }",
+    };
+    useInstalledThemesStore.setState({
+      themes: [POP_FIXTURE, GITHUB_FIXTURE],
+      folders: {},
+      fromStore: { pop: "1.0.0", github: "1.0.0" },
+      legacyBuiltInsMigrated: true,
+    });
     render(<AppearanceSync />);
     act(() => {
       const { set, setThemeOption } = useAppearanceStore.getState();
@@ -105,9 +153,10 @@ describe("AppearanceSync", () => {
   });
 
   it("keeps the adjustments after a theme stylesheet created later", () => {
+    useInstalledThemesStore.setState({ themes: [PAPER], folders: {}, fromStore: {}, legacyBuiltInsMigrated: true });
     useAppearanceStore.setState({ highContrast: true });
     render(<AppearanceSync />);
-    act(() => useAppearanceStore.getState().set({ theme: "notion" }));
+    act(() => useAppearanceStore.getState().set({ theme: "paper" }));
     expect(themeCss()!.compareDocumentPosition(sheet()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

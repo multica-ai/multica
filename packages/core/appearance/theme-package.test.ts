@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { INSTALLED_THEMES_STORAGE_KEY, findTheme, useInstalledThemesStore } from "./installed-themes";
+import {
+  INSTALLED_THEMES_STORAGE_KEY,
+  findTheme,
+  migrateLegacyBuiltInTheme,
+  useInstalledThemesStore,
+} from "./installed-themes";
+import { LEGACY_BUILT_IN_THEME_VERSION } from "./legacy-built-in-themes";
 import { readZip, writeZip } from "./theme-archive";
 import { parseStoredTheme, parseTheme, themeCss, themeFromFiles } from "./theme-package";
 
@@ -94,9 +100,12 @@ describe("parseTheme", () => {
     expect(good.ok && good.theme.options?.[2]).toMatchObject({ default: { light: "#222", dark: "#222" } });
   });
 
-  it("needs a theme.css and refuses to shadow a built-in theme", () => {
+  it("needs a theme.css and refuses to shadow Default, while allowing retired built-in ids", () => {
     expect(parseTheme({ manifest, css: undefined }).ok).toBe(false);
-    expect(parseTheme({ ...paper, manifest: { ...manifest, id: "pop" } }).ok).toBe(false);
+    expect(parseTheme({ ...paper, manifest: { ...manifest, id: "default" } }).ok).toBe(false);
+    for (const id of ["pop", "github", "blueprint", "notion"]) {
+      expect(parseTheme({ ...paper, manifest: { ...manifest, id } }).ok).toBe(true);
+    }
   });
 
   it("rejects packages over the size limit", () => {
@@ -258,7 +267,7 @@ describe("readZip", () => {
 describe("installed themes", () => {
   beforeEach(() => {
     localStorage.clear();
-    useInstalledThemesStore.setState({ themes: [], folders: {} });
+    useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {}, legacyBuiltInsMigrated: false });
   });
 
   const theme = (id: string, version = "1.0.0") => {
@@ -336,5 +345,59 @@ describe("installed themes", () => {
     );
     await useInstalledThemesStore.persist.rehydrate();
     expect(useInstalledThemesStore.getState().folders).toEqual({ paper: "paper" });
+  });
+
+  describe("legacy built-in migration", () => {
+    it("migrates an active retired built-in theme into store-installed storage synchronously", async () => {
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(true);
+      const state = useInstalledThemesStore.getState();
+      expect(state.legacyBuiltInsMigrated).toBe(true);
+      expect(state.themes.map((t) => t.id)).toEqual(["pop"]);
+      expect(state.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(findTheme("pop")?.options?.length).toBeGreaterThan(0);
+
+      // Persists and passes stored-package validation on reload.
+      await useInstalledThemesStore.persist.rehydrate();
+      expect(useInstalledThemesStore.getState().themes.map((t) => t.id)).toEqual(["pop"]);
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(useInstalledThemesStore.getState().legacyBuiltInsMigrated).toBe(true);
+    });
+
+    it("never resurrects a retired theme after removal or on fresh installs", () => {
+      expect(migrateLegacyBuiltInTheme("default")).toBe(false);
+      expect(useInstalledThemesStore.getState().themes).toEqual([]);
+      expect(useInstalledThemesStore.getState().legacyBuiltInsMigrated).toBe(true);
+      // Even if active theme later points to "pop" (e.g. deleted folder theme), do not re-seed legacy Pop.
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(false);
+      expect(useInstalledThemesStore.getState().themes).toEqual([]);
+
+      // Also verify uninstalling a migrated theme does not re-seed it.
+      useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {}, legacyBuiltInsMigrated: false });
+      expect(migrateLegacyBuiltInTheme("github")).toBe(true);
+      useInstalledThemesStore.getState().uninstall("github");
+      expect(migrateLegacyBuiltInTheme("github")).toBe(false);
+      expect(useInstalledThemesStore.getState().themes).toEqual([]);
+    });
+
+    it("does not overwrite an already-installed theme with the same id", () => {
+      const custom = theme("notion", "2.5.0");
+      useInstalledThemesStore.getState().install(custom);
+      expect(migrateLegacyBuiltInTheme("notion")).toBe(false);
+      expect(findTheme("notion")?.version).toBe("2.5.0");
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({});
+      expect(useInstalledThemesStore.getState().legacyBuiltInsMigrated).toBe(true);
+    });
+
+    it("does not throw if storage quota is exceeded during migration", () => {
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      });
+      try {
+        expect(() => migrateLegacyBuiltInTheme("blueprint")).not.toThrow();
+        expect(findTheme("blueprint")?.id).toBe("blueprint");
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 });

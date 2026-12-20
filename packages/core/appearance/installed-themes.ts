@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 import { parseStoredTheme, type ThemePackageResult } from "./theme-package";
 import { findBuiltInTheme } from "./built-in-themes";
+import { LEGACY_BUILT_IN_THEME_VERSION, legacyBuiltInThemePackage } from "./legacy-built-in-themes";
 import type { Theme } from "./themes";
 
 /**
@@ -36,6 +37,8 @@ interface InstalledThemesState {
   folders: Readonly<Record<string, string>>;
   /** Theme id to the store release it was installed from. */
   fromStore: Readonly<Record<string, string>>;
+  /** One-time marker so retired built-in themes never auto-resurrect after removal. */
+  legacyBuiltInsMigrated: boolean;
   /** Adds the theme, or replaces the installed one with the same id. */
   install: (theme: Theme) => void;
   /** Installs a theme from the theme store, as release `version`. */
@@ -43,12 +46,17 @@ interface InstalledThemesState {
   uninstall: (id: string) => void;
   /** Makes the folder themes match the themes folder's current contents. */
   syncFolder: (entries: readonly ThemeFolderEntry[]) => void;
+  /** One-time silent migration of an active retired built-in theme to store-installed. */
+  migrateLegacyBuiltIn: (theme: Theme, version: string) => void;
+  markLegacyBuiltInsMigrated: () => void;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-function revalidate(stored: unknown): Pick<InstalledThemesState, "themes" | "folders" | "fromStore"> {
+function revalidate(
+  stored: unknown,
+): Pick<InstalledThemesState, "themes" | "folders" | "fromStore" | "legacyBuiltInsMigrated"> {
   const record = isRecord(stored) ? stored : {};
   const list = Array.isArray(record.themes) ? record.themes : [];
   const themes: Theme[] = [];
@@ -68,7 +76,7 @@ function revalidate(stored: unknown): Pick<InstalledThemesState, "themes" | "fol
       if (typeof version === "string" && !(id in folders) && themes.some((t) => t.id === id)) fromStore[id] = version;
     }
   }
-  return { themes, folders, fromStore };
+  return { themes, folders, fromStore, legacyBuiltInsMigrated: record.legacyBuiltInsMigrated === true };
 }
 
 const without = <T,>(record: Readonly<Record<string, T>>, id: string): Record<string, T> => {
@@ -82,6 +90,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
       themes: [],
       folders: {},
       fromStore: {},
+      legacyBuiltInsMigrated: false,
       install: (theme) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
@@ -136,15 +145,66 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
             ),
           };
         }),
+      migrateLegacyBuiltIn: (theme, version) =>
+        set((state) => {
+          const others = state.themes.filter((t) => t.id !== theme.id);
+          const themes = [...others, theme].slice(-MAX_INSTALLED_THEMES);
+          const kept = new Set(themes.map((t) => t.id));
+          return {
+            themes,
+            folders: Object.fromEntries(
+              Object.entries(without(state.folders, theme.id)).filter(([id]) => kept.has(id)),
+            ),
+            fromStore: {
+              ...Object.fromEntries(Object.entries(state.fromStore).filter(([id]) => kept.has(id))),
+              [theme.id]: version,
+            },
+            legacyBuiltInsMigrated: true,
+          };
+        }),
+      markLegacyBuiltInsMigrated: () => set({ legacyBuiltInsMigrated: true }),
     }),
     {
       name: INSTALLED_THEMES_STORAGE_KEY,
       storage: createJSONStorage(() => defaultStorage),
-      partialize: (state) => ({ themes: state.themes, folders: state.folders, fromStore: state.fromStore }),
+      partialize: (state) => ({
+        themes: state.themes,
+        folders: state.folders,
+        fromStore: state.fromStore,
+        ...(state.legacyBuiltInsMigrated ? { legacyBuiltInsMigrated: true } : {}),
+      }),
       merge: (persisted, current) => ({ ...current, ...revalidate(persisted) }),
     },
   ),
 );
+
+/**
+ * One-time synchronous migration for devices actively using one of the four
+ * retired built-in themes (`pop`, `github`, `blueprint`, `notion`) before
+ * upgrading. Installs only the currently active retired theme into
+ * `useInstalledThemesStore` as a store-sourced theme so there is zero flash,
+ * no network dependency, and seamless future store updates/removal.
+ */
+export function migrateLegacyBuiltInTheme(activeThemeId: string): boolean {
+  if (typeof window === "undefined") return false;
+  const state = useInstalledThemesStore.getState();
+  if (state.legacyBuiltInsMigrated) return false;
+  const legacy = legacyBuiltInThemePackage(activeThemeId);
+  if (legacy && !state.themes.some((t) => t.id === legacy.id)) {
+    try {
+      state.migrateLegacyBuiltIn(legacy, LEGACY_BUILT_IN_THEME_VERSION);
+    } catch {
+      // Storage quota full — in-memory state already updated for this session.
+    }
+    return true;
+  }
+  try {
+    state.markLegacyBuiltInsMigrated();
+  } catch {
+    // Ignore storage errors on fresh installs.
+  }
+  return false;
+}
 
 interface ThemeFolderStatus {
   /** Absolute path of Desktop's themes folder; null until read, and on web. */
