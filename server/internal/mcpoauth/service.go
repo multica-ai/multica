@@ -28,7 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/net/idna"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1161,7 +1161,7 @@ var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri cannot target p
 // validateHTTPSRedirectHost classifies an https redirect host the way a
 // browser will when it follows the redirect. Hosts that are not canonical IP
 // literals but that the WHATWG URL host parser still treats as IPv4 (trailing
-// dot, hex/octal/integer forms, full-width digits mapped by IDNA) are
+// dot, hex/octal/integer forms, full-width digits folded by UTS #46) are
 // normalized before the IP range check; numeric hosts we cannot reduce to a
 // canonical IPv4 address are rejected rather than treated as domain names.
 // The registered URI itself is stored unchanged for exact matching.
@@ -1172,11 +1172,10 @@ func validateHTTPSRedirectHost(host string) error {
 		}
 		return nil
 	}
-	normalized := host
-	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
-		normalized = ascii
+	if len(host) > maxRedirectHostBytes {
+		return errors.New("https redirect_uri host is too long")
 	}
-	normalized = strings.TrimSuffix(strings.ToLower(normalized), ".")
+	normalized := strings.TrimSuffix(normalizeRedirectHostForIPCheck(host), ".")
 	if !hostEndsInIPv4Number(normalized) {
 		return nil
 	}
@@ -1188,6 +1187,41 @@ func validateHTTPSRedirectHost(host string) error {
 		return errForbiddenHTTPSRedirectIP
 	}
 	return nil
+}
+
+// maxRedirectHostBytes bounds the host we normalize. A DNS name is at most 253
+// ASCII bytes; the UTF-8 form of an internationalized name can be longer, so
+// allow some headroom while keeping normalization cheap.
+const maxRedirectHostBytes = 1024
+
+// normalizeRedirectHostForIPCheck applies the parts of UTS #46 mapping that
+// can turn a host into an IPv4 literal in a browser: compatibility folding
+// (full-width digits, letters and dots) and the ideographic full stops that
+// UTS #46 maps to ".". It is only used to classify the host, never to rewrite
+// the registered URI. This deliberately avoids x/net/idna, whose ToASCII is
+// subject to GO-2026-7051 (excessive CPU on crafted input).
+func normalizeRedirectHostForIPCheck(host string) string {
+	if isASCII(host) {
+		return strings.ToLower(host)
+	}
+	folded := norm.NFKC.String(host)
+	folded = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u3002', '\uff0e', '\uff61':
+			return '.'
+		}
+		return r
+	}, folded)
+	return strings.ToLower(folded)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // hostEndsInIPv4Number implements the WHATWG URL "ends in a number" check: a
