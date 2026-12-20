@@ -330,7 +330,7 @@ func (a *auditor) RecordDrop(ctx context.Context, instID pgtype.UUID, msg channe
 		EventType:        eventType,
 		ChannelEventID:   textOrNull(msg.EventID),
 		ChannelMessageID: textOrNull(msg.MessageID),
-		DropReason:       string(reason),
+		DropReason:       textOrNull(string(reason)),
 	})
 }
 

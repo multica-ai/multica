@@ -36,6 +36,14 @@ type LarkInstallationResponse struct {
 	InstalledAt string `json:"installed_at"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
+	// GroupOpenAccessEnabled is the per-Bot switch that lets anyone who can
+	// @-mention the Bot in a group chat it belongs to get a reply without
+	// being a workspace member or binding an account. Off unless turned on.
+	GroupOpenAccessEnabled bool `json:"group_open_access_enabled"`
+	// GroupOpenAccessUpdatedAt / GroupOpenAccessUpdatedBy record the last
+	// flip, so the UI can show who opened the group up and when.
+	GroupOpenAccessUpdatedAt *string `json:"group_open_access_updated_at,omitempty"`
+	GroupOpenAccessUpdatedBy *string `json:"group_open_access_updated_by,omitempty"`
 }
 
 func larkInstallationToResponse(row lark.Installation) LarkInstallationResponse {
@@ -56,6 +64,15 @@ func larkInstallationToResponse(row lark.Installation) LarkInstallationResponse 
 	if row.TenantKey.Valid {
 		tk := row.TenantKey.String
 		resp.TenantKey = &tk
+	}
+	resp.GroupOpenAccessEnabled = row.GroupOpenAccessEnabled
+	if row.GroupOpenAccessUpdatedAt.Valid {
+		at := row.GroupOpenAccessUpdatedAt.Time.UTC().Format(time.RFC3339)
+		resp.GroupOpenAccessUpdatedAt = &at
+	}
+	if row.GroupOpenAccessUpdatedBy.Valid {
+		by := uuidToString(row.GroupOpenAccessUpdatedBy)
+		resp.GroupOpenAccessUpdatedBy = &by
 	}
 	return resp
 }
@@ -176,6 +193,85 @@ func (h *Handler) RevokeLarkInstallation(w http.ResponseWriter, r *http.Request)
 		"id": uuidToString(instUUID),
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetLarkInstallationGroupOpenAccessRequest is the body of the group
+// open-access switch.
+type SetLarkInstallationGroupOpenAccessRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SetLarkInstallationGroupOpenAccess
+// (PUT /api/workspaces/{id}/lark/installations/{installationId}/group-open-access)
+//
+// Group open access lets anyone who can @-mention the Bot in a group chat it
+// belongs to get a reply without being a workspace member or binding an
+// account. It is off by default, applies to every group chat that Bot is in,
+// leaves private chats unchanged, and takes effect on the next inbound message.
+//
+// Authorization is the same gate as RevokeLarkInstallation — the bound agent's
+// owner or a workspace owner/admin (canManageAgent) — because the switch
+// widens who can reach that agent. An orphaned installation (agent
+// hard-deleted) falls back to workspace owner/admin.
+func (h *Handler) SetLarkInstallationGroupOpenAccess(w http.ResponseWriter, r *http.Request) {
+	if h.LarkInstallations == nil {
+		writeFeatureDisabled(w, "lark_not_configured", "lark integration not configured")
+		return
+	}
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	wsUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
+	if !ok {
+		return
+	}
+	instUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "installationId"), "installation id")
+	if !ok {
+		return
+	}
+	var req SetLarkInstallationGroupOpenAccessRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	// Workspace-scoped lookup ensures one workspace cannot flip another's
+	// installation by guessing the UUID.
+	inst, err := h.LarkInstallations.GetInWorkspace(r.Context(), instUUID, wsUUID)
+	if err != nil {
+		if errors.Is(err, lark.ErrInstallationNotFound) {
+			writeError(w, http.StatusNotFound, "lark installation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load installation")
+		return
+	}
+	agent, agentErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          inst.AgentID,
+		WorkspaceID: wsUUID,
+	})
+	if agentErr != nil {
+		if _, ok := h.requireWorkspaceRole(w, r, uuidToString(wsUUID), "lark installation not found", "owner", "admin"); !ok {
+			return
+		}
+	} else if !h.canManageAgent(w, r, agent) {
+		return
+	}
+	updated, err := h.LarkInstallations.SetGroupOpenAccess(r.Context(), lark.SetGroupOpenAccessParams{
+		ID:          instUUID,
+		WorkspaceID: wsUUID,
+		Enabled:     req.Enabled,
+		UpdatedBy:   parseUUID(userID),
+	})
+	if err != nil {
+		if errors.Is(err, lark.ErrInstallationNotFound) {
+			writeError(w, http.StatusNotFound, "lark installation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update group open access")
+		return
+	}
+	writeJSON(w, http.StatusOK, larkInstallationToResponse(updated))
 }
 
 // RedeemLarkBindingTokenRequest carries the raw token the user

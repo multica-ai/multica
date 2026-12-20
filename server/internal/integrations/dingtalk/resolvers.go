@@ -526,7 +526,7 @@ func (r *auditor) RecordDrop(ctx context.Context, instID pgtype.UUID, msg channe
 		ID:               dbid.NewV7(),
 		ChannelType:      string(TypeDingTalk),
 		EventType:        "message",
-		DropReason:       string(reason),
+		DropReason:       nullText(string(reason)),
 		InstallationID:   instID,
 		ChannelChatID:    nullText(msg.Source.ChatID),
 		ChannelEventID:   nullText(msg.EventID),

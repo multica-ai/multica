@@ -164,7 +164,7 @@ func TestHotTableInsertsPersistUUIDv7(t *testing.T) {
 			ID:             dbid.NewV7(),
 			ChannelType:    "slack",
 			EventType:      "message",
-			DropReason:     "uuidv7_test",
+			DropReason:     pgtype.Text{String: "uuidv7_test", Valid: true},
 			ChannelEventID: pgtype.Text{String: eventID, Valid: true},
 		}); err != nil {
 			t.Fatalf("RecordChannelInboundDrop: %v", err)
