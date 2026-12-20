@@ -270,4 +270,108 @@ describe("issueTimelineIndex", () => {
       ]);
     }
   });
+
+  it("keeps wakeup_triggered visible until the checked-in run completes quietly (running, failed, or commented runs keep it)", () => {
+    const timeline: TimelineEntry[] = [
+      // Still running after calling check-in -> keep wakeup_triggered!
+      activity("trig-running", "wakeup_triggered", "2026-09-07T00:00:00Z", {
+        task_id: "t-running",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-running", "wakeup_checkin", "2026-09-07T00:00:10Z", {
+        task_id: "t-running",
+        note: "Checked early",
+        wakeup: { id: "rule-status" },
+      }),
+      // Failed after calling check-in -> keep wakeup_triggered!
+      activity("trig-failed", "wakeup_triggered", "2026-09-07T00:02:00Z", {
+        task_id: "t-failed",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-failed", "wakeup_checkin", "2026-09-07T00:02:10Z", {
+        task_id: "t-failed",
+        note: "Checked before crash",
+        wakeup: { id: "rule-status" },
+      }),
+      // Checked in then posted a comment (e.g. after supplement) -> keep wakeup_triggered!
+      activity("trig-commented", "wakeup_triggered", "2026-09-07T00:04:00Z", {
+        task_id: "t-commented",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-commented", "wakeup_checkin", "2026-09-07T00:04:10Z", {
+        task_id: "t-commented",
+        note: "Initially nothing",
+        wakeup: { id: "rule-status" },
+      }),
+      {
+        id: "c-reply",
+        type: "comment",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        content: "Here is the answer to your follow-up.",
+        source_task_id: "t-commented",
+        created_at: "2026-09-07T00:04:20Z",
+      },
+    ];
+    const tasks = [
+      completedTask("t-running", "2026-09-07T00:00:05Z", { status: "running", completed_at: null }),
+      completedTask("t-failed", "2026-09-07T00:02:20Z", { status: "failed", error: "timeout" }),
+      completedTask("t-commented", "2026-09-07T00:04:25Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    const activityIds = index.timelineView.groups.flatMap((g) =>
+      g.type === "activities"
+        ? g.events.filter((e) => e.kind === "activity").map((e) => e.entry.id)
+        : [],
+    );
+    expect(activityIds).toContain("trig-running");
+    expect(activityIds).toContain("trig-failed");
+    expect(activityIds).toContain("trig-commented");
+  });
+
+  it("preserves manual Wake now operator on the check-in row and does not coalesce manual with automatic check-ins", () => {
+    const timeline = [
+      activity("trig-manual", "wakeup_triggered", "2026-09-07T00:00:50Z", {
+        task_id: "t-manual",
+        events: ["wakeup.manual"],
+        actor_type: "member",
+        actor_id: "member-jiayuan",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-manual", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "t-manual",
+        note: "Manual check clear",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("trig-auto", "wakeup_triggered", "2026-09-07T00:10:50Z", {
+        task_id: "t-auto",
+        events: ["issue.status_changed"],
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-auto", "wakeup_checkin", "2026-09-07T00:11:00Z", {
+        task_id: "t-auto",
+        note: "Auto check clear",
+        wakeup: { id: "rule-status" },
+      }),
+    ];
+    const tasks = [
+      completedTask("t-manual", "2026-09-07T00:01:05Z"),
+      completedTask("t-auto", "2026-09-07T00:11:05Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events).toHaveLength(2);
+      const first = group.events[0]!;
+      const second = group.events[1]!;
+      expect(first.kind === "activity" && first.entry.id).toBe("chk-manual");
+      expect(first.kind === "activity" && first.entry.details?.triggered_by_id).toBe("member-jiayuan");
+      expect(second.kind === "activity" && second.entry.id).toBe("chk-auto");
+      expect(second.kind === "activity" && second.entry.coalesced_count).toBeUndefined();
+    }
+  });
 });

@@ -741,6 +741,7 @@
     "wakeup_checkin": "サイレントチェック：{{note}}",
     "wakeup_checkin_coalesced_other": "サイレントチェック {{count}} 回 · 最新：{{note}}",
     "wakeup_chip_created_by": "{{name}} が作成",
+    "wakeup_chip_manual": "{{name}} が今すぐ起動 · {{condition}}",
     "wakeup_chip_system": "システムルール",
     "environment_stopped": "環境 {{name}} を停止しました",
     "environment_restarted": "環境 {{name}} を再起動しました",

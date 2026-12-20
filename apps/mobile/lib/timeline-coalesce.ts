@@ -22,7 +22,7 @@
  *
  * Returns a new array; the input is not mutated.
  */
-import type { TimelineEntry } from "@multica/core/types";
+import type { AgentTask, TimelineEntry } from "@multica/core/types";
 
 const COALESCE_MS = 2 * 60 * 1000;
 const HIDDEN_ACTIVITY_ACTIONS = new Set(["task_completed", "task_failed"]);
@@ -46,10 +46,46 @@ function wakeupRuleId(entry: TimelineEntry): string | undefined {
   return typeof id === "string" && id ? id : undefined;
 }
 
+function wakeupManualActorId(entry: TimelineEntry): string | undefined {
+  const details = entry.details as Record<string, unknown> | undefined;
+  if (!details) return undefined;
+  if (typeof details.triggered_by_id === "string" && details.triggered_by_id) {
+    return details.triggered_by_id;
+  }
+  if (
+    entry.action === "wakeup_triggered" &&
+    Array.isArray(details.events) &&
+    details.events.includes("wakeup.manual") &&
+    typeof details.actor_id === "string" &&
+    details.actor_id
+  ) {
+    return details.actor_id;
+  }
+  return undefined;
+}
+
 function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
+  if (wakeupManualActorId(prev) || wakeupManualActorId(next)) return false;
   const prevId = wakeupRuleId(prev);
   const nextId = wakeupRuleId(next);
   return Boolean(prevId && nextId && prevId === nextId);
+}
+
+function isQuietCompletedTask(
+  task: Pick<AgentTask, "id" | "status" | "result">,
+  commentedTaskIds: ReadonlySet<string>,
+): boolean {
+  if (task.status !== "completed" || commentedTaskIds.has(task.id)) return false;
+  if (
+    task.result &&
+    typeof task.result === "object" &&
+    "comment" in task.result &&
+    typeof task.result.comment === "string" &&
+    task.result.comment.trim()
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isSupersededWakeupTrigger(
@@ -69,19 +105,60 @@ function isSupersededWakeupTrigger(
 
 export function coalesceTimeline(
   entries: TimelineEntry[],
+  tasks?: readonly Pick<AgentTask, "id" | "status" | "result">[],
 ): TimelineEntry[] {
+  const commentedTaskIds = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type === "comment" && entry.source_task_id) {
+      commentedTaskIds.add(entry.source_task_id);
+    }
+  }
+  const quietCompletedTaskIds = new Set<string>();
+  for (const task of tasks ?? []) {
+    if (isQuietCompletedTask(task, commentedTaskIds)) {
+      quietCompletedTaskIds.add(task.id);
+    }
+  }
   const checkinRuleByTaskId = new Map<string, string | undefined>();
   for (const entry of entries) {
     if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
     const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
-    if (taskId) checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+    if (taskId && quietCompletedTaskIds.has(taskId)) {
+      checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+    }
   }
+  const manualActorByTaskId = new Map<string, { type: string; id: string }>();
 
   const out: TimelineEntry[] = [];
-  for (const entry of entries) {
+  for (const rawEntry of entries) {
+    let entry = rawEntry;
     if (entry.type === "activity") {
       if (HIDDEN_ACTIVITY_ACTIONS.has(entry.action ?? "")) continue;
-      if (checkinRuleByTaskId.size > 0 && isSupersededWakeupTrigger(entry, checkinRuleByTaskId)) continue;
+      if (checkinRuleByTaskId.size > 0 && isSupersededWakeupTrigger(entry, checkinRuleByTaskId)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const actorId = wakeupManualActorId(entry);
+        if (taskId && actorId) {
+          const actorType = typeof entry.details?.actor_type === "string" && entry.details.actor_type
+            ? entry.details.actor_type
+            : "member";
+          manualActorByTaskId.set(taskId, { type: actorType, id: actorId });
+        }
+        continue;
+      }
+      if (entry.action === "wakeup_checkin" && !wakeupManualActorId(entry)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const manual = taskId ? manualActorByTaskId.get(taskId) : undefined;
+        if (manual) {
+          entry = {
+            ...entry,
+            details: {
+              ...(entry.details ?? {}),
+              triggered_by_type: manual.type,
+              triggered_by_id: manual.id,
+            },
+          };
+        }
+      }
       const prev = out[out.length - 1];
       if (
         !NEVER_COALESCE_ACTIONS.has(entry.action ?? "") &&

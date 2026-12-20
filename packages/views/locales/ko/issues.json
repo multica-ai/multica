@@ -741,6 +741,7 @@
     "wakeup_checkin": "조용한 확인: {{note}}",
     "wakeup_checkin_coalesced_other": "조용한 확인 {{count}}회 · 최근: {{note}}",
     "wakeup_chip_created_by": "{{name}} 생성",
+    "wakeup_chip_manual": "{{name}} 즉시 깨우기 · {{condition}}",
     "wakeup_chip_system": "시스템 규칙",
     "environment_stopped": "환경 {{name}}을(를) 중지했습니다",
     "environment_restarted": "환경 {{name}}을(를) 재시작했습니다",

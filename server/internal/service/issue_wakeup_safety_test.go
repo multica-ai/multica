@@ -169,6 +169,9 @@ func TestWakeupTriggerDeleteAndCheckIn(t *testing.T) {
 	if n := f.Count(t, "SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action='wakeup_checkin' AND details->>'note'='Progress 38%, 0 failures'", issue); n != 1 {
 		t.Fatalf("check-in timeline entries = %d, want 1", n)
 	}
+	if n := f.Count(t, "SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action='wakeup_checkin' AND details->>'triggered_by_type'='member' AND details->>'triggered_by_id'=$2", issue, f.UserID); n != 1 {
+		t.Fatalf("manual trigger operator not recorded on check-in activity: count=%d", n)
+	}
 	// Deleting withdraws queued runs and removes the rule.
 	if err = s.Trigger(ctx, issue, w.ID, member); err != nil {
 		t.Fatal(err)
@@ -429,5 +432,181 @@ func TestCompleteTaskSkipsFallbackCommentOnlyAfterCheckIn(t *testing.T) {
 	}
 	if n := complete(`{}`, false); n != 1 {
 		t.Fatalf("assignment run posted %d fallback comments, want 1", n)
+	}
+}
+
+// A member comment appended to a running wakeup turn (task_supplement) must
+// never be silenced, regardless of whether it arrives before or after CheckIn.
+func TestWakeupCheckInBlockedAndInvalidatedByTaskSupplement(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	member := parseTestUUID(t, f.UserID)
+	wsID := parseTestUUID(t, f.WorkspaceID)
+	f.Cleanup(t, "DELETE FROM comment WHERE issue_id=$1", issue)
+	f.Exec(t, "UPDATE agent_runtime SET provider='claude' WHERE id=(SELECT runtime_id FROM agent WHERE id=$1)", agent)
+
+	w := wakeCreate(t, f, s, issue, WakeupInput{
+		AgentID: agent, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"issue.status_changed"}, Instruction: "Watch columns",
+	})
+	output, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Answering the member follow-up."})
+
+	newRunningTask := func() pgtype.UUID {
+		ctxJSON, _ := json.Marshal(map[string]any{
+			"wakeup_id":       util.UUIDToString(w.ID),
+			"wakeup_revision": w.Revision,
+		})
+		id := parseTestUUID(t, f.Task(t, agent, testutil.Cols{
+			"issue_id":   issue,
+			"status":     "running",
+			"started_at": testutil.Raw("now()"),
+			"context":    string(ctxJSON),
+			"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
+		}))
+		f.Exec(t, "INSERT INTO task_supplement_capability (task_id, workspace_id, issue_id, capability) VALUES ($1,$2,$3,'task-supplement-v1')", id, wsID, issue)
+		return id
+	}
+
+	// Order 1: member appends a comment BEFORE CheckIn -> CheckIn is refused, fallback comment is posted.
+	t1 := newRunningTask()
+	if _, err := f.q.CreateTaskSupplement(ctx, db.CreateTaskSupplementParams{
+		TaskID: t1, IssueID: issue, WorkspaceID: wsID, AuthorID: member,
+		Content: "Wait, please also check deployment logs", ClientRequestID: dbid.NewV7(),
+	}); err != nil {
+		t.Fatalf("CreateTaskSupplement before check-in: %v", err)
+	}
+	f.Exec(t, "UPDATE task_supplement SET status='delivered', delivered_at=now() WHERE task_id=$1", t1)
+	if err := s.CheckIn(ctx, issue, w.ID, t1, agent, "no criteria"); !errors.Is(err, ErrWakeupInput) {
+		t.Fatalf("check-in after supplement: %v, want ErrWakeupInput", err)
+	}
+	if _, err := s.Tasks.CompleteTask(ctx, t1, output, "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='agent' AND source_task_id=$2", issue, t1); n != 1 {
+		t.Fatalf("order 1 fallback comments = %d, want 1", n)
+	}
+
+	// Order 2: CheckIn runs BEFORE member appends a comment (via BindCommentTaskSupplement)
+	// -> binding clears wakeup_checkin and CompleteTask posts the fallback comment.
+	t2 := newRunningTask()
+	if err := s.CheckIn(ctx, issue, w.ID, t2, agent, "no criteria"); err != nil {
+		t.Fatalf("initial check-in before supplement: %v", err)
+	}
+	cID := parseTestUUID(t, f.Comment(t, util.UUIDToString(issue), "@agent please check this too"))
+	if _, err := f.q.BindCommentTaskSupplement(ctx, db.BindCommentTaskSupplementParams{
+		TaskID: t2, IssueID: issue, AgentID: parseTestUUID(t, agent), WorkspaceID: wsID,
+		AuthorType: "member", CommentID: cID, AuthorID: member, ClientRequestID: cID,
+		MaxAgentBindings: 3, MaxBindingsPerAgent: 2,
+	}); err != nil {
+		t.Fatalf("BindCommentTaskSupplement after check-in: %v", err)
+	}
+	f.Exec(t, "UPDATE task_supplement SET status='delivered', delivered_at=now() WHERE task_id=$1", t2)
+	task2, err := f.q.GetAgentTask(ctx, t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasWakeupCheckin(task2) {
+		t.Fatalf("BindCommentTaskSupplement did not clear wakeup_checkin: %s", task2.Context)
+	}
+	if _, err := s.Tasks.CompleteTask(ctx, t2, output, "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='agent' AND source_task_id=$2", issue, t2); n != 1 {
+		t.Fatalf("order 2 fallback comments = %d, want 1", n)
+	}
+}
+
+// A retry task must never inherit the prior attempt's wakeup_checkin, and
+// HasWakeupCheckin rejects any check-in stamped for a different task ID or
+// paired with a joined wakeup.
+func TestWakeupCheckInDoesNotCarryOverToRetry(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	f.Cleanup(t, "DELETE FROM comment WHERE issue_id=$1", issue)
+
+	w := wakeCreate(t, f, s, issue, WakeupInput{
+		AgentID: agent, Kind: "event", Mode: "continuous",
+		EventTypes: []string{"issue.status_changed"}, Instruction: "Watch columns",
+	})
+	ctxJSON, _ := json.Marshal(map[string]any{
+		"wakeup_id":       util.UUIDToString(w.ID),
+		"wakeup_revision": w.Revision,
+	})
+	attempt1 := parseTestUUID(t, f.Task(t, agent, testutil.Cols{
+		"issue_id":   issue,
+		"status":     "running",
+		"started_at": testutil.Raw("now()"),
+		"context":    string(ctxJSON),
+		"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
+	}))
+	if err := s.CheckIn(ctx, issue, w.ID, attempt1, agent, "attempt 1 checked in"); err != nil {
+		t.Fatalf("attempt 1 check-in: %v", err)
+	}
+	// Simulate attempt 1 failing/timing out before completing, then retrying.
+	f.Exec(t, "UPDATE agent_task_queue SET status='failed', completed_at=now(), error='timeout' WHERE id=$1", attempt1)
+	attempt2, err := f.q.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: attempt1})
+	if err != nil {
+		t.Fatalf("CreateRetryTask: %v", err)
+	}
+	if HasWakeupCheckin(attempt2) || strings.Contains(string(attempt2.Context), "wakeup_checkin") {
+		t.Fatalf("retry task inherited wakeup_checkin: %s", attempt2.Context)
+	}
+	f.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", attempt2.ID)
+	output, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Retry handled the joined rule."})
+	if _, err := s.Tasks.CompleteTask(ctx, attempt2.ID, output, "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND author_type='agent' AND source_task_id=$2", issue, attempt2.ID); n != 1 {
+		t.Fatalf("retry fallback comments = %d, want 1", n)
+	}
+
+	// Defense in depth: even if a task's context holds a wakeup_checkin stamped
+	// with another task_id (or paired with wakeup_joined), HasWakeupCheckin is false.
+	otherTask := db.AgentTaskQueue{
+		ID:      dbid.NewV7(),
+		Context: json.RawMessage(`{"wakeup_id":"` + util.UUIDToString(w.ID) + `","wakeup_checkin":{"note":"old","task_id":"` + util.UUIDToString(attempt1) + `"}}`),
+	}
+	if HasWakeupCheckin(otherTask) {
+		t.Fatal("HasWakeupCheckin accepted a check-in stamped for a different task ID")
+	}
+	joinedTask := db.AgentTaskQueue{
+		ID:      attempt1,
+		Context: json.RawMessage(`{"wakeup_id":"` + util.UUIDToString(w.ID) + `","wakeup_checkin":{"note":"old","task_id":"` + util.UUIDToString(attempt1) + `"},"wakeup_joined":[{"wakeup_id":"other","wakeup_revision":1,"note":"joined"}]}`),
+	}
+	if HasWakeupCheckin(joinedTask) {
+		t.Fatal("HasWakeupCheckin accepted a check-in on a task with wakeup_joined")
+	}
+}
+
+func TestEffectiveWakeupHandoffNoteStripsCheckInWhenJoined(t *testing.T) {
+	w := db.IssueWakeup{
+		ID:          dbid.NewV7(),
+		IssueID:     dbid.NewV7(),
+		Kind:        "event",
+		Mode:        "continuous",
+		Instruction: "Watch status\nTrigger facts (read current state before deciding what to do):\nquoted in instruction",
+	}
+	note, rawEv := mergeWakeupEvidence(w, db.AgentTaskQueue{}, []db.IssueWakeupReceipt{{
+		EventType: "issue.status_changed",
+		Payload:   json.RawMessage(`{"status":"todo"}`),
+	}})
+	if !strings.Contains(note, "wakeup checkin") {
+		t.Fatalf("expected check-in offer in unjoined note:\n%s", note)
+	}
+	unjoinedCtx, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_evidence": rawEv})
+	if got := EffectiveWakeupHandoffNote(note, unjoinedCtx); got != note {
+		t.Fatalf("unjoined note was unexpectedly modified:\n%s", got)
+	}
+	joinedCtx, _ := json.Marshal(map[string]any{
+		"wakeup_id":       util.UUIDToString(w.ID),
+		"wakeup_evidence": rawEv,
+		"wakeup_joined":   []joinedWakeup{{WakeupID: "w-once", Revision: 1, Note: "Wakeup w-once fired."}},
+	})
+	stripped := EffectiveWakeupHandoffNote(note, joinedCtx)
+	if strings.Contains(stripped, "wakeup checkin") {
+		t.Fatalf("joined note still contains check-in offer:\n%s", stripped)
+	}
+	if !strings.Contains(stripped, "quoted in instruction") || !strings.Contains(stripped, `"status":"todo"`) {
+		t.Fatalf("stripping check-in offer damaged instruction or trigger facts:\n%s", stripped)
 	}
 }

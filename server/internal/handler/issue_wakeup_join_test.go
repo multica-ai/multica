@@ -93,6 +93,71 @@ func claimRun(t *testing.T, taskID string, rendersJoined bool) string {
 	return resp.WakeupJoined
 }
 
+// When another wakeup joins a continuous event wakeup at claim time, the
+// claimed response strips the check-in offer from HandoffNote so the primary
+// [WAKEUP] block never contradicts [WAKEUP — joined this run].
+func TestClaimJoinedWakeupStripsCheckInOfferFromHandoffNote(t *testing.T) {
+	ctx := context.Background()
+	issueID := dbfx.Issue(t, "joined wakeup prompt consistency")
+	t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
+	agent := handlerTestAgentID(t)
+
+	// 1. Continuous raw-event rule fires first and creates a queued wakeup task
+	// whose HandoffNote initially offers `wakeup checkin`.
+	continuousID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+		Kind: "event", Mode: "continuous",
+		EventTypes:  []string{"issue.status_changed"},
+		Instruction: "Check column exit criteria",
+	})
+	// 2. A once rule waits on a new comment on the same issue.
+	onceID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+		Kind: "event", Mode: "once",
+		EventTypes:  []string{"comment.created"},
+		Instruction: "Answer the person's comment",
+	})
+
+	setStatusAsRun(t, issueID, "in_progress", "", "")
+	runWakeupTick(t)
+	var taskID string
+	dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE context->>'wakeup_id' = $1 AND status = 'queued'`, continuousID).Scan(&taskID)
+	if taskID == "" {
+		t.Fatal("expected queued task for continuous wakeup")
+	}
+
+	// While that task waits to be claimed, the once rule fires and stays waiting to join it.
+	commentOn(t, issueID, "Please review this too", "", "")
+	runWakeupTick(t)
+	if n := wakeupRunsOf(t, onceID); n != 0 {
+		t.Fatalf("once rule started %d runs instead of waiting to join", n)
+	}
+
+	// Claim the continuous wakeup run with joined-wakeups-v1 capability.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = clock_timestamp() WHERE id = $1`, taskID)
+	task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := newOwnerDaemonRequest("POST", "/claim", nil)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityJoinedWakeupsV1)
+	resp, _, _, _, _, failure := testHandler.buildClaimedTaskResponse(req, &task, rt, uuidToString(task.RuntimeID), testWorkspaceID)
+	if failure != nil {
+		t.Fatalf("claim failed: %+v", failure)
+	}
+	if !strings.Contains(resp.WakeupJoined, "Answer the person's comment") || !strings.Contains(resp.WakeupJoined, "rather than ending with a check-in") {
+		t.Fatalf("WakeupJoined missing joined instruction or no-check-in guidance:\n%s", resp.WakeupJoined)
+	}
+	if strings.Contains(resp.HandoffNote, "wakeup checkin") {
+		t.Fatalf("HandoffNote still offers wakeup checkin after another wakeup joined:\n%s", resp.HandoffNote)
+	}
+	if !strings.Contains(resp.HandoffNote, "Check column exit criteria") {
+		t.Fatalf("HandoffNote lost primary instruction:\n%s", resp.HandoffNote)
+	}
+}
+
 // startRun marks a claimed run started, as the daemon's start call does.
 func startRun(t *testing.T, taskID string) {
 	t.Helper()

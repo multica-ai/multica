@@ -12,7 +12,26 @@ function wakeupRuleId(entry: TimelineEntry): string | undefined {
   return typeof id === "string" && id ? id : undefined;
 }
 
+function wakeupManualActorId(entry: TimelineEntry): string | undefined {
+  const details = entry.details as Record<string, unknown> | undefined;
+  if (!details) return undefined;
+  if (typeof details.triggered_by_id === "string" && details.triggered_by_id) {
+    return details.triggered_by_id;
+  }
+  if (
+    entry.action === "wakeup_triggered" &&
+    Array.isArray(details.events) &&
+    details.events.includes("wakeup.manual") &&
+    typeof details.actor_id === "string" &&
+    details.actor_id
+  ) {
+    return details.actor_id;
+  }
+  return undefined;
+}
+
 function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
+  if (wakeupManualActorId(prev) || wakeupManualActorId(next)) return false;
   const prevId = wakeupRuleId(prev);
   const nextId = wakeupRuleId(next);
   return Boolean(prevId && nextId && prevId === nextId);
@@ -159,19 +178,58 @@ function buildIndex(
     "task_rerun",
     "task_reassigned",
   ]);
-  // A wakeup check-in already records the run with its note in activity_log;
-  // omit its duplicate quiet-run row and its preceding wakeup_triggered row so
-  // a silent check leaves one clean timeline entry and consecutive check-ins
-  // coalesce cleanly (MUL-11181, MUL-11617).
+  // A wakeup check-in replaces its run's quiet-run row and preceding
+  // wakeup_triggered row ONLY once that run has actually completed silently
+  // (no comment/reply, not still running, not failed/cancelled). While running
+  // or if the run later fails or comments, wakeup_triggered stays visible.
+  // For manual "Wake now" triggers, carry the operator onto the check-in row
+  // so who triggered it stays visible on the same line (MUL-11181, MUL-11617).
+  const quietCompletedTaskIds = new Set(
+    standaloneRuns.filter(isQuietRun).map((run) => run.task.id),
+  );
   const checkinRuleByTaskId = new Map<string, string | undefined>();
   for (const entry of topLevel) {
     if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
     const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
-    if (taskId) checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+    if (taskId && quietCompletedTaskIds.has(taskId)) {
+      checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+    }
   }
-  const visibleTopLevel = checkinRuleByTaskId.size > 0
-    ? topLevel.filter((entry) => !isSupersededWakeupTrigger(entry, checkinRuleByTaskId))
-    : topLevel;
+  const manualActorByTaskId = new Map<string, { type: string; id: string }>();
+  const visibleTopLevel: TimelineEntry[] = [];
+  if (checkinRuleByTaskId.size > 0) {
+    for (const entry of topLevel) {
+      if (isSupersededWakeupTrigger(entry, checkinRuleByTaskId)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const actorId = wakeupManualActorId(entry);
+        if (taskId && actorId) {
+          const actorType = typeof entry.details?.actor_type === "string" && entry.details.actor_type
+            ? entry.details.actor_type
+            : "member";
+          manualActorByTaskId.set(taskId, { type: actorType, id: actorId });
+        }
+        continue;
+      }
+      if (entry.type === "activity" && entry.action === "wakeup_checkin" && !wakeupManualActorId(entry)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const manual = taskId ? manualActorByTaskId.get(taskId) : undefined;
+        if (manual) {
+          visibleTopLevel.push({
+            ...entry,
+            details: {
+              ...(entry.details ?? {}),
+              triggered_by_type: manual.type,
+              triggered_by_id: manual.id,
+            },
+          });
+          continue;
+        }
+      }
+      visibleTopLevel.push(entry);
+    }
+  } else {
+    visibleTopLevel.push(...topLevel);
+  }
   const visibleStandaloneRuns = checkinRuleByTaskId.size > 0
     ? standaloneRuns.filter((run) => !(isQuietRun(run) && checkinRuleByTaskId.has(run.task.id)))
     : standaloneRuns;

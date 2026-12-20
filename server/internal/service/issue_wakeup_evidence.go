@@ -134,6 +134,11 @@ func canonicalWakeupPayload(raw json.RawMessage) json.RawMessage {
 	return result
 }
 
+const (
+	wakeupScheduledCheckOfferPrefix = "This is a scheduled check. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
+	wakeupRepeatingEventOfferPrefix = "This is a repeating event rule. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
+)
+
 // wakeupNoteHeader opens the [WAKEUP] block. Runs allowed by
 // wakeupAllowsCheckin (scheduled checks and repeating raw-event rules without
 // timeout/condition facts) may end with a check-in instead of a comment when
@@ -141,11 +146,52 @@ func canonicalWakeupPayload(raw json.RawMessage) json.RawMessage {
 func wakeupNoteHeader(w db.IssueWakeup, allowCheckin bool) string {
 	header := "Wakeup " + util.UUIDToString(w.ID) + " triggered. Instruction:\n" + w.Instruction + "\n"
 	if allowCheckin {
-		label := "This is a scheduled check."
+		prefix := wakeupScheduledCheckOfferPrefix
 		if w.Kind == "event" {
-			label = "This is a repeating event rule."
+			prefix = wakeupRepeatingEventOfferPrefix
 		}
-		header += label + " If it finds nothing that needs a reply, end with `multica issue wakeup checkin " + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something needs attention, requires a reply, or the rule's work is done.\n"
+		header += prefix + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something needs attention, requires a reply, or the rule's work is done.\n"
 	}
 	return header + "Trigger facts (read current state before deciding what to do):\n"
+}
+
+// EffectiveWakeupHandoffNote removes the primary wakeup's check-in offer when
+// another wakeup joined this run at claim time, so the [WAKEUP] block and the
+// [WAKEUP — joined this run] block never contradict each other.
+func EffectiveWakeupHandoffNote(handoffNote string, taskContext []byte) string {
+	if handoffNote == "" || len(taskContext) == 0 {
+		return handoffNote
+	}
+	var stored struct {
+		WakeupID string         `json:"wakeup_id"`
+		Joined   []joinedWakeup `json:"wakeup_joined"`
+	}
+	if json.Unmarshal(taskContext, &stored) != nil || stored.WakeupID == "" || len(stored.Joined) == 0 {
+		return handoffNote
+	}
+	return stripWakeupCheckinOffer(handoffNote)
+}
+
+func stripWakeupCheckinOffer(handoffNote string) string {
+	const factsMarker = "Trigger facts (read current state before deciding what to do):\n"
+	markerIdx := strings.LastIndex(handoffNote, factsMarker)
+	if markerIdx <= 0 {
+		return handoffNote
+	}
+	prefix := handoffNote[:markerIdx]
+	for _, offerPrefix := range []string{wakeupScheduledCheckOfferPrefix, wakeupRepeatingEventOfferPrefix} {
+		idx := strings.LastIndex(prefix, offerPrefix)
+		if idx == -1 {
+			continue
+		}
+		if idx > 0 && prefix[idx-1] != '\n' {
+			continue
+		}
+		end := strings.IndexByte(prefix[idx:], '\n')
+		if end == -1 {
+			continue
+		}
+		return prefix[:idx] + prefix[idx+end+1:] + handoffNote[markerIdx:]
+	}
+	return handoffNote
 }

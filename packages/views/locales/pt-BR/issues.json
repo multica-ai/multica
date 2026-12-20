@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} verificação silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} verificações silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "Retomada de {{name}}",
+    "wakeup_chip_manual": "{{name}} despertou agora · {{condition}}",
     "wakeup_chip_system": "Regra do sistema",
     "environment_stopped": "parou o ambiente {{name}}",
     "environment_restarted": "reiniciou o ambiente {{name}}",
