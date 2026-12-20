@@ -105,11 +105,16 @@ func TestStopProcessGroupStopsEveryMember(t *testing.T) {
 	}
 }
 
+// Let one long-lived child inherit SIG_IGN, then restore SIGTERM on the
+// leader before reporting readiness. Restarting sleep during the grace
+// period can leave an unrecorded PID when the group is killed.
+const termIgnoringChild = `trap '' TERM; sleep 600 & trap - TERM; echo $!; wait`
+
 // The leader obeys SIGTERM and its child does not, so the rest of the group
 // has to be stopped without the leader.
 func TestStopProcessGroupKillsWhatIgnoresSIGTERM(t *testing.T) {
 	t.Parallel() // Waits out the SIGTERM grace.
-	g, children, leader := startTestGroup(t, `(trap '' TERM; while :; do sleep 1; done) & echo $!; wait`)
+	g, children, leader := startTestGroup(t, termIgnoringChild)
 	go func() { _ = leader.Wait() }()
 	if stopped, err := StopProcessGroup(t.Context(), g, ignoreSave); err != nil || !stopped {
 		t.Fatalf("stopped=%v err=%v", stopped, err)
@@ -123,7 +128,7 @@ func TestStopProcessGroupKillsWhatIgnoresSIGTERM(t *testing.T) {
 // saved before the signal lets the next start finish.
 func TestStopProcessGroupResumesAnInterruptedStop(t *testing.T) {
 	t.Parallel() // Waits out the SIGTERM grace.
-	g, children, leader := startTestGroup(t, `(trap '' TERM; while :; do sleep 1; done) & echo $!; wait`)
+	g, children, leader := startTestGroup(t, termIgnoringChild)
 	ctx, crash := context.WithCancel(t.Context())
 	go func() { _ = leader.Wait(); crash() }()
 	var saved ProcessGroup
