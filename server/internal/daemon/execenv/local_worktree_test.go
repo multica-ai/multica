@@ -318,6 +318,22 @@ func TestPrepareLocalWorktreeSubdirectory(t *testing.T) {
 	}
 }
 
+func TestIsMissingGitRepository(t *testing.T) {
+	for _, tc := range []struct {
+		diagnostic string
+		want       bool
+	}{
+		{"fatal: not a git repository (or any of the parent directories): .git", true},
+		{"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).", true},
+		{"fatal: not a git repository: /broken/gitdir", false},
+		{"fatal: detected dubious ownership in repository at '/repo'", false},
+	} {
+		if got := isMissingGitRepository(tc.diagnostic); got != tc.want {
+			t.Errorf("isMissingGitRepository(%q) = %t, want %t", tc.diagnostic, got, tc.want)
+		}
+	}
+}
+
 // Worktree mode is opt-in per resource, so a non-git directory means the user
 // configured something that cannot work. Fail with an actionable message rather
 // than silently running in-place, which would leave them wondering why their
@@ -355,6 +371,40 @@ func TestPrepareLocalWorktreeRejectsRepoWithoutCommits(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no commit") {
 		t.Errorf("error should explain the missing commit, got: %v", err)
+	}
+}
+
+func TestPrepareLocalWorktreeAfterRepositoryBecomesReady(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+
+	dir := t.TempDir()
+	params := LocalWorktreeParams{
+		LocalPath: dir,
+		EnvRoot:   t.TempDir(),
+		TaskID:    "11112222-3333-4444-5555-666677778888",
+	}
+	prepare := func() (*LocalWorktree, error) {
+		return PrepareLocalWorktree(params, worktreeTestLogger())
+	}
+
+	if _, err := prepare(); !errors.Is(err, ErrLocalWorktreeRepositoryMissing) {
+		t.Fatalf("before git init: got %v, want a repository prerequisite error", err)
+	}
+	gitRun(t, dir, "init", "-b", "main")
+	if _, err := prepare(); !errors.Is(err, ErrLocalWorktreeHeadMissing) {
+		t.Fatalf("before first commit: got %v, want a HEAD prerequisite error", err)
+	}
+
+	writeFile(t, filepath.Join(dir, "README.md"), "ready")
+	gitRun(t, dir, "add", "README.md")
+	gitRun(t, dir, "-c", "user.name=Worktree Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "Initial commit")
+	worktree, err := prepare()
+	if err != nil {
+		t.Fatalf("prepare after first commit: %v", err)
+	}
+	if got := readFile(t, filepath.Join(worktree.WorkDir, "README.md")); got != "ready" {
+		t.Fatalf("worktree content = %q, want initial commit", got)
 	}
 }
 

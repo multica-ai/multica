@@ -1017,6 +1017,7 @@
       "api_invalid_request": "Rejeitada pela API do modelo",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
+      "local_worktree_prerequisite_missing": "Faltam pré-requisitos para o worktree local",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",
       "runtime_access_denied": "Este agente não pode executar no seu runtime privado e não pôde responder. Torne o runtime público ou vincule/copie o agente para um runtime que o proprietário possa usar.",
       "invalid_task_identity": "Incompatibilidade de identidade da execução",
