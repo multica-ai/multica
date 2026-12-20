@@ -1506,10 +1506,17 @@ export function useRealtimeSync(
           const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
           if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
           // Comment trigger previews also depend on whether the mentioned
-          // agent is archived. Archiving cancels its tasks, but chat tasks
-          // carry no issue_id, so the scoped task-event refresh cannot catch
-          // it. agent:status (every run start/end) is deliberately excluded.
-          if (msg.type === "agent:archived" || msg.type === "agent:restored") {
+          // agent is archived or has a runtime. Archiving or a runtime
+          // teardown cancels its tasks, but those events are scoped to chat
+          // sessions or other issues, so the per-issue task-event refresh
+          // cannot catch it. Ordinary agent:status (every run start/end) is
+          // excluded; only an explicit runtime_bound=false counts as unbound.
+          const agentPayload = (msg.payload as { agent?: { runtime_bound?: unknown } } | undefined)?.agent;
+          if (
+            msg.type === "agent:archived" ||
+            msg.type === "agent:restored" ||
+            (msg.type === "agent:status" && agentPayload?.runtime_bound === false)
+          ) {
             filters.push({ queryKey: issueKeys.commentTriggerPreviewAll() });
           }
           markForCoalescedRefresh(qc, wsId, filters);

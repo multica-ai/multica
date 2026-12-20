@@ -1895,4 +1895,29 @@ describe("useRealtimeSync — scoped and coalesced commentTriggerPreview refresh
       unsubA();
     }
   });
+
+  it("refreshes open comment trigger previews when a runtime teardown unbinds an agent, but not on ordinary agent:status", async () => {
+    const { emit } = mountRealtime();
+    const keyX = [...issueKeys.commentTriggerPreview("issue-x"), "sig-x"] as const;
+    const fnX = vi.fn(async () => ({ triggers: [] }));
+    qc.setQueryData(keyX, { triggers: [] });
+    const unsubX = new QueryObserver(qc, { queryKey: keyX, queryFn: fnX }).subscribe(() => {});
+
+    try {
+      // The teardown cancels the agent's task on another issue: X is untouched.
+      emit("task:cancelled", { task_id: "t-y", agent_id: "agent-1", issue_id: "issue-y" });
+      // Ordinary status flips, and payloads without runtime_bound, do not refresh.
+      emit("agent:status", { agent: { id: "agent-1", status: "idle", runtime_bound: true } });
+      emit("agent:status", { agent: { id: "agent-1", status: "working" } });
+      emit("agent:status", { agent_id: "agent-1", status: "idle" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnX).not.toHaveBeenCalled();
+
+      emit("agent:status", { agent: { id: "agent-1", status: "idle", runtime_bound: false } });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnX).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubX();
+    }
+  });
 });
