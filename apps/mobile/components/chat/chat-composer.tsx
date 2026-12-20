@@ -34,7 +34,9 @@ import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { MessageComposer } from "@/components/composer/message-composer";
+import type { RunningReplyMode } from "@/lib/composer-actions";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
@@ -63,6 +65,10 @@ interface Props {
   /** The server accepts sends while `sending` (queue-capable). Older
    *  servers keep the composer stop-only during a run. */
   allowSendWhileSending?: boolean;
+  /** Server-confirmed steering capability for the active turn. */
+  canSteerWhileSending?: boolean;
+  /** User's preferred default reply mode while an agent is running. */
+  defaultReplyMode?: RunningReplyMode;
   /** Hard-disable typing + send. Used when there's no usable agent in the
    *  workspace or the session is archived (legacy). */
   disabled?: boolean;
@@ -80,6 +86,8 @@ export function ChatComposer({
   sending,
   allowStop = true,
   allowSendWhileSending = false,
+  canSteerWhileSending,
+  defaultReplyMode = "steer",
   disabled = false,
   disabledReason,
 }: Props) {
@@ -137,7 +145,12 @@ export function ChatComposer({
       isSending={sending}
       renderStop={allowStop ? () => <StopButton onPress={handleStop} /> : undefined}
       allowSubmitWhileSending={allowSendWhileSending}
-      queueAction={{ accessibilityLabel: t("composer.queue") }}
+      canSteerWhileSending={canSteerWhileSending === true && !hasActiveSkillRef(value)}
+      defaultReplyMode={defaultReplyMode}
+      queueAction={{
+        queueAccessibilityLabel: t("composer.queue"),
+        steerAccessibilityLabel: t("composer.steer"),
+      }}
       manageKeyboard={false}
     />
   );
