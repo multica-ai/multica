@@ -72,6 +72,7 @@ export function QuickActionDialog({
   // holds the pre-save snapshot, so saving it again would write those old
   // values back over the earlier save.
   const pendingEdit = useRef<{ actionId: string; session: number } | null>(null);
+  const startSession = () => { dialogSession.current = ++sessionCounter.current; };
 
   useEffect(() => {
     if (!open) return;
@@ -80,11 +81,11 @@ export function QuickActionDialog({
       dialogSession.current = pending.session;
       setSaving(true);
     } else {
-      dialogSession.current = ++sessionCounter.current;
+      startSession();
       setSaving(false);
     }
     setForm(action ? toFormState(action) : EMPTY_FORM);
-    return () => { dialogSession.current = ++sessionCounter.current; };
+    return startSession;
   }, [open, action]);
 
   // Mirror the server's rejection inline so the author sees it while typing
