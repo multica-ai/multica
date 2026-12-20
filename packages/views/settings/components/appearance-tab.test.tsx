@@ -105,23 +105,74 @@ describe("AppearanceTab", () => {
     expect(themeState.setTheme).toHaveBeenCalledWith("dark");
   });
 
-  it("lists every theme in a dropdown, drawn in the applied mode, and saves the pick", async () => {
+  it("shows Default only on a fresh install and opens the theme store from the button or dropdown", async () => {
     themeState.theme = "system";
     themeState.resolvedTheme = "dark";
+    configStore.getState().setThemeStoreEnabled(true);
+    api.listStoreThemes.mockResolvedValue([]);
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });
 
     await user.click(themeSelect());
     const options = await screen.findAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Default", "Pop", "GitHub", "Blueprint", "Notion"]);
-    expect(options[2]!.querySelector("[data-theme-swatch]")).toHaveAttribute("data-swatch-mode", "dark");
-    await user.click(options[2]!);
+    expect(options.map((o) => o.textContent)).toEqual(["Default", "Browse theme store..."]);
+    expect(screen.queryByText("Built in")).toBeNull();
+    expect(options[0]!.querySelector("[data-theme-swatch]")).toHaveAttribute("data-swatch-mode", "dark");
+
+    await user.click(options[1]!);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(state().theme).toBe("default");
+  });
+
+  it("lists built-in and installed themes in groups, drawn in the applied mode, and saves the pick", async () => {
+    themeState.theme = "system";
+    themeState.resolvedTheme = "dark";
+    useInstalledThemesStore.setState({
+      themes: [{ ...PAPER, id: "github", name: "GitHub", css: PAPER_CSS }],
+      folders: {},
+      fromStore: { github: "1.0.0" },
+    });
+    const user = userEvent.setup();
+    render(<AppearanceTab />, { wrapper: Wrapper });
+
+    await user.click(themeSelect());
+    expect(await screen.findByText("Built in")).toBeInTheDocument();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+    const options = await screen.findAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["Default", "GitHubSomeone"]);
+    expect(options[1]!.querySelector("[data-theme-swatch]")).toHaveAttribute("data-swatch-mode", "dark");
+    await user.click(options[1]!);
 
     expect(state().theme).toBe("github");
     expect(themeSelect()).toHaveTextContent("GitHub");
   });
 
   it("renders the options the active theme declares and saves them per theme", async () => {
+    useInstalledThemesStore.setState({
+      themes: [
+        {
+          apiVersion: 1,
+          id: "pop",
+          name: "Pop",
+          css: PAPER_CSS,
+          options: [
+            {
+              id: "signal",
+              type: "select",
+              label: "Signal color",
+              default: "yellow",
+              choices: [
+                { value: "yellow", label: "Yellow", swatch: "#ffe047" },
+                { value: "mint", label: "Mint", swatch: "#7be0c3" },
+              ],
+            },
+            { id: "status-blocks", type: "toggle", label: "Status blocks", default: true },
+          ],
+        },
+      ],
+      folders: {},
+      fromStore: { pop: "1.0.0" },
+    });
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });
     expect(screen.queryByText("Theme options")).not.toBeInTheDocument();
@@ -219,6 +270,18 @@ describe("AppearanceTab", () => {
   });
 
   it("names the theme's fonts when the default choice keeps them", () => {
+    useInstalledThemesStore.setState({
+      themes: [
+        {
+          ...PAPER,
+          id: "github",
+          name: "GitHub",
+          css: ".theme-light { --font-ui: Helvetica, Arial; --font-mono: Menlo, monospace; }",
+        },
+      ],
+      folders: {},
+      fromStore: { github: "1.0.0" },
+    });
     useAppearanceStore.setState({ theme: "github" });
     const { unmount } = render(<AppearanceTab />, { wrapper: Wrapper });
     const [uiLatin] = screen.getAllByRole("combobox", { name: "Latin font" });
@@ -232,15 +295,16 @@ describe("AppearanceTab", () => {
     expect(screen.getByRole("combobox", { name: "Code font" })).toHaveTextContent("Geist Mono");
   });
 
-  it("picks the density and contrast, and has no accent colour of its own", async () => {
+  it("picks the page width, density and contrast, and has no accent colour of its own", async () => {
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });
     expect(screen.queryByRole("radiogroup", { name: "Accent color" })).not.toBeInTheDocument();
 
+    await user.click(within(group("Page width")).getByRole("button", { name: "Wide" }));
     await user.click(within(group("Density")).getByRole("button", { name: "Compact" }));
     await user.click(screen.getByRole("switch", { name: "Increase contrast" }));
 
-    expect(state()).toMatchObject({ density: "compact", highContrast: true });
+    expect(state()).toMatchObject({ contentWidth: "wide", density: "compact", highContrast: true });
   });
 
   it("imports a theme file after confirmation, and removes it again", async () => {
@@ -283,17 +347,18 @@ describe("AppearanceTab", () => {
     expect(api.listStoreThemes).not.toHaveBeenCalled();
   });
 
-  it("keeps built-in themes in the picker only, and offers Manage once there is something to manage", async () => {
+  it("keeps Default in the picker only, and offers Theme store when the store is enabled", async () => {
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });
     expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Theme store" })).toBeNull();
 
     act(() => configStore.getState().setThemeStoreEnabled(true));
     api.listStoreThemes.mockResolvedValue([]);
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     const themes = await screen.findByRole("dialog");
     expect(await within(themes).findByText("No themes are installed yet.")).toBeInTheDocument();
-    expect(within(themes).queryByRole("heading", { name: "Blueprint" })).toBeNull();
+    expect(within(themes).queryByRole("heading", { name: "Default" })).toBeNull();
   });
 
   it("checks the store for updates when asked, and updates every theme that has one", async () => {
@@ -342,6 +407,11 @@ describe("AppearanceTab", () => {
     const createObjectURL = vi.fn((_blob: Blob) => "blob:theme");
     Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    useInstalledThemesStore.setState({
+      themes: [{ ...PAPER, id: "github", name: "GitHub", css: PAPER_CSS }],
+      folders: {},
+      fromStore: { github: "1.0.0" },
+    });
     useAppearanceStore.setState({ theme: "github" });
     render(<AppearanceTab />, { wrapper: Wrapper });
 
@@ -354,7 +424,7 @@ describe("AppearanceTab", () => {
     const archive = await readZip(new Uint8Array(await createObjectURL.mock.calls[0]![0].arrayBuffer()), 1024 * 1024);
     const copy = archive.ok ? themeFromFiles(archive.files) : null;
     expect(copy).toMatchObject({ ok: true, theme: { id: "github-copy", name: "GitHub copy" } });
-    expect(useInstalledThemesStore.getState().themes).toEqual([]);
+    expect(useInstalledThemesStore.getState().themes.map((t) => t.id)).toEqual(["github"]);
     click.mockRestore();
   });
 

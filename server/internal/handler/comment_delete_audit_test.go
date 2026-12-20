@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-
-	"github.com/jackc/pgx/v5"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -85,6 +86,43 @@ func TestDeleteCommentAuditSeparatesDeletingRunFromPostingRun(t *testing.T) {
 	assertCommentDeletionAudit(t, issueID, commentID, "agent", agentID, map[string]any{
 		"comment_id": commentID, "parent_id": nil, "author_type": "agent", "author_id": agentID, "source_task_id": postingTask, "tombstoned": false,
 	})
+}
+
+// Teardown holds the workspace lock before locking its issues. A deletion
+// waiting to write its audit must not already hold the issue lock.
+func TestDeleteCommentAuditLocksWorkspaceBeforeIssue(t *testing.T) {
+	ctx := t.Context()
+	wsID := dbfx.Workspace(t, "Deletion audit", "audit-"+uuid.NewString())
+	scope := testutil.Cols{"workspace_id": wsID}
+	issueID := dbfx.Issue(t, "Deletion audit lock order", scope)
+	commentID := dbfx.Comment(t, issueID, "comment", scope)
+	ws, id := parseUUID(wsID), parseUUID(commentID)
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := testHandler.Queries.WithTx(tx).LockWorkspaceForDelete(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := testHandler.deleteComment(ctx, id, ws)
+		done <- err
+	}()
+	waitForBackendBlockedBy(t, ctx, int32(tx.Conn().PgConn().PID()))
+	// NOWAIT exposes the reversed lock order without creating a deadlock.
+	_, lockErr := tx.Exec(ctx, `SELECT id FROM issue WHERE id=$1 FOR UPDATE NOWAIT`, issueID)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("delete after workspace lock released: %v", err)
+	}
+	if lockErr != nil {
+		t.Fatalf("teardown could not lock issue while delete waited for workspace: %v", lockErr)
+	}
 }
 
 func TestDeleteCommentAuditRollsBackWithDelete(t *testing.T) {
@@ -222,21 +260,24 @@ func TestDeleteCommentAuditPublishesOnlyCommittedActivity(t *testing.T) {
 						Details   map[string]any `json:"details"`
 					} `json:"entry"`
 				}
-				var received []auditPayload
+				var received int
+				var payload auditPayload
 				var callbackErr error
 				var visibleAtPublish bool
 				h.Bus.Subscribe(protocol.EventActivityCreated, func(event events.Event) {
+					received++
 					raw, err := json.Marshal(event.Payload)
 					if err != nil {
 						callbackErr = err
 						return
 					}
-					var payload auditPayload
+					if strings.Contains(string(raw), "synthetic deleted body") {
+						t.Error("activity exposed deleted body")
+					}
 					if err = json.Unmarshal(raw, &payload); err != nil {
 						callbackErr = err
 						return
 					}
-					received = append(received, payload)
 					var count int
 					callbackErr = testPool.QueryRow(t.Context(), `SELECT count(*) FROM activity_log WHERE id=$1 AND issue_id=$2 AND action='comment_deleted'`, payload.Entry.ID, issueID).Scan(&count)
 					visibleAtPublish = count == 1
@@ -248,8 +289,8 @@ func TestDeleteCommentAuditPublishesOnlyCommittedActivity(t *testing.T) {
 				}
 				testutil.Call(t, h.DeleteComment, req).Want(status)
 				if failure != "none" {
-					if len(received) != 0 {
-						t.Fatalf("failed transaction published %d audit events", len(received))
+					if received != 0 {
+						t.Fatalf("failed transaction published %d audit events", received)
 					}
 					if count := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action='comment_deleted'`, issueID); count != 0 {
 						t.Fatalf("failed transaction stored %d audits", count)
@@ -262,10 +303,9 @@ func TestDeleteCommentAuditPublishesOnlyCommittedActivity(t *testing.T) {
 				if callbackErr != nil {
 					t.Fatal(callbackErr)
 				}
-				if len(received) != 1 {
-					t.Fatalf("got %d audit events, want exactly one", len(received))
+				if received != 1 {
+					t.Fatalf("got %d audit events, want exactly one", received)
 				}
-				payload := received[0]
 				if !visibleAtPublish {
 					t.Fatal("published activity before its database commit was visible")
 				}
@@ -275,24 +315,12 @@ func TestDeleteCommentAuditPublishesOnlyCommittedActivity(t *testing.T) {
 				if len(payload.Entry.Details) != 6 || payload.Entry.Details["comment_id"] != commentID || payload.Entry.Details["tombstoned"] != tombstone {
 					t.Fatalf("invalid audit metadata: %+v", payload.Entry.Details)
 				}
-				if strings.Contains(string(mustAuditEventJSON(t, payload)), "synthetic deleted body") {
-					t.Fatal("activity exposed deleted body")
-				}
 				repeat := withURLParam(newRequest(http.MethodDelete, "/api/comments/"+commentID, nil), "commentId", commentID)
 				testutil.Call(t, h.DeleteComment, repeat).Want(http.StatusNotFound)
-				if len(received) != 1 {
+				if received != 1 {
 					t.Fatal("repeat deletion published a duplicate audit event")
 				}
 			})
 		}
 	}
-}
-
-func mustAuditEventJSON(t *testing.T, value any) []byte {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }

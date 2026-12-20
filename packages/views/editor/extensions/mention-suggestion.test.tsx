@@ -102,6 +102,7 @@ import {
   type MentionListRef,
   type MentionItem,
 } from "./mention-suggestion";
+import { recordMentionUsage } from "./mention-recency";
 
 function fakeQc(data: {
   members?: Array<{ user_id: string; name: string; role?: string }>;
@@ -1744,6 +1745,838 @@ describe("MentionList cancelled demotion", () => {
         expect(screen.getByText("MUL-2")).toBeInTheDocument();
       });
       expect(rowLabels()).toEqual(["MUL-2", "MUL-1"]);
+    });
+  });
+
+  describe("grouped agents, quotas, and recent mentions (MUL-11155)", () => {
+    const headings = () =>
+      Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+        (el) => el.textContent ?? "",
+      );
+
+    const rowButtons = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button:not([role='tab'])"));
+
+    const rowLabels = () =>
+      rowButtons()
+        .map((b) => b.querySelector("span.font-medium")?.textContent ?? "")
+        .filter((label) => label !== "");
+
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it("surfaces runnable agents and squads ahead of members in a large cold-start workspace", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        ...Array.from({ length: 24 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+        {
+          id: "a-offline",
+          label: "Alpha Offline",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "s-1", label: "JSquad", type: "squad" },
+        { id: "a-1", label: "Lambda", type: "agent" },
+        { id: "a-2", label: "Mika", type: "agent" },
+        { id: "a-3", label: "Nova", type: "agent" },
+        { id: "a-4", label: "Xeon", type: "agent" },
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Agents", "Members", "Docs", "Projects"]);
+      // 4 runnable AI actors + 6 member rows (All members + 5 humans) + 5 docs + 5 projects = 20.
+      expect(rowButtons()).toHaveLength(20);
+      expect(rowLabels().slice(0, 6)).toEqual([
+        "JSquad",
+        "Lambda",
+        "Mika",
+        "Nova",
+        "All members",
+        "Member 00",
+      ]);
+      // Unbound agent and 5th runnable agent do not exceed the empty-query quota of 4.
+      expect(screen.queryByText("Alpha Offline")).not.toBeInTheDocument();
+      expect(screen.queryByText("Xeon")).not.toBeInTheDocument();
+    });
+
+    it("caps empty-query agents so a large agent roster never crowds out members", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        ...Array.from({ length: 12 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent ${String(n).padStart(2, "0")}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 8 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member ${n}`,
+          type: "member" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Agents", "Members"]);
+      expect(rowLabels().slice(0, 6)).toEqual([
+        "Agent 00",
+        "Agent 01",
+        "Agent 02",
+        "Agent 03",
+        "All members",
+        "Member 0",
+      ]);
+      expect(screen.queryByText("Agent 04")).not.toBeInTheDocument();
+    });
+
+    it("sorts runnable agents before unbound agents and keeps unbound ones discoverable below quota", () => {
+      const items: MentionItem[] = [
+        {
+          id: "a-offline",
+          label: "Alpha Offline",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "a-live", label: "Zeta Live", type: "agent" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual(["Agents"]);
+      expect(rowLabels()).toEqual(["Zeta Live", "Alpha Offline"]);
+    });
+
+    it("shows a deduplicated Recent section on warm empty queries and tightens agent quota to stay within MAX_ITEMS", () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-15T01:00:00Z"));
+        recordMentionUsage("ws-1", { id: "s-jsquad", type: "squad" });
+        vi.setSystemTime(new Date("2026-12-15T02:00:00Z"));
+        recordMentionUsage("ws-1", { id: "m-5", type: "member" });
+        vi.setSystemTime(new Date("2026-12-15T03:00:00Z"));
+        recordMentionUsage("ws-1", { id: "a-xeon", type: "agent" });
+        // Broadcast "all" and disabled agents must never enter Recent.
+        vi.setSystemTime(new Date("2026-12-15T04:00:00Z"));
+        recordMentionUsage("ws-1", { id: "all", type: "all" });
+        vi.setSystemTime(new Date("2026-12-15T05:00:00Z"));
+        recordMentionUsage("ws-1", { id: "a-offline", type: "agent" });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        {
+          id: "a-offline",
+          label: "Offline Agent",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "s-jsquad", label: "JSquad", type: "squad" },
+        { id: "a-lambda", label: "Lambda", type: "agent" },
+        { id: "a-mika", label: "Mika", type: "agent" },
+        { id: "a-nova", label: "Nova", type: "agent" },
+        { id: "a-ops", label: "Ops Bot", type: "agent" },
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        ...Array.from({ length: 12 }, (_, n) => ({
+          id: `m-${n}`,
+          label: n === 5 ? "Emily Zhou" : `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(headings()).toEqual(["Recent", "Agents", "Members", "Docs", "Projects"]);
+      // 3 recent + 3 remaining agents + 4 members (All members + 3 humans) + 5 docs + 5 projects = 20.
+      expect(rowButtons()).toHaveLength(20);
+      expect(rowLabels().slice(0, 8)).toEqual([
+        "Xeon",
+        "Emily Zhou",
+        "JSquad",
+        "Lambda",
+        "Mika",
+        "Nova",
+        "All members",
+        "Member 00",
+      ]);
+      // Deduplicated: recent actors appear only once.
+      expect(screen.getAllByText("Xeon")).toHaveLength(1);
+      expect(screen.getAllByText("Emily Zhou")).toHaveLength(1);
+      expect(screen.getAllByText("JSquad")).toHaveLength(1);
+      // 4th non-recent agent is excluded under the warm quota of 3.
+      expect(screen.queryByText("Ops Bot")).not.toBeInTheDocument();
+
+      // Enter immediately commits the #1 recent actor (Xeon).
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", type: "agent" }));
+    });
+
+    it("omits redundant agent badges inside Agents while keeping them in Recent", () => {
+      recordMentionUsage("ws-1", { id: "a-xeon", type: "agent" });
+
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "a-lambda", label: "Lambda", type: "agent" },
+        { id: "s-jsquad", label: "JSquad", type: "squad" },
+      ];
+
+      render(<ZhI18nWrapper><MentionList items={items} query="" command={vi.fn()} /></ZhI18nWrapper>);
+
+      expect(headings()).toEqual(["最近", "智能体"]);
+      const xeonBtn = screen.getByText("Xeon").closest("button")!;
+      const lambdaBtn = screen.getByText("Lambda").closest("button")!;
+      const squadBtn = screen.getByText("JSquad").closest("button")!;
+
+      expect(xeonBtn.textContent).toContain("智能体");
+      expect(lambdaBtn.textContent).not.toContain("智能体");
+      expect(squadBtn.textContent).toContain("小队");
+    });
+
+    it("hides Recent, lifts the empty-query agent cap, and ranks groups dynamically when searching", () => {
+      recordMentionUsage("ws-1", { id: "a-xeon", type: "agent" });
+
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon Alice Helper", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `a-extra-${n}`,
+          label: `Bot Alice ${n}`,
+          type: "agent" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alice" command={vi.fn()} /></I18nWrapper>);
+
+      // Exact match on member "Alice" hoists Members above Agents; Recent stays hidden.
+      expect(headings()).toEqual(["Members", "Agents"]);
+      // All 6 matching agents render because the empty-query quota is lifted during search.
+      expect(screen.getByText("Bot Alice 4")).toBeInTheDocument();
+    });
+
+    it("protects both agents and members from starving each other during non-empty search truncation", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Alpha Agent ${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 10 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Alpha Member ${n}`,
+          type: "member" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alpha" command={vi.fn()} /></I18nWrapper>);
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(headings()).toEqual(["Agents", "Members"]);
+      // At least 4 members survive even when 20 agents precede them.
+      expect(screen.getByText("Alpha Member 0")).toBeInTheDocument();
+      expect(screen.getByText("Alpha Member 3")).toBeInTheDocument();
+    });
+
+    it("orders runnable agents ahead of unbound ones in createMentionSuggestion on tied recency", () => {
+      const qc = fakeQc({
+        members: [{ user_id: "u1", name: "Alice", role: "member" }],
+        agents: [
+          {
+            id: "a-offline",
+            name: "Alpha Offline",
+            archived_at: null,
+            runtime_id: "",
+            runtime_bound: false,
+            visibility: "workspace",
+            owner_id: null,
+          },
+          {
+            id: "a-live",
+            name: "Zeta Live",
+            archived_at: null,
+            runtime_id: "rt-1",
+            runtime_bound: true,
+            visibility: "workspace",
+            owner_id: null,
+          },
+        ],
+      });
+
+      const items = createMentionSuggestion(qc).items!(itemArgs("")) as MentionItem[];
+      const agentIds = items.filter((i) => i.type === "agent").map((i) => i.id);
+      expect(agentIds).toEqual(["a-live", "a-offline"]);
+    });
+
+    it("pins exact member and agent name matches above truncation when async projects arrive", async () => {
+      searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Lineage ${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        // 6 matching agents ahead of members, plus 4 earlier substring members before exact "Li".
+        ...["Link Bot", "Lia", "Lila", "Liam", "Lina", "Lio"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...["Alice", "Alicia", "Charlie", "Colin", "Li"].map((label, n) => ({
+          id: `m-${n}`,
+          label,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `List spec ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="Li" command={command} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Lineage 0")).toBeInTheDocument();
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(screen.getByText("Li")).toBeInTheDocument();
+      expect(headings()[0]).toBe("Members");
+      expect(rowLabels()[0]).toBe("Li");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "m-4", label: "Li" }));
+    });
+
+    it("preserves context rows and direct issue number hits under MAX_ITEMS in chat context search", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="1" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Phase 10")).toBeInTheDocument();
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(screen.getByText("MUL-110")).toBeInTheDocument();
+      expect(screen.getByText("MUL-111")).toBeInTheDocument();
+      expect(screen.getByText("MUL-1")).toBeInTheDocument();
+    });
+
+    it("pins an exact agent name match even behind 4 earlier agents and full reservations", () => {
+      const items: MentionItem[] = [
+        ...["Alpha 0", "Alpha 1", "Alpha 2", "Alpha 3", "Al"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Alex ${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Alerts ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Alpha Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Al" command={vi.fn()} /></I18nWrapper>);
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(headings()[0]).toBe("Agents");
+      expect(rowLabels()[0]).toBe("Al");
+    });
+
+    it("keeps rendered candidate order stable when navigating up and down after async search settles", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="1" command={command} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Phase 10")).toBeInTheDocument();
+      });
+
+      const press = (key: string) =>
+        act(() => {
+          ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key }) });
+        });
+
+      const initialOrder = rowLabels();
+      expect(initialOrder).toHaveLength(20);
+      const phase10Idx = initialOrder.indexOf("Phase 10");
+      expect(phase10Idx).toBeGreaterThan(0);
+
+      // Step down to Phase 10, verifying the list never mutates at any step.
+      for (let step = 0; step < phase10Idx; step++) {
+        press("ArrowDown");
+        expect(rowLabels()).toEqual(initialOrder);
+      }
+
+      // Move up one row (onto the preceding doc) and back down, then Enter:
+      // list must stay identical and Enter must still commit Phase 10.
+      press("ArrowUp");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("ArrowDown");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("Enter");
+
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "p-0", label: "Phase 10" }));
+    });
+
+    it("keeps Issues & Docs category tab locked when typing a member-only query so Enter never inserts a member", () => {
+      const items: MentionItem[] = [
+        { id: "m-1", label: "Alice", type: "member" },
+        { id: "a-1", label: "Lambda", type: "agent" },
+        { id: "d-1", label: "Architecture Spec", type: "doc" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Select the "Issues & Docs" category tab.
+      const contextTab = screen.getByRole("tab", { name: /Issues & Docs/i });
+      act(() => {
+        contextTab.click();
+      });
+      expect(contextTab).toHaveAttribute("aria-selected", "true");
+      expect(rowLabels()).toEqual(["Architecture Spec"]);
+
+      // Now type a query that ONLY matches a member ("Alice") — zero docs/issues match.
+      // Only the matching member is passed in `items` (mirrors real suggestion filtering).
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "m-1", label: "Alice", type: "member" }]}
+            query="Alice"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      // Category tab bar remains visible with "Issues & Docs" still selected, and member is NOT rendered.
+      expect(screen.getByRole("tab", { name: /Issues & Docs/i })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+
+      // Pressing Enter must NOT insert the hidden member.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+    });
+
+    it("resets selection to the first item when typing narrows the query and never lets async results resurrect an earlier pick (MUL-11660)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-101", identifier: "MUL-101", title: "Investigate sync retry", status: "in_progress" },
+          { id: "i-202", identifier: "MUL-202", title: "Refresh onboarding copy", status: "done" },
+          { id: "i-303", identifier: "MUL-303", title: "Update export layout", status: "done" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const initialItems: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "Investigate sync retry", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Refresh onboarding copy", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={initialItems} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Simulate selecting MUL-202 while the empty `@` list is open.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+
+      // User types "xeo": sync matches only Xeon; MUL-202 returns asynchronously from server search.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "a-xeon", label: "Xeon", type: "agent" }]}
+            query="xeo"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      // Once async server search brings MUL-202 back into the list, Xeon MUST stay selected.
+      await waitFor(() => {
+        expect(screen.getByText("MUL-202")).toBeInTheDocument();
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("does not resurrect a previous query selection when backspacing back to that query", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "Xeon task", type: "issue", status: "in_progress" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-101");
+
+      // Type "n" ("xeon"), then backspace back to "xeo".
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeon" command={command} />
+        </I18nWrapper>,
+      );
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("resets selection across trailing-space edits and backspace so a filtered-out actor never reclaims highlight", () => {
+      const bothActors: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "a-xeonic", label: "Xeonic", type: "agent" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeonic");
+
+      // Typing a trailing space narrows sync actor filtering so Xeonic leaves the list.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "i-101", label: "MUL-101", description: "xeo follow-up", type: "issue", status: "todo" }]}
+            query="xeo "
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      // Backspacing to "xeo" brings Xeonic back, but selection MUST stay on the first item (Xeon).
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("resets selection to the first item when re-clicking the already active category tab", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-101");
+
+      // Re-clicking the active "All" tab resets selection back to the first item.
+      const allTab = screen.getByRole("tab", { name: /^All$/i });
+      expect(allTab).toHaveAttribute("aria-selected", "true");
+      fireEvent.click(allTab);
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("ignores synthetic mouseenter and stationary mousemove, selecting on hover only after real pointer movement (MUL-11660)", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      const selectedText = () =>
+        rowButtons().find((b) => b.dataset.selected === "true")?.textContent ?? "";
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+
+      expect(selectedText()).toContain("Xeon");
+
+      // Synthetic mouseenter (e.g. popup opens/expands under a stationary cursor) must NOT steal selection.
+      fireEvent.mouseEnter(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // First stationary mousemove (e.g. Blink's fake mousemove with zero displacement) establishes baseline only.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Repeated identical-coordinate mousemove (e.g. async popup growth) stays ignored.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Genuine pointer movement selects the hovered row.
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-202");
+
+      // Keyboard navigation is not hijacked by a subsequent stationary mousemove under the cursor.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowUp" }) });
+      });
+      expect(selectedText()).toContain("MUL-101");
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-101");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-101", label: "MUL-101" }));
+    });
+
+    it("selects immediately on the first mousemove into a row when the browser reports real pointer displacement", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Pointer started 1px outside the popup before open and moved 1px directly into row 3.
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      const moveEvent = new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: 200,
+        clientY: 300,
+      });
+      Object.defineProperty(moveEvent, "movementX", { value: 1 });
+      Object.defineProperty(moveEvent, "movementY", { value: 0 });
+      fireEvent(row202, moveEvent);
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-202", label: "MUL-202" }));
+    });
+
+    it("selects on the first mousemove inside a row when the pointer moved from outside the popup", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="xeo" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      // Pointer moves outside the popup first, then enters row 202.
+      fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
     });
   });
 });

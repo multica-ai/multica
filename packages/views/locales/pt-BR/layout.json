@@ -41,6 +41,7 @@
     "changelog": "Registro de alterações",
     "discord": "Discord",
     "star_on_github": "Dar estrela no GitHub",
+    "starred_on_github": "Com estrela no GitHub",
     "feedback": "Feedback",
     "server_version": "Versão do servidor {{version}}"
   },
@@ -72,7 +73,17 @@
     "star": "Dar estrela",
     "star_label": "Dar estrela ao Multica no GitHub",
     "later": "Agora não",
-    "close": "Fechar"
+    "close": "Fechar",
+    "title_agents_one": "Seus agentes concluíram {{count}} tarefa",
+    "title_agents_other": "Seus agentes concluíram {{count}} tarefas",
+    "body_direct": "Se o Multica tem sido útil, um clique dá uma estrela no GitHub e ajuda outras equipes a encontrá-lo.",
+    "body_fallback": "Não foi possível dar estrela pelo gh local. Você pode abrir o GitHub diretamente.",
+    "starring": "Adicionando...",
+    "open_github": "Abrir GitHub",
+    "dont_ask_again": "Não perguntar novamente",
+    "starred_title": "Obrigado por dar estrela ao Multica",
+    "starred_body": "Estrela adicionada no GitHub pelo gh CLI local.",
+    "dismiss_failed": "Não foi possível salvar sua preferência. Tente novamente."
   },
   "workspace_loader": {
     "loading_workspace": "Carregando espaço de trabalho...",
@@ -235,6 +246,7 @@
       "system": "Sistema"
     },
     "mode": "Modo",
+    "get_more_themes": "Obter mais temas...",
     "appearance_settings": "Configurações de aparência",
     "language": "Idioma",
     "shortcuts": "Atalhos de teclado"

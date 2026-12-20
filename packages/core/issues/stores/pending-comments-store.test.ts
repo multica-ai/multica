@@ -21,6 +21,15 @@ describe("pending-comments-store", () => {
       createdAt: "2026-06-01T10:00:00Z",
     });
 
+    expect(pending.idempotencyKey).toEqual(expect.any(String));
+    expect(pending.idempotencyKey.length).toBeGreaterThan(0);
+    const withKey = store.enqueue({
+      issueId: "issue-2",
+      authorId: "user-1",
+      content: "Pinned key",
+      idempotencyKey: "fixed-idem-key",
+    });
+    expect(withKey.idempotencyKey).toBe("fixed-idem-key");
     expect(selectPendingComments("issue-1")(usePendingCommentsStore.getState())).toHaveLength(1);
     expect(store.getById("issue-1", pending.clientId)?.status).toBe("pending");
 

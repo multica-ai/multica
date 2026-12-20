@@ -29,11 +29,13 @@ SELECT * FROM github_installation
 WHERE id = $1;
 
 -- name: CreateGitHubInstallation :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_installation (
     workspace_id, installation_id, account_login, account_type, account_avatar_url, connected_by_id
-) VALUES (
-    $1, $2, $3, $4, sqlc.narg('account_avatar_url'), sqlc.narg('connected_by_id')
 )
+SELECT
+    $1, $2, $3, $4, sqlc.narg('account_avatar_url'), sqlc.narg('connected_by_id')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, installation_id) DO UPDATE SET
     account_login = EXCLUDED.account_login,
     account_type = EXCLUDED.account_type,
@@ -102,19 +104,22 @@ SELECT * FROM github_pending_installation WHERE installation_id = $1
 -- GitHub may deliver events out of order. An event older than the stored row
 -- (pr_updated_at) updates nothing and returns no row, so a late "opened" can't
 -- roll a merged PR back to open — the same guard UpsertVCSPullRequest has.
+-- It also returns no row once the workspace is gone: the insert takes the
+-- workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
     title, state, html_url, branch, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $9, $10,
     $11, sqlc.narg('mergeable_state'),
     $12, $13, $14
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     installation_id = EXCLUDED.installation_id,
     title = EXCLUDED.title,
@@ -274,22 +279,27 @@ WHERE pull_request_id = $1;
 -- link event and not on every redelivery. An existing link (automatic or
 -- manual) is left untouched. close_intent is no longer read or written
 -- (MUL-7726).
+--
+-- Takes the FOR KEY SHARE lock on the issue that the
+-- issue_pull_request.issue_id foreign key used to take (MUL-11573), so a link
+-- written while the issue is being deleted waits and then links nothing.
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'system', NULL
 )
+SELECT $1, $2, 'system', NULL
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 
 -- name: LinkIssueToPullRequestManually :execrows
 -- A member linked this PR by hand. Marking an existing automatic link as
 -- manual keeps a later title edit from removing it. Returns 1 when the row was
 -- inserted or converted.
+-- Locks the issue as LinkIssueToPullRequest does.
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'member', sqlc.narg('linked_by_id')
 )
+SELECT $1, $2, 'member', sqlc.narg('linked_by_id')
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     linked_by_type = 'member',
     linked_by_id = EXCLUDED.linked_by_id

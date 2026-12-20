@@ -2238,13 +2238,17 @@ func TestIssueReadCommandsByKeySkipResolveGET(t *testing.T) {
 		gotPaths = append(gotPaths, r.Method+" "+r.URL.Path)
 		switch r.URL.Path {
 		case "/api/issues/MUL-7":
-			json.NewEncoder(w).Encode(map[string]any{"id": issueUUID, "identifier": "MUL-7", "title": "t"})
+			issue := map[string]any{"id": issueUUID, "identifier": "MUL-7", "title": "t"}
+			if r.URL.Query().Get("include") == "pinned_comments" {
+				issue["pinned_comments"] = []any{}
+			}
+			json.NewEncoder(w).Encode(issue)
 		case "/api/issues/MUL-7/children":
 			json.NewEncoder(w).Encode(map[string]any{"issues": []any{}})
 		case "/api/issues/MUL-7/usage", "/api/issues/MUL-7/pull-requests":
 			json.NewEncoder(w).Encode(map[string]any{})
 		case "/api/issues/MUL-7/comments", "/api/issues/MUL-7/task-runs", "/api/issues/MUL-7/timeline",
-			"/api/issues/MUL-7/subscribers", "/api/issues/" + issueUUID + "/pinned-comments":
+			"/api/issues/MUL-7/subscribers":
 			w.Write([]byte("[]"))
 		default:
 			http.NotFound(w, r)
@@ -2272,7 +2276,7 @@ func TestIssueReadCommandsByKeySkipResolveGET(t *testing.T) {
 		want []string
 	}{
 		{"get", func() error { return runIssueGet(newIssueGetTestCmd("json", false), []string{"mul-7"}) },
-			[]string{"GET /api/issues/MUL-7", "GET /api/issues/" + issueUUID + "/pinned-comments"}},
+			[]string{"GET /api/issues/MUL-7"}},
 		{"comment list", func() error { return runIssueCommentList(newIssueCommentListTestCmd(), []string{"mul-7"}) },
 			[]string{"GET /api/issues/MUL-7/comments"}},
 		{"runs", func() error { return runIssueRuns(jsonCmd("runs", "active", "siblings", "full-id"), []string{"mul-7"}) },
@@ -3597,13 +3601,23 @@ func TestRunIssueCommentPinning(t *testing.T) {
 }
 
 func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
-	run := func(t *testing.T, pinnedHandler http.HandlerFunc) map[string]any {
+	// run serves issueBody for the issue and pinnedHandler for the
+	// pinned-comments endpoint (nil = that request is a test failure), and
+	// returns the printed issue plus every request URI the CLI sent.
+	run := func(t *testing.T, issueBody map[string]any, pinnedHandler http.HandlerFunc) (map[string]any, []string) {
 		t.Helper()
+		var requests []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.RequestURI())
 			switch r.URL.Path {
 			case "/api/issues/MUL-1":
-				json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1", "title": "t"})
+				json.NewEncoder(w).Encode(issueBody)
 			case "/api/issues/issue-1/pinned-comments":
+				if pinnedHandler == nil {
+					t.Errorf("unexpected request %s", r.URL.RequestURI())
+					http.NotFound(w, r)
+					return
+				}
 				pinnedHandler(w, r)
 			default:
 				http.NotFound(w, r)
@@ -3622,15 +3636,14 @@ func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &issue); err != nil {
 			t.Fatalf("unmarshal output: %v\n%s", err, out)
 		}
-		return issue
+		return issue, requests
 	}
-
-	t.Run("lists pinned comments without reactions", func(t *testing.T) {
-		issue := run(t, func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode([]map[string]any{
-				{"id": "c-1", "content": "conclusion", "pinned_at": "2026-12-04T08:00:00Z", "reactions": []any{}},
-			})
-		})
+	// olderIssue is what a server without ?include=pinned_comments returns.
+	olderIssue := func() map[string]any {
+		return map[string]any{"id": "issue-1", "identifier": "MUL-1", "title": "t"}
+	}
+	wantOnePinnedWithoutReactions := func(t *testing.T, issue map[string]any) {
+		t.Helper()
 		pinned, ok := issue["pinned_comments"].([]any)
 		if !ok || len(pinned) != 1 {
 			t.Fatalf("pinned_comments = %#v, want one comment", issue["pinned_comments"])
@@ -3642,17 +3655,53 @@ func TestRunIssueGetIncludesPinnedComments(t *testing.T) {
 		if _, present := c["reactions"]; present {
 			t.Fatalf("pinned comment kept reactions: %#v", c)
 		}
+	}
+
+	t.Run("reads pinned comments from the issue response in one request", func(t *testing.T) {
+		body := olderIssue()
+		body["pinned_comments"] = []map[string]any{
+			{"id": "c-1", "content": "conclusion", "pinned_at": "2026-12-04T08:00:00Z", "reactions": []any{}},
+		}
+		issue, requests := run(t, body, nil)
+		if len(requests) != 1 || requests[0] != "/api/issues/MUL-1?include=pinned_comments" {
+			t.Fatalf("requests = %v, want one issue GET with include=pinned_comments", requests)
+		}
+		wantOnePinnedWithoutReactions(t, issue)
 	})
 
-	t.Run("empty list is an empty array", func(t *testing.T) {
-		issue := run(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("[]")) })
+	t.Run("empty list in the issue response stays an empty array", func(t *testing.T) {
+		body := olderIssue()
+		body["pinned_comments"] = []any{}
+		issue, requests := run(t, body, nil)
+		if len(requests) != 1 {
+			t.Fatalf("requests = %v, want only the issue GET", requests)
+		}
 		if pinned, ok := issue["pinned_comments"].([]any); !ok || len(pinned) != 0 {
 			t.Fatalf("pinned_comments = %#v, want []", issue["pinned_comments"])
 		}
 	})
 
-	t.Run("older server omits the field", func(t *testing.T) {
-		issue := run(t, http.NotFound)
+	t.Run("older server: falls back to the pinned-comments endpoint", func(t *testing.T) {
+		issue, requests := run(t, olderIssue(), func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "c-1", "content": "conclusion", "pinned_at": "2026-12-04T08:00:00Z", "reactions": []any{}},
+			})
+		})
+		if len(requests) != 2 || requests[1] != "/api/issues/issue-1/pinned-comments" {
+			t.Fatalf("requests = %v, want the issue GET then the pinned-comments fallback", requests)
+		}
+		wantOnePinnedWithoutReactions(t, issue)
+	})
+
+	t.Run("older server: empty fallback list is an empty array", func(t *testing.T) {
+		issue, _ := run(t, olderIssue(), func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("[]")) })
+		if pinned, ok := issue["pinned_comments"].([]any); !ok || len(pinned) != 0 {
+			t.Fatalf("pinned_comments = %#v, want []", issue["pinned_comments"])
+		}
+	})
+
+	t.Run("server without the endpoint omits the field", func(t *testing.T) {
+		issue, _ := run(t, olderIssue(), http.NotFound)
 		if _, present := issue["pinned_comments"]; present {
 			t.Fatalf("pinned_comments present on 404: %#v", issue["pinned_comments"])
 		}
@@ -6397,6 +6446,7 @@ func TestRunIssueListUpdatedRange(t *testing.T) {
 				"workspace_id": {"ws-1"}, "project_id": {project},
 				"limit": {"100"}, "offset": {"200"}, "sort": {"created_at"}, "direction": {"asc"},
 				"status_category": {issueListDefaultStatusCategories},
+				"fields":          {"id,title"},
 			}
 			if filtered {
 				want.Set("date_field", "updated_at")

@@ -77,7 +77,7 @@ Altere o status de uma tarefa ou arraste o cartão dela para outra coluna. Se es
 
 <WorkflowDemo />
 
-Quando você cria uma tarefa em um projeto sem escolher um responsável e o status dela tem um repasse, a tarefa vai direto para o responsável daquela etapa; sendo um agente, ele começa imediatamente. A caixa de criação mostra para quem ela será repassada. Para criar sem iniciar nada ainda, coloque a tarefa em Backlog (`backlog`).
+Quando você cria uma tarefa em um projeto sem escolher um responsável e o status dela tem um repasse, a tarefa vai direto para o responsável daquela etapa. Se for um agente, ele começa automaticamente quando o status permite e não há [bloqueios](/issues#relations) pendentes. A caixa de criação mostra para quem ela será repassada. Para criar sem iniciar nada ainda, escolha um status sem repasse (ou um status estacionado configurado em **Configurações → Fluxos de trabalho → Biblioteca de status**), ou passe `--no-start` na CLI.
 
 Se o agente, o squad ou o líder do squad configurado na etapa tiver sido arquivado, ou se o membro tiver saído do espaço de trabalho, a tarefa ainda pode entrar na etapa. Uma tarefa movida mantém o responsável atual. Uma nova tarefa criada sem responsável continua sem responsável.
 

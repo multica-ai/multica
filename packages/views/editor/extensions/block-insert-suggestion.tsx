@@ -7,12 +7,13 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
-  useState,
   type ComponentType,
   type RefObject,
 } from "react";
 import type { SuggestionOptions } from "@tiptap/suggestion";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
+import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
 import {
   ChevronRight,
   Code,
@@ -38,7 +39,11 @@ import {
   isPickerAcceptKey,
   pickerNavigationDirection,
 } from "../../common/picker-keys";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 import { matchesPinyin } from "./pinyin-match";
 import { insertBlock, type InsertBlockKind, type UploadHandler } from "./block-commands";
@@ -117,15 +122,21 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
       () => filterBlockMenuItems(items, query, labelOf),
       [items, query, labelOf],
     );
-    const [selectedIndex, setSelectedIndex] = useState(0);
+    const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+    const handleRowMouseMove = usePointerHoverGuard();
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-    useEffect(() => {
-      setSelectedIndex(0);
-    }, [visible]);
+    const selectedIndex = useMemo(() => {
+      if (visible.length === 0) return -1;
+      if (selectedKey === null) return 0;
+      const idx = visible.findIndex((item) => item.kind === selectedKey);
+      return idx === -1 ? 0 : idx;
+    }, [visible, selectedKey]);
 
     useEffect(() => {
-      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      if (selectedIndex >= 0) {
+        itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      }
     }, [selectedIndex]);
 
     useImperativeHandle(ref, () => ({
@@ -136,8 +147,10 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
         if (current.length === 0) return false;
         const direction = pickerNavigationDirection(event);
         if (direction !== null) {
+          const base = stale || selectedIndex < 0 ? 0 : selectedIndex;
           const delta = direction === "next" ? 1 : current.length - 1;
-          setSelectedIndex((i) => (i + delta) % current.length);
+          const next = (base + delta) % current.length;
+          setSelectedKey(current[next]!.kind);
           return true;
         }
         if (isPickerAcceptKey(event)) {
@@ -176,7 +189,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body transition-colors",
                 selectedIndex === index ? "bg-accent" : "hover:bg-accent/50",
               )}
-              onMouseEnter={() => setSelectedIndex(index)}
+              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.kind))}
               onClick={() => command(item)}
             >
               <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border bg-background text-muted-foreground">
@@ -196,6 +209,23 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
   },
 );
 
+function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
+  const $pos = doc.resolve(from);
+  if ($pos.parent.type.spec.code) return false;
+  const hasCode = (marks: readonly { type: { name: string; spec: { code?: boolean } } }[]) =>
+    marks.some((m) => m.type.spec.code || m.type.name === "code");
+  if (
+    ($pos.nodeAfter && hasCode($pos.nodeAfter.marks)) ||
+    (from + 1 <= doc.content.size && hasCode(doc.resolve(from + 1).marks())) ||
+    hasCode($pos.marks())
+  ) {
+    return false;
+  }
+  const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
+  return isSlashTriggerBoundaryAfter(textBefore);
+}
+
 /**
  * The `/` menu for long-form documents: inserts blocks rather than skills or
  * commands. Image and file are offered only when the host can upload.
@@ -207,9 +237,13 @@ export function createBlockInsertSuggestion(
   return {
     char: "/",
     pluginKey,
+    allowedPrefixes: null,
     // Only open over a `/` the user typed (or asked for through the block
-    // handle), never over a pasted path (MUL-5429).
-    shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
+    // handle) at a valid command boundary, never over a pasted path or URL.
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
     items: () =>
       BLOCK_MENU_ITEMS.filter((item) => !item.needsUpload || !!uploadRef?.current),
     command: ({ editor, range, props }) => {

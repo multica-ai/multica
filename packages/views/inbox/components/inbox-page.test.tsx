@@ -133,6 +133,9 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useArchiveAllInbox: mutation,
     useArchiveAllReadInbox: mutation,
     useArchiveCompletedInbox: mutation,
+    MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+    useMarkDoneArchiveInbox: mutation,
+    undoMarkDoneArchiveInbox: vi.fn(),
     useUnsubscribeArchiveInbox: mutation,
     undoUnsubscribeArchiveInbox: vi.fn(),
     useRetrySourceContextQuickCreate: () => ({

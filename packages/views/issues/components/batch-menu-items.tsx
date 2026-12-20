@@ -22,7 +22,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { PRIORITY_CONFIG, PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, nextWeekDateOnly, todayDateOnly } from "@multica/core/issues/date";
 import type { CommonIssueFields } from "@multica/core/issues/batch";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { propertyListOptions } from "@multica/core/properties";
@@ -159,7 +159,7 @@ export function BatchMenuItems({
       <>
         <P.Item onClick={() => onUpdate(dateUpdate(field, todayDateOnly()))}>{labels.today}</P.Item>
         <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(1)))}>{labels.tomorrow}</P.Item>
-        <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(7)))}>{labels.nextWeek}</P.Item>
+        <P.Item onClick={() => onUpdate(dateUpdate(field, nextWeekDateOnly()))}>{labels.nextWeek}</P.Item>
         <P.Item onClick={() => onEditor({ kind: field })}>{t(($) => $.batch.pick_date)}</P.Item>
         {hasValue && (
           <>

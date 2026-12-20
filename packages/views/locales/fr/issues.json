@@ -617,6 +617,10 @@
     "agents_group": "Agents",
     "archive_tooltip": "Archiver",
     "quick_jump_label": "Navigation rapide",
+    "scroll_to_top": "Haut de page",
+    "scroll_to_bottom": "Bas de page",
+    "already_at_top": "Déjà en haut",
+    "already_at_bottom": "Déjà en bas",
     "description_nav_label": "Description de la tâche",
     "sub_issues_nav_progress": "{{done}}/{{total}} terminées",
     "thread_nav_label": "Aller au fil de commentaires",
@@ -760,6 +764,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} vérification silencieuse · dernière : {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} vérifications silencieuses · dernière : {{note}}",
     "wakeup_chip_created_by": "Réveil de {{name}}",
+    "wakeup_chip_manual": "{{name}} a réveillé maintenant · {{condition}}",
     "wakeup_chip_system": "Règle système",
     "environment_stopped": "a arrêté l'environnement {{name}}",
     "environment_restarted": "a redémarré l'environnement {{name}}",
@@ -813,6 +818,26 @@
     "replied_preview": "a répondu : {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Plusieurs choix possibles.",
+      "other": "Autre",
+      "other_placeholder": "Écrivez votre réponse",
+      "recommended": "Recommandé",
+      "continues": "{{name}} reprend dès votre réponse",
+      "previous": "Retour",
+      "next": "Suivant",
+      "submit": "Envoyer la réponse",
+      "submit_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
+      "already_answered": "Quelqu'un a déjà répondu à cette question.",
+      "saved_not_started": "Votre réponse est enregistrée, mais {{name}} n'a pas démarré. Répondez dans la discussion pour le lancer.",
+      "not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas répondre à cette question. Demandez à quelqu'un qui le peut.",
+      "agent_unavailable": "{{name}} ne peut pas continuer pour le moment ; la réponse n'a pas été enregistrée.",
+      "answered": "Répondu",
+      "answered_by": "Répondu par {{name}}",
+      "answered_question_of": "A répondu à la question de {{name}}",
+      "list_separator": ", ",
+      "header_chip": "En attente de réponse · {{count}}"
+    },
     "add_reaction": "Ajouter une réaction",
     "collapse_thread": "Replier le fil",
     "expand_thread": "Développer le fil",
@@ -939,6 +964,26 @@
       "tooltip_title": "Publié via un client MCP externe",
       "tooltip_client": "Client : {{client}}",
       "tooltip_view_log": "Voir le journal MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 relais interne · {{from}} a confié à {{to}}",
+      "single_leader": "1 relais interne · {{from}} a renvoyé à {{to}}",
+      "single_to": "1 relais interne · {{from}} a passé à {{to}}",
+      "single_generic": "1 relais interne · {{from}}",
+      "group_rounds_one": "{{count}} relais interne · {{first}} ⇄ {{second}} ({{rounds}} tours)",
+      "group_rounds_other": "{{count}} relais internes · {{first}} ⇄ {{second}} ({{rounds}} tours)",
+      "group_pair_one": "{{count}} relais interne · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} relais internes · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} relais interne",
+      "group_generic_other": "{{count}} relais internes",
+      "collapse_bar": "Réduire · {{summary}}",
+      "show_all_one": "Afficher le processus ({{count}})",
+      "show_all_other": "Afficher le processus ({{count}})",
+      "show_remaining_one": "Afficher le reste ({{count}})",
+      "show_remaining_other": "Afficher le reste ({{count}})",
+      "hide_all": "Replier le processus",
+      "minimap_folded_one": "{{count}} relais interne (replié)",
+      "minimap_folded_other": "{{count}} relais internes (repliés)"
     }
   },
   "reply": {
@@ -1599,7 +1644,7 @@
       "progress": "{{done}}/{{total}} terminés",
       "waiting_on": "en attente de {{ids}}",
       "skip_title": "Ignoré quand",
-      "skip": "La tâche est en backlog ; rattrapé à sa sortie du backlog",
+      "skip": "La tâche est dans un statut en attente ; rattrapé dès qu’elle en sort",
       "source": "Règle système · active pour les tâches avec sous-tâches",
       "enable": "Activé pour cette tâche",
       "toggle": "Réveiller le responsable à la fin des sous-tâches",
@@ -1617,7 +1662,7 @@
       "chip_notify": "Prévient {{name}} à la fin",
       "chip_assignee": "Réveille le responsable à la fin",
       "chip_off": "Réveil de fin désactivé",
-      "blocked_backlog": "Tâche en backlog ; pas de réveil pour l’instant",
+      "blocked_backlog": "Tâche dans « {{status}} » ; pas de réveil pour l’instant",
       "blocked_none": "Aucun agent responsable ; personne n’est réveillé"
     },
     "cond": {
@@ -1700,7 +1745,9 @@
       "hourly": "Chaque heure",
       "every_hours": "Toutes les {{hours}} heures",
       "every_seconds": "Toutes les {{seconds}} secondes"
-    }
+    },
+    "custom_time_placeholder": "Essayez monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Choisir dans le calendrier"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",
@@ -1723,7 +1770,7 @@
     "source_auto": "Liée automatiquement",
     "unlink": "Retirer de la tâche",
     "unlinked": "{{pr}} retirée",
-    "unlinked_moved": "{{pr}} retirée. Toutes les PR restantes sont fusionnées, la tâche est passée à {{status}}.",
+    "unlinked_moved": "{{pr}} retirée · passée à {{status}}",
     "unlink_failed": "Impossible de retirer la pull request.",
     "undo": "Annuler",
     "disable": "Garder le statut à la fusion des PR",
@@ -2278,7 +2325,7 @@
     "count_one": "En attente de {{count}} tâche",
     "count_other": "En attente de {{count}} tâches",
     "hint": "Une fois ces tâches terminées, le responsable démarre automatiquement ou reçoit une notification.",
-    "hint_backlog": "Ne démarrera pas automatiquement tant qu'elle est « À planifier ».",
+    "hint_backlog": "Ne démarrera pas automatiquement tant qu'elle est dans « {{status}} ».",
     "picker_hint": "Sélectionnez une tâche qui doit se terminer avant celle-ci.",
     "restricted": "{{count}} prérequis à accès restreint",
     "ended": "Les tâches attendues sont terminées",
@@ -2303,5 +2350,16 @@
     "project_updated": "Projet mis à jour",
     "issue_moved": "Tâche déplacée",
     "issue_updated": "Tâche mise à jour"
+  },
+  "parked_status": {
+    "picker_hint": "Sans auto-démarrage",
+    "heading_tooltip": "Statut en attente : les agents assignés restent en pause jusqu’à passer en statut actif.",
+    "paused_badge": "En pause",
+    "paused_tooltip": "{{name}} est en pause dans {{status}} — passer à Faire pour démarrer",
+    "banner_agent": "{{name}} est en pause · Les tâches dans {{status}} ne démarrent pas automatiquement",
+    "banner_blocked": "{{name}} est en pause · Levez les blocages et quittez {{status}} pour démarrer",
+    "banner_unavailable": "{{name}} est en pause dans {{status}} (runtime indisponible)",
+    "banner_move_and_start": "Passer à Faire et démarrer",
+    "banner_move_to_todo": "Passer à Faire"
   }
 }

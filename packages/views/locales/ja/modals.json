@@ -88,7 +88,19 @@
     "toast_failed": "操作に失敗しました",
     "create_will_start": "作成後、{{name}} がすぐに作業を開始します。",
     "create_will_start_squad": "作成後、{{name}} のリーダーが内容を評価し、タスクの割り振りを開始します。",
-    "create_parked": "割り当て済み — バックログでは作業を開始しません。"
+    "create_parked": "割り当て済み — バックログでは作業を開始しません。",
+    "title_assign_parked": "タスクは「{{status}}」のままです",
+    "assign_parked_single": "このタスクを {{name}} に割り当てます。「{{status}}」ではエージェントは自動開始しません。",
+    "keep_parked": "{{status}}のまま割り当て",
+    "move_todo_and_start": "Todoに移動して開始",
+    "title_assign_batch_parked": "選択したタスクは保留ステータスです",
+    "assign_batch_all_parked": "選択した {{count}} 件はすべて保留ステータスです。{{name}} に割り当てても自動開始しません。",
+    "keep_batch_parked": "保留のまま割り当て",
+    "assign_batch_mixed": "{{count}} 件を {{name}} に割り当てます。うち {{parkedCount}} 件は保留ステータスのため自動開始しません。",
+    "promote_batch_parked_checkbox": "これら {{parkedCount}} 件もTodoに移動して開始する",
+    "confirm_assign_and_move": "割り当ててTodoへ移動",
+    "create_parked_status": "{{name}} に割り当てましたが、「{{status}}」は保留ステータスのため自動開始しません。",
+    "switch_to_todo": "Todoに変更"
   },
   "create_squad": {
     "title": "スクワッドを作成",
@@ -265,7 +277,11 @@
       "error_daemon_version": "このエージェントのデーモン CLI（{{current}}）が必要なバージョン {{min}} を下回っています。エージェントで作成を使用するには、デーモンをアップグレードしてください。",
       "error_unknown": "送信できませんでした。再試行してください。",
       "sub_issue_of": "{{identifier}} のサブタスク"
-    }
+    },
+    "submit_parked": "保留で作成",
+    "toast_created_parked": "タスクを作成しました（{{status}}で保留中）",
+    "toast_move_todo_and_start": "Todoに移動して開始",
+    "toast_created_suppressed": "タスクを作成しました（未開始）"
   },
   "mark_duplicate": {
     "title": "重複としてマーク",

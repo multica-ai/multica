@@ -47,6 +47,7 @@ import {
   CODE_FONTS,
   CONTENT_LEADINGS,
   CONTENT_SIZES,
+  CONTENT_WIDTHS,
   DEFAULT_APPEARANCE,
   DEFAULT_FONT_SIZE,
   DENSITIES,
@@ -135,6 +136,8 @@ function useThemeSetsFont(variable: "font-ui" | "font-mono"): boolean {
 
 /** Select value that asks for the device's fonts instead of choosing one. */
 const LOAD_LOCAL_FONTS = "__load_local_fonts";
+/** Select value that opens the theme store dialog from the theme picker. */
+const BROWSE_THEME_STORE = "__browse_theme_store";
 
 /**
  * Appearance: colour (mode and theme), the active theme's options,
@@ -181,6 +184,8 @@ function ColorSection() {
   const installed = useInstalledThemesStore((s) => s.themes);
   const folders = useInstalledThemesStore((s) => s.folders);
   const folderProblems = useThemeFolderStatus((s) => s.problems);
+  const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
+  const [storeOpen, setStoreOpen] = useState(false);
   const safeMode = useThemeSafeMode();
   const themeLabelFor = useThemeLabel();
   const modeValue: ModeChoice = mode === "light" || mode === "dark" ? mode : "system";
@@ -188,6 +193,7 @@ function ColorSection() {
   const themeLabel = t(($) => $.appearance.theme.title);
   const imported = installed.filter((manifest) => !(manifest.id in folders));
   const fromFolder = installed.filter((manifest) => manifest.id in folders);
+  const hasExtraThemes = imported.length > 0 || fromFolder.length > 0;
   const { themes, selected } = useColorThemes();
   const items = themes.map((manifest) => ({
     value: manifest.id,
@@ -229,6 +235,10 @@ function ColorSection() {
               items={items}
               value={selected.id}
               onValueChange={(next) => {
+                if (next === BROWSE_THEME_STORE) {
+                  setStoreOpen(true);
+                  return;
+                }
                 if (next) set({ theme: next });
               }}
             >
@@ -241,10 +251,14 @@ function ColorSection() {
                 </SelectValue>
               </SelectTrigger>
               <SelectContent align="end" className="min-w-64">
-                <SelectGroup>
-                  <SelectLabel>{t(($) => $.appearance.theme.built_in)}</SelectLabel>
-                  {BUILT_IN_THEMES.map((manifest) => option(manifest))}
-                </SelectGroup>
+                {hasExtraThemes ? (
+                  <SelectGroup>
+                    <SelectLabel>{t(($) => $.appearance.theme.built_in)}</SelectLabel>
+                    {BUILT_IN_THEMES.map((manifest) => option(manifest))}
+                  </SelectGroup>
+                ) : (
+                  BUILT_IN_THEMES.map((manifest) => option(manifest))
+                )}
                 {imported.length > 0 ? (
                   <>
                     <SelectSeparator />
@@ -263,9 +277,17 @@ function ColorSection() {
                     </SelectGroup>
                   </>
                 ) : null}
+                {storeEnabled ? (
+                  <>
+                    <SelectSeparator />
+                    <SelectItem value={BROWSE_THEME_STORE}>
+                      <span className="text-muted-foreground">{t(($) => $.appearance.store.browse)}</span>
+                    </SelectItem>
+                  </>
+                ) : null}
               </SelectContent>
             </Select>
-            <ThemesButton />
+            <ThemesButton open={storeOpen} onOpenChange={setStoreOpen} />
           </div>
         </SettingsRow>
         <StoreThemesRow />
@@ -1167,18 +1189,34 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { contentWidth, density, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
+      contentWidth: s.contentWidth,
       density: s.density,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
       set: s.set,
     })),
   );
+  const widthLabel = t(($) => $.appearance.content_width.title);
   const densityLabel = t(($) => $.appearance.density.title);
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
       <SettingsCard>
+        <SettingsRow
+          label={widthLabel}
+          description={t(($) => $.appearance.content_width.description)}
+          anchor="content-width"
+        >
+          <div role="group" aria-label={widthLabel}>
+            <SegmentedToggle
+              value={contentWidth}
+              onChange={(next) => set({ contentWidth: next })}
+              buttonClassName="px-3 py-1 text-label"
+              options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}

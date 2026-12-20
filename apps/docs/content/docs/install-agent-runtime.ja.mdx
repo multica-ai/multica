@@ -212,13 +212,13 @@ Get-Command <command>
 <Tabs items={["CLI", "Desktop"]}>
 <Tab value="CLI">
 
-デーモンを起動します。
+新しいコンピュータでは、[CLI の初期設定](/cli)でログインしてデーモンを起動します。ログイン済みでデーモンが停止している場合は、次のコマンドを実行します。
 
 ```bash
 multica daemon start
 ```
 
-デーモンがすでに実行中の場合は、新しいツールをインストールした後に再起動します。
+起動中のデーモンは 2 分ごとに新しいツールを確認します。すぐに検出するには、デーモンを再起動します。
 
 ```bash
 multica daemon restart
@@ -227,7 +227,7 @@ multica daemon restart
 </Tab>
 <Tab value="Desktop">
 
-Multica Desktop を終了して開き直してください。
+起動中のデーモンは 2 分ごとに新しいツールを確認します。すぐに検出するには、Multica Desktop を終了して開き直します。
 
 </Tab>
 </Tabs>

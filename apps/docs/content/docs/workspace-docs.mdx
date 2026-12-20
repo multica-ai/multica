@@ -30,13 +30,13 @@ With live co-editing, everyone in a doc sees each other's changes and cursors as
 
 Without it, your edits save after a short pause and the top bar shows **Saving...** and then **Saved**. If someone else saved the doc while you were editing, Multica stops saving, keeps your draft, and shows who updated it. Click **Reload latest** to load their version. Your text stays available above the title under **Your saved draft**; copy over the parts you want to keep.
 
-A doc holds at most 65,536 characters, counted the same way for every language. A longer doc saved before this limit can still be edited and shortened, but not made longer, and it is edited without live co-editing until it is under the limit.
+A doc can contain up to 262,144 characters of Markdown. Live co-editing is available up to 65,536 characters. Above that, edits save after a pause and simultaneous edits can conflict. Older docs over 262,144 characters can still be edited or shortened without increasing their length.
 
 On a wide window, a doc with three or more headings shows its outline on the right. Click a heading to jump to it.
 
 ## Comment on a doc
 
-Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
+Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. A selection can be up to 4,000 characters. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
 
 - @-mention a member to notify them in their inbox. People who took part in a discussion are notified of new replies.
 - @-mention an agent to hand it work on the doc. It starts a run, replies in the discussion, and may edit the doc. As on issues, a reply with no mention goes to the agent you are answering, or to the agent that last took part. Squads cannot be mentioned in doc discussions.

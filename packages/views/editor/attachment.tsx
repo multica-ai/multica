@@ -424,12 +424,18 @@ export function Attachment({
   const sequenceKey =
     state.attachmentId ?? (attachment.kind === "url" ? attachment.url : "");
 
+  const previewed = sequence.activeKey === sequenceKey;
   const openPreview = () => {
     // Inside an issue / chat, a file opens the surface's shared viewer at its
     // real position so the reader can page through the rest. Anything the
     // sequence doesn't know — a composer's in-flight upload, a surface with no
     // provider — falls through to the single-file preview below.
-    if (kind && sequence.openAt(sequenceKey)) return;
+    if (kind) {
+      const opened = editable
+        ? sequence.openAt(sequenceKey, { editing: true })
+        : sequence.openAt(sequenceKey);
+      if (opened) return;
+    }
     if (state.record) {
       preview.tryOpen({
         kind: "full",
@@ -561,6 +567,7 @@ export function Attachment({
     return (
       <>
         <AttachmentFileCard
+          previewed={previewed}
           filename={state.filename}
           contentType={state.contentType}
           sizeBytes={state.record?.size_bytes}
@@ -582,6 +589,7 @@ export function Attachment({
   return (
     <>
       <AttachmentCard
+        previewed={previewed}
         filename={state.filename}
         contentType={state.contentType}
         attachmentId={state.attachmentId}

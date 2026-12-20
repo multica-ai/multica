@@ -68,6 +68,7 @@
     "save_failed": "Not saved · Retry",
     "retry": "Retry",
     "conflict": "Updated by {{name}}. Your draft is kept. Reload to continue.",
+    "solo_long": "Live co-editing is off for docs over {{max}} characters. You can still edit and save.",
     "too_long": "Docs can be up to {{max}} characters; this one has {{actual}}. Changes aren't saved until you shorten it.",
     "too_long_uncounted": "Docs can be up to {{max}} characters. Changes aren't saved until you shorten this one.",
     "reload": "Reload latest",
@@ -118,7 +119,8 @@
     "errors": {
       "save": "Could not post the comment",
       "delete": "Could not delete the comment",
-      "resolve": "Could not update the comment"
+      "resolve": "Could not update the comment",
+      "quote_limit": "Select up to {{count}} characters at a time."
     },
     "run_waiting_retry": "Waiting to retry"
   },

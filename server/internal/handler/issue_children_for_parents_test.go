@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // childrenBatchFixture creates two parents with a couple of children each,
@@ -185,7 +187,7 @@ func TestListChildrenByParents_IgnoresForeignWorkspaceParents(t *testing.T) {
 		testPool.Exec(context.Background(),
 			`DELETE FROM issue WHERE workspace_id = $1`, foreignWorkspaceID)
 		testPool.Exec(context.Background(),
-			`DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+			testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
 
 	var foreignParentID string

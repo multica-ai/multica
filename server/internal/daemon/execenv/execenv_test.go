@@ -1360,6 +1360,21 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"whatever a tool response promises",
 				"Never background-and-yield",
 			}
+			if tc.name == "claude" {
+				// Tasks Claude Code tracks hold the run open only when it
+				// reports session state; without it a live non-ambient task
+				// fails the run. Work detached outside that tracking keeps the generic
+				// restriction.
+				providerPins = append(providerPins,
+					"When Claude Code reports session state",
+					"keeps the run open until it ends and its report is handled",
+					"a non-ambient background task it tracks itself",
+					"Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then",
+					"If unsure which applies, collect required results inside foreground tool calls",
+					"Anything you start outside that tracking",
+					"Never background-and-yield untracked work",
+				)
+			}
 			if tc.name == "antigravity" {
 				// Its model subturn can end while the same agy process waits.
 				// Detached processes and the shared CI contract stay restricted.
@@ -1455,7 +1470,7 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 		"## Available Commands",
 		"core agent loop and common issue create/update tasks",
 		"`multica <command> --help`",
-		"multica issue get <id> --output json",
+		"multica issue get <id> --compact --output json",
 		"multica issue comment list <issue-id>",
 		"multica issue create --title",
 		"multica issue update <id>",
