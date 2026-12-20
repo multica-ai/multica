@@ -1,121 +1,308 @@
 "use client";
 
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Sparkles } from "@multica/ui/icons";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  MessageSquarePlus,
+} from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@multica/ui/components/ui/dropdown-menu";
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { agentListOptions } from "@multica/core/workspace/queries";
+import { useWorkspacePaths } from "@multica/core/paths";
+import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
+import {
+  LeadAgentSelectorList,
+  readRecentLeadAgentIds,
+  recordRecentLeadAgentId,
+  useWorkbenchLeadAgents,
+} from "./lead-agent-selector-list";
 
 interface ProjectWorkbenchLeadPickerProps {
   leadAgentId: string | null | undefined;
   onSelect: (agentId: string) => void;
   disabled?: boolean;
-  /** "swap" renders the compact header switcher; "activate" renders a quiet button on legacy Projects. */
+  /** "swap" renders the compact header switcher; "activate" renders the in-place adoption popover on legacy Projects. */
   variant?: "swap" | "activate";
+  /** Project title shown in the legacy adoption confirmation header. */
+  projectTitle?: string;
+  /** Issue count shown in the legacy adoption explanation copy. */
+  issueCount?: number;
 }
 
 /**
- * Picks or hot-swaps a Project workbench's Lead Agent. Swapping keeps chat
- * history and Overview intact while isolating per-agent runtime sessions.
+ * Picks or hot-swaps a Project workbench's Lead Agent, and handles in-place
+ * adoption ("Enable project chat") on legacy Projects with an explicit privacy
+ * disclosure and 20-agent searchable selector.
  */
 export function ProjectWorkbenchLeadPicker({
   leadAgentId,
   onSelect,
   disabled = false,
   variant = "swap",
+  projectTitle = "",
+  issueCount = 0,
 }: ProjectWorkbenchLeadPickerProps) {
   const wsId = useWorkspaceId();
+  const wsPaths = useWorkspacePaths();
+  const router = useNavigation();
   const { t } = useT("projects");
   const zh = useLocale().startsWith("zh");
   const leadLabel = t(($) => $.lead.agent);
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const options = useWorkbenchLeadAgents(wsId);
 
-  const activeAgents = useMemo(
-    () => agents.filter((a) => !a.archived_at),
-    [agents],
+  const [open, setOpen] = useState(false);
+  const [pickingInAdopt, setPickingInAdopt] = useState(false);
+  const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
+
+  const currentOption = useMemo(
+    () => options.find((item) => item.agent.id === leadAgentId) ?? null,
+    [options, leadAgentId],
   );
-  const currentAgent = useMemo(
-    () => activeAgents.find((a) => a.id === leadAgentId) ?? agents.find((a) => a.id === leadAgentId) ?? null,
-    [activeAgents, agents, leadAgentId],
+
+  // Seed adopt draft with existing lead, single candidate, or most recent pick.
+  useEffect(() => {
+    if (!open || variant !== "activate") return;
+    setPickingInAdopt(false);
+    if (leadAgentId && options.some((item) => item.agent.id === leadAgentId)) {
+      setDraftAgentId(leadAgentId);
+      return;
+    }
+    if (options.length === 1) {
+      setDraftAgentId(options[0]!.agent.id);
+      return;
+    }
+    const recent = readRecentLeadAgentIds(wsId).find((id) =>
+      options.some((item) => item.agent.id === id),
+    );
+    setDraftAgentId(recent ?? null);
+  }, [leadAgentId, open, options, variant, wsId]);
+
+  const selectedAdoptOption = useMemo(
+    () => options.find((item) => item.agent.id === draftAgentId) ?? null,
+    [options, draftAgentId],
   );
 
-  if (activeAgents.length === 0) return null;
+  if (options.length === 0) return null;
 
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled}
-        data-testid={variant === "activate" ? "activate-project-workbench-btn" : "project-lead-agent-trigger"}
-        render={
-          variant === "activate" ? (
+  const handleCreateAgent = () => {
+    setOpen(false);
+    router.push(wsPaths.newAgent());
+  };
+
+  if (variant === "activate") {
+    return (
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          disabled={disabled}
+          data-testid="activate-project-workbench-btn"
+          render={
             <Button variant="outline" size="sm" className="h-7 gap-1.5 text-caption">
-              <Sparkles className="size-3.5 text-muted-foreground" />
-              <span>{leadLabel}</span>
-              <ChevronDown className="size-3 text-faint-foreground" />
+              <MessageSquarePlus className="size-3.5 text-muted-foreground" />
+              <span>{t(($) => $.workbench.adopt_trigger)}</span>
             </Button>
+          }
+        />
+        <PopoverContent
+          align="end"
+          sideOffset={6}
+          data-testid="adopt-project-workbench-popover"
+          className="w-[360px] gap-0 overflow-hidden p-0"
+        >
+          {pickingInAdopt ? (
+            <>
+              <div className="flex items-center gap-2 border-b border-border/70 px-3 py-2.5">
+                <button
+                  type="button"
+                  data-testid="adopt-lead-picker-back"
+                  onClick={() => setPickingInAdopt(false)}
+                  aria-label={t(($) => $.workbench.lead_picker_back)}
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                >
+                  <ArrowLeft className="size-3.5" />
+                </button>
+                <span className="text-label font-medium text-foreground">
+                  {t(($) => $.workbench.lead_picker_choose_title)}
+                </span>
+              </div>
+              <LeadAgentSelectorList
+                wsId={wsId}
+                options={options}
+                selectedId={draftAgentId}
+                autoFocusSearch
+                listMaxHeightClassName="max-h-[240px]"
+                onSelect={(id) => {
+                  setDraftAgentId(id);
+                  setPickingInAdopt(false);
+                }}
+                onCreateAgent={handleCreateAgent}
+              />
+            </>
           ) : (
-            <button
-              type="button"
-              aria-label={currentAgent ? `${leadLabel} · ${currentAgent.name}` : leadLabel}
-              title={currentAgent?.name}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 @min-[568px]:px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50"
-            >
-              {currentAgent ? (
-                <>
-                  <ActorAvatar actorType="agent" actorId={currentAgent.id} size="xs" showStatusDot />
-                  <span className={cn(
-                    "hidden max-w-[96px] truncate font-medium text-foreground @min-[568px]:max-w-[120px]",
-                    zh ? "@min-[485px]:inline" : "@min-[545px]:inline",
-                  )}>
-                    {currentAgent.name}
+            <div className="p-4 space-y-3.5">
+              <div className="text-label font-semibold text-foreground">
+                {projectTitle
+                  ? t(($) => $.workbench.adopt_title, { title: projectTitle })
+                  : t(($) => $.workbench.adopt_title_fallback)}
+              </div>
+
+              <button
+                type="button"
+                data-testid="adopt-select-agent-row"
+                onClick={() => setPickingInAdopt(true)}
+                className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer"
+              >
+                {selectedAdoptOption ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <ActorAvatar
+                      actorType="agent"
+                      actorId={selectedAdoptOption.agent.id}
+                      size="sm"
+                      showStatusDot
+                    />
+                    <span className="truncate text-label font-medium text-foreground">
+                      {selectedAdoptOption.agent.name}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-label text-muted-foreground">
+                    {t(($) => $.workbench.lead_picker_placeholder)}
                   </span>
-                </>
-              ) : (
-                <span className="font-medium text-foreground">{leadLabel}</span>
-              )}
-              <ChevronDown className="size-3 text-faint-foreground" />
-            </button>
-          )
+                )}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {selectedAdoptOption && (
+                    <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          selectedAdoptOption.isOnline
+                            ? "bg-success"
+                            : "bg-muted-foreground/40",
+                        )}
+                      />
+                      <span>
+                        {selectedAdoptOption.isOnline
+                          ? t(($) => $.workbench.agent_online)
+                          : t(($) => $.workbench.agent_offline)}
+                      </span>
+                    </span>
+                  )}
+                  <ChevronRight className="size-3.5 text-faint-foreground" />
+                </div>
+              </button>
+
+              <p className="text-caption leading-relaxed text-muted-foreground">
+                {selectedAdoptOption
+                  ? issueCount > 0
+                    ? t(($) => $.workbench.adopt_summary_issues, {
+                        name: selectedAdoptOption.agent.name,
+                        count: issueCount,
+                      })
+                    : t(($) => $.workbench.adopt_summary_empty, {
+                        name: selectedAdoptOption.agent.name,
+                      })
+                  : t(($) => $.workbench.adopt_summary_generic)}
+              </p>
+
+              <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
+                <Lock className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
+                <span>{t(($) => $.workbench.adopt_private_note)}</span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setOpen(false)}
+                >
+                  {t(($) => $.delete_dialog.cancel)}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="adopt-confirm-btn"
+                  disabled={!draftAgentId}
+                  onClick={() => {
+                    if (!draftAgentId) return;
+                    recordRecentLeadAgentId(wsId, draftAgentId);
+                    setOpen(false);
+                    onSelect(draftAgentId);
+                  }}
+                >
+                  {t(($) => $.workbench.adopt_confirm)}
+                </Button>
+              </div>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  // "swap" variant in the workbench chat header
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        disabled={disabled}
+        data-testid="project-lead-agent-trigger"
+        aria-label={currentOption ? `${leadLabel} · ${currentOption.agent.name}` : leadLabel}
+        title={currentOption?.agent.name}
+        render={
+          <button
+            type="button"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 @min-[568px]:px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50 cursor-pointer"
+          />
         }
-      />
-      <DropdownMenuContent align="end" className="w-60">
-        <div className="px-2 py-1.5 text-micro font-medium text-muted-foreground">
-          {variant === "activate"
-            ? "Select a Lead Agent to open the dual-pane workbench"
-            : "Switch Lead Agent (history & Overview stay intact)"}
-        </div>
-        <DropdownMenuSeparator />
-        {activeAgents.map((agent) => {
-          const selected = agent.id === leadAgentId;
-          return (
-            <DropdownMenuItem
-              key={agent.id}
-              data-testid={`project-lead-option-${agent.id}`}
-              onClick={() => {
-                if (!selected) onSelect(agent.id);
-              }}
-              className={cn("flex items-center justify-between gap-2", selected && "bg-surface-selected")}
+      >
+        {currentOption ? (
+          <>
+            <ActorAvatar
+              actorType="agent"
+              actorId={currentOption.agent.id}
+              size="xs"
+              showStatusDot
+            />
+            <span
+              className={cn(
+                "hidden max-w-[96px] truncate font-medium text-foreground @min-[568px]:max-w-[120px]",
+                zh ? "@min-[485px]:inline" : "@min-[545px]:inline",
+              )}
             >
-              <span className="flex min-w-0 items-center gap-2">
-                <ActorAvatar actorType="agent" actorId={agent.id} size="xs" showStatusDot />
-                <span className="min-w-0 truncate text-label text-foreground">{agent.name}</span>
-              </span>
-              {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-            </DropdownMenuItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+              {currentOption.agent.name}
+            </span>
+          </>
+        ) : (
+          <span className="font-medium text-foreground">{leadLabel}</span>
+        )}
+        <ChevronDown className="size-3 text-faint-foreground" />
+      </PopoverTrigger>
+      <PopoverContent align="end" sideOffset={6} className="w-[320px] gap-0 overflow-hidden p-0">
+        <div className="border-b border-border/70 px-3 py-2 text-micro font-medium text-muted-foreground">
+          {t(($) => $.workbench.lead_swap_hint)}
+        </div>
+        <LeadAgentSelectorList
+          wsId={wsId}
+          options={options}
+          selectedId={leadAgentId}
+          autoFocusSearch={options.length > 6}
+          listMaxHeightClassName="max-h-[240px]"
+          onSelect={(id) => {
+            setOpen(false);
+            if (id !== leadAgentId) onSelect(id);
+          }}
+          onCreateAgent={handleCreateAgent}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

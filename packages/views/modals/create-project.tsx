@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, Sparkles, X as XIcon, User, UserMinus } from "@multica/ui/icons";
+import { ArrowLeft, CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Lock, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -72,6 +72,11 @@ import {
   GithubRefField,
   githubRefHasError,
 } from "../projects/components/github-ref-field";
+import {
+  LeadAgentSelectorList,
+  recordRecentLeadAgentId,
+  useWorkbenchLeadAgents,
+} from "../projects/components/lead-agent-selector-list";
 import {
   isDesktopShell,
   pickDirectory,
@@ -191,8 +196,7 @@ export function CreateProjectModal({
   const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
   const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
   const [leadAgentId, setLeadAgentId] = useState<string | null>(null);
-  const [leadAgentTouched, setLeadAgentTouched] = useState(false);
-  const [leadAgentSearch, setLeadAgentSearch] = useState("");
+  const [pickingLeadAgent, setPickingLeadAgent] = useState(false);
   const [icon, setIcon] = useState<string | undefined>(draft.icon);
   const [startDate, setStartDate] = useState<string>(draft.startDate ?? "");
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
@@ -378,47 +382,19 @@ export function CreateProjectModal({
   const hasLead = !!(leadType && leadId);
   const hasSource = sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0;
 
-  const runtimeById = useMemo(
-    () => new Map(runtimes.map((rt) => [rt.id, rt])),
-    [runtimes],
-  );
-  const workbenchAgents = useMemo(() => {
-    const active = agents
-      .filter((a) => !a.archived_at)
-      .map((agent) => {
-        const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
-        const isOnline = runtime?.status === "online";
-        const providerLabel = runtime?.provider
-          ? runtime.provider.charAt(0).toUpperCase() + runtime.provider.slice(1)
-          : null;
-        return { agent, runtime, isOnline, providerLabel };
-      });
-    active.sort((a, b) => {
-      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
-      return a.agent.name.localeCompare(b.agent.name);
-    });
-    return active;
-  }, [agents, runtimeById]);
+  const workbenchAgents = useWorkbenchLeadAgents(wsId);
 
+  // Only auto-select when there is a single candidate; with multiple agents,
+  // let the user pick intentionally instead of silently picking the first one.
   useEffect(() => {
-    if (!workbenchEnabled || leadAgentTouched || workbenchAgents.length === 0) return;
-    const preferred = workbenchAgents.find((item) => item.isOnline) ?? workbenchAgents[0];
-    if (preferred) setLeadAgentId(preferred.agent.id);
-  }, [workbenchEnabled, leadAgentTouched, workbenchAgents]);
+    if (!workbenchEnabled) return;
+    if (workbenchAgents.length === 1 && !leadAgentId) {
+      setLeadAgentId(workbenchAgents[0]!.agent.id);
+    }
+  }, [workbenchEnabled, workbenchAgents, leadAgentId]);
 
-  const filteredWorkbenchAgents = useMemo(() => {
-    const q = leadAgentSearch.trim().toLowerCase();
-    if (!q) return workbenchAgents;
-    return workbenchAgents.filter(
-      ({ agent, providerLabel }) =>
-        agent.name.toLowerCase().includes(q) ||
-        matchesPinyin(agent.name, q) ||
-        (providerLabel?.toLowerCase().includes(q) ?? false),
-    );
-  }, [workbenchAgents, leadAgentSearch]);
-
-  const selectedLeadAgent = useMemo(
-    () => workbenchAgents.find((item) => item.agent.id === leadAgentId)?.agent ?? null,
+  const selectedLeadOption = useMemo(
+    () => workbenchAgents.find((item) => item.agent.id === leadAgentId) ?? null,
     [workbenchAgents, leadAgentId],
   );
 
@@ -437,6 +413,7 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
+    if (workbenchEnabled && !leadAgentId) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -492,6 +469,7 @@ export function CreateProjectModal({
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
+      if (workbenchEnabled && leadAgentId) recordRecentLeadAgentId(wsId, leadAgentId);
       clearDraft();
       onClose();
       toast.success(t(($) => $.create_project.toast_created));
@@ -863,10 +841,20 @@ export function CreateProjectModal({
   );
 
   if (workbenchEnabled) {
+    const handleCreateAgentForProject = () => {
+      onClose();
+      router.push(wsPaths.newAgent());
+    };
+
     return (
       <Dialog
         open={open}
-        onOpenChange={(v) => { if (!v) onClose(); }}
+        onOpenChange={(v) => {
+          if (!v) {
+            setPickingLeadAgent(false);
+            onClose();
+          }
+        }}
         onOpenChangeComplete={onOpenChangeComplete}
       >
         <DialogContent
@@ -874,316 +862,353 @@ export function CreateProjectModal({
           data-testid="create-project-workbench-modal"
           className="p-0 gap-0 flex flex-col overflow-hidden !top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2 !max-w-[540px] !w-full max-h-[85%]"
         >
-          <DialogTitle className="sr-only">{t(($) => $.create_project.title)}</DialogTitle>
+          <DialogTitle className="sr-only">
+            {pickingLeadAgent
+              ? t(($) => $.create_project.choose_lead_agent_title)
+              : t(($) => $.create_project.title)}
+          </DialogTitle>
 
-          {/* Clean Header */}
-          <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5 shrink-0">
-            <span className="text-body font-semibold text-foreground">
-              {t(($) => $.create_project.title)}
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
-              aria-label={t(($) => $.common.close)}
-            >
-              <XIcon className="size-4" />
-            </button>
-          </div>
-
-          {/* Scrollable Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
-            {/* Project Identity */}
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2.5">
-                <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
-                  <TooltipHint label={t(($) => $.create_project.icon_tooltip)}>
-                    <PopoverTrigger
-                      render={
-                        <button
-                          type="button"
-                          className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-title-sm cursor-pointer transition-colors hover:bg-surface-hover"
-                          aria-label={t(($) => $.create_project.icon_tooltip)}
-                        >
-                          {icon || "📁"}
-                        </button>
-                      }
-                    />
-                  </TooltipHint>
-                  <PopoverContent align="start" className="w-auto p-0">
-                    <EmojiPicker
-                      onSelect={(emoji) => {
-                        updateIcon(emoji);
-                        setIconPickerOpen(false);
-                      }}
-                    />
-                  </PopoverContent>
-                </Popover>
-                <div className="min-w-0 flex-1">
-                  <TitleEditor
-                    autoFocus
-                    defaultValue={draft.title}
-                    placeholder={t(($) => $.create_project.title_placeholder)}
-                    className="text-title font-semibold"
-                    onChange={(v) => updateTitle(v)}
-                    onSubmit={handleSubmit}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-border/70 bg-surface/40 px-3 py-2 focus-within:border-foreground/25 transition-colors">
-                <ContentEditor
-                  ref={descEditorRef}
-                  defaultValue={draft.description}
-                  placeholder={t(($) => $.create_project.goal_placeholder)}
-                  onUpdate={(md) => setDraft({ description: md })}
-                  debounceMs={500}
-                  className="min-h-[56px] max-h-[120px] overflow-y-auto text-body"
-                />
-              </div>
-            </div>
-
-            {/* Prominent Lead Agent Selection */}
-            <div className="space-y-2.5" data-testid="create-project-lead-agent-section">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="size-3.5 text-muted-foreground" />
-                  <span className="text-caption font-medium text-foreground">
-                    {t(($) => $.create_project.lead_agent_label)}
-                  </span>
-                  <span className="text-caption text-faint-foreground">
-                    {t(($) => $.create_project.lead_agent_hint)}
-                  </span>
-                </div>
-                {leadAgentId && (
+          {pickingLeadAgent ? (
+            <>
+              <div className="flex items-center justify-between border-b border-border/70 px-4 py-3 shrink-0">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    data-testid="create-project-skip-lead-agent"
-                    onClick={() => {
-                      setLeadAgentTouched(true);
-                      setLeadAgentId(null);
-                    }}
-                    className="text-caption text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+                    data-testid="create-project-lead-picker-back"
+                    onClick={() => setPickingLeadAgent(false)}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                    aria-label={t(($) => $.common.back)}
                   >
-                    {t(($) => $.create_project.skip)}
+                    <ArrowLeft className="size-4" />
                   </button>
-                )}
+                  <span className="text-body font-semibold text-foreground">
+                    {t(($) => $.create_project.choose_lead_agent_title)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickingLeadAgent(false);
+                    onClose();
+                  }}
+                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                  aria-label={t(($) => $.common.close)}
+                >
+                  <XIcon className="size-4" />
+                </button>
               </div>
 
-              {workbenchAgents.length > 6 && (
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint-foreground" />
-                  <input
-                    type="text"
-                    value={leadAgentSearch}
-                    onChange={(e) => setLeadAgentSearch(e.target.value)}
-                    placeholder={t(($) => $.create_project.filter_agents_placeholder)}
-                    className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-foreground/25 focus:outline-none"
-                  />
-                </div>
-              )}
-
-              {workbenchAgents.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border px-3 py-3 text-caption text-muted-foreground">
-                  {t(($) => $.create_project.no_agents_available)}
-                </div>
-              ) : filteredWorkbenchAgents.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-caption text-muted-foreground">
-                  {t(($) => $.create_project.no_results)}
-                </div>
-              ) : (
-                <div className="grid max-h-[212px] grid-cols-2 gap-2 overflow-y-auto pr-0.5">
-                  {filteredWorkbenchAgents.map(({ agent, isOnline, providerLabel }) => {
-                    const selected = leadAgentId === agent.id;
-                    const statusLabel = isOnline
-                      ? t(($) => $.create_project.agent_online)
-                      : t(($) => $.create_project.agent_offline);
-                    return (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        data-testid={`create-project-lead-agent-${agent.id}`}
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setLeadAgentTouched(true);
-                          setLeadAgentId((prev) => (prev === agent.id ? null : agent.id));
-                        }}
-                        className={cn(
-                          "group flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer",
-                          selected
-                            ? "border-foreground/35 bg-surface-selected shadow-2xs"
-                            : "border-border/80 bg-surface/50 hover:border-border hover:bg-surface-hover",
-                        )}
-                      >
-                        <ActorAvatar actorType="agent" actorId={agent.id} size="sm" showStatusDot />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-label font-medium text-foreground">
-                            {agent.name}
-                          </div>
-                          <div className="flex items-center gap-1 text-micro text-muted-foreground">
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                isOnline ? "bg-success" : "bg-muted-foreground/40",
-                              )}
-                            />
-                            <span className="truncate">
-                              {providerLabel ? `${providerLabel} · ${statusLabel}` : statusLabel}
-                            </span>
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            "flex size-4 shrink-0 items-center justify-center rounded-full transition-opacity",
-                            selected ? "bg-foreground text-background opacity-100" : "opacity-0",
-                          )}
-                        >
-                          <Check className="size-2.5" />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Compact Context & Optional Settings Row */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <Popover
-                open={repoPopoverOpen}
-                onOpenChange={(v) => {
-                  setRepoPopoverOpen(v);
-                  if (!v) setRepoSearch("");
+              <LeadAgentSelectorList
+                wsId={wsId}
+                options={workbenchAgents}
+                selectedId={leadAgentId}
+                autoFocusSearch
+                onSelect={(id) => {
+                  setLeadAgentId(id);
+                  setPickingLeadAgent(false);
                 }}
-              >
-                <PopoverTrigger
-                  render={
-                    <PillButton>
-                      {sourceMode === "local" ? (
-                        <>
-                          <FolderOpen className="size-3" />
-                          <span className="max-w-[12rem] truncate">
-                            {selectedLocalPath
-                              ? selectedLocalLabel ?? selectedLocalPath
-                              : t(($) => $.create_project.source_pill_local)}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <GithubIcon className="size-3" />
-                          <span>
-                            {selectedRepos.length === 0
-                              ? t(($) => $.create_project.repos_pill)
-                              : t(($) => $.create_project.repos_pill_count, { count: selectedRepos.length })}
-                          </span>
-                        </>
-                      )}
-                    </PillButton>
-                  }
-                />
-                <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
-                  {sourcePopoverBody}
-                </PopoverContent>
-              </Popover>
-
-              {FolderField && <FolderField value={folderId} onChange={setFolderId} />}
-              <ProjectAccessDraftPicker
-                visibility={visibility}
-                memberIds={memberIds}
-                members={members}
-                leadId={leadType === "member" ? leadId : undefined}
-                onChange={(value, ids) => {
-                  setVisibility(value);
-                  setMemberIds(ids);
-                  setDraft({ visibility: value, memberIds: ids });
-                }}
+                onCreateAgent={handleCreateAgentForProject}
               />
-              {workflowId && <WorkflowPill value={workflowId} onChange={setWorkflowId} />}
-              {(startDate || startDatePickerOpen) && (
-                <ProjectStartDatePicker
-                  startDate={startDate || null}
-                  onUpdate={(u) => updateStartDate(u.start_date ?? "")}
-                  triggerRender={<PillButton />}
-                  open={startDatePickerOpen}
-                  onOpenChange={setStartDatePickerOpen}
-                />
-              )}
-              {(dueDate || dueDatePickerOpen) && (
-                <ProjectDueDatePicker
-                  dueDate={dueDate || null}
-                  onUpdate={(u) => updateDueDate(u.due_date ?? "")}
-                  triggerRender={<PillButton />}
-                  open={dueDatePickerOpen}
-                  onOpenChange={setDueDatePickerOpen}
-                />
-              )}
+            </>
+          ) : (
+            <>
+              {/* Clean Header — no star/sparkles icon */}
+              <div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5 shrink-0">
+                <span className="text-body font-semibold text-foreground">
+                  {t(($) => $.create_project.title)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                  aria-label={t(($) => $.common.close)}
+                >
+                  <XIcon className="size-4" />
+                </button>
+              </div>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <PillButton ref={moreOptionsRef} aria-label={t(($) => $.create_project.more_options_aria)}>
-                      <MoreHorizontal className="size-3.5" />
-                    </PillButton>
+              {/* Scrollable Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5">
+                {/* Project Identity */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
+                      <TooltipHint label={t(($) => $.create_project.icon_tooltip)}>
+                        <PopoverTrigger
+                          render={
+                            <button
+                              type="button"
+                              className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-title-sm cursor-pointer transition-colors hover:bg-surface-hover"
+                              aria-label={t(($) => $.create_project.icon_tooltip)}
+                            >
+                              {icon || "📁"}
+                            </button>
+                          }
+                        />
+                      </TooltipHint>
+                      <PopoverContent align="start" className="w-auto p-0">
+                        <EmojiPicker
+                          onSelect={(emoji) => {
+                            updateIcon(emoji);
+                            setIconPickerOpen(false);
+                          }}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                    <div className="min-w-0 flex-1">
+                      <TitleEditor
+                        autoFocus
+                        defaultValue={draft.title}
+                        placeholder={t(($) => $.create_project.title_placeholder)}
+                        className="text-title font-semibold"
+                        onChange={(v) => updateTitle(v)}
+                        onSubmit={handleSubmit}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-border/70 bg-surface/40 px-3 py-2 focus-within:border-foreground/25 transition-colors">
+                    <ContentEditor
+                      ref={descEditorRef}
+                      defaultValue={draft.description}
+                      placeholder={t(($) => $.create_project.goal_placeholder)}
+                      onUpdate={(md) => setDraft({ description: md })}
+                      debounceMs={500}
+                      className="min-h-[56px] max-h-[120px] overflow-y-auto text-body"
+                    />
+                  </div>
+                </div>
+
+                {/* Required Lead Agent Row (1 row regardless of agent count; opens in-place picker) */}
+                <div className="space-y-2" data-testid="create-project-lead-agent-section">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-caption font-medium text-foreground">
+                        {t(($) => $.create_project.lead_agent_label)}
+                      </span>
+                      <span className="text-caption text-faint-foreground">
+                        {t(($) => $.create_project.lead_agent_required)}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-micro text-faint-foreground">
+                      <Lock className="size-3" aria-hidden="true" />
+                      <span>{t(($) => $.create_project.lead_chat_private_note)}</span>
+                    </span>
+                  </div>
+
+                  {workbenchAgents.length === 0 ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 text-caption text-muted-foreground">
+                      <span>{t(($) => $.create_project.no_agents_available)}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0 gap-1 text-caption"
+                        onClick={handleCreateAgentForProject}
+                      >
+                        <Plus className="size-3.5" />
+                        <span>{t(($) => $.create_project.create_agent_cta)}</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="create-project-lead-agent-row"
+                        onClick={() => setPickingLeadAgent(true)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer"
+                      >
+                        {selectedLeadOption ? (
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <ActorAvatar
+                              actorType="agent"
+                              actorId={selectedLeadOption.agent.id}
+                              size="sm"
+                              showStatusDot
+                            />
+                            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                              <span className="shrink-0 text-label font-medium text-foreground">
+                                {selectedLeadOption.agent.name}
+                              </span>
+                              {selectedLeadOption.subtitle && (
+                                <span className="min-w-0 truncate text-caption text-muted-foreground">
+                                  {selectedLeadOption.subtitle}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-label text-muted-foreground">
+                            {t(($) => $.create_project.choose_lead_agent_placeholder)}
+                          </span>
+                        )}
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          {selectedLeadOption && (
+                            <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+                              <span
+                                className={cn(
+                                  "size-1.5 rounded-full",
+                                  selectedLeadOption.isOnline
+                                    ? "bg-success"
+                                    : "bg-muted-foreground/40",
+                                )}
+                              />
+                              <span>
+                                {selectedLeadOption.isOnline
+                                  ? t(($) => $.create_project.agent_online)
+                                  : t(($) => $.create_project.agent_offline)}
+                              </span>
+                            </span>
+                          )}
+                          <ChevronRight className="size-3.5 text-faint-foreground" />
+                        </div>
+                      </button>
+
+                      {selectedLeadOption && !selectedLeadOption.isOnline && (
+                        <p className="text-micro text-muted-foreground">
+                          {t(($) => $.create_project.lead_agent_offline_hint)}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Compact Context & Optional Settings Row */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <Popover
+                    open={repoPopoverOpen}
+                    onOpenChange={(v) => {
+                      setRepoPopoverOpen(v);
+                      if (!v) setRepoSearch("");
+                    }}
+                  >
+                    <PopoverTrigger
+                      render={
+                        <PillButton>
+                          {sourceMode === "local" ? (
+                            <>
+                              <FolderOpen className="size-3" />
+                              <span className="max-w-[12rem] truncate">
+                                {selectedLocalPath
+                                  ? selectedLocalLabel ?? selectedLocalPath
+                                  : t(($) => $.create_project.source_pill_local)}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <GithubIcon className="size-3" />
+                              <span>
+                                {selectedRepos.length === 0
+                                  ? t(($) => $.create_project.repos_pill)
+                                  : t(($) => $.create_project.repos_pill_count, {
+                                      count: selectedRepos.length,
+                                    })}
+                              </span>
+                            </>
+                          )}
+                        </PillButton>
+                      }
+                    />
+                    <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
+                      {sourcePopoverBody}
+                    </PopoverContent>
+                  </Popover>
+
+                  <ProjectAccessDraftPicker
+                    visibility={visibility}
+                    memberIds={memberIds}
+                    members={members}
+                    leadId={leadType === "member" ? leadId : undefined}
+                    onChange={(value, ids) => {
+                      setVisibility(value);
+                      setMemberIds(ids);
+                      setDraft({ visibility: value, memberIds: ids });
+                    }}
+                  />
+
+                  {FolderField && folderId && <FolderField value={folderId} onChange={setFolderId} />}
+                  {workflowId && <WorkflowPill value={workflowId} onChange={setWorkflowId} />}
+                  {(startDate || startDatePickerOpen) && (
+                    <ProjectStartDatePicker
+                      startDate={startDate || null}
+                      onUpdate={(u) => updateStartDate(u.start_date ?? "")}
+                      triggerRender={<PillButton />}
+                      open={startDatePickerOpen}
+                      onOpenChange={setStartDatePickerOpen}
+                    />
+                  )}
+                  {(dueDate || dueDatePickerOpen) && (
+                    <ProjectDueDatePicker
+                      dueDate={dueDate || null}
+                      onUpdate={(u) => updateDueDate(u.due_date ?? "")}
+                      triggerRender={<PillButton />}
+                      open={dueDatePickerOpen}
+                      onOpenChange={setDueDatePickerOpen}
+                    />
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <PillButton
+                          ref={moreOptionsRef}
+                          aria-label={t(($) => $.create_project.more_options_aria)}
+                        >
+                          <MoreHorizontal className="size-3.5" />
+                        </PillButton>
+                      }
+                    />
+                    <DropdownMenuContent align="start" className="w-48">
+                      {PROJECT_STATUS_ORDER.map((s) => (
+                        <DropdownMenuItem key={s} onClick={() => updateStatus(s)}>
+                          <span
+                            className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)}
+                          />
+                          <span className="flex-1">{projectStatusLabels[s]}</span>
+                          {status === s && <Check className="size-3.5" />}
+                        </DropdownMenuItem>
+                      ))}
+                      {!startDate && (
+                        <DropdownMenuItem onClick={() => setStartDatePickerOpen(true)}>
+                          <CalendarClock className="size-3.5" />
+                          {t(($) => $.create_project.set_start_date)}
+                        </DropdownMenuItem>
+                      )}
+                      {!dueDate && (
+                        <DropdownMenuItem onClick={() => setDueDatePickerOpen(true)}>
+                          <CalendarDays className="size-3.5" />
+                          {t(($) => $.create_project.set_due_date)}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
+
+              {/* Clean Footer — Cancel + Create project */}
+              <div className="flex items-center justify-end gap-2 border-t border-border/70 px-5 py-3 shrink-0">
+                <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
+                  {t(($) => $.common.cancel)}
+                </Button>
+                <Button
+                  size="sm"
+                  data-testid="create-project-submit"
+                  onClick={handleSubmit}
+                  disabled={
+                    !hasTitle ||
+                    !leadAgentId ||
+                    submitting ||
+                    (sourceMode === "repos" && hasRejectedRepoRef)
                   }
-                />
-                <DropdownMenuContent align="start" className="w-48">
-                  {PROJECT_STATUS_ORDER.map((s) => (
-                    <DropdownMenuItem key={s} onClick={() => updateStatus(s)}>
-                      <span className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)} />
-                      <span className="flex-1">{projectStatusLabels[s]}</span>
-                      {status === s && <Check className="size-3.5" />}
-                    </DropdownMenuItem>
-                  ))}
-                  {!startDate && (
-                    <DropdownMenuItem onClick={() => setStartDatePickerOpen(true)}>
-                      <CalendarClock className="size-3.5" />
-                      {t(($) => $.create_project.set_start_date)}
-                    </DropdownMenuItem>
-                  )}
-                  {!dueDate && (
-                    <DropdownMenuItem onClick={() => setDueDatePickerOpen(true)}>
-                      <CalendarDays className="size-3.5" />
-                      {t(($) => $.create_project.set_due_date)}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-
-          {/* Footer */}
-          <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3 shrink-0">
-            <div className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-              {selectedLeadAgent ? (
-                <>
-                  <ActorAvatar actorType="agent" actorId={selectedLeadAgent.id} size="xs" showStatusDot />
-                  <span className="truncate">
-                    {t(($) => $.create_project.opens_with_agent)}{" "}
-                    <span className="font-medium text-foreground">{selectedLeadAgent.name}</span>
-                  </span>
-                </>
-              ) : (
-                <span>{t(($) => $.create_project.classic_project_note)}</span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
-                {t(($) => $.common.cancel)}
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleSubmit}
-                disabled={
-                  !hasTitle ||
-                  submitting ||
-                  (sourceMode === "repos" && hasRejectedRepoRef)
-                }
-              >
-                {submitting ? t(($) => $.create_project.submitting) : t(($) => $.create_project.submit)}
-              </Button>
-            </div>
-          </div>
+                >
+                  {submitting
+                    ? t(($) => $.create_project.submitting)
+                    : t(($) => $.create_project.submit)}
+                </Button>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     );

@@ -31,6 +31,7 @@ import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
 
 const ProjectWorkbench = lazy(() =>
   import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
@@ -605,9 +606,20 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <ProjectWorkbenchLeadPicker
           variant="activate"
           leadAgentId={project.lead_agent_id}
-          onSelect={(agentId) =>
-            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true })
-          }
+          projectTitle={project.title}
+          issueCount={project.issue_count}
+          onSelect={(agentId) => {
+            if (tab === "issues") {
+              saveWorkbenchTab(project.id, "issues");
+              const scopeKey = issueScopeKey({ type: "project", projectId: project.id });
+              const currentViewMode = getIssueSurfaceViewStore(scopeKey).getState().viewMode;
+              // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
+              if (currentViewMode !== "list") {
+                saveWorkbenchExpanded(project.id, true);
+              }
+            }
+            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
+          }}
         />
       )}
       <Tooltip>
@@ -705,7 +717,13 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // match SSR, so we do not read window here.
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
-      <ProjectWorkbench project={project} onUpdate={handleUpdateField} menu={projectMenu} />
+      <ProjectWorkbench
+        project={project}
+        onUpdate={handleUpdateField}
+        onStatusChange={handleStatusChange}
+        onOpenWorkflow={openWorkflowSheet}
+        menu={projectMenu}
+      />
     </Suspense>
   ) : !breakpointReady ? (
     <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">

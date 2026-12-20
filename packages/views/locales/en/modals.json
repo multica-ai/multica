@@ -186,7 +186,13 @@
     "opens_with_agent": "Opens with",
     "classic_project_note": "Classic project (no Lead Agent)",
     "agent_online": "Online",
-    "agent_offline": "Offline"
+    "agent_offline": "Offline",
+    "choose_lead_agent_title": "Choose Lead Agent",
+    "lead_agent_required": "Required",
+    "lead_chat_private_note": "Chat is private to you",
+    "create_agent_cta": "Create agent",
+    "choose_lead_agent_placeholder": "Choose a Lead Agent...",
+    "lead_agent_offline_hint": "Currently offline — will reply once back online."
   },
   "create_issue": {
     "sr_manual": "New Issue",

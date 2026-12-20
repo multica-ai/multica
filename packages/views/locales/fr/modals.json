@@ -186,7 +186,13 @@
     "opens_with_agent": "S'ouvre avec",
     "classic_project_note": "Projet classique (sans Lead Agent)",
     "agent_online": "En ligne",
-    "agent_offline": "Hors ligne"
+    "agent_offline": "Hors ligne",
+    "choose_lead_agent_title": "Choisir un Lead Agent",
+    "lead_agent_required": "Requis",
+    "lead_chat_private_note": "La discussion vous est privée",
+    "create_agent_cta": "Créer un agent",
+    "choose_lead_agent_placeholder": "Choisir un Lead Agent...",
+    "lead_agent_offline_hint": "Actuellement hors ligne — répondra dès son retour en ligne."
   },
   "create_issue": {
     "sr_manual": "Nouvelle tâche",
