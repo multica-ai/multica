@@ -3,6 +3,7 @@ import { hashKey, type QueryClient, type QueryFilters, type QueryKey } from "@ta
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
+import { refreshProjectActivity } from "../projects/activity-refresh";
 import {
   applyIssueChange,
   bucketedListEntries,
@@ -488,14 +489,22 @@ function findIssueInFlatCaches(
  */
 const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "progress", "activity"]);
 
-export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, projectId?: string) {
+export function refreshProjectIssueProjections(
+  qc: QueryClient,
+  wsId: string,
+  projectId?: string | readonly string[],
+) {
+  const projectIds =
+    projectId === undefined
+      ? undefined
+      : new Set(typeof projectId === "string" ? [projectId] : projectId);
   markForCoalescedRefresh(qc, wsId, [
     { queryKey: projectKeys.list(wsId) },
     {
       queryKey: projectKeys.all(wsId),
       predicate: ({ queryKey }) =>
         queryKey[2] === "detail" &&
-        (projectId === undefined || queryKey[3] === projectId) &&
+        (projectIds === undefined || projectIds.has(queryKey[3] as string)) &&
         PROJECT_DETAIL_ISSUE_QUERIES.has(queryKey[4]),
     },
   ]);
@@ -557,6 +566,8 @@ export function onIssueUpdated(
     assigneeChanged?: boolean;
     statusChanged?: boolean;
     projectChanged?: boolean;
+    parentChanged?: boolean;
+    prevParentIssueId?: string | null;
   } = {},
 ) {
   // Look up the OLD parent + cached entity before mutating cache state, so we
@@ -580,11 +591,15 @@ export function onIssueUpdated(
     return;
   }
   const oldParentId =
-    detailData?.parent_issue_id ?? cachedIssue?.parent_issue_id ?? null;
+    meta.prevParentIssueId ??
+    detailData?.parent_issue_id ??
+    cachedIssue?.parent_issue_id ??
+    null;
   // The NEW parent comes from the WS payload when parent_issue_id changed
   const newParentId = issue.parent_issue_id ?? null;
   const parentChanged =
-    issue.parent_issue_id !== undefined && newParentId !== oldParentId;
+    meta.parentChanged ??
+    (issue.parent_issue_id !== undefined && newParentId !== oldParentId);
 
   // Prefer the server's flags (authoritative, set on the wire). Fall back to
   // diffing the payload against the cached copy only when a flag is absent
@@ -612,6 +627,25 @@ export function onIssueUpdated(
         issue.status !== cachedIssue.status),
   };
 
+  // For aggregate derivatives (project counters / child progress), when the
+  // server flag is omitted (older backend) and the issue isn't cached locally,
+  // treat an incoming status/project field as potentially changed so counts
+  // cannot go stale. When the server flag is present or the issue is cached,
+  // avoid refetching on non-status / non-project edits (title, description,
+  // priority, assignee, position).
+  const statusChangedForDerivatives =
+    meta.statusChanged ??
+    (cachedIssue === undefined
+      ? issue.status !== undefined
+      : issue.status !== undefined && issue.status !== cachedIssue.status);
+  const projectChangedForDerivatives =
+    meta.projectChanged ??
+    (cachedIssue === undefined
+      ? issue.project_id !== undefined
+      : issue.project_id !== undefined && (issue.project_id ?? null) !== oldProjectId);
+  const statusOrProjectChanged =
+    statusChangedForDerivatives || projectChangedForDerivatives;
+
   // The coordinator applies the same rules table the local mutations use:
   // surgical patch/rebucket where the card is loaded and still belongs,
   // surgical remove where the change moved it off a filtered surface, and
@@ -633,10 +667,40 @@ export function onIssueUpdated(
   });
   invalidateStaleListKeys(qc, change.staleKeys);
   invalidateIssueDerivatives(qc, wsId, {
-    statusOrProjectChanged:
-      issue.status !== undefined || issue.project_id !== undefined,
+    statusOrProjectChanged: false,
     refreshSidebar: false,
   });
+  const knownProjectId =
+    issue.project_id !== undefined
+      ? issue.project_id
+      : cachedIssue !== undefined
+        ? oldProjectId
+        : undefined;
+  if (statusOrProjectChanged) {
+    if (projectChangedForDerivatives) {
+      if (cachedIssue === undefined) {
+        // Without a cached copy we do not know which project the issue left.
+        refreshProjectIssueProjections(qc, wsId);
+      } else {
+        const affectedProjectIds = [oldProjectId, issue.project_id ?? null].filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        if (affectedProjectIds.length > 0) {
+          refreshProjectIssueProjections(qc, wsId, affectedProjectIds);
+        }
+      }
+    } else if (knownProjectId === null) {
+      // Issue explicitly has no project and did not change projects.
+    } else if (typeof knownProjectId === "string" && knownProjectId.length > 0) {
+      refreshProjectIssueProjections(qc, wsId, knownProjectId);
+    } else {
+      refreshProjectIssueProjections(qc, wsId);
+    }
+  } else if (knownProjectId !== null) {
+    // Non-status / non-project edits only move project.last_activity_at; only
+    // refresh the project list when a view showing recent activity is mounted.
+    refreshProjectActivity(qc, wsId);
+  }
   invalidateSidebarListsForIssue(qc, wsId, issue.id, [oldProjectId, issue.project_id]);
   // Group counts, branch membership and hierarchy are server-owned. Never
   // guess deltas from a partial branch; refetch the active Table queries.
@@ -664,7 +728,7 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newParentId) });
   }
   if (oldParentId || newParentId) {
-    if (issue.status !== undefined || issue.parent_issue_id !== undefined) {
+    if (statusChangedForDerivatives || parentChanged) {
       qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
     }
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });

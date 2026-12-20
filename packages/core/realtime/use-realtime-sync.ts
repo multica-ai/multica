@@ -1598,6 +1598,8 @@ export function useRealtimeSync(
           assigneeChanged: payload.assignee_changed,
           statusChanged: payload.status_changed,
           projectChanged: payload.project_changed,
+          parentChanged: payload.parent_changed,
+          prevParentIssueId: payload.prev_parent_issue_id,
         });
         onIssueDuplicateMarkChanged(
           qc,
