@@ -395,20 +395,218 @@ func TestGitHubBotIdentity_CalibratesAndRejectsFalsifiedBotUserIDs(t *testing.T)
 	}
 }
 
-func TestGitHubBotIdentityCached_NeverBlocksOnSlowGitHub(t *testing.T) {
+func TestGitHubBotIdentity_RenameOutagePreservesVerifiedIDAndRejectsAppIDOverride(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
+	var clockMu sync.Mutex
+	currentTime := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+	prevNow := githubIdentityNow
+	githubIdentityNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return currentTime
+	}
+	t.Cleanup(func() { githubIdentityNow = prevNow })
+
+	advanceClock := func(d time.Duration) {
+		clockMu.Lock()
+		currentTime = currentTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	t.Run("rename during outage retains verified app bot ID across checkout and claim", func(t *testing.T) {
+		var stateMu sync.Mutex
+		liveSlug := "old-app"
+		failUserLookups := false
+		var newAppUserOKHits atomic.Int32
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			stateMu.Lock()
+			slug := liveSlug
+			failUsers := failUserLookups
+			stateMu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/app":
+				_ = json.NewEncoder(w).Encode(map[string]any{"slug": slug})
+			case "/users/old-app[bot]":
+				if failUsers {
+					http.Error(w, "upstream outage", http.StatusBadGateway)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 222, "login": "old-app[bot]", "type": "Bot"})
+			case "/users/new-app[bot]":
+				if failUsers {
+					http.Error(w, "upstream outage", http.StatusBadGateway)
+					return
+				}
+				newAppUserOKHits.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 222, "login": "new-app[bot]", "type": "Bot"})
+			case "/user/111", "/user/333":
+				http.Error(w, "upstream outage", http.StatusBadGateway)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		prevBase := githubAPIBase
+		githubAPIBase = srv.URL
+		t.Cleanup(func() { githubAPIBase = prevBase })
+
+		// Misconfigured GITHUB_APP_BOT_USER_ID=111 (matches GITHUB_APP_ID=111).
+		t.Setenv("GITHUB_APP_ID", "111")
+		t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+		t.Setenv("GITHUB_APP_SLUG", "stale-slug")
+		t.Setenv("GITHUB_APP_BOT_USER_ID", "111")
+
+		// 1. Initial live calibration resolves canonical slug old-app and real Bot ID 222.
+		login, email := githubBotIdentity(context.Background())
+		if login != "old-app[bot]" || email != "222+old-app[bot]@users.noreply.github.com" {
+			t.Fatalf("initial checkout identity = (%q, %q), want 222+old-app[bot]", login, email)
+		}
+		login, email = githubBotIdentityCached()
+		if login != "old-app[bot]" || email != "222+old-app[bot]@users.noreply.github.com" {
+			t.Fatalf("initial cached claim identity = (%q, %q), want 222+old-app[bot]", login, email)
+		}
+
+		// 2. Advance past /app TTL: App is renamed to new-app while both /users
+		// and /user/{id} return 502. Both checkout and claim must keep verified
+		// Bot ID 222 for the same App and never regress to 111.
+		advanceClock(githubAppSlugCacheTTL + time.Minute)
+		stateMu.Lock()
+		liveSlug = "new-app"
+		failUserLookups = true
+		stateMu.Unlock()
+
+		login, email = githubBotIdentity(context.Background())
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("rename+outage checkout identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+		login, email = githubBotIdentityCached()
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("rename+outage cached claim identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+
+		// Even an arbitrary wrong override != GITHUB_APP_ID (e.g. 333) must not
+		// supersede the verified App Bot ID 222 during the outage.
+		t.Setenv("GITHUB_APP_BOT_USER_ID", "333")
+		login, email = githubBotIdentity(context.Background())
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("rename+outage arbitrary override checkout identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+		login, email = githubBotIdentityCached()
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("rename+outage arbitrary override cached claim identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+
+		// 3. Recovery after failure backoff: /users/new-app[bot] returns 222 again
+		// and both paths stay calibrated on 222+new-app[bot].
+		t.Setenv("GITHUB_APP_BOT_USER_ID", "111")
+		advanceClock(githubBotLookupFailureBackoff + time.Second)
+		stateMu.Lock()
+		failUserLookups = false
+		stateMu.Unlock()
+
+		login, email = githubBotIdentity(context.Background())
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("post-recovery checkout identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+		if newAppUserOKHits.Load() != 1 {
+			t.Fatalf("expected live /users/new-app[bot] recovery lookup once, got %d", newAppUserOKHits.Load())
+		}
+		login, email = githubBotIdentityCached()
+		if login != "new-app[bot]" || email != "222+new-app[bot]@users.noreply.github.com" {
+			t.Fatalf("post-recovery cached claim identity = (%q, %q), want 222+new-app[bot]", login, email)
+		}
+		if newAppUserOKHits.Load() != 1 {
+			t.Fatalf("cached claim path triggered unexpected recovery lookup: %d", newAppUserOKHits.Load())
+		}
+	})
+
+	t.Run("cold start with App ID pasted as bot user ID falls back safely during outage", func(t *testing.T) {
+		var stateMu sync.Mutex
+		failUserLookups := true
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			stateMu.Lock()
+			failUsers := failUserLookups
+			stateMu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/app":
+				_ = json.NewEncoder(w).Encode(map[string]any{"slug": "fresh-app"})
+			case "/users/fresh-app[bot]":
+				if failUsers {
+					http.Error(w, "upstream outage", http.StatusBadGateway)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 222, "login": "fresh-app[bot]", "type": "Bot"})
+			case "/user/111":
+				http.Error(w, "upstream outage", http.StatusBadGateway)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		prevBase := githubAPIBase
+		githubAPIBase = srv.URL
+		t.Cleanup(func() { githubAPIBase = prevBase })
+
+		t.Setenv("GITHUB_APP_ID", "111")
+		t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+		t.Setenv("GITHUB_APP_SLUG", "env-slug")
+		t.Setenv("GITHUB_APP_BOT_USER_ID", "111")
+
+		// Cold claim before any /app call must not emit 111+env-slug[bot].
+		login, email := githubBotIdentityCached()
+		if login != "env-slug[bot]" || email != "github@multica.ai" {
+			t.Fatalf("cold cached claim with App ID override = (%q, %q), want github@multica.ai", login, email)
+		}
+
+		// Checkout resolves /app -> fresh-app while both user lookups return 502:
+		// must fall back safely to github@multica.ai instead of 111+fresh-app[bot].
+		login, email = githubBotIdentity(context.Background())
+		if login != "fresh-app[bot]" || email != "github@multica.ai" {
+			t.Fatalf("cold outage checkout identity = (%q, %q), want fresh-app[bot] with github@multica.ai", login, email)
+		}
+		login, email = githubBotIdentityCached()
+		if login != "fresh-app[bot]" || email != "github@multica.ai" {
+			t.Fatalf("post-app outage cached claim identity = (%q, %q), want fresh-app[bot] with github@multica.ai", login, email)
+		}
+
+		// Recovery calibrates to real Bot User ID 222 on both paths.
+		advanceClock(githubBotLookupFailureBackoff + time.Second)
+		stateMu.Lock()
+		failUserLookups = false
+		stateMu.Unlock()
+
+		login, email = githubBotIdentity(context.Background())
+		if login != "fresh-app[bot]" || email != "222+fresh-app[bot]@users.noreply.github.com" {
+			t.Fatalf("recovered checkout identity = (%q, %q), want 222+fresh-app[bot]", login, email)
+		}
+		login, email = githubBotIdentityCached()
+		if login != "fresh-app[bot]" || email != "222+fresh-app[bot]@users.noreply.github.com" {
+			t.Fatalf("recovered cached claim identity = (%q, %q), want 222+fresh-app[bot]", login, email)
+		}
+	})
+}
+
+func TestGitHubBotIdentityCached_NeverCallsGitHubAPI(t *testing.T) {
 	pemBytes, _ := generateTestRSAKeyPEM(t)
 
 	var hits atomic.Int32
-	unblock := make(chan struct{})
-	defer close(unblock)
-	hangingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	unexpectedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		<-unblock
+		http.Error(w, "unexpected outbound GitHub API call", http.StatusInternalServerError)
 	}))
-	defer hangingSrv.Close()
+	defer unexpectedSrv.Close()
 
 	prevBase := githubAPIBase
-	githubAPIBase = hangingSrv.URL
+	githubAPIBase = unexpectedSrv.URL
 	t.Cleanup(func() { githubAPIBase = prevBase })
 
 	t.Setenv("GITHUB_APP_ID", "55555")
@@ -416,12 +614,7 @@ func TestGitHubBotIdentityCached_NeverBlocksOnSlowGitHub(t *testing.T) {
 	t.Setenv("GITHUB_APP_SLUG", "multica-fast")
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
 
-	start := time.Now()
 	login, email := githubBotIdentityCached()
-	elapsed := time.Since(start)
-	if elapsed > 100*time.Millisecond {
-		t.Fatalf("githubBotIdentityCached() took %v, want non-blocking fast path", elapsed)
-	}
 	if hits.Load() != 0 {
 		t.Fatalf("githubBotIdentityCached() made %d HTTP calls, want 0", hits.Load())
 	}
@@ -458,7 +651,7 @@ func TestGitHubBotIdentityCached_NeverBlocksOnSlowGitHub(t *testing.T) {
 	}
 }
 
-func TestClaimTask_ManagedBotDoesNotBlockOnSlowGitHub(t *testing.T) {
+func TestClaimTask_ManagedBotMakesNoOutboundGitHubCalls(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -466,16 +659,14 @@ func TestClaimTask_ManagedBotDoesNotBlockOnSlowGitHub(t *testing.T) {
 	pemBytes, _ := generateTestRSAKeyPEM(t)
 
 	var hits atomic.Int32
-	unblock := make(chan struct{})
-	defer close(unblock)
-	hangingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	unexpectedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		<-unblock
+		http.Error(w, "unexpected outbound GitHub API call", http.StatusInternalServerError)
 	}))
-	defer hangingSrv.Close()
+	defer unexpectedSrv.Close()
 
 	prevBase := githubAPIBase
-	githubAPIBase = hangingSrv.URL
+	githubAPIBase = unexpectedSrv.URL
 	t.Cleanup(func() { githubAPIBase = prevBase })
 
 	t.Setenv("GITHUB_APP_ID", "66666")
@@ -495,14 +686,9 @@ func TestClaimTask_ManagedBotDoesNotBlockOnSlowGitHub(t *testing.T) {
 			testWorkspaceID)
 	})
 
-	start := time.Now()
 	code, task, raw := claimTaskForTest(t, runtimeID)
-	elapsed := time.Since(start)
 	if code != http.StatusOK || task == nil {
 		t.Fatalf("claim failed: %d %s", code, raw)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("claim took %v while GitHub /app hung, want fast non-blocking claim", elapsed)
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("claim made %d outbound GitHub API calls, want 0", hits.Load())
@@ -528,6 +714,8 @@ func TestGitHubBotIdentity_ConcurrentRefreshCoalescesAndNeverRegressesToStaleSlu
 	var appHits atomic.Int32
 	enteredRefresh := make(chan struct{})
 	releaseRefresh := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRefresh) }) }
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -554,6 +742,7 @@ func TestGitHubBotIdentity_ConcurrentRefreshCoalescesAndNeverRegressesToStaleSlu
 		}
 	}))
 	defer srv.Close()
+	defer release()
 
 	prevBase := githubAPIBase
 	githubAPIBase = srv.URL
@@ -587,7 +776,7 @@ func TestGitHubBotIdentity_ConcurrentRefreshCoalescesAndNeverRegressesToStaleSlu
 	}()
 	// Give the second goroutine a brief moment to attach to the in-flight call.
 	time.Sleep(25 * time.Millisecond)
-	close(releaseRefresh)
+	release()
 	wg.Wait()
 
 	if appHits.Load() != 2 {

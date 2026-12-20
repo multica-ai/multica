@@ -182,7 +182,48 @@ var (
 	githubAppSlugCache     = newTTLSingleflightCache[string]()
 	githubBotUserCache     = newTTLSingleflightCache[botUserLookup]()
 	githubBotUserByIDCache = newTTLSingleflightCache[botUserLookup]()
+
+	// githubAppBotUserIDs maps an App cache key (`base|appID|keyHash`) to its
+	// live-verified numeric GitHub Bot User ID. A GitHub App's Bot User ID is
+	// immutable across App renames, so retaining it per App ensures a rename
+	// combined with a transient /users outage never resurrects a falsified
+	// GITHUB_APP_BOT_USER_ID override (MUL-11664).
+	githubAppBotUserIDsMu sync.RWMutex
+	githubAppBotUserIDs   = make(map[string]int64)
 )
+
+func verifiedAppBotUserID(appCacheKey string) (int64, bool) {
+	if appCacheKey == "" {
+		return 0, false
+	}
+	githubAppBotUserIDsMu.RLock()
+	id, ok := githubAppBotUserIDs[appCacheKey]
+	githubAppBotUserIDsMu.RUnlock()
+	return id, ok && id > 0
+}
+
+func recordVerifiedAppBotUserID(appCacheKey string, userID int64) {
+	if appCacheKey == "" || userID <= 0 {
+		return
+	}
+	githubAppBotUserIDsMu.Lock()
+	githubAppBotUserIDs[appCacheKey] = userID
+	githubAppBotUserIDsMu.Unlock()
+}
+
+// usableOfflineBotUserID reports whether an unverified GITHUB_APP_BOT_USER_ID
+// override is safe to use as an offline fallback. When it equals GITHUB_APP_ID,
+// an operator almost certainly pasted the App ID into the Bot User ID variable,
+// so we refuse it as an unverified fallback and degrade to github@multica.ai.
+func usableOfflineBotUserID(overrideID int64) bool {
+	if overrideID <= 0 {
+		return false
+	}
+	if appID, ok := parsePositiveInt64Env("GITHUB_APP_ID"); ok && overrideID == appID {
+		return false
+	}
+	return true
+}
 
 // workspaceAgentGitIdentityMode extracts the workspace's agent Git identity mode.
 // Absent or unknown values default to AgentGitIdentityModeHost so existing
@@ -328,9 +369,10 @@ func resolveCanonicalGitHubAppSlug(ctx context.Context) string {
 // stalls batch task claiming; live calibration runs at actual repo checkout
 // time in IssueDaemonGitHubRepoToken (MUL-11664).
 func githubBotIdentityCached() (botLogin, botEmail string) {
+	appCacheKey, hasAppKey := githubAppSlugCacheKey()
 	var canonicalSlug string
-	if cacheKey, ok := githubAppSlugCacheKey(); ok {
-		if cached, found := githubAppSlugCache.GetCached(cacheKey); found {
+	if hasAppKey {
+		if cached, found := githubAppSlugCache.GetCached(appCacheKey); found {
 			canonicalSlug = cached
 		}
 	}
@@ -346,6 +388,11 @@ func githubBotIdentityCached() (botLogin, botEmail string) {
 		if byLogin, found := githubBotUserCache.GetCached(base + "|" + strings.ToLower(expectedLogin)); found && byLogin.verified {
 			return byLogin.login, fmt.Sprintf("%d+%s@users.noreply.github.com", byLogin.userID, byLogin.login)
 		}
+		if hasAppKey {
+			if verifiedID, ok := verifiedAppBotUserID(appCacheKey); ok {
+				return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", verifiedID, expectedLogin)
+			}
+		}
 		if hasOverride {
 			if byID, found := githubBotUserByIDCache.GetCached(fmt.Sprintf("%s|%d", base, overrideID)); found {
 				if byID.rejected {
@@ -357,6 +404,9 @@ func githubBotIdentityCached() (botLogin, botEmail string) {
 					}
 					return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
 				}
+			}
+			if !usableOfflineBotUserID(overrideID) {
+				return expectedLogin, "github@multica.ai"
 			}
 			return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, expectedLogin)
 		}
@@ -372,6 +422,9 @@ func githubBotIdentityCached() (botLogin, botEmail string) {
 				return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
 			}
 		}
+		if !usableOfflineBotUserID(overrideID) {
+			return "multica[bot]", "github@multica.ai"
+		}
 		return "multica[bot]", fmt.Sprintf("%d+multica[bot]@users.noreply.github.com", overrideID)
 	}
 	return "multica[bot]", "github@multica.ai"
@@ -384,14 +437,17 @@ func githubBotIdentityCached() (botLogin, botEmail string) {
 // Resolution order:
 //  1. Canonical App slug from GET /app (falls back to GITHUB_APP_SLUG)
 //  2. Live verified Bot account via GET /users/{slug}[bot] (overrides any
-//     mismatched GITHUB_APP_BOT_USER_ID, e.g. when an operator accidentally
-//     enters GITHUB_APP_ID)
-//  3. When /users/{slug}[bot] is unavailable and GITHUB_APP_BOT_USER_ID is set,
+//     mismatched GITHUB_APP_BOT_USER_ID and records the immutable Bot User ID
+//     for this App across future renames)
+//  3. Previously verified Bot User ID for this same App when /users/{slug}[bot]
+//     is transiently unavailable (e.g. right after an App rename during an outage)
+//  4. When no App-verified Bot ID exists and GITHUB_APP_BOT_USER_ID is set,
 //     verify the ID via GET /user/{id}: accept verified matching Bots, reject
 //     proven non-Bot/missing/mismatched IDs, and allow offline fallback only on
-//     transient lookup errors
-//  4. Safe fallback "github@multica.ai"
+//     transient lookup errors when the override does not match GITHUB_APP_ID
+//  5. Safe fallback "github@multica.ai"
 func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
+	appCacheKey, hasAppKey := githubAppSlugCacheKey()
 	canonicalSlug := resolveCanonicalGitHubAppSlug(ctx)
 	slug := canonicalSlug
 	if slug == "" {
@@ -402,6 +458,9 @@ func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
 	if slug != "" {
 		expectedLogin := slug + "[bot]"
 		if byLogin, ok := resolveGitHubBotUser(ctx, expectedLogin); ok && byLogin.verified {
+			if hasAppKey && canonicalSlug != "" {
+				recordVerifiedAppBotUserID(appCacheKey, byLogin.userID)
+			}
 			if hasOverride && overrideID != byLogin.userID {
 				slog.WarnContext(ctx, "github: GITHUB_APP_BOT_USER_ID does not match live bot user ID; using canonical bot user ID",
 					"override_id", overrideID,
@@ -410,6 +469,11 @@ func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
 				)
 			}
 			return byLogin.login, fmt.Sprintf("%d+%s@users.noreply.github.com", byLogin.userID, byLogin.login)
+		}
+		if hasAppKey {
+			if verifiedID, ok := verifiedAppBotUserID(appCacheKey); ok {
+				return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", verifiedID, expectedLogin)
+			}
 		}
 		if hasOverride {
 			byID, idOK := resolveGitHubBotUserByID(ctx, overrideID)
@@ -430,8 +494,18 @@ func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
 						)
 						return expectedLogin, "github@multica.ai"
 					}
+					if hasAppKey && canonicalSlug != "" {
+						recordVerifiedAppBotUserID(appCacheKey, overrideID)
+					}
 					return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
 				}
+			}
+			if !usableOfflineBotUserID(overrideID) {
+				slog.WarnContext(ctx, "github: ignoring unverified GITHUB_APP_BOT_USER_ID equal to GITHUB_APP_ID",
+					"override_id", overrideID,
+					"bot_login", expectedLogin,
+				)
+				return expectedLogin, "github@multica.ai"
 			}
 			// Transient lookup failure: GitHub could not falsify the override, so
 			// use it as an offline fallback (never falling back to GITHUB_APP_ID).
@@ -452,6 +526,9 @@ func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
 			if byID.verified {
 				return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
 			}
+		}
+		if !usableOfflineBotUserID(overrideID) {
+			return "multica[bot]", "github@multica.ai"
 		}
 		return "multica[bot]", fmt.Sprintf("%d+multica[bot]@users.noreply.github.com", overrideID)
 	}
