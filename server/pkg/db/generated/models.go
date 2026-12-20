@@ -691,9 +691,9 @@ type ChatMessage struct {
 	ChannelOutboundMessageIds     []string           `json:"channel_outbound_message_ids"`
 	ChannelTypingSettled          bool               `json:"channel_typing_settled"`
 	WakeupID                      pgtype.UUID        `json:"wakeup_id"`
+	QuotedMessageID               pgtype.UUID        `json:"quoted_message_id"`
 	TopicID                       pgtype.UUID        `json:"topic_id"`
 	TopicFiledBy                  pgtype.Text        `json:"topic_filed_by"`
-	QuotedMessageID               pgtype.UUID        `json:"quoted_message_id"`
 }
 
 type ChatPinnedAgent struct {
@@ -723,8 +723,6 @@ type ChatSession struct {
 	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
 	ProjectID               pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt     pgtype.Timestamptz `json:"explicitly_created_at"`
-	TopicSeq                int32              `json:"topic_seq"`
-	TopicContextBudget      pgtype.Int4        `json:"topic_context_budget"`
 	IsProjectMain           bool               `json:"is_project_main"`
 	RollingSummary          pgtype.Text        `json:"rolling_summary"`
 	RollingSummaryCursorAt  pgtype.Timestamptz `json:"rolling_summary_cursor_at"`
@@ -732,6 +730,8 @@ type ChatSession struct {
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
 	IsProjectChannel        bool               `json:"is_project_channel"`
+	TopicSeq                int32              `json:"topic_seq"`
+	TopicContextBudget      pgtype.Int4        `json:"topic_context_budget"`
 }
 
 type ChatSessionAgentState struct {

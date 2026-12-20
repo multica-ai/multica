@@ -575,7 +575,7 @@ func (q *Queries) ListChatTopicsForSession(ctx context.Context, arg ListChatTopi
 }
 
 const listRecentChatTopicMessages = `-- name: ListRecentChatTopicMessages :many
-SELECT id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id, topic_id, topic_filed_by, quoted_message_id FROM chat_message
+SELECT id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id, quoted_message_id, topic_id, topic_filed_by FROM chat_message
 WHERE chat_session_id = $1
   AND topic_id = $2
   AND message_kind = 'message'
@@ -627,9 +627,9 @@ func (q *Queries) ListRecentChatTopicMessages(ctx context.Context, arg ListRecen
 			&i.ChannelOutboundMessageIds,
 			&i.ChannelTypingSettled,
 			&i.WakeupID,
+			&i.QuotedMessageID,
 			&i.TopicID,
 			&i.TopicFiledBy,
-			&i.QuotedMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -642,7 +642,7 @@ func (q *Queries) ListRecentChatTopicMessages(ctx context.Context, arg ListRecen
 }
 
 const lockChatSessionForTopicWrite = `-- name: LockChatSessionForTopicWrite :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, topic_seq, topic_context_budget, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, topic_seq, topic_context_budget FROM chat_session
 WHERE id = $1
 FOR NO KEY UPDATE
 `
@@ -673,8 +673,6 @@ func (q *Queries) LockChatSessionForTopicWrite(ctx context.Context, id pgtype.UU
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
-		&i.TopicSeq,
-		&i.TopicContextBudget,
 		&i.IsProjectMain,
 		&i.RollingSummary,
 		&i.RollingSummaryCursorAt,
@@ -682,6 +680,8 @@ func (q *Queries) LockChatSessionForTopicWrite(ctx context.Context, id pgtype.UU
 		&i.RollingSummaryUpdatedAt,
 		&i.SessionRolloverAt,
 		&i.IsProjectChannel,
+		&i.TopicSeq,
+		&i.TopicContextBudget,
 	)
 	return i, err
 }
@@ -884,7 +884,7 @@ UPDATE chat_message
 SET topic_id = $1,
     topic_filed_by = $2
 WHERE id = $3 AND chat_session_id = $4
-RETURNING id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id, topic_id, topic_filed_by, quoted_message_id
+RETURNING id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id, quoted_message_id, topic_id, topic_filed_by
 `
 
 type SetChatMessageTopicParams struct {
@@ -922,9 +922,9 @@ func (q *Queries) SetChatMessageTopic(ctx context.Context, arg SetChatMessageTop
 		&i.ChannelOutboundMessageIds,
 		&i.ChannelTypingSettled,
 		&i.WakeupID,
+		&i.QuotedMessageID,
 		&i.TopicID,
 		&i.TopicFiledBy,
-		&i.QuotedMessageID,
 	)
 	return i, err
 }
@@ -977,7 +977,7 @@ UPDATE chat_session
 SET topic_context_budget = $1,
     updated_at = now()
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, topic_seq, topic_context_budget, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, topic_seq, topic_context_budget
 `
 
 type UpdateChatSessionTopicContextBudgetParams struct {
@@ -1007,8 +1007,6 @@ func (q *Queries) UpdateChatSessionTopicContextBudget(ctx context.Context, arg U
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
-		&i.TopicSeq,
-		&i.TopicContextBudget,
 		&i.IsProjectMain,
 		&i.RollingSummary,
 		&i.RollingSummaryCursorAt,
@@ -1016,6 +1014,8 @@ func (q *Queries) UpdateChatSessionTopicContextBudget(ctx context.Context, arg U
 		&i.RollingSummaryUpdatedAt,
 		&i.SessionRolloverAt,
 		&i.IsProjectChannel,
+		&i.TopicSeq,
+		&i.TopicContextBudget,
 	)
 	return i, err
 }
