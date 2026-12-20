@@ -1,7 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode, Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -77,7 +77,15 @@ function isAttachmentReferenced(content: string, attachment: Attachment): boolea
   return attachmentReferenceUrls(attachment).some((url) => content.includes(url));
 }
 
+export interface ChatInputHandle {
+  /** Include local edits still inside the editor debounce before starting a queue edit. */
+  hasDraft: () => boolean;
+}
+
 interface ChatInputProps {
+  ref?: Ref<ChatInputHandle>;
+  /** Shown once if typing or uploading delays an explicit queue edit. */
+  restoreDeferredMessage?: string;
   onSend: (
     content: string,
     attachmentIds: string[] | undefined,
@@ -197,8 +205,10 @@ const PAGE_CONTEXT_SHORTCUT = {
 } satisfies ShortcutChord;
 
 export function ChatInput({
+  ref,
   onSend,
   restoreDraftRequest,
+  restoreDeferredMessage,
   conversationStarterRequest,
   onConversationStarterApplied,
   draftInsertRequest,
@@ -293,6 +303,7 @@ export function ChatInput({
   // Saved annotations always carry a note, so they are sendable on their own.
   const hasNothingToSend = isEmpty && !inputDraft.trim() && annotations.length === 0;
   const appliedRestoreIdRef = useRef<string | null>(null);
+  const notifiedRestoreIdRef = useRef<string | null>(null);
   const appliedConversationStarterIdRef = useRef<number | null>(null);
   const appliedDraftInsertIdRef = useRef<number | null>(null);
   const editorKey = editorKeyOverride ?? CHAT_COMPOSER_EDITOR_KEY;
@@ -496,9 +507,31 @@ export function ChatInput({
     editorRef.current?.focus();
   }, [focusRequest]);
 
+  // Flush into the subscribed draft before waiting. Reading the live editor
+  // alone can miss the next change if a character is typed and erased inside
+  // one debounce interval (the persisted value would remain empty).
+  const hasDraft = useCallback(() => {
+    if (editorDraftKeyRef.current !== draftKey) return true;
+    const pending = editorRef.current?.flushPendingUpdate();
+    if (pending != null) {
+      commitDraft(draftKey, pending);
+      setIsEmpty(!pending.trim());
+    }
+    const drafts = useChatStore.getState();
+    return !!(drafts.inputDrafts[draftKey]?.trim() ||
+      drafts.inputDraftAttachments[draftKey]?.length || editorRef.current?.hasActiveUploads());
+  }, [commitDraft, draftKey]);
+  useImperativeHandle(ref, () => ({
+    // A focus change can commit DOM text before the editor processes its
+    // mutation. Only the preflight may veto on this non-reactive signal.
+    hasDraft: () => hasDraft() ||
+      !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
+  }), [hasDraft]);
+
   useEffect(() => {
     if (!restoreDraftRequest) {
       appliedRestoreIdRef.current = null;
+      notifiedRestoreIdRef.current = null;
       return;
     }
     if (appliedRestoreIdRef.current === restoreDraftRequest.id) return;
@@ -517,7 +550,11 @@ export function ChatInput({
     // lands as soon as the user sends or clears what they were typing. Marking
     // it done here would strand it for the rest of this composer's life.
     if (inputDraft.trim() || draftUploads.length > 0 ||
-      (draftKeyOverride && editorRef.current?.getMarkdown().trim())) {
+      (draftKeyOverride && (loadedDraftKey !== draftKey || uploadGate.uploading || hasDraft()))) {
+      if (restoreDeferredMessage && notifiedRestoreIdRef.current !== restoreDraftRequest.id) {
+        notifiedRestoreIdRef.current = restoreDraftRequest.id;
+        toast.info(restoreDeferredMessage);
+      }
       logger.debug("input.restore waiting: draft has content", {
         draftKey,
         restoreId: restoreDraftRequest.id,
@@ -538,6 +575,10 @@ export function ChatInput({
     inputDraft,
     draftUploads,
     draftKeyOverride,
+    loadedDraftKey,
+    uploadGate.uploading,
+    hasDraft,
+    restoreDeferredMessage,
     onRestoreDraftApplied,
     restoreDraftRequest,
     setInputDraft,

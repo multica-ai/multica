@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -9,6 +10,8 @@ import enEditor from "../../locales/en/editor.json";
 // Uploads flow through the module-level coordinator, which calls
 // `api.uploadFile(file, ctx, signal)` (MUL-5181 L2).
 const mockApiUploadFile = vi.hoisted(() => vi.fn());
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { info: notify } }));
 
 vi.mock("@multica/core/api", () => ({
   api: { uploadFile: mockApiUploadFile },
@@ -203,7 +206,7 @@ vi.mock("@multica/core/chat", () => {
   };
 });
 
-import { ChatInput } from "./chat-input";
+import { ChatInput, type ChatInputHandle } from "./chat-input";
 import { useChatStore } from "@multica/core/chat";
 
 const TEST_RESOURCES = { en: { common: enCommon, chat: enChat, editor: enEditor } };
@@ -297,6 +300,7 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     onCreateFired.value = false;
     latestEditorOptions.current = undefined;
     mockSetContent.mockClear();
+    notify.mockClear();
     const s = store();
     s.activeSessionId = null;
     s.selectedAgentId = "agent-1";
@@ -306,6 +310,51 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("checks the live project draft before cancelling a queued message", () => {
+    const ref = createRef<ChatInputHandle>();
+    const key = "project-workbench:p";
+    render(element({ ref, draftKeyOverride: key }));
+    const dom = screen.getByTestId("editor-content");
+    dom.setAttribute("contenteditable", "true");
+    dom.textContent = "just committed";
+    expect(ref.current?.hasDraft()).toBe(true);
+    dom.textContent = "";
+    type("a");
+    expect(store().inputDrafts[key]).toBeUndefined();
+    act(() => { expect(ref.current?.hasDraft()).toBe(true); });
+    type("");
+    act(() => { expect(ref.current?.hasDraft()).toBe(false); });
+    store().inputDraftAttachments[key] = [{ id: "file" }];
+    expect(ref.current?.hasDraft()).toBe(true);
+  });
+
+  it("retries a deferred project restore even when typing and deleting within one debounce", () => {
+    mockSetContent.mockImplementationOnce((markdown: string) => { editorState.markdown = markdown; });
+    const key = "project-workbench:p";
+    const applied = vi.fn();
+    const offer = {
+      draftKeyOverride: key,
+      restoreDraftRequest: { id: "queued", sessionId: key, content: "original message" },
+      onRestoreDraftApplied: applied,
+      restoreDeferredMessage: "Finish the current draft",
+    };
+    const { rerender } = render(element({ draftKeyOverride: key }));
+    type("a");
+    rerender(element(offer));
+    expect(editorState.markdown).toBe("a");
+    expect(applied).not.toHaveBeenCalled();
+    expect(store().inputDrafts[key]).toBe("a");
+    rerender(element({ ...offer, restoreDraftRequest: { ...offer.restoreDraftRequest } }));
+    expect(notify).toHaveBeenCalledExactlyOnceWith(offer.restoreDeferredMessage);
+    type("");
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(store().inputDrafts[key]).toBe("original message");
+    expect(editorState.markdown).toBe("original message");
+    expect(applied).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(store().inputDrafts[key]).toBe("original message");
   });
 
   it("preserves unflushed typing when a starter is clicked inside the debounce window", async () => {

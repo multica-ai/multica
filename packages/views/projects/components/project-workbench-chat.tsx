@@ -31,8 +31,7 @@ import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-acti
 import type { Attachment, ChatDraftRestore, ChatMessage, ChatQueuedTask, Project } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
-import { ChatInput } from "../../chat/components/chat-input";
-import { useChatStore } from "@multica/core/chat";
+import { ChatInput, type ChatInputHandle } from "../../chat/components/chat-input";
 import { useChatDraftRestore } from "../../chat/components/use-chat-draft-restore";
 import { useAppForeground } from "../../common/use-app-foreground";
 import { ChatQueue } from "../../chat/components/chat-queue";
@@ -188,9 +187,15 @@ export function ProjectWorkbenchChat({
   const draftKey = `project-workbench:${project.id}`;
   const foreground = useAppForeground();
   const present = useIsPresent();
-  const [editing, setEditing] = useState<(ChatQueuedTask & { confirmed?: ChatDraftRestore }) | null>(null);
+  const inputRef = useRef<ChatInputHandle>(null);
+  // Only an in-flight cancellation owns a queue row. A confirmed restore can
+  // wait in the composer indefinitely without blocking the rest of the queue.
+  const [queueEdit, setQueueEdit] = useState<{ task: ChatQueuedTask } | { restore: ChatDraftRestore } | null>(null);
+  const editing = queueEdit && "task" in queueEdit ? queueEdit.task : null;
+  const confirmed = queueEdit && "restore" in queueEdit ? queueEdit.restore : undefined;
+  const restoringEdit = editing?.message_id ?? confirmed?.id;
   const { restoreDraftRequest, enqueueLocalRestore, handleRestoreDraftApplied } =
-    useChatDraftRestore(sessionId, visible && present && foreground && !project.archived_at, editing?.confirmed);
+    useChatDraftRestore(sessionId, visible && present && foreground && !project.archived_at, confirmed);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const leadAgent = useMemo(
@@ -280,17 +285,14 @@ export function ProjectWorkbenchChat({
     handleClearQueuedTasks,
   } = useChatTaskActions(sessionId || null, enqueueLocalRestore);
 
-  // The queue edit is a durable hand-off. Keep its preview until the
-  // composer confirms the restore, including across the cancellation refetch.
   const editQueuedTask = async (taskId: string) => {
     const item = queuedTasks.find((task) => task.task_id === taskId);
     if (!item || editing) return;
-    const drafts = useChatStore.getState();
-    if (drafts.inputDrafts[draftKey]?.trim() || drafts.inputDraftAttachments[draftKey]?.length) {
+    if (confirmed || restoreDraftRequest || !inputRef.current || inputRef.current.hasDraft()) {
       toast.info(t(($) => $.workbench.finish_draft));
       return;
     }
-    setEditing(item);
+    setQueueEdit({ task: item });
     const result = await cancelChatTask(taskId, sessionId, {
       source: "queued-message-edit",
       restoreDraftToInput: true,
@@ -298,14 +300,13 @@ export function ProjectWorkbenchChat({
     });
     const restored = result?.cancelled_chat_message;
     if (!restored?.restore_to_input || restored.chat_session_id !== sessionId || restored.message_id !== item.message_id) {
-      setEditing(null);
+      setQueueEdit(null);
       toast.error(chat(($) => $.queue.action_failed_toast));
       return;
     }
     // The realtime restore may already have won the race.
-    setEditing((current) => current?.task_id === taskId ? {
-      ...current,
-      confirmed: {
+    setQueueEdit((current) => current && "task" in current && current.task.task_id === taskId ? {
+      restore: {
         id: restored.message_id,
         chat_session_id: sessionId,
         content: restored.content,
@@ -559,15 +560,19 @@ export function ProjectWorkbenchChat({
 
       {/* Shared Multica ChatInput — rich multiline editor, attachments, @mentions, /skills */}
       <ChatInput
+        ref={inputRef}
         focusRequest={focusRequest}
         onSend={handleSend}
+        restoreDeferredMessage={restoringEdit && restoringEdit === restoreDraftRequest?.id
+          ? t(($) => $.workbench.queued_edit_waiting)
+          : undefined}
         restoreDraftRequest={restoreDraftRequest?.sessionId === sessionId
           ? { ...restoreDraftRequest, sessionId: draftKey }
           : null}
         onRestoreDraftApplied={() => {
           handleRestoreDraftApplied();
-          if (editing && restoreDraftRequest?.id === editing.message_id) {
-            setEditing(null);
+          if (restoringEdit && restoreDraftRequest?.id === restoringEdit) {
+            setQueueEdit(null);
             setFocusRequest((n) => n + 1);
           }
         }}
