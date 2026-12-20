@@ -51,6 +51,11 @@ func newIssueWakeupCommand() *cobra.Command {
 		}
 		c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
 		c.Flags().String("output", "json", "Output format (json or table)")
+		if action == "create" {
+			c.Use += " [-- <command> [args...]]"
+			c.Args = callbackArgs(1)
+			addCallbackFlags(c)
+		}
 		if action == "create" || action == "update" {
 			c.Long = "Create or replace the complete configuration. Events default to once; every/cron use continuous. Updating explicitly re-enables the configuration. Runs use normal comment delivery."
 			c.Long += " Give waits an end with --expires-in or --expires-at; --on-timeout wake runs the target once if the deadline passes first."
@@ -75,6 +80,9 @@ func newIssueWakeupCommand() *cobra.Command {
 			c.Flags().String("expires-at", "", "End the rule at this RFC3339 time (event, every, cron)")
 			c.Flags().String("on-timeout", "", "At the deadline: end (default) or wake (event rules run the target once to handle it)")
 			c.Long += " Conditions let the platform check stored facts itself and wake the target only when they hold: use one --until-* flag instead of --event. A condition that already holds fires on the next check, except --until-pr checks, which waits for a newer finished result."
+			if action == "create" {
+				c.Long += "\n\nTo hear when long work ends without checking back on a timer, use a callback condition. --until-exit -- CMD runs CMD under the daemon, past this run, and wakes the target when it ends, with its exit code (or the signal or deadline that ended it), a log tail and the log path; --timeout stops it (default 1h). --until-callback writes a single-use token to --callback-token-file for a hook outside the run (a CI step, a script) to report with `multica wakeup callback`. Both wake the target once; the wakeup gets a deadline (the timeout plus 10m, or 24h) and --on-timeout wake unless you set them."
+			}
 			c.Flags().String("until-status", "", "Condition: this issue's status becomes KEY")
 			c.Flags().String("until-assignee", "", "Condition: this issue is assigned to member|agent|squad:ID")
 			c.Flags().String("until-label", "", "Condition: this issue has the label LABEL_ID")
@@ -104,6 +112,7 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 	}
 	path := "/api/issues/" + url.PathEscape(ref.ID) + "/wakeups"
 	var result any
+	var callback *callbackPlan
 	if action == "list" || action == "get" {
 		var rows []map[string]any
 		if err = client.GetJSON(ctx, path, &rows); err != nil {
@@ -185,6 +194,23 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		if condition != nil {
 			body["condition"] = condition
 		}
+		if action == "create" {
+			if callback, e = callbackPlanFromFlags(cmd, args, 1); e != nil {
+				return e
+			}
+		}
+		if callback != nil {
+			if condition != nil || len(ev) > 0 {
+				return fmt.Errorf("use one --until-* condition per wakeup")
+			}
+			body["condition"] = callback.condition()
+			if _, ok := body["expires_at"]; !ok && !cmd.Flags().Changed("expires-in") {
+				body["expires_in_seconds"] = int64(callback.deadline() / time.Second)
+			}
+			if _, ok := body["on_timeout"]; !ok {
+				body["on_timeout"] = "wake"
+			}
+		}
 		if n, _ := cmd.Flags().GetInt32("max-fires"); n != 0 {
 			body["max_fires"] = n
 		}
@@ -216,6 +242,11 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 					err = client.PostJSON(ctx, path, body, &row)
 				}
 			}
+		}
+		if err == nil && callback != nil {
+			err = callback.complete(ctx, "issue", row, func() error {
+				return client.DeleteJSON(ctx, path+"/"+url.PathEscape(strVal(row, "id")))
+			})
 		}
 		result = row
 	}

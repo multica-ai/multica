@@ -1682,7 +1682,9 @@
       "unknown_label": "a deleted label",
       "unknown_property": "a deleted property",
       "checked": "checked",
-      "unchecked": "unchecked"
+      "unchecked": "unchecked",
+      "callback": "When {{what}} reports back",
+      "callback_default": "outside work"
     },
     "wait": {
       "reply_from": "Waiting for {{name}} to reply",
@@ -1705,7 +1707,8 @@
       "time": "{{time}} · wakes {{agent}}",
       "header": "{{agent}}: {{what}}",
       "paused": "Wakeup paused",
-      "open": "Show wakeups"
+      "open": "Show wakeups",
+      "callback": "Waiting for {{what}} to report back"
     },
     "paused": {
       "max_fires": "Stopped after reaching {{count}} runs",

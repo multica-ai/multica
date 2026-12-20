@@ -1614,7 +1614,9 @@
       "unknown_label": "已刪除的標籤",
       "unknown_property": "已刪除的屬性",
       "checked": "已勾選",
-      "unchecked": "未勾選"
+      "unchecked": "未勾選",
+      "callback": "{{what}} 回報結果時",
+      "callback_default": "外部工作"
     },
     "wait": {
       "reply_from": "等 {{name}} 回覆",
@@ -1637,7 +1639,8 @@
       "time": "{{time}} 喚醒 {{agent}}",
       "header": "{{agent}} 在{{what}}",
       "paused": "喚醒已自動暫停",
-      "open": "檢視喚醒"
+      "open": "檢視喚醒",
+      "callback": "等待 {{what}} 回報結果"
     },
     "paused": {
       "max_fires": "已觸發 {{count}} 次，達到上限後暫停",

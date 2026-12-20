@@ -183,6 +183,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"verification_code":                  workspaceDeleteKeep,
 	"account_deletion":                   workspaceDeleteKeep, // Account-scoped deletion audit, not workspace-owned.
 	"verification_code_lockout":          workspaceDeleteKeep,
+	"wakeup_callback":                    workspaceDelete,
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

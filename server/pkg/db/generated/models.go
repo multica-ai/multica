@@ -2491,6 +2491,17 @@ type VerificationCodeLockout struct {
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 }
 
+type WakeupCallback struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	WakeupKind  string             `json:"wakeup_kind"`
+	WakeupID    pgtype.UUID        `json:"wakeup_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+	Outcome     []byte             `json:"outcome"`
+}
+
 type WebhookDelivery struct {
 	ID                     pgtype.UUID        `json:"id"`
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`

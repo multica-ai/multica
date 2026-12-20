@@ -42,6 +42,11 @@ type ChatWakeupCondition struct {
 	AuthorID   string `json:"author_id,omitempty"`
 	AuthorName string `json:"author_name,omitempty"` // display
 	Since      string `json:"since,omitempty"`       // display
+	// callback: something outside the run reports back with the wakeup's
+	// single-use token. CallbackID is set by the server; Label is an
+	// optional display line such as the command waited for.
+	CallbackID string `json:"callback_id,omitempty"`
+	Label      string `json:"label,omitempty"`
 }
 
 func badChatCondition(msg string) error {
@@ -252,8 +257,17 @@ func (s *ChatWakeupService) normalizeChatCondition(ctx context.Context, tx pgx.T
 			}
 			out.AuthorID, out.AuthorName = util.UUIDToString(author), name
 		}
+	case callbackConditionType:
+		if c.CallbackID != "" {
+			return nil, badChatCondition("callback_id is set by the server")
+		}
+		label, ok := normalizeCallbackLabel(c.Label)
+		if !ok {
+			return nil, badChatCondition(fmt.Sprintf("label is limited to %d characters", callbackLabelMax))
+		}
+		out = ChatWakeupCondition{Type: c.Type, Label: label}
 	default:
-		return nil, badChatCondition("type must be issue, children_done, pull_request, run or issue_reply")
+		return nil, badChatCondition("type must be issue, children_done, pull_request, run, issue_reply or callback")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, nil
@@ -380,6 +394,8 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		}
 		id := util.UUIDToString(commentID)
 		return true, "comment:" + id, map[string]any{"issue": c.Identifier, "comment_id": id, "author": authorName, "excerpt": content}, nil
+	case callbackConditionType:
+		return evaluateCallback(ctx, tx, w.WorkspaceID, w.Condition)
 	}
 	return false, "", nil, fmt.Errorf("unknown chat wakeup condition %q", c.Type)
 }
@@ -411,6 +427,11 @@ func describeChatCondition(raw []byte) string {
 			return fmt.Sprintf("%s replies on %s", c.AuthorName, c.Identifier)
 		}
 		return fmt.Sprintf("a person replies on %s", c.Identifier)
+	case callbackConditionType:
+		if c.Label != "" {
+			return fmt.Sprintf("a callback reports that %s ended", c.Label)
+		}
+		return "a callback reports back"
 	}
 	return c.Type
 }

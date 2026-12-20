@@ -129,3 +129,43 @@ stop = "docker compose -p env-$MULTICA_PORT down"
   rules; the daemon only reports it as a detected server.
 - Do not start environments to test something you can test inside your own
   run. Each one holds ports and keeps running until its TTL.
+
+## Report back when work ends
+
+A run ends when its turn ends, so a build, test suite or deploy that takes
+longer than the turn needs someone to come back for it. Do not set a timer
+and check again: hand the end itself to a wakeup.
+
+```bash
+# The daemon runs the command past this run and wakes the issue when it ends.
+multica issue wakeup create <issue> --until-exit --timeout 45m \
+  --instruction-file ./instruction.md -- make test
+# The same for a chat turn.
+multica chat wakeup create --title "Nightly build" --instruction "Report the result" \
+  --until-exit --timeout 2h -- ./scripts/build.sh
+# A hook outside the run (CI step, deploy script) reports with a token.
+multica issue wakeup create <issue> --until-callback \
+  --callback-token-file ./callback.token --callback-label "staging deploy" \
+  --instruction-file ./instruction.md
+```
+
+- `--until-exit -- CMD ARGS` runs the command in the current directory on the
+  run's machine, under the daemon, with your `PATH`. Its output goes to a log
+  the daemon keeps for a week. When it ends, the woken run gets the exit code
+  (0 is success on every OS), or the POSIX signal that killed it, or
+  `timed_out` when `--timeout` (default 1h) stopped it, plus the last 4 KB of
+  the log and its path. Windows NTSTATUS codes such as `0xC000013A` are shown
+  as they are. A daemon restart while the command runs reports `lost`.
+- `--until-callback` writes a single-use token to `--callback-token-file`
+  (mode 0600; it is never printed). Pass the file or its contents to the
+  hook, which calls `multica wakeup callback --token-file <file>
+  [--exit-code N] [--summary ...] [--log-file ...]`, or posts JSON to
+  `/api/wakeups/callback` with the token as a Bearer credential. A second
+  call is refused, as is any call after the wakeup ended or passed its
+  deadline.
+- Both fire once. Without `--expires-in`, the wakeup waits for the timeout
+  plus 10 minutes (`--until-exit`) or 24 hours (`--until-callback`), and wakes
+  you at that deadline if no report came. A callback wakeup cannot be edited
+  or turned on again; create a new one.
+- Verify what the outcome says before reporting it: an exit code is a fact
+  about the command, not proof the work is right.

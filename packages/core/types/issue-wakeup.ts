@@ -54,7 +54,9 @@ export type WakeupCondition =
   | { type: "issue_field"; field: "property"; property_id: string; value: unknown }
   | { type: "children_done"; stage?: number | null }
   | { type: "pull_request"; event: "checks_finished" | "merged" | "conflicts" }
-  | { type: "other_issue"; issue_id: string; state: "done" | "ended" | "in_review" | "blocked"; identifier?: string };
+  | { type: "other_issue"; issue_id: string; state: "done" | "ended" | "in_review" | "blocked"; identifier?: string }
+  /** Something outside the run (a command the daemon runs, a CI step, a hook) reports back with the rule's single-use token. */
+  | { type: "callback"; callback_id?: string; label?: string };
 
 /** One run a rule started, for its trigger history. */
 export interface WakeupRun {
