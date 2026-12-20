@@ -39,6 +39,13 @@ interface InstalledThemesState {
   fromStore: Readonly<Record<string, string>>;
   /** One-time marker so retired built-in themes never auto-resurrect after removal. */
   legacyBuiltInsMigrated: boolean;
+  /**
+   * Id of the retired built-in theme migrated on upgrade, if still installed.
+   * Reserves +1 capacity over MAX_INSTALLED_THEMES so devices already at the
+   * 20-theme cap (imported or Desktop themes folder) keep all 20 existing
+   * themes alongside the migrated theme across reloads and folder syncs.
+   */
+  legacyMigratedThemeId: string | null;
   /** Adds the theme, or replaces the installed one with the same id. */
   install: (theme: Theme) => void;
   /** Installs a theme from the theme store, as release `version`. */
@@ -54,21 +61,33 @@ interface InstalledThemesState {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+function installedThemesLimit(legacyMigratedThemeId: string | null): number {
+  return legacyMigratedThemeId ? MAX_INSTALLED_THEMES + 1 : MAX_INSTALLED_THEMES;
+}
+
+function pruneMap<T>(record: Readonly<Record<string, T>>, kept: ReadonlySet<string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([id]) => kept.has(id)));
+}
+
 function revalidate(
   stored: unknown,
-): Pick<InstalledThemesState, "themes" | "folders" | "fromStore" | "legacyBuiltInsMigrated"> {
+): Pick<InstalledThemesState, "themes" | "folders" | "fromStore" | "legacyBuiltInsMigrated" | "legacyMigratedThemeId"> {
   const record = isRecord(stored) ? stored : {};
+  const rawLegacyId = typeof record.legacyMigratedThemeId === "string" ? record.legacyMigratedThemeId : null;
   const list = Array.isArray(record.themes) ? record.themes : [];
-  const themes: Theme[] = [];
-  for (const raw of list.slice(0, MAX_INSTALLED_THEMES)) {
+  const parsed: Theme[] = [];
+  for (const raw of list.slice(0, installedThemesLimit(rawLegacyId))) {
     const result = parseStoredTheme(raw);
-    if (result.ok && !themes.some((t) => t.id === result.theme.id)) themes.push(result.theme);
+    if (result.ok && !parsed.some((t) => t.id === result.theme.id)) parsed.push(result.theme);
   }
+  const rawFolders = isRecord(record.folders) ? record.folders : {};
+  const legacyInFolders = rawLegacyId !== null && typeof rawFolders[rawLegacyId] === "string";
+  const legacyMigratedThemeId =
+    rawLegacyId && !legacyInFolders && parsed.some((t) => t.id === rawLegacyId) ? rawLegacyId : null;
+  const themes = legacyMigratedThemeId ? parsed : parsed.slice(0, MAX_INSTALLED_THEMES);
   const folders: Record<string, string> = {};
-  if (isRecord(record.folders)) {
-    for (const [id, folder] of Object.entries(record.folders)) {
-      if (typeof folder === "string" && themes.some((t) => t.id === id)) folders[id] = folder;
-    }
+  for (const [id, folder] of Object.entries(rawFolders)) {
+    if (typeof folder === "string" && themes.some((t) => t.id === id)) folders[id] = folder;
   }
   const fromStore: Record<string, string> = {};
   if (isRecord(record.fromStore)) {
@@ -76,7 +95,13 @@ function revalidate(
       if (typeof version === "string" && !(id in folders) && themes.some((t) => t.id === id)) fromStore[id] = version;
     }
   }
-  return { themes, folders, fromStore, legacyBuiltInsMigrated: record.legacyBuiltInsMigrated === true };
+  return {
+    themes,
+    folders,
+    fromStore,
+    legacyBuiltInsMigrated: record.legacyBuiltInsMigrated === true,
+    legacyMigratedThemeId,
+  };
 }
 
 const without = <T,>(record: Readonly<Record<string, T>>, id: string): Record<string, T> => {
@@ -91,23 +116,33 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
       folders: {},
       fromStore: {},
       legacyBuiltInsMigrated: false,
+      legacyMigratedThemeId: null,
       install: (theme) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
+          const limit = installedThemesLimit(state.legacyMigratedThemeId);
+          const themes = [...others, theme].slice(-limit);
+          const kept = new Set(themes.map((t) => t.id));
           return {
-            themes: [...others, theme].slice(-MAX_INSTALLED_THEMES),
-            folders: without(state.folders, theme.id),
-            fromStore: without(state.fromStore, theme.id),
+            themes,
+            folders: pruneMap(without(state.folders, theme.id), kept),
+            fromStore: pruneMap(without(state.fromStore, theme.id), kept),
+            legacyMigratedThemeId:
+              state.legacyMigratedThemeId && kept.has(state.legacyMigratedThemeId) ? state.legacyMigratedThemeId : null,
           };
         }),
       installFromStore: (theme, version) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
-          const themes = [...others, theme].slice(-MAX_INSTALLED_THEMES);
+          const limit = installedThemesLimit(state.legacyMigratedThemeId);
+          const themes = [...others, theme].slice(-limit);
+          const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
-            folders: without(state.folders, theme.id),
-            fromStore: { ...state.fromStore, [theme.id]: version },
+            folders: pruneMap(without(state.folders, theme.id), kept),
+            fromStore: { ...pruneMap(state.fromStore, kept), [theme.id]: version },
+            legacyMigratedThemeId:
+              state.legacyMigratedThemeId && kept.has(state.legacyMigratedThemeId) ? state.legacyMigratedThemeId : null,
           };
         }),
       uninstall: (id) =>
@@ -115,6 +150,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
           themes: state.themes.filter((t) => t.id !== id),
           folders: without(state.folders, id),
           fromStore: without(state.fromStore, id),
+          legacyMigratedThemeId: state.legacyMigratedThemeId === id ? null : state.legacyMigratedThemeId,
         })),
       syncFolder: (entries) =>
         set((state) => {
@@ -135,31 +171,40 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
             }
           }
           const imported = state.themes.filter((t) => !(t.id in state.folders) && !fromFolder.has(t.id));
-          const themes = [...imported, ...fromFolder.values()].slice(-MAX_INSTALLED_THEMES);
+          const activeLegacyId =
+            state.legacyMigratedThemeId && imported.some((t) => t.id === state.legacyMigratedThemeId)
+              ? state.legacyMigratedThemeId
+              : null;
+          const limit = installedThemesLimit(activeLegacyId);
+          // Place the migrated legacy theme after folder themes when trimming so a full
+          // 20-entry Desktop themes folder never evicts the active migrated theme.
+          const nonLegacyImported = activeLegacyId ? imported.filter((t) => t.id !== activeLegacyId) : imported;
+          const legacyTheme = activeLegacyId ? imported.find((t) => t.id === activeLegacyId) : undefined;
+          const themes = [...nonLegacyImported, ...fromFolder.values(), ...(legacyTheme ? [legacyTheme] : [])].slice(
+            -limit,
+          );
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
-            folders: Object.fromEntries(Object.entries(folders).filter(([id]) => kept.has(id))),
+            folders: pruneMap(folders, kept),
             fromStore: Object.fromEntries(
               Object.entries(state.fromStore).filter(([id]) => kept.has(id) && !(id in folders)),
             ),
+            legacyMigratedThemeId: activeLegacyId && kept.has(activeLegacyId) ? activeLegacyId : null,
           };
         }),
       migrateLegacyBuiltIn: (theme, version) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
-          const themes = [...others, theme].slice(-MAX_INSTALLED_THEMES);
+          const limit = installedThemesLimit(theme.id);
+          const themes = [...others, theme].slice(-limit);
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
-            folders: Object.fromEntries(
-              Object.entries(without(state.folders, theme.id)).filter(([id]) => kept.has(id)),
-            ),
-            fromStore: {
-              ...Object.fromEntries(Object.entries(state.fromStore).filter(([id]) => kept.has(id))),
-              [theme.id]: version,
-            },
+            folders: pruneMap(without(state.folders, theme.id), kept),
+            fromStore: { ...pruneMap(state.fromStore, kept), [theme.id]: version },
             legacyBuiltInsMigrated: true,
+            legacyMigratedThemeId: theme.id,
           };
         }),
       markLegacyBuiltInsMigrated: () => set({ legacyBuiltInsMigrated: true }),
@@ -172,6 +217,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
         folders: state.folders,
         fromStore: state.fromStore,
         ...(state.legacyBuiltInsMigrated ? { legacyBuiltInsMigrated: true } : {}),
+        ...(state.legacyMigratedThemeId ? { legacyMigratedThemeId: state.legacyMigratedThemeId } : {}),
       }),
       merge: (persisted, current) => ({ ...current, ...revalidate(persisted) }),
     },

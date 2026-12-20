@@ -4,6 +4,7 @@ import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
   INSTALLED_THEMES_STORAGE_KEY,
+  MAX_INSTALLED_THEMES,
   useAppearanceStore,
   useInstalledThemesStore,
   useThemeFolderStatus,
@@ -27,7 +28,13 @@ describe("AppearanceSync", () => {
     localStorage.clear();
     sessionStorage.clear();
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
-    useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {}, legacyBuiltInsMigrated: false });
+    useInstalledThemesStore.setState({
+      themes: [],
+      folders: {},
+      fromStore: {},
+      legacyBuiltInsMigrated: false,
+      legacyMigratedThemeId: null,
+    });
     useThemeSafeMode.setState({ active: false });
   });
   afterEach(cleanup);
@@ -280,6 +287,35 @@ describe("AppearanceSync", () => {
       await act(async () => onChange());
       await vi.waitFor(() => expect(themeCss()?.textContent).toContain("#f0f0ff"));
       expect(html().getAttribute("data-theme")).toBe("paper");
+    });
+
+    it("keeps a migrated legacy Pop theme and its options active when the themes folder already has 20 themes", async () => {
+      const entries = Array.from({ length: MAX_INSTALLED_THEMES }, (_, i) => {
+        const id = `folder-${i + 1}`;
+        return { folder: id, files: folder(".theme-light { --page-canvas: #fffdf8; }", id) };
+      });
+      desktop.readThemeFolder.mockResolvedValue({ path: "/data/themes", entries });
+      useAppearanceStore.setState({
+        theme: "pop",
+        themeOptions: { pop: { signal: "mint", "status-blocks": false } },
+      });
+
+      const { unmount } = render(<AppearanceSync />);
+      await vi.waitFor(() => expect(Object.keys(useInstalledThemesStore.getState().folders)).toHaveLength(MAX_INSTALLED_THEMES));
+      expect(html().getAttribute("data-theme")).toBe("pop");
+      expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+      expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
+      unmount();
+
+      // Simulate restart: rehydrate from localStorage and remount with the same 20 folder entries.
+      await useInstalledThemesStore.persist.rehydrate();
+      render(<AppearanceSync />);
+      await vi.waitFor(() => expect(Object.keys(useInstalledThemesStore.getState().folders)).toHaveLength(MAX_INSTALLED_THEMES));
+      expect(html().getAttribute("data-theme")).toBe("pop");
+      expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+      expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
     });
   });
 });

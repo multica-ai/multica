@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INSTALLED_THEMES_STORAGE_KEY,
+  MAX_INSTALLED_THEMES,
   findTheme,
   migrateLegacyBuiltInTheme,
   useInstalledThemesStore,
@@ -267,7 +268,13 @@ describe("readZip", () => {
 describe("installed themes", () => {
   beforeEach(() => {
     localStorage.clear();
-    useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {}, legacyBuiltInsMigrated: false });
+    useInstalledThemesStore.setState({
+      themes: [],
+      folders: {},
+      fromStore: {},
+      legacyBuiltInsMigrated: false,
+      legacyMigratedThemeId: null,
+    });
   });
 
   const theme = (id: string, version = "1.0.0") => {
@@ -398,6 +405,69 @@ describe("installed themes", () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    it("preserves all 20 imported themes alongside a migrated legacy theme across reloads and store updates", async () => {
+      const existing = Array.from({ length: MAX_INSTALLED_THEMES }, (_, i) => theme(`imported-${i + 1}`));
+      for (const item of existing) useInstalledThemesStore.getState().install(item);
+      expect(useInstalledThemesStore.getState().themes).toHaveLength(MAX_INSTALLED_THEMES);
+
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(true);
+      const afterMigrate = useInstalledThemesStore.getState();
+      expect(afterMigrate.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(afterMigrate.themes.map((t) => t.id)).toEqual([...existing.map((t) => t.id), "pop"]);
+      expect(afterMigrate.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(findTheme("pop")?.options?.length).toBeGreaterThan(0);
+
+      // Reload from persisted storage: all 20 imported themes + Pop and its store version survive.
+      await useInstalledThemesStore.persist.rehydrate();
+      const afterReload = useInstalledThemesStore.getState();
+      expect(afterReload.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(afterReload.themes.map((t) => t.id)).toEqual([...existing.map((t) => t.id), "pop"]);
+      expect(afterReload.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(afterReload.legacyMigratedThemeId).toBe("pop");
+
+      // Updating Pop from the store also keeps all 20 existing imported themes.
+      useInstalledThemesStore.getState().installFromStore(theme("pop", "1.1.0"), "1.1.0");
+      expect(useInstalledThemesStore.getState().themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(useInstalledThemesStore.getState().themes[0]?.id).toBe("imported-1");
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.1.0" });
+
+      // Removing Pop releases the reserved slot back to MAX_INSTALLED_THEMES.
+      useInstalledThemesStore.getState().uninstall("pop");
+      expect(useInstalledThemesStore.getState().themes).toHaveLength(MAX_INSTALLED_THEMES);
+      expect(useInstalledThemesStore.getState().legacyMigratedThemeId).toBeNull();
+    });
+
+    it("preserves a migrated legacy theme alongside a full 20-entry Desktop themes folder across sync and reload", async () => {
+      const folderEntries = Array.from({ length: MAX_INSTALLED_THEMES }, (_, i) => {
+        const id = `folder-${i + 1}`;
+        return { folder: id, result: { ok: true as const, theme: theme(id) } };
+      });
+      // Seed Desktop's existing 20 folder themes prior to upgrade.
+      useInstalledThemesStore.getState().syncFolder(folderEntries);
+      expect(useInstalledThemesStore.getState().themes).toHaveLength(MAX_INSTALLED_THEMES);
+
+      // Upgrade boot migrates active Pop, then Desktop folder sync runs with all 20 entries.
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(true);
+      useInstalledThemesStore.getState().syncFolder(folderEntries);
+
+      const afterSync = useInstalledThemesStore.getState();
+      expect(afterSync.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(afterSync.themes.map((t) => t.id)).toContain("pop");
+      expect(Object.keys(afterSync.folders)).toHaveLength(MAX_INSTALLED_THEMES);
+      expect(afterSync.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(findTheme("pop")?.options?.length).toBeGreaterThan(0);
+
+      // Reload + second folder sync keep all 20 folder themes and Pop intact.
+      await useInstalledThemesStore.persist.rehydrate();
+      useInstalledThemesStore.getState().syncFolder(folderEntries);
+      const afterReload = useInstalledThemesStore.getState();
+      expect(afterReload.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(afterReload.themes.map((t) => t.id)).toContain("pop");
+      expect(Object.keys(afterReload.folders)).toHaveLength(MAX_INSTALLED_THEMES);
+      expect(afterReload.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(findTheme("pop")?.options?.length).toBeGreaterThan(0);
     });
   });
 });
