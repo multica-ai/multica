@@ -604,13 +604,13 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
 | `chat` | `history`、`thread [id]` | エージェントが現在処理している外部チャットセッションを読み取り | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
+| `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
 | | `count` | このワークスペースと所属する各ワークスペースの未読件数。エージェントの実行では自身のワークスペースのみ | `--output` |
 | | `read [<id>...]` | 通知を既読にする（各通知のタスク全体に適用）。または 1 つのタスクのすべての通知、またはすべて | `--issue`、`--all`（`--yes` が必要） |
 | | `unread <id>...` | 通知を未読に戻す | |
 | | `archive [<id>...]` | 通知をアーカイブする（各通知のタスク全体に適用）。または一括で | `--all`、`--read`、`--completed`（いずれも `--yes` が必要） |
 | | `unarchive <id>...` | アーカイブした通知を復元する | |
-| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`fri 3pm`、`2026-12-25`）、`--issue` |
+| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`"fri 3pm"`、`YYYY-MM-DD`）、`--issue` |
 | | `unsnooze [<id>...]` | スヌーズ中のタスクを今すぐ戻す（`--discard` で独立リマインダーをキャンセル） | `--issue`、`--discard` |
 
 ### Runtime

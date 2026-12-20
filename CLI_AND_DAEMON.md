@@ -1096,7 +1096,7 @@ The `runs` command shows all past and current executions for an issue, including
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
 
 ```bash
-multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, fri 3pm, next week, dec 25, 2026-12-25, 3h, 1d, RFC 3339
+multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, "fri 3pm", "next week", "dec 25", YYYY-MM-DD, 3h, 1d, RFC 3339
 multica inbox list --snoozed
 ```
 

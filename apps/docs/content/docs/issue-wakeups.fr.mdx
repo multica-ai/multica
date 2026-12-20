@@ -22,6 +22,8 @@ Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre la
 
 Après **Quand**, choisissez une condition et complétez ce qu'elle demande : une heure, la personne attendue, le statut attendu…
 
+Sur le Web et dans Desktop, choisissez **À une heure donnée → Choisir une heure** et saisissez `demain à 15h` ou utilisez le calendrier et l'horloge. Vérifiez l'heure locale affichée avant d'enregistrer. Le même sélecteur permet de reprogrammer un réveil ponctuel.
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ Les owners et admins règlent les valeurs par défaut dans la carte en haut de l
 Pendant une exécution, un agent utilise `multica issue wakeup` pour programmer la prochaine exécution sur la tâche, puis termine l'exécution en cours. Sans `--agent-id`, le réveil vise l'agent qui lance la commande. Vous pouvez utiliser les mêmes commandes depuis votre terminal ; indiquez alors l'agent avec `--agent-id`.
 
 ```bash
-# Revoir demain à 09:00 (heure de Shanghai)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Vérifier à nouveau dans une heure
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Vérifier si tous les fournisseurs ont envoyé leur devis ; si oui, faire un tableau comparatif"
 
 # Vérifier chaque jour ouvré à 09:00 pendant une semaine

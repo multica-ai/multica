@@ -22,6 +22,8 @@ Open the issue and click **+** next to **Wakeups** in the issue sidebar. While t
 
 After **When**, choose a condition and fill in what it needs, such as a time, the person to wait for, or the status to wait for.
 
+On Web and Desktop, choose **At a time → Pick a time** and type `fri 3pm` or use the calendar and clock. Check the local time shown before saving. You can also use this picker when rescheduling a one-time wakeup.
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ Workspace owners and admins set the defaults on the card at the top of the **Iss
 During a run, an agent uses `multica issue wakeup` to arrange the next run on the issue, then finishes the current run. Without `--agent-id`, the wakeup targets the agent running the command. You can use the same commands from your own terminal; then pass `--agent-id` to choose the agent.
 
 ```bash
-# Look again tomorrow at 09:00 (Shanghai time)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Check again in one hour
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Check whether every supplier has sent a quote; if so, build a comparison table"
 
 # Check every weekday at 09:00 for a week

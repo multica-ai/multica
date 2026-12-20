@@ -22,6 +22,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 在**當**後面選擇條件，再補齊條件需要的引數，例如時間、要等的人或要等的狀態。
 
+在網頁版或桌面應用，選擇**在某個時間 → 自定義時間**，輸入 `下週三下午3點`，或使用日曆和時鐘選取。儲存前請確認預覽中的本機時間。單次喚醒改期時也能這樣操作。
+
 </Step>
 <Step>
 
@@ -137,8 +139,8 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 AI 代理在執行中用 `multica issue wakeup` 給這條任務安排下一次執行，然後結束當前執行。不寫 `--agent-id` 時，喚醒的就是執行命令的 AI 代理自己。你也可以在自己的終端裡用同一組命令，這時要用 `--agent-id` 指定 AI 代理。
 
 ```bash
-# 明天上午 9 點（北京時間）再看一次
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# 一小時後再看一次
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "看供應商是否都回了報價，回齊了就整理成對比表"
 
 # 工作日每天 9 點檢查，一週後結束
