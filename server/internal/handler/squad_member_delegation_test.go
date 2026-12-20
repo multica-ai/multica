@@ -41,14 +41,18 @@ func newSquadDelegationFixture(t *testing.T) squadDelegationFixture {
 }
 
 // seedRun records a finished run of agentID on the fixture issue with the
-// given role columns. Finished, so it never collides with the pending-task
-// dedup of the run the test expects the handler to enqueue.
+// given role columns. Running, never queued or dispatched, so it never
+// collides with the pending-task dedup of the run the test expects the
+// handler to enqueue — and stays non-terminal, because the mention gate
+// resolves the invoking human only from a live authoring task: a comment a
+// finished run leaves behind has no originator and is fail-closed against
+// every target but an explicit workspace invocation grant.
 func (fx squadDelegationFixture) seedRun(t *testing.T, agentID string, cols ...testutil.Cols) string {
 	t.Helper()
 	all := append([]testutil.Cols{{
 		"runtime_id":          handlerTestRuntimeID(t),
 		"issue_id":            fx.IssueID,
-		"status":              "completed",
+		"status":              "running",
 		"originator_user_id":  testUserID,
 		"accountable_user_id": testUserID,
 	}}, cols...)

@@ -41,8 +41,11 @@ func TestCreateComment_VerifiedDelegationOutranksAssignedSquad(t *testing.T) {
 	})
 
 	// Squad A's leader run on this issue is the authoring run that delegates.
+	// Running, not completed: the mention gate resolves the invoking human only
+	// from a live authoring task, and a finished run's comment has no
+	// originator to invoke the member with.
 	authorTaskID := dbfx.Task(t, leaderA, testutil.Cols{
-		"runtime_id": runtimeID, "issue_id": issueID, "status": "completed",
+		"runtime_id": runtimeID, "issue_id": issueID, "status": "running",
 		"is_leader_task": true, "squad_id": squadA,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID,
 	})

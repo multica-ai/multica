@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // TestMergeCommentIntoPendingTask_SquadRole pins which squad roles a folded
@@ -88,7 +87,15 @@ func TestMergeCommentIntoPendingTask_SquadRole(t *testing.T) {
 			if err != nil {
 				t.Fatalf("get agent: %v", err)
 			}
-			issue := db.Issue{ID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID)}
+			// The full row, not a stub: WithAcceptedCommentWrite re-reads the
+			// issue and refuses the write when its project or assignee columns
+			// differ from the row the merge was planned against, so a partial
+			// issue would fail the delivery guard before the merge predicate
+			// under test is even reached.
+			issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatalf("get issue: %v", err)
+			}
 			trigger := commentAgentTrigger{Agent: agent, Source: commentTriggerSourceThreadParent}
 			switch tc.incoming {
 			case "leader:own":
