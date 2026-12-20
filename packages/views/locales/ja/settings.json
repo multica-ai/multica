@@ -1208,6 +1208,8 @@
     "slug_label": "スラッグ",
     "issue_prefix_label": "タスク接頭辞",
     "issue_prefix_hint": "{{example}} のようなタスク番号に使用されます。",
+    "require_issue_project_label": "新しいタスクにプロジェクトを必須にする",
+    "require_issue_project_hint": "新しいタスクは必ずプロジェクト内に作成します。すでにプロジェクト外にあるタスクはそのままです。",
     "save": "保存",
     "saving": "保存中...",
     "toast_save_failed": "ワークスペース設定を保存できませんでした",

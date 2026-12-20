@@ -32,6 +32,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { api, ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { deriveRequireIssueProject } from "@multica/core/workspace/settings";
 import { AppLink, resolveClickIntent } from "../navigation";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -144,7 +145,9 @@ export function AgentCreatePanel({
   const { t: tIssues } = useT("issues");
   const { t: tProjects } = useT("projects");
   const sendShortcut = useShortcut("send");
-  const workspaceName = useCurrentWorkspace()?.name;
+  const currentWorkspace = useCurrentWorkspace();
+  const workspaceName = currentWorkspace?.name;
+  const requireProject = deriveRequireIssueProject(currentWorkspace);
   const workspacePaths = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const anchorCommentId = typeof data?.anchor_comment_id === "string" ? data.anchor_comment_id : null;
@@ -365,6 +368,9 @@ export function AgentCreatePanel({
   // Identifier is best-effort display context only — the UUID is the
   // authoritative reference the backend/agent uses for `--parent <uuid>`.
   const parentIssueId = (data?.parent_issue_id as string | undefined) ?? undefined;
+  // A workspace can require a project on new issues. A sub-issue (including
+  // one from a comment) takes its parent's project, so the server decides it.
+  const projectBlocked = requireProject && projectId === null && !parentIssueId && !anchorCommentId;
   const parentIssueIdentifier =
     (data?.parent_issue_identifier as string | undefined) ?? undefined;
 
@@ -508,7 +514,7 @@ export function AgentCreatePanel({
     onSubmit: async (md): Promise<boolean> => {
       // The button already disables on !actor / versionBlocked, but the
       // ⌘+Enter path bypasses it — re-guard here and keep the draft in place.
-      if (!actor || versionBlocked || (anchorCommentId && !sourcePreview)) return false;
+      if (!actor || versionBlocked || projectBlocked || (anchorCommentId && !sourcePreview)) return false;
       if (
         selectedRuntime?.provider === "qoder_cloud" &&
         pendingAttachments.some((a) => contentReferencesAttachment(md, a))
@@ -664,7 +670,8 @@ export function AgentCreatePanel({
     void composer.submit();
   };
   const submitting = composer.submitting;
-  const canCreate = !!actor && !versionBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview);
+  const canCreate =
+    !!actor && !versionBlocked && !projectBlocked && !qoderAttachmentBlocked && !(anchorCommentId && !sourcePreview);
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canCreate ? submit : undefined,
@@ -717,15 +724,15 @@ export function AgentCreatePanel({
     <Button
       size="sm"
       onClick={submit}
-      disabled={!hasContent || !actor || submitting || versionBlocked || qoderAttachmentBlocked || gate.uploading || (!!anchorCommentId && !sourcePreview)}
-      aria-disabled={gate.uploading || versionBlocked || undefined}
+      disabled={!hasContent || !actor || submitting || versionBlocked || projectBlocked || qoderAttachmentBlocked || gate.uploading || (!!anchorCommentId && !sourcePreview)}
+      aria-disabled={gate.uploading || versionBlocked || projectBlocked || undefined}
       // Sending is a busy state too, not just uploading.
       aria-busy={gate.uploading || submitting || undefined}
       // Keeps the button hoverable so its tooltip can say why it is blocked.
-      focusableWhenDisabled={versionBlocked}
+      focusableWhenDisabled={versionBlocked || projectBlocked}
       className={cn(
         "justify-self-end min-w-28",
-        versionBlocked && "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+        (versionBlocked || projectBlocked) && "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
         justSent && "!bg-success !text-brand-foreground",
       )}
     >
@@ -903,6 +910,7 @@ export function AgentCreatePanel({
         <div className="flex items-center gap-1.5 px-4 pb-2 shrink-0 flex-wrap">
           {(visibleFields.includes("project") ||
             projectId !== null ||
+            requireProject ||
             fieldPickerOpen === "project") && (
             <ProjectPicker
               projectId={projectId}
@@ -1066,6 +1074,11 @@ export function AgentCreatePanel({
                 <TooltipContent side="top">
                   {t(($) => $.create_issue.agent.version_blocked_tooltip, { min: versionCheck.min })}
                 </TooltipContent>
+              </Tooltip>
+            ) : projectBlocked ? (
+              <Tooltip>
+                <TooltipTrigger render={createButton} />
+                <TooltipContent side="top">{t(($) => $.create_issue.project_required)}</TooltipContent>
               </Tooltip>
             ) : (
               createButton

@@ -183,6 +183,7 @@
     "description_placeholder": "Добавить описание...",
     "more_options_aria": "Дополнительные параметры",
     "title_required": "Введите название, чтобы создать",
+    "project_required": "Выберите проект, чтобы создать задачу",
     "submit": "Создать задачу",
     "submitting": "Создание...",
     "toast_created": "Задача создана",

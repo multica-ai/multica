@@ -357,6 +357,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "workspace",
+        anchor: "require-issue-project",
+        title: t(($) => $.workspace.require_issue_project_label),
+        description: t(($) => $.workspace.require_issue_project_hint),
+      },
+      {
+        tab: "workspace",
         anchor: "private-projects",
         title: t(($) => $.private_projects.title),
       },
