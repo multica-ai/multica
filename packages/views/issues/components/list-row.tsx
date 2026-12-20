@@ -349,7 +349,7 @@ function ListRowContent({
           data-cursor={cursor ? "" : undefined}
           style={containerStyle}
           {...containerProps}
-          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 px-3 py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
+          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 px-4 py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
             selected
               ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
               : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
@@ -407,7 +407,7 @@ function ListRowContent({
           </div>
 
           {/* Narrow layout (<440px) second line: identifier + live execution badge */}
-          <div className="flex items-center gap-2 pl-[46px] @[440px]/workbench-list:hidden">
+          <div className="flex items-center gap-2 pl-[50px] @[440px]/workbench-list:hidden">
             <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-issue-row-identifier">
               {issue.identifier}
             </span>

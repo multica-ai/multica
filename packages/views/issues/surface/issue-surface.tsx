@@ -473,6 +473,7 @@ function IssueSurfaceContent({
         {externalPeekHost ? surfaceBody : <IssuePeekHost>{surfaceBody}</IssuePeekHost>}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
+            compact={compact}
             issues={
               controller.viewMode === "table" ? tableLoadedIssues : issues
             }

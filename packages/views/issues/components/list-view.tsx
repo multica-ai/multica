@@ -458,12 +458,16 @@ function ListViewImpl({
     </>
   );
 
+  const scrollerClass = compact
+    ? "flex-1 min-h-0 overflow-y-auto pb-20 pt-0 @container/workbench-list"
+    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0";
+
   if (!dragEnabled) {
     return (
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={`flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0 ${compact ? "@container/workbench-list" : ""}`}
+        className={scrollerClass}
       >
         {content}
       </div>
@@ -482,7 +486,7 @@ function ListViewImpl({
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={`flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0 ${compact ? "@container/workbench-list" : ""}`}
+        className={scrollerClass}
       >
         {content}
       </div>
@@ -653,13 +657,15 @@ function StatusAccordionItem({
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
-          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center rounded-issue-group-header bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
+          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
+            compact ? "rounded-none border-b border-border/40" : "rounded-issue-group-header"
+          } ${
             isOver && !isExpanded
               ? "ring-2 ring-brand/25 bg-accent/15"
               : ""
           }`}
         >
-          <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
+          <div className={`flex items-center ${compact ? "pl-4" : "pl-[var(--issue-row-padding-x,1rem)]"}`}>
             <Checkbox
               checked={allSelected}
               indeterminate={someSelected && !allSelected}
