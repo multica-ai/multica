@@ -46,6 +46,7 @@
   "rule_multica_token": "token da Multica",
   "rule_google_api_key": "chave de API do Google",
   "rule_stripe_key": "chave da Stripe",
+  "rule_huggingface_token": "token do Hugging Face",
   "rule_connection_string_password": "senha de banco de dados",
   "rule_unknown": "segredo"
 }

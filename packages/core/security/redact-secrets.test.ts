@@ -197,4 +197,45 @@ describe("redactSecrets", () => {
       expect(redactSecrets(input)).toBe(input);
     }
   });
+  it("redacts Hugging Face user access tokens", () => {
+    const tok34 = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const tok40 = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN";
+    for (const tok of [tok34, tok40]) {
+      for (const input of ["token " + tok, "https://user:" + tok + "@huggingface.co/org/repo"]) {
+        const result = redactSecrets(input);
+        expect(result).not.toContain(tok);
+        expect(result).toContain("[REDACTED");
+      }
+      const once = redactSecrets("token " + tok);
+      expect(redactSecrets(once)).toBe(once);
+    }
+    expect(redactSecrets("HF_TOKEN=" + tok34)).toBe("HF_TOKEN=[REDACTED HUGGING FACE TOKEN]");
+  });
+
+  it("redacts Hugging Face tokens after JSON control escapes and keeps the escape", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    expect(redactSecrets(String.raw`{"t":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
+      String.raw`{"t":"line1\n[REDACTED HUGGING FACE TOKEN]\t[REDACTED HUGGING FACE TOKEN]"}`,
+    );
+  });
+
+  it("keeps the whole connection-string password redacted when it contains a Hugging Face token", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const result = redactSecrets("redis://app:pre-" + tok + "-tail@cache.example.com:6379");
+    for (const leak of [tok, "pre-", "-tail"]) {
+      expect(result).not.toContain(leak);
+    }
+  });
+
+  it("leaves wrong-length hf_ strings alone", () => {
+    for (const s of [
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFG",
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFGHI",
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO",
+      "hf_short",
+      "Xhf_abcdefghijklmnopqrstuvwxyzABCDEFGH",
+    ]) {
+      expect(redactSecrets(s)).toBe(s);
+    }
+  });
 });
