@@ -14,11 +14,37 @@ const chatDuringReply: ComposerActionInput = {
 };
 
 describe("composerActions", () => {
-  it("offers Send and Queue for content typed during a reply", () => {
+  it("offers Send (steer) and secondary Queue by default during a steerable reply", () => {
     expect(composerActions(chatDuringReply)).toEqual({
       canSend: true,
       showStop: false,
       showQueue: true,
+      primaryQueues: false,
+      alternateQueues: true,
+    });
+  });
+
+  it("swaps primary to Queue and secondary to Steer when defaultReplyMode is after_run", () => {
+    expect(
+      composerActions({ ...chatDuringReply, defaultReplyMode: "after_run" }),
+    ).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: true,
+      primaryQueues: true,
+      alternateQueues: false,
+    });
+  });
+
+  it("locks primary to Queue and hides secondary action when the run cannot be steered", () => {
+    expect(
+      composerActions({ ...chatDuringReply, canSteerWhileSending: false }),
+    ).toEqual({
+      canSend: true,
+      showStop: false,
+      showQueue: false,
+      primaryQueues: true,
+      alternateQueues: false,
     });
   });
 
@@ -27,6 +53,8 @@ describe("composerActions", () => {
       canSend: false,
       showStop: true,
       showQueue: false,
+      primaryQueues: false,
+      alternateQueues: true,
     });
   });
 
@@ -35,6 +63,8 @@ describe("composerActions", () => {
       canSend: false,
       showStop: true,
       showQueue: false,
+      primaryQueues: false,
+      alternateQueues: true,
     });
   });
 
@@ -43,14 +73,26 @@ describe("composerActions", () => {
       ...chatDuringReply,
       hasContent: false,
       submitting: true,
-    })).toEqual({ canSend: false, showStop: false, showQueue: false });
+    })).toEqual({
+      canSend: false,
+      showStop: false,
+      showQueue: false,
+      primaryQueues: false,
+      alternateQueues: true,
+    });
   });
 
   it("stays stop-only during a reply when the server cannot take sends", () => {
     expect(composerActions({
       ...chatDuringReply,
       allowSubmitWhileSending: false,
-    })).toEqual({ canSend: false, showStop: true, showQueue: false });
+    })).toEqual({
+      canSend: false,
+      showStop: true,
+      showQueue: false,
+      primaryQueues: false,
+      alternateQueues: true,
+    });
   });
 
   it("offers Send without a Stop control while the head has not started", () => {
@@ -59,6 +101,8 @@ describe("composerActions", () => {
       canSend: true,
       showStop: false,
       showQueue: true,
+      primaryQueues: false,
+      alternateQueues: true,
     });
   });
 
@@ -67,6 +111,8 @@ describe("composerActions", () => {
       canSend: true,
       showStop: false,
       showQueue: false,
+      primaryQueues: false,
+      alternateQueues: true,
     });
   });
 
