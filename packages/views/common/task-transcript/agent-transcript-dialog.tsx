@@ -551,6 +551,7 @@ export function AgentTranscriptDialog({
   // One step per tool call, with its result folded in — see build-steps.ts for
   // why the pairing is positional.
   const steps = useMemo(() => buildSteps(items), [items]);
+  const latestStepSeq = steps[steps.length - 1]?.seq ?? null;
   const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
 
   // A facet reads as what its rows look like: the glyph the rows carry, and the
@@ -1468,6 +1469,7 @@ export function AgentTranscriptDialog({
                     runStartMs={runStartMs}
                     offsetChars={offsetChars}
                     isLive={isLive}
+                    latestStepSeq={latestStepSeq}
                     entering={isLive && enteringKeys.has(transcriptRowKey(row))}
                     selectedSeq={selectedSeq}
                     expanded={row.kind === "group" && expandedGroups.has(row.seq)}
@@ -1670,6 +1672,7 @@ interface TranscriptRowProps {
   runStartMs?: number;
   offsetChars: number;
   isLive: boolean;
+  latestStepSeq: number | null;
   entering?: boolean;
   selectedSeq: number | null;
   expanded: boolean;
@@ -1811,7 +1814,13 @@ function StepDuration({
  * identity — the glyph says "the agent's own words", which is what the facet
  * selects, and it says it in 12px without a repeated string.
  */
-function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TraceMessageStep }) {
+function ProseRow({
+  row,
+  runStartMs,
+  offsetChars,
+  isLive,
+  latestStepSeq,
+}: TranscriptRowProps & { row: TraceMessageStep }) {
   return (
     <div className="group flex items-start gap-2 px-4 py-2.5">
       <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
@@ -1821,6 +1830,7 @@ function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
         <RichContent
           content={row.item.content ?? ""}
           density="compact"
+          phase={isLive && row.seq === latestStepSeq ? "streaming" : "settled"}
           className="transcript-prose max-w-[62rem]"
         />
       </div>

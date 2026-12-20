@@ -112,11 +112,18 @@ interface HtmlBlockPreviewProps {
   html: string;
   /** From the fence info string: ```html title="…". */
   title?: string | null;
+  /** True while the fence is still streaming; defers iframe creation until closed. */
+  generating?: boolean;
   /** Set by the editor's NodeView. */
   editing?: DynamicBlockEditing;
 }
 
-export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPreviewProps) {
+export function HtmlBlockPreview({
+  html: source,
+  title,
+  generating = false,
+  editing,
+}: HtmlBlockPreviewProps) {
   const { t } = useT("editor");
   const hostRef = useRef<HTMLDivElement>(null);
   const themeVersion = useThemeVersion();
@@ -148,6 +155,7 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
   // switch does not reload it and lose what was typed or toggled inside.
   const builtRef = useRef<string | null>(null);
   useEffect(() => {
+    if (generating) return;
     const host = hostRef.current;
     if (!host) return;
     const theme = mentionsThemeTokens(html)
@@ -158,7 +166,7 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
     builtRef.current = next;
     setError(null);
     setSrcDoc(next);
-  }, [html, themeVersion]);
+  }, [generating, html, themeVersion]);
 
   return (
     <div ref={hostRef} className="contents">
@@ -166,11 +174,12 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
         kind="html"
         title={title}
         source={source}
-        error={error}
-        fullscreen={fullscreen}
-        onFullscreen={() => setFullscreen(true)}
-        onReload={reload}
-        bodyHeight={bodyHeight}
+        generating={generating}
+        error={generating ? null : error}
+        fullscreen={generating ? false : fullscreen}
+        onFullscreen={generating ? undefined : () => setFullscreen(true)}
+        onReload={generating ? undefined : reload}
+        bodyHeight={generating ? null : bodyHeight}
         editing={editing}
         preview={({ active, collapsed }) => (
           // Keyed by the content: a re-authored block restarts measurement

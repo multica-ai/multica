@@ -1416,6 +1416,11 @@ function TimelineView({
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
 
+  // Preface, fold, and lifted narration all precede a later non-text step by
+  // construction (`splitTimeline`), so they are already complete even while
+  // the run itself is live — passing `settled` guarantees an unclosed fence
+  // inside an earlier step never stays stuck in a generating spinner. Only the
+  // trailing `final` region is actively receiving streamed tokens.
   return (
     <>
       {preface.length > 0 && (
@@ -1424,7 +1429,7 @@ function TimelineView({
           content={preface.map((t) => t.content ?? "").join("")}
           attachments={attachments}
           density="compact"
-          phase={phase}
+          phase="settled"
           className="leading-relaxed"
         />
       )}
@@ -1434,7 +1439,7 @@ function TimelineView({
           items={fold}
           isStreaming={!!isStreaming}
           attachments={attachments}
-          phase={phase}
+          phase="settled"
         />
       )}
       {narration.length > 0 && (
@@ -1443,7 +1448,7 @@ function TimelineView({
           content={narration.map((t) => t.content ?? "").join("")}
           attachments={attachments}
           density="compact"
-          phase={phase}
+          phase="settled"
           className="leading-relaxed"
         />
       )}

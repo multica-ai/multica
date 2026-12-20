@@ -176,6 +176,8 @@
     "copy_source": "複製原始碼",
     "show_all": "展開全部",
     "rendering": "正在渲染...",
+    "generating_html": "正在產生 HTML 預覽...",
+    "generating_mermaid": "正在繪製 Mermaid 圖表...",
     "error_html": "預覽中的指令碼出錯",
     "error_mermaid": "無法繪製這張圖",
     "error_at_line": "{{message}}（第 {{line}} 行）",

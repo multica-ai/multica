@@ -42,10 +42,13 @@ export function reservedMermaidBlockHeightPx(chart: string): number {
 export function MermaidBlock({
   chart: source,
   title,
+  generating = false,
   editing,
 }: {
   chart: string;
   title?: string | null;
+  /** True while the fence is still streaming; defers Mermaid rendering until closed. */
+  generating?: boolean;
   /** Set by the editor's NodeView. */
   editing?: DynamicBlockEditing;
 }) {
@@ -74,9 +77,10 @@ export function MermaidBlock({
       kind="mermaid"
       title={title}
       source={source}
-      error={error == null ? null : { message: error }}
+      generating={generating}
+      error={generating || error == null ? null : { message: error }}
       // A diagram that did not draw has nothing to blow up.
-      onFullscreen={error == null ? () => setViewerOpen(true) : undefined}
+      onFullscreen={!generating && error == null ? () => setViewerOpen(true) : undefined}
       fullscreenButtonRef={fullscreenButtonRef}
       editing={editing}
       preview={() => <MermaidDiagram chart={chart} frame={frame} />}

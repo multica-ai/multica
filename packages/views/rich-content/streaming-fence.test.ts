@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { computeClosedFences } from "./streaming-fence";
+import {
+  computeClosedFences,
+  computeFences,
+  trimTrailingPendingFenceOpener,
+} from "./streaming-fence";
 
 const isClosed = (src: string, offset = 0): boolean =>
   computeClosedFences(src).has(offset);
@@ -110,5 +114,71 @@ describe("fence titles", () => {
 
   it("has no title when the info string carries none", () => {
     expect(computeClosedFences("```html\n<b>x</b>\n```\n").get(0)).toEqual({ title: null });
+  });
+
+  it("extracts title and open state for still-streaming fences via computeFences", () => {
+    const src = '```html title="Weekly p95"\n<div>loading';
+    expect(computeFences(src).get(0)).toEqual({ closed: false, title: "Weekly p95" });
+    expect(computeClosedFences(src).size).toBe(0);
+  });
+});
+
+describe("trimTrailingPendingFenceOpener", () => {
+  it("holds back bare fence openers while streaming", () => {
+    expect(trimTrailingPendingFenceOpener("Intro\n\n```")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("Intro\n\n```   ")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("Intro\n\n~~~")).toBe("Intro");
+    expect(trimTrailingPendingFenceOpener("```")).toBe("");
+  });
+
+  it("holds back partial rich-fence language prefixes and unfinished titles", () => {
+    for (const tail of [
+      "```h",
+      "```ht",
+      "```htm",
+      "```html",
+      '```html title="Weekly p95',
+      "```m",
+      "```merm",
+      "```mermaid",
+      '```mermaid title="Arch',
+    ]) {
+      expect(trimTrailingPendingFenceOpener(`Intro\n\n${tail}`), tail).toBe("Intro");
+    }
+  });
+
+  it("releases immediately once a newline ends the opening fence line", () => {
+    const html = 'Intro\n\n```html title="Weekly p95"\n';
+    expect(trimTrailingPendingFenceOpener(html)).toBe(html);
+    const crlf = "Intro\n\n```mermaid\r\n";
+    expect(trimTrailingPendingFenceOpener(crlf)).toBe(crlf);
+  });
+
+  it("does not hold back ordinary code languages or near-match identifiers", () => {
+    for (const src of [
+      "Intro\n\n```ts",
+      "Intro\n\n```python",
+      "Intro\n\n```htmlbars",
+      "Intro\n\n```mermaidx",
+    ]) {
+      expect(trimTrailingPendingFenceOpener(src), src).toBe(src);
+    }
+  });
+
+  it("never trims a closing fence or a fence nested inside an outer code block", () => {
+    const closing = "```ts\nconst x = 1;\n```";
+    expect(trimTrailingPendingFenceOpener(closing)).toBe(closing);
+
+    const nested = "````md\n```html";
+    expect(trimTrailingPendingFenceOpener(nested)).toBe(nested);
+
+    const closingRich = "```mermaid\ngraph TD\n  A --> B\n```";
+    expect(trimTrailingPendingFenceOpener(closingRich)).toBe(closingRich);
+  });
+
+  it("handles indented pending openers inside list items without mangling blockquotes", () => {
+    expect(trimTrailingPendingFenceOpener("- item\n\n  ```htm")).toBe("- item");
+    const quoted = "> ```htm";
+    expect(trimTrailingPendingFenceOpener(quoted)).toBe(quoted);
   });
 });
