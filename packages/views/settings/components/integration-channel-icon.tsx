@@ -4,8 +4,9 @@ import { LarkMark } from "./lark-mark";
 import { SlackMark } from "./slack-mark";
 import { TelegramMark } from "./telegram-mark";
 import { WecomMark } from "./wecom-mark";
+import { QQMark } from "./qq-mark";
 
-type IntegrationChannel = "lark" | "slack" | "dingtalk" | "wecom" | "telegram" | "weixin";
+type IntegrationChannel = "lark" | "slack" | "dingtalk" | "wecom" | "telegram" | "weixin" | "qq";
 
 // Every channel gets its own brand mark, never a generic lucide glyph: the icon
 // is what tells a reader which platform the section belongs to, and a stand-in
@@ -20,6 +21,7 @@ export function IntegrationChannelIcon({ channel }: { channel: IntegrationChanne
     wecom: <WecomMark className="h-4 w-4" />,
     weixin: <WeChat className="h-4 w-4" />,
     telegram: <TelegramMark className="h-4 w-4" />,
+    qq: <QQMark className="h-4 w-4" />,
   }[channel];
 
   return (

@@ -75,6 +75,11 @@ import type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
+  QQInstallation,
+  ListQQInstallationsResponse,
+  RedeemQQBindingTokenResponse,
+  QQScanSession,
+  QQScanStatus,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -5056,6 +5061,80 @@ export const EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE: RedeemTelegramBinding
   workspace_id: "",
   installation_id: "",
   telegram_user_id: "",
+};
+
+export const QQInstallationSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  agent_id: z.string().default(""),
+  app_id: z.string().default(""),
+  bot_name: z.string().default(""),
+  installer_user_id: z.string().default(""),
+  status: z.string().default("revoked"),
+  installed_at: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const EMPTY_QQ_INSTALLATION: QQInstallation = {
+  id: "",
+  workspace_id: "",
+  agent_id: "",
+  app_id: "",
+  bot_name: "",
+  installer_user_id: "",
+  status: "revoked",
+  installed_at: "",
+  created_at: "",
+  updated_at: "",
+};
+
+export const ListQQInstallationsResponseSchema = z.object({
+  installations: z.array(QQInstallationSchema).default([]),
+  configured: z.boolean().default(false),
+  install_supported: z.boolean().optional(),
+}).loose();
+
+export const EMPTY_LIST_QQ_INSTALLATIONS_RESPONSE: ListQQInstallationsResponse = {
+  installations: [],
+  configured: false,
+};
+
+export const RedeemQQBindingTokenResponseSchema = z.object({
+  workspace_id: z.string().default(""),
+  installation_id: z.string().default(""),
+  qq_user_id: z.string().default(""),
+}).loose();
+
+export const EMPTY_REDEEM_QQ_BINDING_TOKEN_RESPONSE: RedeemQQBindingTokenResponse = {
+  workspace_id: "",
+  installation_id: "",
+  qq_user_id: "",
+};
+
+export const QQScanSessionSchema = z.object({
+  session_id: z.string().default(""),
+  qr_code_url: z.string().default(""),
+  expires_in_seconds: z.number().default(300),
+  poll_interval_seconds: z.number().default(2),
+}).loose();
+
+export const EMPTY_QQ_SCAN_SESSION: QQScanSession = {
+  session_id: "",
+  qr_code_url: "",
+  expires_in_seconds: 300,
+  poll_interval_seconds: 2,
+};
+
+export const QQScanStatusSchema = z.object({
+  status: z.string().default("pending"),
+  installation_id: z.string().optional(),
+  error_reason: z.string().optional(),
+  error_message: z.string().optional(),
+}).loose();
+
+export const EMPTY_QQ_SCAN_STATUS: QQScanStatus = {
+  status: "pending",
 };
 
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from

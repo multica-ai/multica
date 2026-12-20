@@ -118,6 +118,21 @@
     "error_not_member": "当前登录的 Multica 账号不是该工作区的成员。",
     "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
   },
+  "qq_bind": {
+    "page_title": "绑定你的 QQ 账号",
+    "redeeming": "正在关联账号...",
+    "needs_auth_description": "登录 Multica，将你的 QQ 账号关联到当前账号。",
+    "sign_in": "登录",
+    "done_title": "关联成功",
+    "done_description": "下次在 QQ 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
+    "error_title": "绑定未完成",
+    "error_admin_hint": "如果问题持续出现，请在 QQ 中再给机器人发一条消息以获取新链接。",
+    "error_missing_token": "链接缺少 token。请在 QQ 中再给机器人发一条消息以获取新链接。",
+    "error_expired": "链接无效或已过期（有效期 15 分钟）。请再给机器人发一条消息以获取新链接。",
+    "error_already_bound": "该 QQ 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
+    "error_not_member": "当前登录的 Multica 账号不是该工作区的成员。",
+    "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
+  },
   "expandable_description": {
     "expand": "展开",
     "collapse": "收起"

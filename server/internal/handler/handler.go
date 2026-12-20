@@ -35,6 +35,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	"github.com/multica-ai/multica/server/internal/integrations/qq"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
@@ -447,6 +448,18 @@ type Handler struct {
 
 	WeixinInstall  *weixin.InstallService
 	WeixinOutbound *weixin.Outbound
+
+	// QQInstall owns the QQ official bot install lifecycle (AppID/AppSecret
+	// validation, list, revoke) and the at-rest encryption of each secret. Nil
+	// unless MULTICA_QQ_SECRET_KEY is set.
+	QQInstall *qq.InstallService
+	// QQBindingTokens mints/redeems the bind tokens behind the "link your QQ
+	// account" prompt.
+	QQBindingTokens *qq.BindingTokenService
+	// QQScan drives the official QR bind-task flow (scan to connect).
+	QQScan *qq.QrService
+	// QQOutbound delivers final answers through the QQ v2 OpenAPI.
+	QQOutbound *qq.Outbound
 
 	// channelFileDelivery names the channel types that can, IN THIS
 	// DEPLOYMENT, carry a file the agent produced the last hop into the

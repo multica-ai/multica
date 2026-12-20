@@ -295,6 +295,12 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  QQInstallation,
+  ListQQInstallationsResponse,
+  RegisterQQBotRequest,
+  RedeemQQBindingTokenResponse,
+  QQScanSession,
+  QQScanStatus,
   Squad,
   SquadMember,
   SquadMemberStatusListResponse,
@@ -532,6 +538,16 @@ import {
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
+  QQInstallationSchema,
+  ListQQInstallationsResponseSchema,
+  RedeemQQBindingTokenResponseSchema,
+  EMPTY_QQ_INSTALLATION,
+  EMPTY_LIST_QQ_INSTALLATIONS_RESPONSE,
+  EMPTY_REDEEM_QQ_BINDING_TOKEN_RESPONSE,
+  QQScanSessionSchema,
+  QQScanStatusSchema,
+  EMPTY_QQ_SCAN_SESSION,
+  EMPTY_QQ_SCAN_STATUS,
   EMPTY_BILLING_BALANCE,
   EMPTY_BILLING_TRANSACTIONS_PAGE,
   EMPTY_BILLING_BATCHES_PAGE,
@@ -7195,5 +7211,79 @@ export class ApiClient {
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
     );
+  }
+
+  async listQQInstallations(
+    workspaceId: string,
+  ): Promise<ListQQInstallationsResponse> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/qq/installations`);
+    return parseWithFallback(
+      raw,
+      ListQQInstallationsResponseSchema,
+      EMPTY_LIST_QQ_INSTALLATIONS_RESPONSE,
+      { endpoint: "GET /api/workspaces/:id/qq/installations" },
+    );
+  }
+
+  async registerQQBot(
+    workspaceId: string,
+    agentId: string,
+    body: RegisterQQBotRequest,
+  ): Promise<QQInstallation> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/qq/install?${search.toString()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+    return parseWithFallback(raw, QQInstallationSchema, EMPTY_QQ_INSTALLATION, {
+      endpoint: "POST /api/workspaces/:id/qq/install",
+    });
+  }
+
+  async deleteQQInstallation(workspaceId: string, installationId: string): Promise<void> {
+    await this.fetch(`/api/workspaces/${workspaceId}/qq/installations/${installationId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async redeemQQBindingToken(token: string): Promise<RedeemQQBindingTokenResponse> {
+    const raw = await this.fetch<unknown>(`/api/qq/binding/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    return parseWithFallback(
+      raw,
+      RedeemQQBindingTokenResponseSchema,
+      EMPTY_REDEEM_QQ_BINDING_TOKEN_RESPONSE,
+      { endpoint: "POST /api/qq/binding/redeem" },
+    );
+  }
+
+  async beginQQScan(workspaceId: string, agentId: string): Promise<QQScanSession> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/qq/scan?${search.toString()}`,
+      { method: "POST" },
+    );
+    return parseWithFallback(raw, QQScanSessionSchema, EMPTY_QQ_SCAN_SESSION, {
+      endpoint: "POST /api/workspaces/:id/qq/scan",
+    });
+  }
+
+  async getQQScanStatus(
+    workspaceId: string,
+    agentId: string,
+    sessionId: string,
+  ): Promise<QQScanStatus> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/qq/scan/${encodeURIComponent(sessionId)}?${search.toString()}`,
+    );
+    return parseWithFallback(raw, QQScanStatusSchema, EMPTY_QQ_SCAN_STATUS, {
+      endpoint: "GET /api/workspaces/:id/qq/scan/:sessionId",
+    });
   }
 }

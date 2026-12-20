@@ -1,0 +1,100 @@
+---
+title: QQ 官方机器人
+description: 通过扫码或 AppID/AppSecret，用出站 WebSocket 把 Multica 智能体接入 QQ 官方机器人（QQ 机器人开放平台）。
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+
+Multica 通过 QQ 官方开放平台的 WebSocket 网关接入。一个机器人对应一个 Multica 智能体；需要多个 QQ 身份时，请分别创建机器人。
+
+<Callout type="info">
+此集成使用 QQ 官方开放平台（q.qq.com），不是第三方 QQ 客户端。Multica 主动建立出站 WebSocket，因此不需要公网回调地址或开放入站端口。回复通过 v2 OpenAPI 发送。
+</Callout>
+
+## 开始之前
+
+- 需要工作区 owner 或 admin 连接机器人。
+- 服务器需要能访问 `https://q.qq.com`、`https://api.sgroup.qq.com` 和 `https://bots.qq.com`。不需要公网 IP。
+- 在 [QQ 开放平台](https://q.qq.com/) 创建机器人并复制 **AppID** 和 **AppSecret**，或直接使用下方扫码流程。AppSecret 等同于密码。
+
+## 连接机器人
+
+<Steps>
+<Step>
+
+### 创建机器人
+
+1. 打开 [q.qq.com](https://q.qq.com/)，创建一个 QQ 机器人。
+2. 在机器人的开发设置中复制 **AppID** 和 **AppSecret**。
+3. 根据使用范围让机器人保持在沙箱或发布上线。
+
+<Callout type="warning">
+不要把 AppSecret 粘贴到任务、聊天消息、日志或代码仓库。泄露后请在 QQ 管理端重置，然后重新连接机器人。
+</Callout>
+
+</Step>
+<Step>
+
+### 连接到智能体
+
+1. 在 Multica 中打开 **设置 → 消息通道**，选择 **QQ**。
+2. 选择智能体，然后选择 **扫码连接**（推荐）或 **填写 AppID 和 AppSecret**。
+3. 扫码：用手机 QQ 扫码并确认机器人；手动：填入 **AppID** 和 **AppSecret** 后点击 **连接**。
+4. Multica 会向 QQ 开放平台校验凭据、加密保存密钥，并启动一条受监管的 WebSocket 连接。
+
+</Step>
+<Step>
+
+### 把事件推送切换为 WebSocket
+
+1. 在 QQ 管理端打开机器人的 **事件订阅** 设置。
+2. 事件推送方式选择 **WebSocket**（不要选 Webhook）。
+3. 订阅 `C2C_MESSAGE_CREATE`（私聊消息）和 `GROUP_AT_MESSAGE_CREATE`（群聊 @ 机器人）。
+4. 保存。切换会立即生效，不需要填写回调地址。
+
+</Step>
+</Steps>
+
+## 首次使用与账号绑定
+
+成员第一次向机器人发消息时，会收到一次性 Multica 账号绑定链接。打开链接、登录同一个工作区，然后重新发送消息。链接 15 分钟后失效；再次给机器人发消息即可获取新链接。
+
+在群聊中，机器人不会公开携带令牌的绑定链接，而是提示发送者先打开私聊。
+
+QQ 为同一个人提供不同的标识：私聊中是 `user_openid`，每个群聊中是 `member_openid`。Multica 分别绑定这两种身份，因此在群聊中完成绑定的人，首次私聊时可能还需要再绑定一次。
+
+## 与智能体对话
+
+- **私聊**：直接发送文字，不需要 @。
+- **群聊**：@ 机器人。只有明确发给机器人的消息才会触发运行。
+- `/help` 查看可用命令。
+- `/new [消息]` 新建一段 Multica 对话；`/clear [消息]` 保留当前对话，但开启新的智能体可见上下文。
+- `/issue <标题>` 创建任务，后续行作为描述。
+
+## 回复与限制
+
+QQ 单聊和群聊都会渲染 Markdown，因此回复会保留标题、列表、代码块和链接。单聊中 Multica 使用官方 `stream_messages` 接口随智能体生成实时流式输出；群聊没有流式契约，会在运行结束后发送最终 Markdown 回复，较长内容拆成多条消息。
+
+回复用户消息属于**被动消息**：必须在 60 分钟内发送，且平台对同一条触发消息的回复次数有限制。Multica 会优先以被动消息发送前面的部分，必要时把剩余部分改为主动消息发送，而主动消息受机器人的主动消息额度限制。在繁忙的群聊中，触发很久之后才生成的答案可能因此分条发送或部分被平台拒绝；完整答案始终可以在 Multica 中查看。
+
+扫码绑定会话保存在创建它的 API 进程内，因为解密 AppSecret 的 AES 密钥不会离开服务端。多副本部署时请启用会话粘滞，或让扫码流程固定在一个副本上完成；手动填写 AppID 和 AppSecret 不受此限制。
+
+## 自托管
+
+在开放连接入口前，需要配置一个 32 字节加密密钥：
+
+```dotenv
+MULTICA_QQ_SECRET_KEY=<base64 编码的 32 字节密钥>
+```
+
+可用 `openssl rand -base64 32` 生成。该密钥用于加密保存每个机器人的 AppSecret。请保持稳定：丢失或直接替换后，已有凭据无法解密，需要逐个重新连接机器人。如需不停机轮换，可将旧密钥配置到 `MULTICA_QQ_SECRET_KEY_PREVIOUS`，并使用 `server/cmd/rekey_secrets` 重加密已存储记录，详见[环境变量](/environment-variables#external-integrations)。
+
+`MULTICA_QQ_API_BASE_URL`、`MULTICA_QQ_TOKEN_URL` 和 `MULTICA_QQ_PORTAL_BASE_URL` 仅用于测试或代理场景，正常部署留空即可。
+
+## 常见问题
+
+- **机器人不回复。** 检查 QQ 管理端的事件推送方式是否为 **WebSocket**，两个消息事件是否都已订阅，以及后端能否访问 `api.sgroup.qq.com`。
+- **连接反复断开。** 检查 Multica 中保存的 AppSecret 是否与 QQ 管理端一致；必要时重置后重新连接。
+- **提示机器人已被连接。** 请先在另一个智能体或工作区断开它。
+- **群聊中没有回复。** 确认机器人已加入群聊，且发送者 @ 了机器人。

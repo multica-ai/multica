@@ -1359,6 +1359,26 @@
     "toast_disconnect_failed": "연결 해제에 실패했습니다",
     "bot_token_label": "봇 토큰"
   },
+  "qq": {
+    "section_title": "QQ",
+    "page_description": "QQ에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
+    "app_id_label": "AppID",
+    "app_secret_label": "AppSecret",
+    "scan_option_title": "QR 코드로 연결(권장)",
+    "byo_option_title": "AppID와 AppSecret 입력",
+    "scan_starting": "QR 코드를 준비하는 중...",
+    "scan_instructions": "휴대폰 QQ로 스캔하고 연결할 봇을 확인하세요.",
+    "scan_open_link": "브라우저나 QQ에서 QR 링크 열기",
+    "scan_error_expired": "QR 코드가 만료되었습니다. 새로 생성하세요.",
+    "scan_error_session_lost": "QR 세션이 사라졌습니다. 새 코드를 생성하세요.",
+    "scan_error_forbidden": "이 봇을 연결할 권한이 없습니다.",
+    "scan_error_installation_conflict": "이 봇은 이미 다른 에이전트나 워크스페이스에 연결되어 있습니다. 먼저 거기서 연결을 끊으세요.",
+    "scan_error_credentials_rejected": "QQ가 스캔한 봇 자격 증명을 거부했습니다. 다시 스캔하세요.",
+    "scan_error_credentials_unverifiable": "QQ에 연결해 봇을 확인하지 못했습니다. 잠시 후 다시 시도하세요.",
+    "scan_error_decrypt_failed": "스캔한 자격 증명을 복호화하지 못했습니다. QR 코드를 새로 생성하세요.",
+    "scan_error_portal_unavailable": "현재 QQ 포털을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+    "scan_error_internal": "봇을 연결하는 중 문제가 발생했습니다."
+  },
   "repositories": {
     "section_title": "저장소",
     "description": "에이전트가 이 저장소에서 코드를 작업할 수 있습니다.",

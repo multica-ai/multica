@@ -1534,6 +1534,26 @@
     "toast_disconnect_failed": "Disconnect failed",
     "bot_token_label": "Bot token"
   },
+  "qq": {
+    "section_title": "QQ",
+    "page_description": "Chat with agents in QQ or use /issue to create an issue.",
+    "app_id_label": "AppID",
+    "app_secret_label": "AppSecret",
+    "scan_option_title": "Scan a QR code (recommended)",
+    "byo_option_title": "Enter AppID and AppSecret",
+    "scan_starting": "Preparing the QR code...",
+    "scan_instructions": "Scan with mobile QQ and confirm the bot to connect.",
+    "scan_open_link": "Open the QR link in a browser or QQ",
+    "scan_error_expired": "The QR code expired. Generate a new one.",
+    "scan_error_session_lost": "This QR session was lost. Generate a new code.",
+    "scan_error_forbidden": "You no longer have permission to connect this bot.",
+    "scan_error_installation_conflict": "This bot is already connected to another agent or workspace. Disconnect it there first.",
+    "scan_error_credentials_rejected": "QQ rejected the scanned bot credentials. Try scanning again.",
+    "scan_error_credentials_unverifiable": "Could not reach QQ to verify the scanned bot. Try again shortly.",
+    "scan_error_decrypt_failed": "Could not decrypt the scanned credentials. Generate a new QR code.",
+    "scan_error_portal_unavailable": "The QQ portal is unavailable right now. Try again shortly.",
+    "scan_error_internal": "Something went wrong while connecting the bot."
+  },
   "repositories": {
     "section_title": "Repositories",
     "description": "Agents can use these repositories to work on code.",

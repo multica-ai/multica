@@ -81,6 +81,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"tokens/{id}":                    {why: "the caller's own access token"},
 	"grants/{id}":                    {why: "the caller's own MCP OAuth grant"},
 	"checkout-sessions/{sessionId}":  {why: "a billing checkout"},
+	"scan/{sessionId}":               {why: "a short-lived QQ QR binding session owned by the caller"},
 	"themes/{themeId}":               {why: "a theme store entry"},
 	"screenshots/{mode}":             {why: "a theme screenshot variant"},
 	"avatars/{sig}":                  {why: "a signed avatar URL"},

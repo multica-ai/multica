@@ -33,6 +33,8 @@ WeCom handles text messages today. Voice, image, and file messages get a short r
 
 Telegram passes photos, files, video, and audio to the agent as attachments, and sends files the agent produces back into the chat, when the server has object storage configured; without it, media gets the same short unsupported reply as before. Stickers and other non-file messages get that reply and are not passed to the agent.
 
+QQ's official bot platform connects by scanning a QR code in mobile QQ or by entering an AppID and AppSecret, then uses an outbound WebSocket; no public callback URL is needed. Private chats and group @-mentions are supported. A QQ private chat and each group use different openids, so Multica keeps a separate session and account binding for each scope.
+
 Step-by-step guides:
 
 - [Feishu / Lark Bot integration](/lark-bot-integration)
@@ -40,6 +42,7 @@ Step-by-step guides:
 - [DingTalk Bot integration](/dingtalk-bot-integration)
 - [Telegram Bot integration](/telegram-bot-integration)
 - [WeChat Bot integration](/weixin-bot-integration)
+- [QQ official bot](/qq-bot-integration)
 
 ## How a message is processed
 
@@ -105,6 +108,7 @@ MULTICA_DINGTALK_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WECOM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
+MULTICA_QQ_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
 These keys encrypt stored Bot credentials. See [Environment variables](/environment-variables) for how to generate, store, and rotate them. Multica Cloud already has this configured.
@@ -123,4 +127,5 @@ In every mode, a reply produced while no replica holds a live connection (all mi
 - [DingTalk Bot integration](/dingtalk-bot-integration) — create a Stream-mode robot and paste its credentials into Multica.
 - [Telegram Bot integration](/telegram-bot-integration) — create a Bot with @BotFather and paste its token into Multica.
 - [WeChat Bot integration](/weixin-bot-integration) — scan a QR code with your own WeChat account.
+- [QQ official bot](/qq-bot-integration) — connect a bot with its AppID and AppSecret, then paste the callback URL into the QQ console.
 - [Chat](/chat) — the conversation and execution model behind every Bot.

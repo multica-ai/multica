@@ -1,0 +1,100 @@
+---
+title: QQ official bot
+description: Connect a Multica agent to a QQ official bot (QQ 机器人开放平台) with a QR scan or AppID/AppSecret over an outbound WebSocket.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Multica connects to QQ's official bot platform (QQ 机器人开放平台) over the platform's WebSocket gateway. One bot maps to one Multica agent: create a separate bot for each agent that needs its own QQ identity.
+
+<Callout type="info">
+This integration uses the official QQ open platform (q.qq.com), not a third-party QQ client. Multica opens an outbound WebSocket to QQ, so no public callback URL or inbound port is required. Replies use the v2 OpenAPI.
+</Callout>
+
+## Before you start
+
+- A Multica workspace owner or admin must connect the bot.
+- The server needs outbound access to `https://q.qq.com`, `https://api.sgroup.qq.com`, and `https://bots.qq.com`. No public IP is needed.
+- Create the bot on the [QQ open platform](https://q.qq.com/) and copy its **AppID** and **AppSecret**, or use the QR flow below. Treat the AppSecret as a password.
+
+## Connect the bot
+
+<Steps>
+<Step>
+
+### Create the bot
+
+1. Open [q.qq.com](https://q.qq.com/) and create a QQ bot.
+2. In the bot's development settings, copy the **AppID** and **AppSecret**.
+3. Keep the bot in the sandbox or publish it, depending on who should be able to talk to it.
+
+<Callout type="warning">
+Never paste the AppSecret into an issue, chat message, log, or source repository. If it is exposed, reset it in the QQ console and reconnect the bot.
+</Callout>
+
+</Step>
+<Step>
+
+### Connect it to an agent
+
+1. In Multica, open **Settings → Channels**, then choose **QQ**.
+2. Pick the agent and choose **Scan a QR code** (recommended), or **Enter AppID and AppSecret**.
+3. For QR: scan with mobile QQ and confirm the bot. For manual entry: paste the **AppID** and **AppSecret** and click **Connect**.
+4. Multica verifies the credentials against the QQ open platform, encrypts the secret, and starts one supervised WebSocket connection.
+
+</Step>
+<Step>
+
+### Switch event delivery to WebSocket
+
+1. In the QQ console, open the bot's **Event subscription** settings.
+2. Choose **WebSocket** as the event delivery method (not Webhook).
+3. Subscribe to `C2C_MESSAGE_CREATE` (private messages) and `GROUP_AT_MESSAGE_CREATE` (group @-mentions).
+4. Save. The switch takes effect immediately; no callback URL is needed.
+
+</Step>
+</Steps>
+
+## First use and account binding
+
+The first time a member messages the bot, it replies with a single-use Multica account-binding link. Open it, sign in to the same workspace, and send the message again. The link expires after 15 minutes; message the bot again to get a new one.
+
+In a group, the bot never posts the bearer link publicly. It asks the sender to open a private chat first.
+
+QQ gives a person one openid for private messages (`user_openid`) and a different one inside each group (`member_openid`). Multica binds each scope separately, so someone who binds in a group may need to bind again in the private chat.
+
+## Talk to the agent
+
+- **Private chat**: send text directly. No @-mention is required.
+- **Group chat**: @-mention the bot. Only addressed messages start a turn.
+- `/help` lists the available commands.
+- `/new [message]` starts a new Multica chat; `/clear [message]` keeps the chat but starts a fresh agent-visible context.
+- `/issue <title>` creates an issue; following lines become its description.
+
+## Replies and limits
+
+QQ renders Markdown in private and group chats, so replies keep headings, lists, code blocks, and links. In a private chat, Multica streams the answer with the native `stream_messages` API as the agent writes. Group chats have no streaming contract, so the final Markdown answer is posted when the run finishes; long answers are split into multiple messages.
+
+A reply to a user message is a **passive** message: it must be sent within 60 minutes, and the platform accepts a limited number of replies per triggering message. Multica sends the first parts passively and the remainder as active messages when necessary, which are subject to the bot's active-message quota. In a busy group, an answer produced long after the trigger may therefore arrive in fewer parts or be refused by the platform; the full answer is always available in Multica.
+
+QR binding sessions are held by the API process that created them, because the AES key that decrypts the returned AppSecret never leaves the server. On a multi-replica deployment, enable sticky sessions or complete the scan on a single replica; the manual AppID/AppSecret form has no such constraint.
+
+## Self-hosting
+
+Set a 32-byte encryption key before Multica opens the connection entry point:
+
+```dotenv
+MULTICA_QQ_SECRET_KEY=<base64-encoded 32-byte key>
+```
+
+Generate one with `openssl rand -base64 32`. The key encrypts each bot's AppSecret at rest. Keep it stable: losing or replacing it makes stored credentials unreadable and requires reconnecting each bot. To rotate it without reconnecting, deploy the retiring key in `MULTICA_QQ_SECRET_KEY_PREVIOUS` and re-seal stored rows with `server/cmd/rekey_secrets`; see [Environment variables](/environment-variables#external-integrations).
+
+`MULTICA_QQ_API_BASE_URL`, `MULTICA_QQ_TOKEN_URL`, and `MULTICA_QQ_PORTAL_BASE_URL` are optional test/proxy overrides. Normal deployments leave them empty.
+
+## Troubleshooting
+
+- **The bot does not answer.** Check that the QQ console uses **WebSocket** event delivery, that both message events are subscribed, and that the backend can reach `api.sgroup.qq.com`.
+- **The connection drops repeatedly.** Verify the AppSecret in Multica matches the QQ console; reset it there and reconnect if needed.
+- **"This bot is already connected".** Disconnect it from the other agent or workspace first.
+- **No reply in a group.** Check that the bot was added to the group and that the sender @-mentioned it.

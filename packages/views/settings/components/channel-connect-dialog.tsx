@@ -28,6 +28,7 @@ import { useMessagingChannels } from "./use-messaging-channels";
 import { LarkChannelAuthorization } from "./lark-channel-authorization";
 import { WecomChannelAuthorization } from "./wecom-channel-authorization";
 import { WeixinChannelAuthorization } from "./weixin-channel-authorization";
+import { QQChannelAuthorization } from "./qq-channel-authorization";
 
 export function ChannelConnectDialog({
   agents,
@@ -93,6 +94,7 @@ function ChannelConnectSteps({
   const [wecomMethod, setWecomMethod] = useState<"scan" | "credentials">(
     "scan",
   );
+  const [qqMethod, setQqMethod] = useState<"scan" | "credentials">("scan");
   const agent =
     initialAgent ?? agents.find((candidate) => candidate.id === agentId);
   const connected = (id: ChannelIntegration) =>
@@ -114,6 +116,7 @@ function ChannelConnectSteps({
     channel === "wecom" &&
     queries.wecom.data?.scan_install_supported === true &&
     wecomMethod === "scan";
+  const scanQQ = channel === "qq" && qqMethod === "scan";
 
   return (
     <>
@@ -257,6 +260,29 @@ function ChannelConnectSteps({
                 </option>
               </select>
             </div>
+          ) : channel === "qq" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="channel-method">
+                {t(($) => $.channels.method_label)}
+              </Label>
+              <select
+                id="channel-method"
+                value={qqMethod}
+                onChange={(event) =>
+                  setQqMethod(
+                    event.target.value === "scan" ? "scan" : "credentials",
+                  )
+                }
+                className="h-9 w-full rounded-md border bg-background px-3 text-body"
+              >
+                <option value="scan">
+                  {t(($) => $.qq.scan_option_title)}
+                </option>
+                <option value="credentials">
+                  {t(($) => $.qq.byo_option_title)}
+                </option>
+              </select>
+            </div>
           ) : null}
           {channel === "lark" ? (
             <LarkChannelAuthorization
@@ -277,6 +303,12 @@ function ChannelConnectSteps({
             />
           ) : scanWecom ? (
             <WecomChannelAuthorization
+              wsId={wsId}
+              agentId={agent.id}
+              onClose={onClose}
+            />
+          ) : scanQQ ? (
+            <QQChannelAuthorization
               wsId={wsId}
               agentId={agent.id}
               onClose={onClose}
@@ -354,18 +386,30 @@ function ChannelCredentials({
               secret: true,
             },
           ]
-        : channel === "wecom"
+      : channel === "wecom"
+        ? [
+            { key: "botId", label: t(($) => $.wecom.byo_bot_id_label) },
+            {
+              key: "secret",
+              label: t(($) => $.wecom.byo_secret_label),
+              secret: true,
+            },
+            {
+              key: "botName",
+              label: t(($) => $.wecom.byo_bot_name_label),
+              optional: true,
+            },
+          ]
+        : channel === "qq"
           ? [
-              { key: "botId", label: t(($) => $.wecom.byo_bot_id_label) },
               {
-                key: "secret",
-                label: t(($) => $.wecom.byo_secret_label),
-                secret: true,
+                key: "clientId",
+                label: t(($) => $.qq.app_id_label),
               },
               {
-                key: "botName",
-                label: t(($) => $.wecom.byo_bot_name_label),
-                optional: true,
+                key: "clientSecret",
+                label: t(($) => $.qq.app_secret_label),
+                secret: true,
               },
             ]
           : [
@@ -403,9 +447,14 @@ function ChannelCredentials({
                   secret: v.secret,
                   bot_name: v.botName || undefined,
                 })
-              : await api.registerTelegramBot(wsId, agentId, {
-                  bot_token: v.token,
-                });
+              : channel === "qq"
+                ? await api.registerQQBot(wsId, agentId, {
+                    app_id: v.clientId,
+                    app_secret: v.clientSecret,
+                  })
+                : await api.registerTelegramBot(wsId, agentId, {
+                    bot_token: v.token,
+                  });
       if (!installation.id || installation.status !== "active")
         throw new Error(t(($) => $.channels.connect_failed));
       await qc.invalidateQueries({
