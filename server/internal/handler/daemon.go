@@ -3487,20 +3487,7 @@ func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 // this marker is what keeps a requeued claim from delivering them to a run
 // whose squad scope they do not share.
 func reconcileOnlyCommentIDs(raw []byte) map[string]struct{} {
-	if len(raw) == 0 {
-		return nil
-	}
-	var taskContext struct {
-		ReconcileOnly []string `json:"reconcile_only_comment_ids"`
-	}
-	if err := json.Unmarshal(raw, &taskContext); err != nil || len(taskContext.ReconcileOnly) == 0 {
-		return nil
-	}
-	parked := make(map[string]struct{}, len(taskContext.ReconcileOnly))
-	for _, id := range taskContext.ReconcileOnly {
-		parked[id] = struct{}{}
-	}
-	return parked
+	return service.ReconcileOnlyCommentIDs(raw)
 }
 
 func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQueue, runtime db.AgentRuntime, runtimeID, runtimeWorkspaceID string) (resp AgentTaskResponse, deliveredCommentIDs []pgtype.UUID, issueSnapshot []byte, agentSkillCount, builtinSkillCount int, failure *claimBuildFailure) {

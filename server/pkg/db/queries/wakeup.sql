@@ -366,7 +366,12 @@ SELECT EXISTS(
 -- reconcile-only comment markers a planned registration writes, for example —
 -- while coalesced_comment_ids still holds the parked comment, so a requeued
 -- claim would deliver it to a run whose squad scope it does not share.
-UPDATE agent_task_queue SET context = COALESCE(context, '{}'::jsonb) || @context::jsonb
+-- A key merely left out of the merge patch also survives, so removals have to
+-- name their keys: dropping them from the patch alone keeps the row's stale
+-- value (a deactivated rule staying in wakeup_chain forever). The subtraction
+-- runs on the MERGED document, so only the caller's keys go, never one a
+-- concurrent writer added between the claim's read and this write.
+UPDATE agent_task_queue SET context = (COALESCE(context, '{}'::jsonb) || @context::jsonb) - COALESCE(sqlc.narg('drop_keys')::text[], '{}'::text[])
 WHERE id= @id AND status='dispatched' AND dispatched_at= @dispatched_at RETURNING *;
 
 -- name: CountActiveIssueRunsOfAgent :one

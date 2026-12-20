@@ -96,14 +96,19 @@ func (h *Handler) directSquadHandoffAuthor(ctx context.Context, issue db.Issue, 
 	if err != nil || !task.AgentID.Valid || uuidToString(task.AgentID) != actorID || task.IssueID != issue.ID {
 		return nil
 	}
-	// A stamped run is that squad's delegation; an unstamped one is only squad
-	// work when the issue itself is assigned to a squad.
+	// A stamped run is that squad's delegation; an unstamped one resolves the
+	// same scope the claim handler applies to it — the issue's own squad, or
+	// the squad of the leader run that created the issue (a child issue handed
+	// to a member carries no stamp of its own). Diverging here would tell a
+	// member's run it may hand off inside one squad while the claim already
+	// gave it another squad's member variables.
 	squadID := task.SquadID
 	if !squadID.Valid {
-		if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
+		var scopeErr error
+		squadID, scopeErr = h.squadScopeForClaim(ctx, issue)
+		if scopeErr != nil || !squadID.Valid {
 			return nil
 		}
-		squadID = issue.AssigneeID
 	}
 	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 		ID:          squadID,

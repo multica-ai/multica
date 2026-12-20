@@ -3303,11 +3303,12 @@ func (h *Handler) squadLeaderRoleOfAuthoringTask(ctx context.Context, issue db.I
 // squadMemberRoleOfAuthoringTask is the worker counterpart of
 // squadLeaderRoleOfAuthoringTask: it reports the squad a reply should continue
 // under when the replied-to comment was written by a run executing as a MEMBER
-// of that squad (a worker task: is_leader_task=false with a squad_id). Without
-// it a member asking a delegated worker for a fix in-thread would continue the
-// same work as a generic direct-agent task and silently lose the member's
-// squad env. The run must be that agent's own, and the agent must still be a
-// member of the live squad.
+// of that squad (a worker task: is_leader_task=false with a squad_id, or an
+// unstamped run the claim handler already scopes to that squad). Without it a
+// member asking a delegated worker for a fix in-thread would continue the same
+// work as a generic direct-agent task and silently lose the member's squad
+// env. The run must be that agent's own, and the agent must still be a member
+// of the live squad.
 func (h *Handler) squadMemberRoleOfAuthoringTask(ctx context.Context, issue db.Issue, parent db.Comment, agent db.Agent) (pgtype.UUID, bool) {
 	if !parent.SourceTaskID.Valid {
 		return pgtype.UUID{}, false
@@ -3316,7 +3317,16 @@ func (h *Handler) squadMemberRoleOfAuthoringTask(ctx context.Context, issue db.I
 	if err != nil || task.IsLeaderTask || uuidToString(task.AgentID) != uuidToString(agent.ID) {
 		return pgtype.UUID{}, false
 	}
-	return h.squadOfLiveAgentMember(ctx, issue, task.SquadID, agent.ID)
+	if task.SquadID.Valid {
+		return h.squadOfLiveAgentMember(ctx, issue, task.SquadID, agent.ID)
+	}
+	// An unstamped member run carries the claim handler's scope instead: the
+	// issue's own squad, or the squad of the leader run that created it.
+	squadID, err := h.squadScopeForClaim(ctx, issue)
+	if err != nil || !squadID.Valid {
+		return pgtype.UUID{}, false
+	}
+	return h.squadOfLiveAgentMember(ctx, issue, squadID, agent.ID)
 }
 
 // squadOfLeaderRun resolves the squad whose LEADER role produced a comment:
@@ -3758,6 +3768,15 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 			return nil
 		}
 		if squad, ok := h.squadOfLeaderRun(ctx, issue, opts.AuthoringTaskID, authorUUID); ok {
+			delegatingSquad = &squad
+			return delegatingSquad
+		}
+		// A member run delegates inside its own squad too: the claim handler
+		// already runs it with that squad's member variables (a stamped
+		// delegation, or the issue's squad), so the member it names must carry
+		// the same squad — otherwise the mention lands squad-less and a queued
+		// task of ANOTHER squad absorbs it.
+		if squad, ok := h.squadOfMemberRun(ctx, issue, opts.AuthoringTaskID, authorUUID); ok {
 			delegatingSquad = &squad
 		}
 		return delegatingSquad

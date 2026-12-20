@@ -1026,12 +1026,19 @@ RETURNING *;
 -- name: CancelPendingTasksByIssueAndAgentInThread :many
 -- Cancel only the not-yet-started plan in the selected thread. Other threads
 -- retain their queues; running tasks are stopped explicitly through CancelTask.
+-- The squad filter keeps a rerun to the work already queued for the SAME squad
+-- (or the squad-less lane, when both the rerun and the row carry no squad):
+-- one agent serving two squads has one pending slot per thread, and a rerun
+-- of one squad's execution must not cancel the other squad's queued work to
+-- take it. A row of a different squad survives and the rerun surfaces the
+-- occupied slot instead.
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
 WHERE issue_id = $1 AND agent_id = $2
   AND status IN ('queued', 'dispatched', 'deferred')
   AND comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(sqlc.narg('thread_comment_id')::uuid)
+  AND squad_id IS NOT DISTINCT FROM sqlc.narg('cancel_squad_id')::uuid
 RETURNING *;
 
 -- name: ReassignPendingAgentTasksToRuntime :one

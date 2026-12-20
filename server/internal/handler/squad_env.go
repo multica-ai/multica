@@ -447,6 +447,46 @@ func (h *Handler) squadScopeForClaim(ctx context.Context, issue db.Issue) (pgtyp
 	return origin.SquadID, nil
 }
 
+// squadOfMemberRun is the member-run counterpart of squadOfLeaderRun: the
+// squad a comment's authoring run executes as a MEMBER of, for comment
+// routing (delegation stamps, hand-off resolution, reply continuation). The
+// stamped squad_id wins — it is the delegation's own record. An unstamped run
+// resolves exactly the way the claim handler does (squadScopeForClaim), so a
+// member handed a child issue by the squad's leader routes its comments in
+// that squad too, instead of dropping to a squad-less mention that another
+// squad's queued task would absorb. The run must be the author's own and not
+// a leader task, and the author must still be a member of the live squad.
+func (h *Handler) squadOfMemberRun(ctx context.Context, issue db.Issue, sourceTaskID, authorID pgtype.UUID) (db.Squad, bool) {
+	if !sourceTaskID.Valid || !authorID.Valid {
+		return db.Squad{}, false
+	}
+	task, err := h.Queries.GetAgentTask(ctx, sourceTaskID)
+	if err != nil || task.IsLeaderTask || uuidToString(task.AgentID) != uuidToString(authorID) {
+		return db.Squad{}, false
+	}
+	squadID := task.SquadID
+	if !squadID.Valid {
+		squadID, err = h.squadScopeForClaim(ctx, issue)
+		if err != nil || !squadID.Valid {
+			return db.Squad{}, false
+		}
+	}
+	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          squadID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || squad.ArchivedAt.Valid {
+		return db.Squad{}, false
+	}
+	isMember, err := h.Queries.IsSquadMember(ctx, db.IsSquadMemberParams{
+		SquadID: squad.ID, MemberType: "agent", MemberID: authorID,
+	})
+	if err != nil || !isMember {
+		return db.Squad{}, false
+	}
+	return squad, true
+}
+
 // quickCreateSquadForClaim resolves the squad a quick-create task was started
 // with. A squad that no longer exists is not an error — the run simply has no
 // squad context — but a read failure is: launching without the member env the

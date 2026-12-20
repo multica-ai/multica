@@ -523,9 +523,15 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	// context, so a key another writer added after this claim read the row (a
 	// planned comment's reconcile-only marker, for example) is not overwritten
 	// by a snapshot taken before it.
+	//
+	// A JSONB merge cannot remove a key by leaving it out of the patch, so
+	// removals are named separately and subtracted from the MERGED document:
+	// the legacy marker once it has been folded in, and an emptied wakeup_chain
+	// (every rule deactivated) whose stale ids would otherwise trip the loop
+	// guard on wakeups that no longer exist.
 	values := map[string]json.RawMessage{}
 	values["wakeup_joined"], _ = json.Marshal(joined)
-	delete(values, "wakeup_legacy_stripped_joins")
+	dropKeys := []string{"wakeup_legacy_stripped_joins"}
 	if hasBaseChain {
 		if baseChain == nil {
 			baseChain = []string{}
@@ -534,17 +540,28 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	}
 	if len(chain) > 0 {
 		values["wakeup_chain"], _ = json.Marshal(chain)
-	} else if hasBaseChain {
-		delete(values, "wakeup_chain")
+	} else {
+		dropKeys = append(dropKeys, "wakeup_chain")
 	}
 	next, _ := json.Marshal(values)
-	updated, err := q.SetClaimedTaskContext(ctx, db.SetClaimedTaskContextParams{Context: next, ID: task.ID, DispatchedAt: task.DispatchedAt})
+	updated, err := q.SetClaimedTaskContext(ctx, db.SetClaimedTaskContextParams{Context: next, DropKeys: dropKeys, ID: task.ID, DispatchedAt: task.DispatchedAt})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A newer claim of this run answers instead.
 		return task.Context, nil
 	}
 	if err != nil {
 		return task.Context, err
+	}
+	// The persisted row is the authority: if a key this join dropped is still
+	// present, the removal mechanism has regressed and downstream loop
+	// protection would read ids no rule backs anymore.
+	var persistedContext map[string]json.RawMessage
+	if len(updated.Context) > 0 && json.Unmarshal(updated.Context, &persistedContext) == nil {
+		for _, key := range dropKeys {
+			if _, stillPresent := persistedContext[key]; stillPresent {
+				return task.Context, fmt.Errorf("claim context rewrite left dropped key %q in place", key)
+			}
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return task.Context, err

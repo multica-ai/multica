@@ -1085,6 +1085,7 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE issue_id = $1 AND agent_id = $2
   AND status IN ('queued', 'dispatched', 'deferred')
   AND comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id($3::uuid)
+  AND squad_id IS NOT DISTINCT FROM $4::uuid
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -1092,12 +1093,24 @@ type CancelPendingTasksByIssueAndAgentInThreadParams struct {
 	IssueID         pgtype.UUID `json:"issue_id"`
 	AgentID         pgtype.UUID `json:"agent_id"`
 	ThreadCommentID pgtype.UUID `json:"thread_comment_id"`
+	CancelSquadID   pgtype.UUID `json:"cancel_squad_id"`
 }
 
 // Cancel only the not-yet-started plan in the selected thread. Other threads
 // retain their queues; running tasks are stopped explicitly through CancelTask.
+// The squad filter keeps a rerun to the work already queued for the SAME squad
+// (or the squad-less lane, when both the rerun and the row carry no squad):
+// one agent serving two squads has one pending slot per thread, and a rerun
+// of one squad's execution must not cancel the other squad's queued work to
+// take it. A row of a different squad survives and the rerun surfaces the
+// occupied slot instead.
 func (q *Queries) CancelPendingTasksByIssueAndAgentInThread(ctx context.Context, arg CancelPendingTasksByIssueAndAgentInThreadParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, cancelPendingTasksByIssueAndAgentInThread, arg.IssueID, arg.AgentID, arg.ThreadCommentID)
+	rows, err := q.db.Query(ctx, cancelPendingTasksByIssueAndAgentInThread,
+		arg.IssueID,
+		arg.AgentID,
+		arg.ThreadCommentID,
+		arg.CancelSquadID,
+	)
 	if err != nil {
 		return nil, err
 	}

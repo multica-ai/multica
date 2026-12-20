@@ -28,7 +28,7 @@ func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue
 		if issue.AssigneeID != accepted.AgentID {
 			return db.AgentTaskQueue{}, fmt.Errorf("accepted comment recipient is no longer assigned")
 		}
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, false, pgtype.UUID{}, &accepted)
 	}
 	taskSquadID := squadID
 	if !squadID.Valid && memberSquadID.Valid {
