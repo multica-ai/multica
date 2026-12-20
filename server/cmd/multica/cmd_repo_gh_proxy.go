@@ -41,11 +41,12 @@ type ghProxyAuthResponse struct {
 }
 
 type ghInvocationInfo struct {
-	RepoURL        string
-	OperationKind  string // "repo" | "host_only"
-	PRMutating     bool
-	PRSubcommand   string
-	TargetPRNumber int
+	RepoURL          string
+	OperationKind    string // "repo" | "host_only"
+	PRMutating       bool
+	PRSubcommand     string
+	TargetPRNumber   int
+	TargetPRSelector string // PR number ("73") or explicit branch name ("feature/update")
 }
 
 var ghPRURLPattern = regexp.MustCompile(`https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)`)
@@ -117,6 +118,13 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	// (when authResp.Mode != "bot"). Bot-authenticated repos already receive
 	// authoritative GitHub App webhooks.
 	shouldLocalSync := info.PRMutating && authResp.Mode != "bot" && daemonPort != "" && taskToken != ""
+	// For implicit current-branch mutations (`gh pr ready`, `gh pr merge --delete-branch`,
+	// `gh pr edit --title ...`, etc.), resolve the target PR number/repo BEFORE
+	// the mutating command runs so branch deletion or checkout changes cannot
+	// lose the target selector on post-command readback.
+	if shouldLocalSync && info.PRSubcommand != "create" && info.TargetPRSelector == "" {
+		preResolveCurrentBranchPR(realGH, cmdEnv, cwd, &info)
+	}
 	var stdoutBuf bytes.Buffer
 	if shouldLocalSync {
 		execCmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)
@@ -259,6 +267,7 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 	var explicitRepo string
 	var positionalRepo string
 	var positionalPRNum int
+	var positionalPRSelector string
 	var apiMethod string
 
 	for i := 0; i < len(args); i++ {
@@ -342,12 +351,18 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 			positionalRepo = fmt.Sprintf("https://github.com/%s/%s", strings.ToLower(m[1]), strings.ToLower(m[2]))
 			if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
 				positionalPRNum = n
+				positionalPRSelector = strconv.Itoa(n)
 			}
 		} else if repoFromURL := extractGitHubRepoURL(targetArg); repoFromURL != "" {
 			positionalRepo = repoFromURL
-		} else if topCmd == "pr" {
+		} else if topCmd == "pr" && subCmd != "create" && subCmd != "list" && subCmd != "status" && targetArg != "" {
 			if n, err := strconv.Atoi(strings.TrimPrefix(targetArg, "#")); err == nil && n > 0 {
 				positionalPRNum = n
+				positionalPRSelector = strconv.Itoa(n)
+			} else {
+				// Preserve explicit branch selectors (e.g. `gh pr edit feature/update`
+				// or `gh pr reopen feature/update -R acme/widget`).
+				positionalPRSelector = targetArg
 			}
 		}
 	}
@@ -379,6 +394,7 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 	case "pr":
 		info.PRSubcommand = subCmd
 		info.TargetPRNumber = positionalPRNum
+		info.TargetPRSelector = positionalPRSelector
 		switch subCmd {
 		case "create", "edit", "merge", "close", "reopen", "ready":
 			info.PRMutating = true

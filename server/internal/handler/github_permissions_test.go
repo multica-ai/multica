@@ -229,6 +229,30 @@ func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
 		t.Fatalf("verifyGitHubBindExistingState = (%q, %q, %v), want (%q, %q, true)", gotWS, gotConn, ok, ws, connectResp.ConnectionID)
 	}
 
+	// 1a. Explicit mode=install on a 0-installation workspace goes straight to
+	// GitHub's install page (even when the user already has a personal
+	// installation), leaving the workspace at 0 bindings until org installation
+	// completes and preserving desktop connection_id.
+	installNewReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect?mode=install&desktop=1", nil), "id", ws)
+	inw := testutil.Call(t, testHandler.GitHubConnect, installNewReq).Want(http.StatusOK)
+	var installNewResp GitHubConnectResponse
+	if err := json.NewDecoder(inw.Body).Decode(&installNewResp); err != nil {
+		t.Fatalf("decode mode=install response: %v", err)
+	}
+	if !installNewResp.Configured || !strings.Contains(installNewResp.URL, "https://github.com/apps/multica-test-app/installations/new?state=") || !strings.HasPrefix(installNewResp.ConnectionID, "desktop-") {
+		t.Fatalf("unexpected mode=install response: %+v", installNewResp)
+	}
+	parsedInstallNew, err := url.Parse(installNewResp.URL)
+	if err != nil {
+		t.Fatalf("parse mode=install URL: %v", err)
+	}
+	if gotWS, gotConn, ok := verifyGitHubState(parsedInstallNew.Query().Get("state")); !ok || gotWS != ws || gotConn != installNewResp.ConnectionID {
+		t.Fatalf("mode=install desktop state = (%q, %q, %v), want (%q, %q, true)", gotWS, gotConn, ok, ws, installNewResp.ConnectionID)
+	}
+	if rowsBefore, err := testHandler.Queries.ListGitHubInstallationsByWorkspace(context.Background(), parseUUID(ws)); err != nil || len(rowsBefore) != 0 {
+		t.Fatalf("expected 0 installations bound before org install completes, got %+v (err=%v)", rowsBefore, err)
+	}
+
 	// 1b. Incomplete org verification (HTTP 503 on org repo check while personal
 	// install passes) MUST abort with verification_failed and NEVER auto-bind
 	// the remaining personal installation.

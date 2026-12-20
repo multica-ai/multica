@@ -30,6 +30,11 @@ const (
 	maxLocalPRCheckRuns        = 200
 )
 
+// localPRSyncBeforeLinkHook is nil in production and used only by concurrency
+// regression tests to synchronize a competing GitHub App webhook against an
+// in-flight local PR sync transaction.
+var localPRSyncBeforeLinkHook func()
+
 type daemonSyncGitHubPRCheckRun struct {
 	Name            string `json:"name"`
 	Status          string `json:"status"`
@@ -267,22 +272,8 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		}
 	}
 
-	prevState := ""
-	if existing, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
-		WorkspaceID: ws.ID,
-		RepoOwner:   owner,
-		RepoName:    repo,
-		PrNumber:    item.Number,
-	}); err == nil {
-		if existing.InstallationID > 0 {
-			// Connected GitHub App webhooks remain authoritative for this PR.
-			return false
-		}
-		prevState = existing.State
-	}
-
 	state := normalizeLocalPRState(item.State, item.Draft, item.Merged)
-	pr, err := h.Queries.UpsertLocalGitHubPullRequest(ctx, db.UpsertLocalGitHubPullRequestParams{
+	upsertParams := db.UpsertLocalGitHubPullRequestParams{
 		WorkspaceID:     ws.ID,
 		RepoOwner:       owner,
 		RepoName:        repo,
@@ -302,89 +293,147 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		Deletions:       item.Deletions,
 		ChangedFiles:    item.ChangedFiles,
 		OwnerID:         ownerUUID,
-	})
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.WarnContext(ctx, "daemon local github pr: upsert failed", "owner", owner, "repo", repo, "number", item.Number, "error", err)
-		}
-		return false
 	}
 
-	// Persist CI and mergeability snapshot atomically when available, verifying
-	// inside the transaction that the PR still belongs to local sync
-	// (installation_id = 0) and head_sha still matches. If a GitHub App webhook
-	// took ownership concurrently, stop immediately without mutating checks,
-	// links, or issue status.
-	if pr.HeadSha != "" && (item.Mergeable != "" || item.MergeStateStatus != "" || item.ChecksRollupState != "" || len(item.CheckRuns) > 0) {
-		if _, lostOwnership := h.writeLocalGitHubPRSnapshot(ctx, pr.ID, pr.HeadSha, item); lostOwnership {
+	// Execute PR upsert, CI/mergeability snapshot, and automatic link
+	// reconciliation inside a single PostgreSQL transaction so the row-level
+	// write lock on github_pull_request atomically serializes ownership,
+	// version, check runs, and issue links against concurrent GitHub App
+	// webhooks.
+	var (
+		pr             db.GithubPullRequest
+		prevState      string
+		touched        = map[pgtype.UUID]struct{}{}
+		linkedIssueIDs = make([]string, 0)
+	)
+
+	runSync := func(q *db.Queries) (bool, error) {
+		if existing, err := q.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+			WorkspaceID: ws.ID,
+			RepoOwner:   owner,
+			RepoName:    repo,
+			PrNumber:    item.Number,
+		}); err == nil {
+			if existing.InstallationID > 0 {
+				// Connected GitHub App webhooks remain authoritative for this PR.
+				return false, nil
+			}
+			prevState = existing.State
+		}
+
+		upserted, err := q.UpsertLocalGitHubPullRequest(ctx, upsertParams)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		pr = upserted
+
+		if pr.HeadSha != "" && (item.Mergeable != "" || item.MergeStateStatus != "" || item.ChecksRollupState != "" || len(item.CheckRuns) > 0) {
+			if _, lostOwnership := applyLocalGitHubPRSnapshotTx(ctx, q, pr.ID, pr.HeadSha, item); lostOwnership {
+				return false, nil
+			}
+		}
+
+		if hook := localPRSyncBeforeLinkHook; hook != nil {
+			hook()
+		}
+
+		// Reconcile automatic links using the exact same rules as GitHub webhooks,
+		// guarded by installation_id = 0 AND pr_updated_at = pr.PrUpdatedAt so
+		// stale syncs can never overwrite links written by an App webhook.
+		if autoLink {
+			idents := prClaimedIdentifiers(item.Title, item.Body, item.Branch)
+			autoLinked, autoTouched := h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
+				idents:    idents,
+				permits:   func(string) bool { return true },
+				ambiguous: func(string) bool { return false },
+				link: func(issueID pgtype.UUID) (int64, error) {
+					return q.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
+						IssueID:             issueID,
+						PullRequestID:       pr.ID,
+						LinkedByID:          ownerUUID,
+						ExpectedPrUpdatedAt: pr.PrUpdatedAt,
+					})
+				},
+				unlink: func(issueID pgtype.UUID) (int64, error) {
+					return q.UnlinkLocalIssueFromPullRequest(ctx, db.UnlinkLocalIssueFromPullRequestParams{
+						IssueID:             issueID,
+						PullRequestID:       pr.ID,
+						ExpectedPrUpdatedAt: pr.PrUpdatedAt,
+					})
+				},
+				listAuto: func() ([]pgtype.UUID, error) {
+					return q.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
+				},
+			})
+			linkedIssueIDs = append(linkedIssueIDs, autoLinked...)
+			for id := range autoTouched {
+				touched[id] = struct{}{}
+			}
+		}
+
+		if allIssueIDs, listErr := q.ListIssueIDsForPullRequest(ctx, pr.ID); listErr == nil {
+			seenLinked := make(map[string]struct{}, len(linkedIssueIDs)+len(allIssueIDs))
+			for _, id := range linkedIssueIDs {
+				seenLinked[id] = struct{}{}
+			}
+			for _, id := range allIssueIDs {
+				if state == "merged" && prevState != "merged" {
+					touched[id] = struct{}{}
+				}
+				s := uuidToString(id)
+				if _, ok := seenLinked[s]; !ok {
+					seenLinked[s] = struct{}{}
+					linkedIssueIDs = append(linkedIssueIDs, s)
+				}
+			}
+		}
+		return true, nil
+	}
+
+	if h.TxStarter != nil {
+		tx, err := h.TxStarter.Begin(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "daemon local github pr: begin tx failed", "owner", owner, "repo", repo, "number", item.Number, "error", err)
+			return false
+		}
+		defer tx.Rollback(ctx)
+		ok, err := runSync(h.Queries.WithTx(tx))
+		if err != nil {
+			slog.WarnContext(ctx, "daemon local github pr: upsert failed", "owner", owner, "repo", repo, "number", item.Number, "error", err)
+			return false
+		}
+		if !ok {
+			return false
+		}
+		if err := tx.Commit(ctx); err != nil {
+			slog.WarnContext(ctx, "daemon local github pr: commit tx failed", "owner", owner, "repo", repo, "number", item.Number, "error", err)
+			return false
+		}
+	} else {
+		ok, err := runSync(h.Queries)
+		if err != nil {
+			slog.WarnContext(ctx, "daemon local github pr: upsert failed", "owner", owner, "repo", repo, "number", item.Number, "error", err)
+			return false
+		}
+		if !ok {
 			return false
 		}
 	}
 
-	// Re-verify local ownership before mutating links or triggering status
-	// transitions in case a GitHub App webhook took over between upsert and now.
-	if latest, getErr := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID); getErr != nil || latest.InstallationID > 0 {
+	// Re-check ownership/version after commit before triggering post-commit
+	// side effects so a superseding App webhook or newer update owns the
+	// issue auto-completion and realtime broadcast.
+	fresh, getErr := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID)
+	if getErr != nil || fresh.InstallationID > 0 || !fresh.PrUpdatedAt.Time.Equal(pr.PrUpdatedAt.Time) {
 		return false
-	} else {
-		pr = latest
 	}
+	pr = fresh
 
-	touched := map[pgtype.UUID]struct{}{}
-	linkedIssueIDs := make([]string, 0)
-
-	// Reconcile automatic links using the exact same rules as GitHub webhooks.
-	// Always call reconcileAutoLinks when autoLink is enabled (even when idents
-	// is empty) so removing the last identifier from an open PR's title/branch
-	// clears the stale automatic link. Manual links are only created by explicit
-	// user action via POST /api/issues/{id}/pull-requests.
-	if autoLink {
-		idents := prClaimedIdentifiers(item.Title, item.Body, item.Branch)
-		autoLinked, autoTouched := h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
-			idents:    idents,
-			permits:   func(string) bool { return true },
-			ambiguous: func(string) bool { return false },
-			link: func(issueID pgtype.UUID) (int64, error) {
-				return h.Queries.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
-					IssueID:       issueID,
-					PullRequestID: pr.ID,
-					LinkedByID:    ownerUUID,
-				})
-			},
-			unlink: func(issueID pgtype.UUID) (int64, error) {
-				return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
-			},
-			listAuto: func() ([]pgtype.UUID, error) {
-				return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
-			},
-		})
-		linkedIssueIDs = append(linkedIssueIDs, autoLinked...)
-		for id := range autoTouched {
-			touched[id] = struct{}{}
-		}
-	}
-
-	if allIssueIDs, listErr := h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID); listErr == nil {
-		seenLinked := make(map[string]struct{}, len(linkedIssueIDs)+len(allIssueIDs))
-		for _, id := range linkedIssueIDs {
-			seenLinked[id] = struct{}{}
-		}
-		for _, id := range allIssueIDs {
-			if state == "merged" && prevState != "merged" {
-				touched[id] = struct{}{}
-			}
-			s := uuidToString(id)
-			if _, ok := seenLinked[s]; !ok {
-				seenLinked[s] = struct{}{}
-				linkedIssueIDs = append(linkedIssueIDs, s)
-			}
-		}
-	}
 	for issueID := range touched {
 		h.maybeAutoCompleteIssue(ctx, ws.ID, issueID, resolver)
-	}
-
-	if fresh, getErr := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID); getErr == nil {
-		pr = fresh
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(ws.ID), "system", "", map[string]any{
 		"pull_request":     githubPullRequestToResponse(pr, true),
@@ -402,8 +451,17 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 		return false, false
 	}
 	defer tx.Rollback(ctx)
-	qtx := h.Queries.WithTx(tx)
+	applied, lostOwnership = applyLocalGitHubPRSnapshotTx(ctx, h.Queries.WithTx(tx), prID, headSHA, item)
+	if !applied {
+		return false, lostOwnership
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, false
+	}
+	return true, false
+}
 
+func applyLocalGitHubPRSnapshotTx(ctx context.Context, qtx *db.Queries, prID pgtype.UUID, headSHA string, item daemonSyncGitHubPRItem) (applied bool, lostOwnership bool) {
 	mergeable := pgtype.Text{}
 	if v := strings.ToUpper(strings.TrimSpace(item.Mergeable)); v != "" {
 		mergeable = pgtype.Text{String: v, Valid: true}
@@ -470,9 +528,6 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 		}); err != nil {
 			return false, false
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, false
 	}
 	return true, false
 }

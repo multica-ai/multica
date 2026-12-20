@@ -346,13 +346,37 @@ ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 -- Automatic link created by a local-gh daemon sync. Keeps linked_by_type =
 -- 'system' so reconcileAutoLinks can clean it up when a PR title/branch stops
 -- claiming the issue, while recording the authenticated daemon owner in
--- linked_by_id so only that owner's local daemon polls the PR.
+-- linked_by_id so only that owner's local daemon polls the PR. Guarded by
+-- installation_id = 0 and pr_updated_at so a stale local sync can never link
+-- after a GitHub App webhook or newer update has taken over the PR.
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
 )
 SELECT $1, $2, 'system', sqlc.narg('linked_by_id')
 WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = sqlc.arg('expected_pr_updated_at')
+  )
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
+
+-- name: UnlinkLocalIssueFromPullRequest :execrows
+-- Removes an automatic link during local-gh sync ONLY while the PR row still
+-- belongs to local sync (installation_id = 0) at the expected version.
+-- Prevents a stale local sync from deleting links written by a GitHub App
+-- webhook that took over the PR.
+DELETE FROM issue_pull_request
+WHERE issue_id = $1
+  AND pull_request_id = $2
+  AND COALESCE(linked_by_type, 'system') <> 'member'
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = sqlc.arg('expected_pr_updated_at')
+  );
 
 -- name: LinkIssueToPullRequestManually :execrows
 -- A member linked this PR by hand. Marking an existing automatic link as
@@ -420,3 +444,21 @@ ORDER BY (
 ) DESC,
 repo_owner, repo_name, pr_number
 LIMIT sqlc.arg('max_rows');
+
+-- name: WorkspaceHasLocalGitHubPRSyncSource :one
+-- Reports whether a workspace without a GitHub App or VCS integration still
+-- has an active local gh PR sync source (at least one local-synced GitHub PR
+-- already present or an online owner-bound local runtime that can sync/poll PRs).
+SELECT (
+    EXISTS (
+        SELECT 1 FROM github_pull_request pr
+        WHERE pr.workspace_id = $1 AND pr.installation_id = 0
+    )
+    OR EXISTS (
+        SELECT 1 FROM agent_runtime ar
+        WHERE ar.workspace_id = $1
+          AND ar.runtime_mode = 'local'
+          AND ar.owner_id IS NOT NULL
+          AND ar.status = 'online'
+    )
+)::boolean AS has_local_source;

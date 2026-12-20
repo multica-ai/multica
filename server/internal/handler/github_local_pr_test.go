@@ -1,7 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -452,6 +456,247 @@ func TestWriteLocalGitHubPRSnapshot_AppTakeoverSameHeadPreservesAppCI(t *testing
 	}
 	if len(checks) != 1 || checks[0].Name != "app/ci" {
 		t.Fatalf("App check runs were replaced by delayed local snapshot: %+v", checks)
+	}
+}
+
+func fireTestGitHubPRWebhook(t *testing.T, secret string, installationID int64, prNumber int32, title, branch, lifecycle string, updatedAt string) {
+	t.Helper()
+	var action, state string
+	var merged bool
+	var mergedAt, closedAt any
+	switch lifecycle {
+	case "edited":
+		action, state = "edited", "open"
+	case "merged":
+		action, state, merged = "closed", "closed", true
+		mergedAt, closedAt = updatedAt, updatedAt
+	default:
+		t.Fatalf("unknown lifecycle %q", lifecycle)
+	}
+	payload := map[string]any{
+		"action": action,
+		"pull_request": map[string]any{
+			"number":     prNumber,
+			"html_url":   fmt.Sprintf("https://github.com/race-link-org/widget/pull/%d", prNumber),
+			"title":      title,
+			"body":       "",
+			"state":      state,
+			"draft":      false,
+			"merged":     merged,
+			"merged_at":  mergedAt,
+			"closed_at":  closedAt,
+			"created_at": "2026-12-20T14:00:00Z",
+			"updated_at": updatedAt,
+			"head":       map[string]any{"ref": branch, "sha": "samehead999"},
+			"user":       map[string]any{"login": "octocat"},
+		},
+		"repository":   map[string]any{"name": "widget", "owner": map[string]any{"login": "race-link-org"}},
+		"installation": map[string]any{"id": installationID},
+	}
+	raw, _ := json.Marshal(payload)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(raw)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/github", bytes.NewReader(raw))
+	req.Header.Set("X-GitHub-Event", "pull_request")
+	req.Header.Set("X-Hub-Signature-256", sig)
+	testutil.Call(t, testHandler.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+}
+
+func TestSyncDaemonGitHubPRs_ConcurrentAppTakeoverAndReassignOnlyCompletesB(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	const secret = "concurrent-race-webhook-secret"
+	const appInstallationID int64 = 30990019
+	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+
+	issueA := prAutoCompleteTestIssue(t, "race issue A", appInstallationID)
+	issueB := prAutoCompleteTestIssue(t, "race issue B", appInstallationID)
+
+	// Start a local sync claiming issue A (t1), and pause inside its
+	// transaction right before reconcileAutoLinks while a competing real App
+	// webhook (edited -> issue B at t2, then merged at t3) fires in another
+	// goroutine. Because the local sync holds the PostgreSQL row lock on
+	// github_pull_request for the entire upsert+snapshot+reconcile transaction,
+	// the App webhook serializes cleanly after it, replaces A's link with B,
+	// and completes ONLY B — leaving A unlinked and in_progress.
+	webhookStarted := make(chan struct{})
+	webhookDone := make(chan struct{})
+	localPRSyncBeforeLinkHook = func() {
+		close(webhookStarted)
+		// Yield briefly so the concurrent App webhook goroutine reaches
+		// UpsertGitHubPullRequest and contends on the same PR row lock.
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Cleanup(func() { localPRSyncBeforeLinkHook = nil })
+
+	go func() {
+		defer close(webhookDone)
+		<-webhookStarted
+		fireTestGitHubPRWebhook(t, secret, appInstallationID, 101, issueB.Identifier+" only B", "topic", "edited", "2026-12-20T15:02:00Z")
+		fireTestGitHubPRWebhook(t, secret, appInstallationID, 101, issueB.Identifier+" only B", "topic", "merged", "2026-12-20T15:03:00Z")
+	}()
+
+	localReq := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner":          "race-link-org",
+			"repo_name":           "widget",
+			"number":              101,
+			"title":               issueA.Identifier + " stale local A",
+			"state":               "open",
+			"html_url":            "https://github.com/race-link-org/widget/pull/101",
+			"branch":              "topic",
+			"created_at":          "2026-12-20T14:00:00Z",
+			"updated_at":          "2026-12-20T15:01:00Z",
+			"head_sha":            "samehead999",
+			"checks_rollup_state": "PENDING",
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, localReq).Want(http.StatusOK)
+	<-webhookDone
+
+	if got := issueStatusForTest(t, issueB.ID); got != "done" {
+		t.Fatalf("issue B status = %q, want done", got)
+	}
+	if got := len(listIssuePRsForTest(t, issueB.ID).PullRequests); got != 1 {
+		t.Fatalf("issue B linked PRs = %d, want 1", got)
+	}
+	if got := issueStatusForTest(t, issueA.ID); got == "done" {
+		t.Fatalf("issue A was wrongly closed to done by stale local sync")
+	}
+	if got := len(listIssuePRsForTest(t, issueA.ID).PullRequests); got != 0 {
+		t.Fatalf("issue A linked PRs = %d, want 0", got)
+	}
+
+	// Verify statement-level SQL guards also block direct stale link/unlink calls
+	// once the PR row is owned by the GitHub App.
+	stored, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		RepoOwner:   "race-link-org",
+		RepoName:    "widget",
+		PrNumber:    101,
+	})
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequest: %v", err)
+	}
+	if rows, err := testHandler.Queries.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
+		IssueID:             parseUUID(issueA.ID),
+		PullRequestID:       stored.ID,
+		LinkedByID:          parseUUID(testUserID),
+		ExpectedPrUpdatedAt: stored.PrUpdatedAt,
+	}); err != nil || rows != 0 {
+		t.Fatalf("stale LinkIssueToPullRequestWithOwner on App PR = (%d, %v), want (0, nil)", rows, err)
+	}
+	if rows, err := testHandler.Queries.UnlinkLocalIssueFromPullRequest(ctx, db.UnlinkLocalIssueFromPullRequestParams{
+		IssueID:             parseUUID(issueB.ID),
+		PullRequestID:       stored.ID,
+		ExpectedPrUpdatedAt: stored.PrUpdatedAt,
+	}); err != nil || rows != 0 {
+		t.Fatalf("stale UnlinkLocalIssueFromPullRequest on App PR = (%d, %v), want (0, nil)", rows, err)
+	}
+}
+
+func TestSyncDaemonGitHubPRs_ReopenClosedPRAndNoAppAutoLinkStatus(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	// Create an isolated workspace with NO GitHub App, NO VCS, and NO runtimes
+	// so auto_link transitions from no_integration -> local_gh_only -> disabled
+	// can be verified cleanly.
+	wsID := createTestWorkspaceForBindExisting(t)
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, wsID)
+	})
+	createIssueReq := newRequest(http.MethodPost, "/api/workspaces/"+wsID+"/issues", map[string]any{
+		"title":  "no-app local gh status & reopen",
+		"status": "in_progress",
+	})
+	createIssueReq.Header.Set("X-Workspace-ID", wsID)
+	createIssueReq = withURLParam(createIssueReq, "id", wsID)
+	iw := testutil.Call(t, testHandler.CreateIssue, createIssueReq).Want(http.StatusCreated)
+	var issue struct {
+		ID         string `json:"id"`
+		Identifier string `json:"identifier"`
+	}
+	if err := json.NewDecoder(iw.Body).Decode(&issue); err != nil || issue.ID == "" {
+		t.Fatalf("CreateIssue decode: %v", err)
+	}
+
+	listPRs := func() issuePullRequestsBodyForTest {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issue.ID+"/pull-requests", nil), "id", issue.ID)
+		req.Header.Set("X-Workspace-ID", wsID)
+		w := testutil.Call(t, testHandler.ListPullRequestsForIssue, req).Want(http.StatusOK)
+		var out issuePullRequestsBodyForTest
+		if err := json.NewDecoder(w.Body).Decode(&out); err != nil {
+			t.Fatalf("decode pull requests: %v", err)
+		}
+		return out
+	}
+
+	// 1. Before any local sync or online local runtime, auto_link reports no_integration.
+	before := listPRs()
+	if before.AutoLink == nil || before.AutoLink.Active || before.AutoLink.Reason != prAutoLinkReasonNoIntegration {
+		t.Fatalf("before sync auto_link = %+v, want {Active:false Reason:no_integration}", before.AutoLink)
+	}
+
+	syncPhase := func(state string, merged bool, updatedAt string) {
+		t.Helper()
+		item := map[string]any{
+			"repo_owner": "demo-no-app",
+			"repo_name":  "sample",
+			"number":     81,
+			"title":      issue.Identifier + " local change",
+			"state":      state,
+			"merged":     merged,
+			"branch":     "feature/reopen",
+			"head_sha":   "def456",
+			"created_at": "2026-12-20T10:00:00Z",
+			"updated_at": updatedAt,
+		}
+		if merged {
+			item["merged_at"] = updatedAt
+		}
+		req := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+wsID+"/github/sync-prs", map[string]any{
+			"pull_requests": []map[string]any{item},
+		}, wsID, "local-daemon", testUserID), "workspaceId", wsID)
+		testutil.Call(t, testHandler.SyncDaemonGitHubPRs, req).Want(http.StatusOK)
+	}
+
+	// 2. Local open -> closed -> reopened: card returns to open and auto_link reports active via local_gh_only.
+	syncPhase("open", false, "2026-12-20T10:01:00Z")
+	syncPhase("closed", false, "2026-12-20T10:02:00Z")
+	if got := listPRs().PullRequests; len(got) != 1 || got[0].State != "closed" {
+		t.Fatalf("after close PRs = %+v, want 1 closed PR", got)
+	}
+	syncPhase("open", false, "2026-12-20T10:03:00Z")
+	afterReopen := listPRs()
+	if len(afterReopen.PullRequests) != 1 || afterReopen.PullRequests[0].State != "open" {
+		t.Fatalf("after reopen PRs = %+v, want 1 open PR", afterReopen.PullRequests)
+	}
+	if afterReopen.AutoLink == nil || !afterReopen.AutoLink.Active || afterReopen.AutoLink.Reason != prAutoLinkReasonLocalGHOnly {
+		t.Fatalf("with local PR auto_link = %+v, want {Active:true Reason:local_gh_only}", afterReopen.AutoLink)
+	}
+
+	// 3. Disabling auto-link in settings reports disabled even with local PRs present.
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, wsID)
+	whenDisabled := listPRs()
+	if whenDisabled.AutoLink == nil || whenDisabled.AutoLink.Active || whenDisabled.AutoLink.Reason != prAutoLinkReasonDisabled {
+		t.Fatalf("when auto-link disabled = %+v, want {Active:false Reason:disabled}", whenDisabled.AutoLink)
+	}
+
+	// 4. Re-enabling and merging completes the issue and keeps local_gh_only active status.
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": true}'::jsonb WHERE id = $1`, wsID)
+	syncPhase("merged", true, "2026-12-20T10:04:00Z")
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("issue status after local merge = %q, want done", got)
+	}
+	afterMerge := listPRs()
+	if afterMerge.AutoLink == nil || !afterMerge.AutoLink.Active || afterMerge.AutoLink.Reason != prAutoLinkReasonLocalGHOnly {
+		t.Fatalf("after merge auto_link = %+v, want {Active:true Reason:local_gh_only}", afterMerge.AutoLink)
 	}
 }
 

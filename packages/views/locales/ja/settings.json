@@ -1312,7 +1312,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "既存のインストールを接続"
+    "connect_existing": "既存のインストールを接続",
+    "install_new": "別のアカウントまたは組織にインストール"
   },
   "vcs": {
     "section_title": "セルフホスト Git",

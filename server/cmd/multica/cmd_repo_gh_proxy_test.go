@@ -207,37 +207,94 @@ func TestClassifyGHInvocation(t *testing.T) {
 func TestResolveObservedPRTarget(t *testing.T) {
 	// gh pr create uses the created URL printed on stdout.
 	createInfo := classifyGHInvocation([]string{"pr", "create", "--title", "Fix"}, "", "")
-	owner, repo, num := resolveObservedPRTarget(createInfo, "Creating pull request...\nhttps://github.com/n8n-io/n8n/pull/456\n")
-	if owner != "n8n-io" || repo != "n8n" || num != 456 {
-		t.Fatalf("got (%q, %q, %d), want (n8n-io, n8n, 456)", owner, repo, num)
+	owner, repo, selector := resolveObservedPRTarget(createInfo, "Creating pull request...\nhttps://github.com/n8n-io/n8n/pull/456\n")
+	if owner != "n8n-io" || repo != "n8n" || selector != "456" {
+		t.Fatalf("got (%q, %q, %q), want (n8n-io, n8n, 456)", owner, repo, selector)
 	}
 
 	// gh pr close with a comment referencing another repo's PR must sync the
 	// closed PR (org/repo-a#12), NOT the referenced PR (org/repo-b#29).
 	repoADir := initTempGitRepo(t, "https://github.com/org/repo-a.git")
 	closeInfo := classifyGHInvocation([]string{"pr", "close", "12", "-c", "superseded by https://github.com/org/repo-b/pull/29"}, "", repoADir)
-	owner, repo, num = resolveObservedPRTarget(closeInfo, "superseded by https://github.com/org/repo-b/pull/29\n")
-	if owner != "org" || repo != "repo-a" || num != 12 {
-		t.Fatalf("got (%q, %q, %d), want (org, repo-a, 12)", owner, repo, num)
+	owner, repo, selector = resolveObservedPRTarget(closeInfo, "superseded by https://github.com/org/repo-b/pull/29\n")
+	if owner != "org" || repo != "repo-a" || selector != "12" {
+		t.Fatalf("got (%q, %q, %q), want (org, repo-a, 12)", owner, repo, selector)
 	}
 
 	// gh pr merge with boolean short flags (-m / -s -d) and attached -R resolves the exact same target for sync.
 	mergeURLInfo := classifyGHInvocation([]string{"pr", "merge", "-m", "https://github.com/org/repo-b/pull/73"}, "", repoADir)
-	owner, repo, num = resolveObservedPRTarget(mergeURLInfo, "")
-	if owner != "org" || repo != "repo-b" || num != 73 {
-		t.Fatalf("pr merge -m URL got (%q, %q, %d), want (org, repo-b, 73)", owner, repo, num)
+	owner, repo, selector = resolveObservedPRTarget(mergeURLInfo, "")
+	if owner != "org" || repo != "repo-b" || selector != "73" {
+		t.Fatalf("pr merge -m URL got (%q, %q, %q), want (org, repo-b, 73)", owner, repo, selector)
 	}
 	mergeShortInfo := classifyGHInvocation([]string{"pr", "merge", "-Rorg/repo-b", "-s", "-d", "73"}, "", repoADir)
-	owner, repo, num = resolveObservedPRTarget(mergeShortInfo, "")
-	if owner != "org" || repo != "repo-b" || num != 73 {
-		t.Fatalf("pr merge -Rorg/repo-b -s -d 73 got (%q, %q, %d), want (org, repo-b, 73)", owner, repo, num)
+	owner, repo, selector = resolveObservedPRTarget(mergeShortInfo, "")
+	if owner != "org" || repo != "repo-b" || selector != "73" {
+		t.Fatalf("pr merge -Rorg/repo-b -s -d 73 got (%q, %q, %q), want (org, repo-b, 73)", owner, repo, selector)
 	}
 
 	// gh pr merge with explicit repo flag uses unified target resolution.
 	mergeInfo := classifyGHInvocation([]string{"pr", "merge", "#78", "-R", "acme/demo", "--squash"}, "", "")
-	owner, repo, num = resolveObservedPRTarget(mergeInfo, "")
-	if owner != "acme" || repo != "demo" || num != 78 {
-		t.Fatalf("got (%q, %q, %d), want (acme, demo, 78)", owner, repo, num)
+	owner, repo, selector = resolveObservedPRTarget(mergeInfo, "")
+	if owner != "acme" || repo != "demo" || selector != "78" {
+		t.Fatalf("got (%q, %q, %q), want (acme, demo, 78)", owner, repo, selector)
+	}
+}
+
+func TestSyncObservedGHPR_PreservesBranchSelectorsAndCurrentBranch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix fake gh script")
+	}
+	dir := initTempGitRepo(t, "https://github.com/acme/widget.git")
+	fixture := filepath.Join(dir, "fake-gh")
+	record := filepath.Join(dir, "requested-args")
+	if err := os.WriteFile(fixture, []byte("#!/bin/sh\necho \"$@\" > \"$RECORD\"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name     string
+		selector string
+		args     []string
+	}{
+		{"edit-number", "73", []string{"pr", "edit", "73", "--title", "TEST-1"}},
+		{"edit-branch", "feature/update", []string{"pr", "edit", "feature/update", "--title", "TEST-1"}},
+		{"ready-current", "", []string{"pr", "ready"}},
+		{"reopen-branch", "feature/update", []string{"pr", "reopen", "feature/update", "-R", "acme/widget"}},
+		{"reopen-url", "73", []string{"pr", "reopen", "https://github.com/acme/widget/pull/73"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(record)
+			info := classifyGHInvocation(tc.args, "", dir)
+			if !info.PRMutating {
+				t.Fatal("expected PRMutating=true")
+			}
+			syncObservedGHPR(fixture, []string{"RECORD=" + record}, dir, info, "", "0", "fake")
+			raw, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatalf("read recorded args: %v", err)
+			}
+			prefix, _, _ := strings.Cut(string(raw), " --json ")
+			if tc.selector != "" && !strings.Contains(" "+prefix+" ", " "+tc.selector+" ") {
+				t.Fatalf("selector %q missing from %q", tc.selector, prefix)
+			}
+			if strings.HasPrefix(prefix, "pr view -R ") {
+				t.Fatalf("gh rejects `pr view -R` without a selector: got %q", prefix)
+			}
+		})
+	}
+
+	// Pre-resolving an implicit current-branch mutation captures the PR number
+	// before the mutating command runs so post-command sync keeps `73 -R acme/widget`.
+	preResolveGH := filepath.Join(dir, "pre-resolve-gh")
+	if err := os.WriteFile(preResolveGH, []byte("#!/bin/sh\necho '{\"number\":73,\"url\":\"https://github.com/acme/widget/pull/73\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	readyInfo := classifyGHInvocation([]string{"pr", "ready"}, "", dir)
+	preResolveCurrentBranchPR(preResolveGH, os.Environ(), dir, &readyInfo)
+	if readyInfo.TargetPRSelector != "73" || readyInfo.RepoURL != "https://github.com/acme/widget" {
+		t.Fatalf("preResolveCurrentBranchPR = %+v, want selector=73 repo=https://github.com/acme/widget", readyInfo)
 	}
 }
 

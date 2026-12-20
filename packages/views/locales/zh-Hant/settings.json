@@ -1312,7 +1312,8 @@
       "checks": "Checks 唯讀",
       "statuses": "Commit statuses 唯讀"
     },
-    "connect_existing": "綁定已有安裝"
+    "connect_existing": "綁定已有安裝",
+    "install_new": "安裝到其他帳號或組織"
   },
   "vcs": {
     "section_title": "自託管 Git",

@@ -481,9 +481,12 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
 	// directly without hitting GitHub's non-redirecting Configure page; if the
 	// user has no unbound installation yet, the callback redirects straight to
-	// installations/new carrying the exact same connection_id. Workspaces that
-	// already have an installation go straight to installations/new for adding
-	// another account unless mode=existing is explicitly requested.
+	// installations/new carrying the exact same connection_id. Explicit
+	// mode=install always goes straight to installations/new (even with 0 bound
+	// installations) so an admin who already has a personal installation can
+	// install the App onto an organization first without binding personal first.
+	// Workspaces that already have an installation default to installations/new
+	// unless mode=existing is explicitly requested.
 	useExistingFlow := mode == "existing"
 	if mode == "" && h.Queries != nil {
 		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {

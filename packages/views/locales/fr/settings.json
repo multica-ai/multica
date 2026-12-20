@@ -1322,7 +1322,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "Connecter une installation existante"
+    "connect_existing": "Connecter une installation existante",
+    "install_new": "Installer sur un autre compte ou une autre organisation"
   },
   "vcs": {
     "section_title": "Git auto-hébergé",

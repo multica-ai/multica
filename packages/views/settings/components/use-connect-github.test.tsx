@@ -109,3 +109,18 @@ it("connectExisting requests mode=existing and opens the OAuth URL", async () =>
     { webTarget: "same-tab" },
   );
 });
+
+it("connectNewInstall requests mode=install and opens the GitHub App install URL", async () => {
+  mocks.connect.mockResolvedValueOnce({
+    configured: true,
+    url: "https://github.com/apps/test/installations/new?state=ws-1.nonce.sig",
+    connection_id: "nonce",
+  });
+  const { result } = renderHook(() => useConnectGitHub("ws-1"));
+  await act(() => result.current.connectNewInstall());
+  expect(mocks.connect).toHaveBeenCalledWith("ws-1", { desktop: false, mode: "install" });
+  expect(mocks.open).toHaveBeenCalledWith(
+    "https://github.com/apps/test/installations/new?state=ws-1.nonce.sig",
+    { webTarget: "same-tab" },
+  );
+});

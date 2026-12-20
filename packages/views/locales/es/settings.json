@@ -1322,7 +1322,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "Conectar una instalación existente"
+    "connect_existing": "Conectar una instalación existente",
+    "install_new": "Instalar en otra cuenta u organización"
   },
   "vcs": {
     "section_title": "Proveedores de Git (self-hosted)",

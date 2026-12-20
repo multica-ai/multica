@@ -98,7 +98,7 @@ export interface PRAutoComplete {
 /** Why PRs cannot link to the workspace's issues: no GitHub App or Git host
  * is connected, or GitHub auto-linking is off in workspace settings. Unknown
  * future reasons are kept as strings. */
-export type PRAutoLinkReason = "no_integration" | "disabled" | (string & {});
+export type PRAutoLinkReason = "no_integration" | "disabled" | "local_gh_only" | (string & {});
 
 export interface PRAutoLink {
   active: boolean;

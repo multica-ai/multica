@@ -1322,7 +1322,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "Connect existing installation"
+    "connect_existing": "Connect existing installation",
+    "install_new": "Install on another account or organization"
   },
   "vcs": {
     "section_title": "Self-hosted Git",

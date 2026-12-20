@@ -11,6 +11,7 @@ const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockDeleteInstallation = vi.hoisted(() => vi.fn());
 const mockConnectGitHub = vi.hoisted(() => vi.fn());
 const mockConnectExistingGitHub = vi.hoisted(() => vi.fn());
+const mockConnectNewInstallGitHub = vi.hoisted(() => vi.fn());
 const mockInvalidate = vi.hoisted(() => vi.fn());
 
 const workspaceRef = vi.hoisted(() => ({
@@ -83,6 +84,7 @@ vi.mock("./use-connect-github", () => ({
     connecting: false,
     connect: mockConnectGitHub,
     connectExisting: mockConnectExistingGitHub,
+    connectNewInstall: mockConnectNewInstallGitHub,
     connectedInstallationID: "",
     reset: vi.fn(),
   }),
@@ -453,8 +455,23 @@ describe("CodeTab — pull requests", () => {
     expect(screen.queryByRole("button", { name: /Update permissions/i })).not.toBeInTheDocument();
   });
 
-  it("offers Connect existing installation from the GitHub actions menu even with zero connections", async () => {
+  it("offers Install on another account or organization in the menu when zero installations are connected", async () => {
     installationsRef.current = { installations: [], configured: true, can_manage: true };
+    const user = userEvent.setup();
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Connect existing installation" })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Install on another account or organization" }));
+
+    await waitFor(() => {
+      expect(mockConnectNewInstallGitHub).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("offers Connect existing installation in the menu once connected", async () => {
+    connect();
     const user = userEvent.setup();
 
     render(<CodeTab />, { wrapper: Wrapper });

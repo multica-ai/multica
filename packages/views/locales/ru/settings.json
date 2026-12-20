@@ -1342,7 +1342,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "Подключить существующую установку"
+    "connect_existing": "Подключить существующую установку",
+    "install_new": "Установить в другой аккаунт или организацию"
   },
   "vcs": {
     "section_title": "Git (self-hosted)",

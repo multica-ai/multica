@@ -83,7 +83,12 @@ export function CodeTab() {
   const flags = deriveGitHubSettings(workspace);
   const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
   const githubConnection = useConnectGitHub(wsId);
-  const { connecting, connect: handleConnect, connectExisting: handleConnectExisting } = githubConnection;
+  const {
+    connecting,
+    connect: handleConnect,
+    connectExisting: handleConnectExisting,
+    connectNewInstall: handleConnectNewInstall,
+  } = githubConnection;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   // Retain the last target while the dialog animates out.
   const [disconnectTarget, setDisconnectTarget] = useState<(typeof installations)[number] | null>(null);
@@ -221,8 +226,11 @@ export function CodeTab() {
                 {/* Always expose Pause/Resume GitHub features for workspace
                     admins — even with zero installations or without an App
                     configured — so local gh PR sync/polling can be paused too.
-                    Offer connecting an already-installed GitHub App (#6280)
-                    when the App is configured. */}
+                    When 0 installations are connected, the primary button
+                    already auto-detects existing installations (#6280), so the
+                    overflow menu offers a direct install path onto another
+                    account/organization; once connected, the menu offers
+                    binding another existing installation. */}
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
@@ -237,13 +245,23 @@ export function CodeTab() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-auto">
                     {configured ? (
-                      <DropdownMenuItem
-                        disabled={connecting}
-                        onClick={handleConnectExisting}
-                      >
-                        <Link2 />
-                        {t(($) => $.github.connect_existing)}
-                      </DropdownMenuItem>
+                      connected ? (
+                        <DropdownMenuItem
+                          disabled={connecting}
+                          onClick={handleConnectExisting}
+                        >
+                          <Link2 />
+                          {t(($) => $.github.connect_existing)}
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          disabled={connecting}
+                          onClick={handleConnectNewInstall}
+                        >
+                          <ExternalLink />
+                          {t(($) => $.github.install_new)}
+                        </DropdownMenuItem>
+                      )
                     ) : null}
                     <DropdownMenuItem
                       disabled={savingKey === "github_enabled"}

@@ -6367,11 +6367,13 @@ export class ApiClient {
   // GitHub integration
   async getGitHubConnectURL(
     workspaceId: string,
-    options?: { desktop?: boolean; mode?: "existing" },
+    options?: { desktop?: boolean; mode?: "existing" | "install" },
   ): Promise<GitHubConnectResponse> {
     const params = new URLSearchParams();
     if (options?.desktop) params.set("desktop", "1");
-    if (options?.mode === "existing") params.set("mode", "existing");
+    if (options?.mode === "existing" || options?.mode === "install") {
+      params.set("mode", options.mode);
+    }
     const qs = params.toString();
     const raw = await this.fetch<unknown>(
       `/api/workspaces/${workspaceId}/github/connect${qs ? `?${qs}` : ""}`,

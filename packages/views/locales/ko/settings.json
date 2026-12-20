@@ -1312,7 +1312,8 @@
       "checks": "Checks",
       "statuses": "Commit statuses"
     },
-    "connect_existing": "기존 설치 연결"
+    "connect_existing": "기존 설치 연결",
+    "install_new": "다른 계정 또는 조직에 설치"
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",
