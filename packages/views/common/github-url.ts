@@ -18,7 +18,7 @@ export function repoShortLabel(url: string): string {
   return path ? midTruncate(path) : url;
 }
 
-function repoPath(url: string): string | null {
+function repoPath(url: string, allowedHosts?: readonly string[]): string | null {
   let host: string;
   let segments: string[];
   let webPage = false;
@@ -47,6 +47,7 @@ function repoPath(url: string): string | null {
   }
 
   host = host.toLowerCase();
+  if (allowedHosts && !allowedHosts.includes(host)) return null;
   if (host === "github.com" || host === "www.github.com") {
     if (segments.length < 2) return null;
     segments = segments.slice(0, 2);
@@ -70,4 +71,15 @@ export function midTruncate(s: string, maxLen = 40): string {
   const tail = Math.floor((maxLen - 1) / 2);
   const head = maxLen - 1 - tail;
   return `${s.slice(0, head)}…${s.slice(-tail)}`;
+}
+
+export function githubRepoWebUrl(url: string): string | null {
+  const slug = repoPath(url.trim(), ["github.com", "www.github.com"]);
+  if (
+    !slug ||
+    !/^[a-z\d-]+\/[a-z\d_.-]+$/i.test(slug) ||
+    slug.endsWith("/.") ||
+    slug.endsWith("/..")
+  ) return null;
+  return `https://github.com/${slug}`;
 }
