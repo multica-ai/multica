@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
+import { ExternalLink, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -33,6 +33,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
 import { useT } from "../../i18n";
+import { openExternal } from "../../platform";
 import {
   SettingsCard,
   SettingsReadOnlyNotice,
@@ -247,35 +248,92 @@ export function CodeTab() {
               </span>
             ) : null}
           </SettingsRow>
-          {installations.map((installation) => (
-            <SettingsRow
-              key={installation.id}
-              className="pl-16"
-              label={
-                <span className="break-words">
-                  {t(($) => $.github.connected_to, { login: installation.account_login })}
-                </span>
-              }
-              description={installation.connected_by
+          {installations.map((installation) => {
+            const missingPermissions = installation.missing_permissions ?? [];
+            const hasMissingPermissions = missingPermissions.length > 0;
+            const permissionDetail = hasMissingPermissions
+              ? missingPermissions.length === 1 && missingPermissions[0] === "workflows"
+                ? t(($) => $.github.permissions_missing_workflows)
+                : t(($) => $.github.permissions_missing_list, {
+                    permissions: missingPermissions
+                      .map((perm) => {
+                        switch (perm) {
+                          case "contents":
+                            return t(($) => $.github.permission_labels.contents);
+                          case "pull_requests":
+                            return t(($) => $.github.permission_labels.pull_requests);
+                          case "workflows":
+                            return t(($) => $.github.permission_labels.workflows);
+                          case "actions":
+                            return t(($) => $.github.permission_labels.actions);
+                          case "issues":
+                            return t(($) => $.github.permission_labels.issues);
+                          case "checks":
+                            return t(($) => $.github.permission_labels.checks);
+                          case "statuses":
+                            return t(($) => $.github.permission_labels.statuses);
+                          default:
+                            return perm;
+                        }
+                      })
+                      .join(", "),
+                  })
+              : null;
+            const descriptionParts = [
+              installation.connected_by
                 ? t(($) => $.github.connected_by, { name: installation.connected_by })
-                : undefined}
-            >
-              {canManageGitHub ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t(($) => $.github.disconnect_account, { login: installation.account_login })}
-                  onClick={() => {
-                    setDisconnectTarget(installation);
-                    setDisconnectOpen(true);
-                  }}
-                >
-                  <Unplug />
-                  {t(($) => $.github.disconnect)}
-                </Button>
-              ) : null}
-            </SettingsRow>
-          ))}
+                : null,
+              permissionDetail,
+            ].filter(Boolean);
+
+            return (
+              <SettingsRow
+                key={installation.id}
+                className="pl-16"
+                label={
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="break-words">
+                      {t(($) => $.github.connected_to, { login: installation.account_login })}
+                    </span>
+                    {hasMissingPermissions ? (
+                      <span className="inline-flex items-center gap-1.5 text-caption font-normal text-muted-foreground">
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+                        {t(($) => $.github.permissions_update_needed)}
+                      </span>
+                    ) : null}
+                  </span>
+                }
+                description={descriptionParts.length > 0 ? descriptionParts.join(" · ") : undefined}
+              >
+                {canManageGitHub ? (
+                  <span className="flex items-center gap-1.5">
+                    {hasMissingPermissions && installation.permissions_url ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openExternal(installation.permissions_url!)}
+                      >
+                        {t(($) => $.github.permissions_update_action)}
+                        <ExternalLink className="text-muted-foreground" />
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t(($) => $.github.disconnect_account, { login: installation.account_login })}
+                      onClick={() => {
+                        setDisconnectTarget(installation);
+                        setDisconnectOpen(true);
+                      }}
+                    >
+                      <Unplug />
+                      {t(($) => $.github.disconnect)}
+                    </Button>
+                  </span>
+                ) : null}
+              </SettingsRow>
+            );
+          })}
           {vcsAvailable ? <VCSConnectionRows /> : null}
         </SettingsCard>
       </SettingsSection>

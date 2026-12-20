@@ -55,6 +55,12 @@ export interface GitHubInstallation {
    * Optional because older backends and minimum-visibility deployments may
    * omit it; the UI renders the "connected by" line only when present. */
   connected_by?: string;
+  /** Canonical GitHub App permission names missing or below the recommended
+   * level for the workspace's active Git identity mode. Omitted when complete. */
+  missing_permissions?: string[];
+  /** Direct GitHub settings URL to review/approve missing permissions.
+   * Admin-only and omitted when `missing_permissions` is empty. */
+  permissions_url?: string;
 }
 
 /** Why a PR is on an issue: linked by hand, or matched in its title / branch.

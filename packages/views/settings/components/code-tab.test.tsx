@@ -26,7 +26,13 @@ const roleRef = vi.hoisted(() => ({
 }));
 const installationsRef = vi.hoisted(() => ({
   current: {
-    installations: [] as { id: string; account_login: string; connected_by?: string }[],
+    installations: [] as {
+      id: string;
+      account_login: string;
+      connected_by?: string;
+      missing_permissions?: string[];
+      permissions_url?: string;
+    }[],
     configured: true,
     can_manage: true as boolean,
   },
@@ -389,5 +395,53 @@ describe("CodeTab — pull requests", () => {
 
     expect(screen.getByRole("radio", { name: /Managed Bot identity/i })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Runtime host Git identity/i })).toBeDisabled();
+  });
+
+  it("shows conditional permission update notice only for installations missing permissions", () => {
+    installationsRef.current = {
+      installations: [
+        {
+          id: "inst-1",
+          account_login: "multica-ai",
+          connected_by: "Jiayuan",
+          missing_permissions: ["workflows"],
+          permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+        },
+        {
+          id: "inst-2",
+          account_login: "forrestchang",
+          connected_by: "Jiayuan",
+        },
+      ],
+      configured: true,
+      can_manage: true,
+    };
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(screen.getAllByText(/Permissions update needed/i)).toHaveLength(1);
+    expect(screen.getByText(/Missing CI workflow permission/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Update permissions/i })).toBeInTheDocument();
+  });
+
+  it("hides the Update permissions button when the caller cannot manage GitHub", () => {
+    roleRef.current = "member";
+    installationsRef.current = {
+      installations: [
+        {
+          id: "inst-1",
+          account_login: "multica-ai",
+          missing_permissions: ["contents", "workflows"],
+          permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+        },
+      ],
+      configured: true,
+      can_manage: false,
+    };
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(screen.getByText(/Missing permissions: Contents, Workflows/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update permissions/i })).not.toBeInTheDocument();
   });
 });
