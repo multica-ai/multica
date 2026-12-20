@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCreateQuickAction } from "@multica/core/quick-actions";
-import type { QuickAction, QuickActionAssigneeType, QuickActionVisibility, UpdateQuickActionRequest } from "@multica/core/types";
+import type { QuickAction, QuickActionAssigneeType, QuickActionVisibility } from "@multica/core/types";
 import { findQuickActionTemplateToken } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -46,31 +46,6 @@ function toFormState(action: QuickAction): FormState {
   };
 }
 
-/**
- * The PATCH body for an edit: only the fields the author changed relative to
- * the action the editor opened with. Sending the whole form would write back
- * every untouched field from that snapshot, so a second editor opened before
- * an earlier save refreshed the list would silently revert the earlier save.
- */
-export function quickActionUpdateFromForm(
-  action: QuickAction,
-  form: FormState,
-): UpdateQuickActionRequest {
-  const opened = toFormState(action);
-  const update: UpdateQuickActionRequest = {};
-  if (form.name !== opened.name) update.name = form.name;
-  if (form.description !== opened.description) update.description = form.description;
-  if (form.prompt !== opened.prompt) update.prompt = form.prompt;
-  if (form.visibility !== opened.visibility) update.visibility = form.visibility;
-  // assignee_type and assignee_id move together on the server.
-  const assigneeType = form.assigneeId ? form.assigneeType : "";
-  if (assigneeType !== action.assignee_type || form.assigneeId !== action.assignee_id) {
-    update.assignee_type = assigneeType;
-    update.assignee_id = form.assigneeId;
-  }
-  return update;
-}
-
 export function QuickActionDialog({
   open,
   action,
@@ -87,15 +62,29 @@ export function QuickActionDialog({
   const canPublish = role === "owner" || role === "admin";
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // Each opening of the editor is a session; a save only closes or unlocks
+  // the session that submitted it, so a slow earlier save cannot close a
+  // newer draft.
+  const sessionCounter = useRef(0);
   const dialogSession = useRef(0);
+  // An edit whose save is still in flight. Reopening that same action joins
+  // the pending session instead of starting a fresh one: the reopened form
+  // holds the pre-save snapshot, so saving it again would write those old
+  // values back over the earlier save.
+  const pendingEdit = useRef<{ actionId: string; session: number } | null>(null);
 
   useEffect(() => {
-    dialogSession.current += 1;
-    if (open) {
-      setForm(action ? toFormState(action) : EMPTY_FORM);
+    if (!open) return;
+    const pending = pendingEdit.current;
+    if (action && pending?.actionId === action.id) {
+      dialogSession.current = pending.session;
+      setSaving(true);
+    } else {
+      dialogSession.current = ++sessionCounter.current;
       setSaving(false);
     }
-    return () => { dialogSession.current += 1; };
+    setForm(action ? toFormState(action) : EMPTY_FORM);
+    return () => { dialogSession.current = ++sessionCounter.current; };
   }, [open, action]);
 
   // Mirror the server's rejection inline so the author sees it while typing
@@ -111,6 +100,7 @@ export function QuickActionDialog({
   const handleSubmit = async () => {
     if (!canSave) return;
     const session = dialogSession.current;
+    if (action) pendingEdit.current = { actionId: action.id, session };
     setSaving(true);
     try {
       await onSubmit(form);
@@ -118,6 +108,7 @@ export function QuickActionDialog({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
+      if (pendingEdit.current?.session === session) pendingEdit.current = null;
       if (session === dialogSession.current) setSaving(false);
     }
   };

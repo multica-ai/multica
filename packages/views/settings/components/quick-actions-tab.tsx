@@ -30,10 +30,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Input } from "@multica/ui/components/ui/input";
-import {
-  QuickActionDialog,
-  quickActionUpdateFromForm,
-} from "../../quick-actions/components/quick-action-dialog";
+import { QuickActionDialog } from "../../quick-actions/components/quick-action-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -355,10 +352,15 @@ export function QuickActionsTab() {
         }}
         onSubmit={async (form) => {
           if (editing) {
-            const update = quickActionUpdateFromForm(editing, form);
-            if (Object.keys(update).length > 0) {
-              await updateMutation.mutateAsync({ id: editing.id, ...update });
-            }
+            await updateMutation.mutateAsync({
+              id: editing.id,
+              name: form.name,
+              description: form.description,
+              assignee_type: form.assigneeId ? form.assigneeType : "",
+              assignee_id: form.assigneeId,
+              prompt: form.prompt,
+              visibility: form.visibility,
+            });
           } else {
             await createMutation.mutateAsync({
               name: form.name,

@@ -30,9 +30,6 @@ export function useUpdateQuickAction() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    // Updates run one at a time, in submission order: a later edit of the
-    // same action must not be overtaken by an earlier request still in flight.
-    scope: { id: `quick-action-update:${wsId}` },
     mutationFn: ({ id, ...data }: { id: string } & UpdateQuickActionRequest) =>
       api.updateQuickAction(id, data),
     onSettled: () => {

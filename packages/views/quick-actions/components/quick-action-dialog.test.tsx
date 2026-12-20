@@ -9,7 +9,7 @@ vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: s
 vi.mock("@multica/core/quick-actions", () => ({ useCreateQuickAction: () => ({ mutateAsync: state.create }) }));
 vi.mock("../../autopilots/components/pickers/agent-picker", () => ({ AgentPicker: () => null }));
 import type { QuickAction } from "@multica/core/types";
-import { CreateQuickActionDialog, QuickActionDialog, quickActionUpdateFromForm } from "./quick-action-dialog";
+import { CreateQuickActionDialog, QuickActionDialog } from "./quick-action-dialog";
 
 describe("shared quick action creation", () => {
   beforeEach(() => { state.role = "member"; state.create.mockReset(); state.create.mockResolvedValue({}); });
@@ -68,6 +68,71 @@ describe("shared quick action creation", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await act(async () => { second.resolve(); await second.promise; });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  const savedAction: QuickAction = {
+    id: "qa-1", workspace_id: "ws-1", name: "Review", description: "",
+    assignee_type: "", assignee_id: "", prompt: "Prompt A", visibility: "private",
+    status: "active", created_by_id: "user-1", created_at: "", updated_at: "",
+    last_used_at: null, use_count: 0, target_name: "", target_public: false, target_missing: false,
+  };
+  const otherAction: QuickAction = { ...savedAction, id: "qa-2", name: "Other", prompt: "Other prompt" };
+
+  function ReopeningEditor({ submit }: { submit: (form: unknown) => Promise<void> }) {
+    const [editing, setEditing] = useState<QuickAction | null>(savedAction);
+    return <>
+      <button onClick={() => setEditing(savedAction)}>Edit first</button>
+      <button onClick={() => setEditing(otherAction)}>Edit second</button>
+      <QuickActionDialog open={editing !== null} action={editing} onOpenChange={(open) => { if (!open) setEditing(null); }} onSubmit={submit} />
+    </>;
+  }
+
+  it("keeps a reopened edit of the same action locked until its earlier save finishes", async () => {
+    // The list still holds the pre-save snapshot, so a second save from the
+    // reopened editor would write Prompt A back over the earlier save.
+    const first = deferred();
+    const submit = vi.fn().mockReturnValueOnce(first.promise);
+    renderWithI18n(<ReopeningEditor submit={submit} />);
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Prompt B" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit first" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    await act(async () => { first.resolve(); await first.promise; });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("lets another action save while an earlier edit is still pending", async () => {
+    const first = deferred();
+    const submit = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
+    renderWithI18n(<ReopeningEditor submit={submit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit second" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("Other");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other renamed" } });
+
+    await act(async () => { first.resolve(); await first.promise; });
+    expect(screen.getByLabelText("Name")).toHaveValue("Other renamed");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Other renamed" }));
+  });
+
+  it("unlocks the same action once its earlier save has settled", async () => {
+    const first = deferred();
+    const submit = vi.fn().mockReturnValueOnce(first.promise);
+    renderWithI18n(<ReopeningEditor submit={submit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => { first.resolve(); await first.promise; });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit first" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("does not close another host dialog after its own unmount", async () => {
@@ -146,33 +211,4 @@ describe("shared quick action creation", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
-  describe("edit payload", () => {
-    const opened: QuickAction = {
-      id: "qa-1", workspace_id: "ws-1", name: "Review", description: "",
-      assignee_type: "agent", assignee_id: "agent-1", prompt: "Prompt A", visibility: "private",
-      status: "active", created_by_id: "user-1", created_at: "", updated_at: "",
-      last_used_at: null, use_count: 0, target_name: "", target_public: false, target_missing: false,
-    };
-    const form = {
-      name: "Review", description: "", assigneeType: "agent" as const, assigneeId: "agent-1",
-      prompt: "Prompt A", visibility: "private" as const,
-    };
-
-    it("sends only the renamed field so a stale snapshot cannot revert an earlier save", () => {
-      // The editor reopened before the earlier Prompt A -> B save refreshed the
-      // list, so its snapshot still says Prompt A. Renaming must not resend it.
-      expect(quickActionUpdateFromForm(opened, { ...form, name: "Renamed" })).toEqual({ name: "Renamed" });
-    });
-
-    it("sends nothing for an unchanged form", () => {
-      expect(quickActionUpdateFromForm(opened, form)).toEqual({});
-    });
-
-    it("keeps the assignee type and id together", () => {
-      expect(quickActionUpdateFromForm(opened, { ...form, assigneeType: "squad", assigneeId: "squad-1" }))
-        .toEqual({ assignee_type: "squad", assignee_id: "squad-1" });
-      expect(quickActionUpdateFromForm(opened, { ...form, assigneeId: "" }))
-        .toEqual({ assignee_type: "", assignee_id: "" });
-    });
-  });
 });
