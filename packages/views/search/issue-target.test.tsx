@@ -6,7 +6,7 @@ import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Issue } from "@multica/core/types";
 import { RESOURCES } from "../locales";
-import { useIssueTargetWriter } from "./issue-target";
+import { issueTargetFromContexts, useIssueTargetWriter } from "./issue-target";
 import type { IssueTarget } from "./types";
 
 const { mockUpdateIssue, mockToast, mockOpenModal } = vi.hoisted(() => ({
@@ -60,6 +60,32 @@ function renderWriter(target: IssueTarget) {
   return renderHook(() => useIssueTargetWriter(target), { wrapper });
 }
 
+describe("issueTargetFromContexts", () => {
+  const other = { ...issue, id: "issue-2", identifier: "MUL-2" } as Issue;
+  const clearSelection = () => {};
+
+  it("takes the newest issue or selection", () => {
+    expect(issueTargetFromContexts([{ kind: "issue", issue: other }, { kind: "issue", issue }])).toEqual({
+      kind: "single",
+      issue: other,
+    });
+    expect(
+      issueTargetFromContexts([{ kind: "issues", issues: [issue, other], clearSelection }, { kind: "issue", issue }]),
+    ).toEqual({ kind: "batch", issues: [issue, other], clearSelection });
+  });
+
+  it("puts a list cursor behind a selection or a peeked issue, even a later one", () => {
+    const cursor = { kind: "issue", issue: other, cursor: true } as const;
+    expect(issueTargetFromContexts([cursor, { kind: "issue", issue }])).toEqual({ kind: "single", issue });
+    expect(issueTargetFromContexts([cursor, { kind: "issues", issues: [issue], clearSelection }])).toEqual({
+      kind: "batch",
+      issues: [issue],
+      clearSelection,
+    });
+    expect(issueTargetFromContexts([cursor])).toEqual({ kind: "single", issue: other });
+  });
+});
+
 describe("useIssueTargetWriter", () => {
   beforeEach(() => {
     mockUpdateIssue.mockReset();
@@ -92,5 +118,39 @@ describe("useIssueTargetWriter", () => {
       expect.objectContaining({ issueIds: ["issue-1"], assigneeType: "agent", assigneeId: "agent-1" }),
     );
     expect(mockUpdateIssue).not.toHaveBeenCalled();
+  });
+
+  it("uses assign-parked mode for a single-selected parked issue in batch mode", () => {
+    const parked = { ...issue, status: "backlog" } as Issue;
+    const { result } = renderWriter({ kind: "batch", issues: [parked], clearSelection: () => {} });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).toHaveBeenCalledWith(
+      "issue-run-confirm",
+      expect.objectContaining({
+        issueIds: ["issue-1"],
+        mode: "assign-parked",
+        status: "backlog",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      }),
+    );
+  });
+
+  it("applies directly without confirming when assigning on a terminal issue", async () => {
+    mockUpdateIssue.mockResolvedValue({ ...issue, status: "done" });
+    const terminal = { ...issue, status: "done" } as Issue;
+    const { result } = renderWriter({ kind: "single", issue: terminal });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mockUpdateIssue).toHaveBeenCalledWith("issue-1", {
+        assignee_type: "agent",
+        assignee_id: "agent-1",
+      }),
+    );
   });
 });

@@ -88,6 +88,7 @@ function AgentChannelContact({
 
 export function AgentChannelsSection({ agent }: { agent: Agent }) {
   const { t } = useT("settings");
+  const { t: tAgents } = useT("agents");
   const { queries, connections, canManage, available, isAdmin } =
     useMessagingChannels();
   const [open, setOpen] = useState(false);
@@ -96,6 +97,9 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
   const view = searchParams.get("view") ?? searchParams.get("tab");
   const installed = connections.filter(
     (entry) => entry.installation.agent_id === agent.id,
+  );
+  const weixinExpired = queries.weixin.data?.installations.some(
+    (entry) => entry.agent_id === agent.id && entry.status === "expired",
   );
   const canAdd =
     !agent.archived_at &&
@@ -106,7 +110,7 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
         !installed.some((entry) => entry.channel === id),
     );
   const failed = CHANNEL_INTEGRATIONS.filter((id) => queries[id].isError);
-  const visible = installed.length > 0 || canAdd || failed.length > 0;
+  const visible = installed.length > 0 || canAdd || failed.length > 0 || weixinExpired;
   useEffect(() => {
     if (visible && (view === "channels" || view === "integrations"))
       sectionRef.current?.scrollIntoView({ block: "start" });
@@ -125,11 +129,16 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
         action={
           canAdd ? (
             <ObjectSectionAction icon={Plus} onClick={() => setOpen(true)}>
-              {t(($) => $.channels.add)}
+              {tAgents(($) => $.sections.add)}
             </ObjectSectionAction>
           ) : undefined
         }
       >
+        {weixinExpired && (
+          <p role="status" className="mb-2 text-caption text-destructive">
+            {t(($) => $.weixin.authorization_expired)}
+          </p>
+        )}
         {installed.length ? (
           <div className="divide-y rounded-lg border">
             {installed.map((connection) => (
@@ -141,11 +150,10 @@ export function AgentChannelsSection({ agent }: { agent: Agent }) {
               />
             ))}
           </div>
-        ) : canAdd ? (
-          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            <Plus />
-            {t(($) => $.channels.add)}
-          </Button>
+        ) : failed.length === 0 ? (
+          <p className="text-body text-muted-foreground">
+            {t(($) => $.channels.empty)}
+          </p>
         ) : null}
         {failed.map((id) => (
           <div

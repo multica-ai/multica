@@ -344,7 +344,7 @@ function StepperIndicator({
   )
 }
 
-function StepperSeparator({ className }: React.ComponentProps<"div">) {
+function StepperSeparator({ className, children }: React.ComponentProps<"div">) {
   const { state } = useStepItem()
 
   return (
@@ -355,7 +355,9 @@ function StepperSeparator({ className }: React.ComponentProps<"div">) {
         "bg-muted rounded-sm m-0.5 group-data-[orientation=horizontal]/stepper-nav:h-0.5 group-data-[orientation=horizontal]/stepper-nav:flex-1 group-data-[orientation=vertical]/stepper-nav:h-12 group-data-[orientation=vertical]/stepper-nav:w-0.5",
         className
       )}
-    />
+    >
+      {children}
+    </div>
   )
 }
 

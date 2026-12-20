@@ -19,11 +19,13 @@ import type {
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { availabilityConfig } from "../agents/presence";
-import { StatusIcon } from "../issues/components";
+import { StatusIcon } from "../issues/components/status-icon";
 import { ProjectIcon } from "../projects/components/project-icon";
+import { ArchivedProjectTag } from "../projects/components/project-archive";
 import { useProjectStatusLabels } from "../projects/components/labels";
 import { useT } from "../i18n";
 import { HighlightText } from "./highlight-text";
+import { stripMentionMarkdown } from "../issues/utils/strip-mention-markdown";
 import { ROW_CLASS, RowHint } from "./rows";
 
 function IssueAssigneeAvatar({
@@ -77,6 +79,7 @@ export function ProjectResultRow({
         <span className="min-w-0 flex-1 truncate">
           <HighlightText text={project.title} query={query} />
         </span>
+        {project.archived_at && <ArchivedProjectTag />}
         <span
           className={`shrink-0 text-caption ${PROJECT_STATUS_CONFIG[status]?.color ?? "text-muted-foreground"}`}
         >
@@ -87,7 +90,7 @@ export function ProjectResultRow({
       {project.match_source === "description" && project.matched_snippet && (
         <div className={SNIPPET_CLASS}>
           <span className="truncate text-caption text-muted-foreground">
-            <HighlightText text={project.matched_snippet} query={query} />
+            <HighlightText text={stripMentionMarkdown(project.matched_snippet)} query={query} />
           </span>
         </div>
       )}
@@ -120,6 +123,8 @@ export function IssueResultRow({
     <CommandPrimitive.Item
       data-mc="palette-item"
       data-type="issue"
+      data-prefetch-issue-id={issue.id}
+      data-prefetch-issue-identifier={issue.identifier}
       value={value ?? issue.id}
       disabled={disabled}
       onSelect={onSelect}
@@ -144,7 +149,7 @@ export function IssueResultRow({
         <div className={SNIPPET_CLASS}>
           <FileText className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
           <span className="truncate text-caption text-muted-foreground">
-            <HighlightText text={descriptionSnippet} query={query} />
+            <HighlightText text={stripMentionMarkdown(descriptionSnippet)} query={query} />
           </span>
         </div>
       )}
@@ -152,7 +157,7 @@ export function IssueResultRow({
         <div className={SNIPPET_CLASS}>
           <MessageSquare className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
           <span className="truncate text-caption text-muted-foreground">
-            <HighlightText text={commentSnippet} query={query} />
+            <HighlightText text={stripMentionMarkdown(commentSnippet)} query={query} />
           </span>
         </div>
       )}
@@ -246,6 +251,7 @@ export function ObjectRow({
   typeLabel,
   onSelect,
   disabled,
+  prefetchDocId,
 }: {
   value: string;
   icon: ReactNode;
@@ -255,11 +261,14 @@ export function ObjectRow({
   typeLabel?: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** Enables debounced doc prefetch while this row is highlighted in ⌘K. */
+  prefetchDocId?: string;
 }) {
   return (
     <CommandPrimitive.Item
       data-mc="palette-item"
       data-type="object"
+      data-prefetch-doc-id={prefetchDocId}
       value={value}
       disabled={disabled}
       onSelect={onSelect}

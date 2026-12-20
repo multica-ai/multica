@@ -15,6 +15,8 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
     statuses: [],
     activeStatuses: [],
     categoryOf: (key: string) => key,
+    colorOf: () => null,
+    iconOf: () => null,
     labelOf: (key: string) => key,
     entryOf: () => undefined,
     inCategory: () => [],
@@ -22,7 +24,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   }),
 }));
 
-vi.mock("../../issues/components", () => ({ StatusIcon: () => null }));
+vi.mock("../../issues/components/status-icon", () => ({ StatusIcon: () => null }));
 vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
   IssueAgentActivityIndicator: () => null,
 }));
@@ -156,6 +158,63 @@ describe("inbox row context menu", () => {
     fireEvent.click(await screen.findByText("Archive"));
 
     expect(onAction).toHaveBeenCalledWith("inbox-3");
+  });
+
+  it("offers mark as done & archive on rows the page accepts", async () => {
+    const onMarkDone = vi.fn();
+    const { row } = renderRow({
+      entry: item({ id: "inbox-5", issue_status: "in_review" }),
+      actions: { onMarkDone, canMarkDone: () => true },
+    });
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByText("Mark as done & archive"));
+
+    expect(onMarkDone).toHaveBeenCalledWith("inbox-5");
+  });
+
+  it("omits mark as done & archive when ineligible or in the archived view", async () => {
+    const { row } = renderRow({
+      entry: item({ archived: true }),
+      view: "archived",
+      actions: { onMarkDone: vi.fn(), canMarkDone: () => true },
+    });
+    fireEvent.contextMenu(row);
+    expect(await screen.findByText("Unarchive")).toBeInTheDocument();
+    expect(screen.queryByText("Mark as done & archive")).toBeNull();
+  });
+
+  it("offers unsubscribe & archive on rows the page accepts", async () => {
+    const onUnsubscribeArchive = vi.fn();
+    const { row } = renderRow({
+      entry: item({ id: "inbox-4" }),
+      actions: { onUnsubscribeArchive, canUnsubscribe: () => true },
+    });
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByText("Unsubscribe & archive"));
+
+    expect(onUnsubscribeArchive).toHaveBeenCalledWith("inbox-4");
+  });
+
+  it("omits unsubscribe & archive on the viewer's own issues", async () => {
+    const { row } = renderRow({
+      actions: { onUnsubscribeArchive: vi.fn(), canUnsubscribe: () => false },
+    });
+    fireEvent.contextMenu(row);
+    expect(await screen.findByText("Archive")).toBeInTheDocument();
+    expect(screen.queryByText("Unsubscribe & archive")).toBeNull();
+  });
+
+  it("omits unsubscribe & archive in the archived view", async () => {
+    const { row } = renderRow({
+      entry: item({ archived: true }),
+      view: "archived",
+      actions: { onUnsubscribeArchive: vi.fn(), canUnsubscribe: () => true },
+    });
+    fireEvent.contextMenu(row);
+    expect(await screen.findByText("Unarchive")).toBeInTheDocument();
+    expect(screen.queryByText("Unsubscribe & archive")).toBeNull();
   });
 
   it("drops the read toggle in the archived view and offers unarchive", async () => {

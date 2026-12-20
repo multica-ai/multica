@@ -27,6 +27,10 @@ other work — you agree to condition 2 of the [Multica License](LICENSE):
 - the producer can adjust the Multica License to be more strict or relaxed
   as deemed necessary.
 
+Contributions to `server/ee/` and `packages/ee/` are not covered by the
+Multica License. They are submitted under the contribution terms in the
+LICENSE file of that directory.
+
 See the [LICENSE](LICENSE) file for the full terms.
 
 ## Opening an Issue
@@ -63,12 +67,67 @@ Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these five sections
    show the after state. If there is no UI or interaction impact, write "N/A"
    and explain why.
 
-End the description with `Closes #<issue>` when the PR resolves an issue.
+End the description with `Closes #<issue>` when the PR resolves an issue, and
+add `Supersedes #<pr>` when replacing an existing PR. Credit co-authors in a Git
+commit on the PR branch (see [Crediting Co-Authors](#crediting-co-authors)), not
+only in the PR description. Report security vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md), not in a pull request or issue.
 
 **UI or interaction PRs without screenshots or a recording are rejected by
 default.** Reviewers should request changes or close the PR until one is
 provided. PRs
 missing the problem, goal, or high-level proposal are also not ready for review.
+
+Do not add or translate docs in `apps/docs/content/docs/` or root `README*.md`
+for features gated behind a default-off flag in
+`server/internal/featureflags/keys.go` (permanently enabled compat keys do not
+count); note why docs were skipped in the PR description instead. When a PR
+flips a flag to default-on or removes it for general availability, add the docs
+across all locales in the same PR.
+
+### Crediting Co-Authors
+
+When replacing a community PR with a different implementation, or building on a
+contributor's detailed issue report or reproduction, credit the contributor with
+a `Co-authored-by:` trailer on at least one Git commit in the PR branch.
+
+- **Put `Co-authored-by:` in a branch commit, not only in the PR description.**
+  This repository uses squash merges whose body defaults to the PR description.
+  Whenever any branch commit carries a `Co-authored-by:` trailer (for example,
+  the trailer added automatically by Multica's `prepare-commit-msg` hook),
+  GitHub appends a `---------` separator and the branch trailers after the PR
+  description. Trailers written only in the PR description end up above
+  `---------` (or above bot-appended footers) and are ignored by GitHub.
+- **Always use GitHub's ID-based noreply address**
+  (`<id>+<login>@users.noreply.github.com`) rather than a personal, corporate,
+  or commit-history email address. It avoids writing private email addresses
+  into permanent Git history and works across all GitHub user accounts
+  (including pre-2017 accounts and users with email privacy enabled). Skip bots
+  and deleted `ghost` accounts.
+- **Generate or apply trailers with `scripts/co-author`** (requires Node.js 22+
+  and `gh`):
+
+```bash
+# Print a privacy-safe trailer from a PR/issue URL, number, or @username
+scripts/co-author https://github.com/multica-ai/multica/pull/4362
+scripts/co-author --repo multica-ai/multica 4362 @octocat
+
+# Pass directly to git commit
+git commit -m "fix(lark): ..." --trailer "$(scripts/co-author 4362)"
+
+# Or append missing co-author trailers to HEAD without committing staged files
+scripts/co-author --amend 4362
+```
+
+- **Preserve trailers when squash-merging.** Run `gh pr merge --squash` without
+  `-b`/`--body` so GitHub automatically gathers every `Co-authored-by:` trailer
+  from the branch's commits. If you pass a custom `-b`/`--body`, GitHub does not
+  auto-append branch trailers, so keep every `Co-authored-by:` line at the very
+  end of the custom body.
+- **Close the superseded PR or issue cleanly.** Reference `Supersedes #<pr>` /
+  `Closes #<issue>` in the new PR description, and leave a brief note on the
+  closed PR or issue linking the replacement PR and noting that the author was
+  credited as a co-author.
 
 ### Screenshots and Recordings
 
@@ -216,6 +275,15 @@ inspect its output and read back the exact comment before retrying. A partial
 upload can still post the comment with the successful attachments. Reuse those
 URLs and attach only missing files in a new comment on the same evidence issue.
 
+### Changing Workflow Actions
+
+`.github/workflows/actions.lock` records the commit each action used by the
+workflows resolves to. After adding, removing or bumping a `uses:` line, run
+`gh actions-lock` at the repository root and commit the updated lockfile with
+the change. It is a GitHub CLI extension: install it once with
+`gh extension install github/gh-actions-lock`, see GitHub's guide to
+[locking workflow dependencies](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies).
+
 ## Development Model
 
 Local development uses one shared PostgreSQL container and one database per checkout.
@@ -337,17 +405,21 @@ An environment is the database, ports, CLI profile and processes that belong to
 one checkout. It is a named object: it can be listed, inspected and deleted.
 
 ```bash
-make up                      # start this checkout's environment (api + web)
-make up C=api,web,daemon     # choose the components
+make up                      # start this checkout's environment (api + collab + web)
+make up C=api,collab,web,daemon  # choose the components
 make status                  # what is running, and whether it is yours
 make list                    # every environment on this machine
 make down                    # stop the processes, keep the data
+make down C=daemon           # stop only the listed components
 make destroy                 # stop, then drop the database and free the slot
 make gc                      # collect expired environments or ones whose checkout is gone
 ```
 
-Components are `api` (Go backend), `web` (Next.js), `daemon` (agent daemon) and
-`desktop` (Electron). Selecting any of them implies `api`. `make up` is
+Components are `api` (Go backend), `collab` (live doc co-editing), `web`
+(Next.js), `daemon` (agent daemon) and `desktop` (Electron). Selecting any of
+them implies `api`. `collab` gets its own port and a secret generated for the
+environment, and the API is wired to it only while it runs, so leaving it out
+(`make up C=api,web`) just turns docs back to saving through the API. `make up` is
 idempotent: re-running it against a live environment reuses the database, the
 profile and any component already healthy.
 
@@ -371,7 +443,9 @@ Three properties are worth knowing because the old flow lacked them:
 - **Temporary environments have a best-effort fallback.** `make up
   ARGS=--ephemeral` records a 24-hour TTL. The next `make up` automatically
   collects expired and directory-less environments; `make gc` runs the same
-  collection explicitly.
+  collection explicitly. Use `make up ARGS="--ttl 48"` to renew a checkout
+  whose environment is still registered, even after expiry. The command keeps
+  that environment's data and gives it a new 48-hour TTL.
 
 Run any command inside an environment's variables without repeating them:
 
@@ -467,10 +541,24 @@ make check-worktree   # verify
 
 ### Git Identity in Managed Task Checkouts
 
-`multica repo checkout` uses the user's system/global Git identity, including
-conditional includes evaluated in the checkout. Agent names determine branch
-names, not commit authors. The optional `Co-authored-by` trailer is independent
-of author and committer identity.
+The workspace's **Agent Git identity** setting under **Settings → Code**
+determines how `multica repo checkout` configures commits.
+
+#### Managed Bot identity
+
+For repositories covered by the workspace's GitHub App, the daemon sets
+`<agent name> (Multica)` as the author and the GitHub App bot as the committer.
+The checkout's credential helper obtains a short-lived repository token for
+pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
+enabled, Multica credits the person who triggered the run when their Git
+identity is configured under **Settings → Profile**.
+
+#### Runtime host Git identity
+
+In this mode, `multica repo checkout` uses the runtime user's system or global
+Git identity, including conditional includes evaluated in the checkout.
+The optional `Co-authored-by` trailer is independent of author and committer
+identity.
 
 Linked worktrees mask the shared cache's `user`, `author`, and `committer`
 name/email settings with private defaults in `multica-identity.config`, included
@@ -591,6 +679,14 @@ make migrate-down
 ```
 
 These generic targets require a valid env file in the current directory.
+
+`make test` prepares and migrates the database before running the Go tests. In a worktree without `.env`, `make` automatically selects `.env.worktree`; you can also select it explicitly with `make test ENV_FILE=.env.worktree`.
+
+Before `make test`, `make check`, or `make check-worktree`, stop any development API using the same database so its background workers cannot pick up test jobs. Use the stop command that matches how you started it:
+
+- `make up` → `make down C=api`.
+- `make start` / `make dev` → `make stop`; `make start-worktree` → `make stop-worktree`.
+- `make server` → press Ctrl-C in its terminal.
 
 ### Dev Toolbar
 
@@ -737,7 +833,7 @@ fixtures:
 
 ```bash
 make up C=api,web ARGS="--ephemeral"
-make env-exec ARGS="-- node scripts/dev-fixtures.mjs all"      # or: chat builder issue, --json
+make env-exec ARGS="-- node scripts/dev-fixtures.mjs all"      # or: chat builder issue task sidebar guest, --json
 make destroy ARGS="--yes"
 ```
 
@@ -747,6 +843,57 @@ with a wide description and a comment with a diff. The script registers a
 fixture runtime with the profile token and completes each task with canned
 Markdown through the daemon API, so it also works inside a daemon-managed task.
 It prints the URL of everything it created and exits.
+
+`sidebar` makes the Work panel look used, for sidebar mocks and screenshots. It
+creates 11 issues across three projects, pins three of them and the Desktop 2.0
+project, and adds two saved views. Three agents (Atlas, Nova and Sage) then
+comment, mention, assign, change dates and priorities, and react through their
+own task tokens, so every inbox row comes from the server's notification
+listeners: 11 notified issues, 6 of them unread, enough for "Show 6 more". The
+notifications are then backdated with `psql` to read from minutes to days old;
+without `psql` they keep their real times. `all` leaves `sidebar` out. Running
+it again adds new issues and notifications and reuses the agents, projects and
+views.
+
+`guest` is for checking a change as a guest. It signs `guest@localhost` in
+with the dev verification code, invites it as a guest of three projects and
+accepts: Client portal (visible to the workspace), Client contracts (private)
+and Client portal v1 (archived), each with an issue. The guest sees those and
+nothing else; the Internal planning project and its issue stay hidden from it.
+In Client portal, `dev@localhost` mentions the guest on one issue, replies to
+the guest's comment on its sub-issue and assigns it a third, which leaves three
+unread issues in the guest's Inbox. `--json` prints `guest_token` and
+`guest_user_id` with the project and issue URLs; set the token as
+`multica_token` to open the app as the guest. The token is kept in the
+environment's profile directory, so running it again signs in only when that
+token stopped working, keeps the membership and adds new issues and
+notifications. `--guest-email` signs in someone else as the guest, which is
+how `e2e/guest.spec.ts` gets a fresh guest on every run. `all` leaves `guest`
+out.
+
+`task` is for UI and CLI work that needs an agent mid-run: agent status,
+the issue's execution log, Working / Idle filters, task panels. It assigns a new
+issue to the `Fixture Worker` agent, claims and starts the task, writes a few
+execution log entries and moves the issue to In Progress, then leaves the task
+running. `--queued` adds a second task queued behind it on the same issue.
+With `--json` it also prints `task_id`, `agent_id` and the task's `mat_`
+`auth_token`, which is what the CLI needs to run as that agent inside a task
+checkout:
+
+```bash
+make env-exec ARGS="-- node scripts/dev-fixtures.mjs task --queued --json"
+make env-exec ARGS="-- node scripts/dev-fixtures.mjs task --hold"   # Ctrl-C to stop
+```
+
+Nothing heartbeats for the fixture runtime by default, so it shows offline
+about 150 seconds after the run. The held tasks are unaffected: the server
+fails them only once the runtime has been silent for its reconnect grace
+(`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 hours by default), and an API restart does
+not touch them. When a screenshot needs the runtime or agent shown online, add
+`--hold`: the script then keeps heartbeating until Ctrl-C instead of exiting. A
+new environment, or `make destroy`, drops every held task with its database;
+run `task` again there. The fixture runtime reports the checkout's
+`git describe` version as its CLI version.
 
 ### Desktop
 

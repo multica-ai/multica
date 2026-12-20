@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -566,7 +567,7 @@ func TestStatusChangeHandsOffOnDefaultProject(t *testing.T) {
 		t.Fatalf("handoff note = %q, want none: the brief rides the claim", tasks[0].HandoffNote.String)
 	}
 	brief := claimBriefForTest(t, issueID, tasks[0])
-	for _, want := range []string{"Implement it and open a PR.", "This project's workflow — Default (Workflow handoff project)", "Step done      → multica issue status"} {
+	for _, want := range []string{"Implement it and open a PR.", "This project's workflow — Default (Workflow handoff project)", "\nStatus map for "} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("claim brief is missing %q:\n%s", want, brief)
 		}
@@ -629,6 +630,84 @@ func TestSetWorkflowHandoffValidatesAndClears(t *testing.T) {
 	}
 }
 
+// A client that predates route_by_instructions resends whole steps without
+// it; the step keeps routing by its instructions until a write turns it off
+// or names a next or send-back status (MUL-11131).
+func TestWorkflowWritesKeepRoutingAnOlderClientOmits(t *testing.T) {
+	seedTestCatalog(t)
+	agentID := seededReadyAgentID(t)
+	wf := createTestWorkflow(t, "Routing compat "+workflowTestSuffix(), "in_progress", "in_review")
+	routed := func(resp IssueWorkflowResponse) bool {
+		for _, s := range resp.Steps {
+			if s.StatusKey == "in_review" {
+				return s.RouteByInstructions != nil && *s.RouteByInstructions
+			}
+		}
+		t.Fatalf("in_review missing from %+v", resp.Steps)
+		return false
+	}
+	var saved IssueWorkflowResponse
+	// Decoding into the last response would keep a field the next one omits.
+	fresh := func(v *IssueWorkflowResponse) *IssueWorkflowResponse {
+		*v = IssueWorkflowResponse{}
+		return v
+	}
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+		"route_by_instructions": true,
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("route_by_instructions not saved: %+v", saved.Steps)
+	}
+
+	// An older editor renames the workflow and resends every step as it read them.
+	steps := make([]map[string]any, 0, len(saved.Steps))
+	for _, s := range saved.Steps {
+		steps = append(steps, map[string]any{"status_key": s.StatusKey, "handler": s.Handler, "instructions": s.Instructions})
+	}
+	update := func(body map[string]any) *testutil.Response {
+		return testutil.Call(t, testHandler.UpdateIssueWorkflow, withURLParam(workflowRequest("PUT", "/api/issue-workflows/"+wf.ID, body), "id", wf.ID))
+	}
+	update(map[string]any{"name": "Routing compat renamed " + workflowTestSuffix(), "steps": steps}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("an omitted route_by_instructions turned routing off: %+v", saved.Steps)
+	}
+	// The older handoff form resends the step without the field too.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if !routed(saved) {
+		t.Fatalf("an omitted route_by_instructions turned routing off: %+v", saved.Steps)
+	}
+	// Naming a next status asks for set routes.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "next_status_key": "done",
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if routed(saved) {
+		t.Fatalf("a set next status kept routing by instructions: %+v", saved.Steps)
+	}
+	// So does an explicit false.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "route_by_instructions": true,
+	}).Want(http.StatusOK)
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "route_by_instructions": false,
+	}).Want(http.StatusOK).JSON(fresh(&saved))
+	if routed(saved) {
+		t.Fatalf("an explicit false kept routing by instructions: %+v", saved.Steps)
+	}
+
+	// Removing a step other instructions still reference is refused.
+	setWorkflowHandoff(t, wf.ID, "in_review", map[string]any{
+		"handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}.",
+	}).Want(http.StatusOK)
+	update(map[string]any{"steps": []map[string]any{
+		{"status_key": "todo"},
+		{"status_key": "in_review", "handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Back to {{status:in_progress}}."},
+		{"status_key": "done"}, {"status_key": "cancelled"},
+	}}).Want(http.StatusBadRequest)
+}
+
 // addWorkflowTestMember adds a plain member to the test workspace and returns
 // its user id with a request decorator acting as that member.
 func addWorkflowTestMember(t *testing.T, label string) (string, func(*http.Request) *http.Request) {
@@ -638,7 +717,7 @@ func addWorkflowTestMember(t *testing.T, label string) (string, func(*http.Reque
 	dbfx.Member(t, testWorkspaceID, userID, "member")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID, func(r *http.Request) *http.Request {
 		r.Header.Set("X-User-ID", userID)
@@ -991,11 +1070,11 @@ func TestClaimCarriesProjectWorkflow(t *testing.T) {
 	quietProject := createWorkflowTestProject(t, "Workflow quiet project")
 	quiet := dbfx.Issue(t, "no handoffs", testutil.Cols{"project_id": quietProject, "status": "todo"})
 	quietIssue, _ := testHandler.Queries.GetIssue(context.Background(), util.MustParseUUID(quiet))
-	if testHandler.claimProjectWorkflow(context.Background(), quietIssue, nil, false) != nil {
+	if testHandler.claimProjectWorkflow(context.Background(), quietIssue, nil, false, false) != nil {
 		t.Fatal("a Default project without handoffs must not carry a workflow")
 	}
 	stale := db.AgentTaskQueue{AgentID: util.MustParseUUID(agentID), WorkflowStep: pgtype.Text{String: "waiting_for_merge", Valid: true}}
-	if testHandler.claimProjectWorkflow(context.Background(), quietIssue, &stale, false) != nil {
+	if testHandler.claimProjectWorkflow(context.Background(), quietIssue, &stale, false, false) != nil {
 		t.Fatal("a Default project without handoffs must not restrict a stale binding")
 	}
 
@@ -1004,16 +1083,29 @@ func TestClaimCarriesProjectWorkflow(t *testing.T) {
 		"project_id": projectID, "status": "in_progress", "assignee_type": "agent", "assignee_id": agentID,
 	})
 
-	// The assignee's run gets the step's instructions and its commands.
+	// The assignee's run gets the step's instructions and the status map.
 	brief := claimBriefForTest(t, issueID, db.AgentTaskQueue{AgentID: util.MustParseUUID(agentID)})
 	for _, want := range []string{
 		"This project's workflow — Default (Workflow claim project)",
 		"Implement it and open a PR.",
+		"\nStatus map for ",
 		"   ← current",
-		"Step done      → multica issue status",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("assignee brief is missing %q:\n%s", want, brief)
+		}
+	}
+	// A daemon without the status map keeps the per-step commands its
+	// runtime brief points at, and is not told the brief is a map.
+	issue, _ := testHandler.Queries.GetIssue(context.Background(), util.MustParseUUID(issueID))
+	assignee := db.AgentTaskQueue{AgentID: util.MustParseUUID(agentID)}
+	if mapped := testHandler.claimProjectWorkflow(context.Background(), issue, &assignee, false, false); mapped == nil || !mapped.StatusMap {
+		t.Fatalf("current daemon's claim must mark the status map: %+v", mapped)
+	}
+	for _, legacy := range []bool{false, true} {
+		commands := testHandler.claimProjectWorkflow(context.Background(), issue, &assignee, legacy, true)
+		if commands == nil || commands.StatusMap || !strings.Contains(commands.Brief, "Step done      → multica issue status") || strings.Contains(commands.Brief, "Status map for ") {
+			t.Fatalf("legacy=%v daemon must keep the command brief: %+v", legacy, commands)
 		}
 	}
 	if matched := claimBriefForTest(t, issueID, db.AgentTaskQueue{AgentID: util.MustParseUUID(agentID), WorkflowStep: pgtype.Text{String: "in_progress", Valid: true}}); matched != brief {
@@ -1029,8 +1121,74 @@ func TestClaimCarriesProjectWorkflow(t *testing.T) {
 
 	plain := dbfx.Issue(t, "no workflow", testutil.Cols{"status": "todo"})
 	plainIssue, _ := testHandler.Queries.GetIssue(context.Background(), util.MustParseUUID(plain))
-	if testHandler.claimProjectWorkflow(context.Background(), plainIssue, nil, false) != nil {
+	if testHandler.claimProjectWorkflow(context.Background(), plainIssue, nil, false, false) != nil {
 		t.Fatal("an issue outside a project must not carry a workflow")
+	}
+}
+
+func TestWorkflowBriefOmitsMovesAtCustomTerminalStatuses(t *testing.T) {
+	agentID := seededReadyAgentID(t)
+	for _, tc := range []struct{ key, category, instructions string }{
+		{"brief_verified", "done", "Record the release in the project notes."},
+		{"brief_wont_fix", "closed", ""},
+	} {
+		t.Run(tc.category, func(t *testing.T) {
+			status := createTestCustomStatus(t, tc.key, tc.category)
+			workflow := createTestWorkflow(t, "Terminal status "+workflowTestSuffix(), status.Key)
+			draft := map[string]any{}
+			if tc.instructions != "" {
+				draft = handToAgent(agentID, tc.instructions)
+				// New handoffs on custom terminal statuses are rejected by PUT;
+				// seed the legacy step directly to verify claim/preview briefs
+				// for pre-existing workflows still omit move commands.
+				var rawSteps []byte
+				if err := testPool.QueryRow(context.Background(), `SELECT steps FROM issue_workflow WHERE id = $1`, parseUUID(workflow.ID)).Scan(&rawSteps); err != nil {
+					t.Fatalf("load workflow steps: %v", err)
+				}
+				var steps []map[string]any
+				if err := json.Unmarshal(rawSteps, &steps); err != nil {
+					t.Fatalf("decode workflow steps: %v", err)
+				}
+				for i, st := range steps {
+					if st["status_key"] == status.Key {
+						steps[i]["handler"] = draft["handler"]
+						steps[i]["instructions"] = tc.instructions
+					}
+				}
+				updatedSteps, err := json.Marshal(steps)
+				if err != nil {
+					t.Fatalf("encode workflow steps: %v", err)
+				}
+				if _, err := testPool.Exec(context.Background(), `UPDATE issue_workflow SET steps = $2 WHERE id = $1`, parseUUID(workflow.ID), updatedSteps); err != nil {
+					t.Fatalf("seed legacy terminal handoff: %v", err)
+				}
+			}
+			draft["status_key"] = status.Key
+			projectID := createWorkflowTestProject(t, "Custom terminal status project")
+			setProjectWorkflow(t, projectID, map[string]any{"workflow_id": workflow.ID}).Want(http.StatusOK)
+			issueID := dbfx.Issue(t, "At a custom terminal status", testutil.Cols{
+				"project_id": projectID, "status": status.Key, "assignee_type": "agent", "assignee_id": agentID,
+			})
+			checkBrief := func(source, brief string) {
+				_, column, _ := strings.Cut(brief, "\n- `"+status.Key+"`")
+				column, _, _ = strings.Cut(column, "\n")
+				if !strings.HasSuffix(column, "   ← current") ||
+					strings.Contains(brief, "Your moves:") || strings.Contains(brief, "multica issue status") {
+					t.Errorf("%s brief should show %q as current without offering moves:\n%s", source, status.Key, brief)
+				}
+				if tc.instructions != "" && !strings.Contains(brief, tc.instructions) {
+					t.Errorf("%s brief dropped the configured instructions:\n%s", source, brief)
+				}
+			}
+			checkBrief("claim", claimBriefForTest(t, issueID, db.AgentTaskQueue{AgentID: parseUUID(agentID)}))
+
+			var preview struct {
+				Brief string `json:"brief"`
+			}
+			req := withURLParam(workflowRequest("POST", "/api/issue-workflows/"+workflow.ID+"/brief", draft), "id", workflow.ID)
+			testutil.Call(t, testHandler.PreviewIssueWorkflowBrief, req).Want(http.StatusOK).JSON(&preview)
+			checkBrief("preview", preview.Brief)
+		})
 	}
 }
 
@@ -1062,7 +1220,7 @@ func TestClaimExplainsMovedWorkflowStep(t *testing.T) {
 				if observer {
 					claim.AgentID = other
 				}
-				got := testHandler.claimProjectWorkflow(ctx, issue, &claim, legacy)
+				got := testHandler.claimProjectWorkflow(ctx, issue, &claim, legacy, legacy)
 				if got == nil {
 					t.Fatal("missing workflow brief")
 				}
@@ -1104,15 +1262,15 @@ func TestClaimExplainsMovedWorkflowStep(t *testing.T) {
 	agentUpdateIssue(t, issueID, agentID, taskID, map[string]any{"status": "in_review"}).Want(http.StatusConflict)
 }
 
-// claimBriefForTest renders the workflow brief a claim of task would carry
-// for the issue as it is now.
+// claimBriefForTest renders the workflow brief a current daemon's claim of
+// task would carry for the issue as it is now.
 func claimBriefForTest(t *testing.T, issueID string, task db.AgentTaskQueue) string {
 	t.Helper()
 	issue, err := testHandler.Queries.GetIssue(context.Background(), util.MustParseUUID(issueID))
 	if err != nil {
 		t.Fatalf("load issue: %v", err)
 	}
-	got := testHandler.claimProjectWorkflow(context.Background(), issue, &task, false)
+	got := testHandler.claimProjectWorkflow(context.Background(), issue, &task, false, false)
 	if got == nil {
 		t.Fatalf("claim of %s carries no workflow", issueID)
 	}
@@ -1164,12 +1322,23 @@ func TestPreviewIssueWorkflowBriefUsesTheDraft(t *testing.T) {
 		"status_key": "in_progress", "handler": map[string]any{"type": "agent", "id": agentID}, "instructions": "Draft step.",
 		"project_id": projectID,
 	}).Want(http.StatusOK).JSON(&got)
-	for _, want := range []string{"Default (Workflow brief project)", "Draft step.", "← current", "in_review\nCan't proceed"} {
+	for _, want := range []string{"Default (Workflow brief project)", "Draft step.", "← current", "    Routes: next `in_review`.\n"} {
 		if !strings.Contains(got.Brief, want) {
 			t.Fatalf("draft brief is missing %q:\n%s", want, got.Brief)
 		}
 	}
 	preview(map[string]any{"status_key": "no_such_column"}).Want(http.StatusBadRequest)
+
+	// With the editor's draft steps, the map is the draft's: a column it
+	// removed is gone, and a reference to it is marked (MUL-11131).
+	preview(map[string]any{
+		"status_key": "in_progress", "handler": map[string]any{"type": "agent", "id": agentID},
+		"instructions": "Then {{status:in_review}}.", "route_by_instructions": true,
+		"steps": []map[string]any{{"status_key": "todo"}, {"status_key": "in_progress"}, {"status_key": "done"}, {"status_key": "cancelled"}},
+	}).Want(http.StatusOK).JSON(&got)
+	if strings.Contains(got.Brief, "- `in_review`") || !strings.Contains(got.Brief, "`in_review` (not in this workflow, unavailable)") {
+		t.Fatalf("draft brief still lists the removed column:\n%s", got.Brief)
+	}
 }
 
 func TestPreviewIssueWorkflowBriefRejectsMemberOutsideWorkspace(t *testing.T) {

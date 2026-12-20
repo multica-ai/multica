@@ -64,8 +64,7 @@ const MD_LINE = {
   // chip artifact is library-specific, not RN-platform-wide. Discord /
   // Slack / Telegram / Mattermost mobile all use background + mono with
   // no visible top-heavy issue, confirming this is enriched's bug, not
-  // an RN+iOS structural limitation. See
-  // docs/markdown-rendering-adr.md "Known limitations".
+  // an RN+iOS structural limitation.
   body: 24,
   // Heading lineHeights match each heading's fontSize × ~1.3. We MUST
   // pass these explicitly: enriched-markdown's heading defaults are

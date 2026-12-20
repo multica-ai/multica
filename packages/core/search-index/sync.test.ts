@@ -113,6 +113,90 @@ describe("WorkspaceIndex", () => {
     expect(index.isServing()).toBe(true);
   });
 
+  it("waits a week when the server says the workspace is too large", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Huge") });
+    const { index, store } = makeIndex(server);
+    server.failNext.manifest = new IndexFetchError("too large", 404, "search_index_too_large");
+    await started(index);
+
+    expect(index.currentState).toBe("too_large");
+    expect(store.meta?.tooLargeAt).toBe(clock);
+
+    // A plain 404 would retry within the hour; this one waits the full week.
+    clock += 6 * 24 * 60 * 60 * 1000;
+    await index.sync();
+    expect(server.calls).toEqual(["manifest"]);
+
+    clock += 2 * 24 * 60 * 60 * 1000;
+    await index.sync();
+    expect(index.isServing()).toBe(true);
+  });
+
+  it("backs off a workspace the server could not size in time, up to a week", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Slow") });
+    const store = new MemoryIndexStore();
+    const timedOut = () => new IndexFetchError("too large", 404, "search_index_timed_out");
+    const manifests = () => server.calls.filter((c) => c === "manifest").length;
+
+    server.failNext.manifest = timedOut();
+    const { index } = makeIndex(server, store);
+    await started(index);
+    expect(index.currentState).toBe("too_large");
+    expect(store.meta).toMatchObject({ cursor: null, timedOutAt: clock, timeoutStreak: 1 });
+
+    // Each timeout in a row doubles the wait: one day, two, four, then a week.
+    for (const [wait, streak] of [
+      [1, 2],
+      [2, 3],
+      [4, 4],
+      [7, 5],
+      [7, 6],
+    ] as const) {
+      const before = manifests();
+      clock += wait * day - 1;
+      await index.sync();
+      expect(manifests()).toBe(before);
+      clock += 1;
+      server.failNext.manifest = timedOut();
+      await index.sync();
+      expect(manifests()).toBe(before + 1);
+      expect(store.meta?.timeoutStreak).toBe(streak);
+    }
+
+    // A manifest that answers builds the copy and clears the streak.
+    clock += 7 * day;
+    await index.sync();
+    expect(index.isServing()).toBe(true);
+    expect(store.meta?.timedOutAt).toBeUndefined();
+    expect(store.meta?.timeoutStreak).toBeUndefined();
+  });
+
+  it.each(["search_index_too_large", "search_index_timed_out"])(
+    "keeps waiting after a %s decline when storing it fails",
+    async (code) => {
+      const server = new FakeServer();
+      server.apply({ kind: "issue", record: issueRecord(1, "Unstorable") });
+      const store = new MemoryIndexStore();
+      const { index } = makeIndex(server, store);
+      // Storage fills up: the decline cannot be written, so only memory holds the wait.
+      const reset = store.reset.bind(store);
+      store.reset = async (meta) => {
+        if (meta.tooLargeAt !== null || meta.timedOutAt !== undefined) throw new Error("QuotaExceededError");
+        return reset(meta);
+      };
+      server.failNext.manifest = new IndexFetchError("too large", 404, code);
+      await started(index);
+      await index.sync();
+      await index.sync();
+
+      expect(index.currentState).toBe("too_large");
+      expect(server.calls).toEqual(["manifest"]);
+    },
+  );
+
   it("rebuilds from a fresh manifest when the cursor expired", async () => {
     const server = new FakeServer();
     server.apply({ kind: "issue", record: issueRecord(1, "Before pruning") });
@@ -127,6 +211,33 @@ describe("WorkspaceIndex", () => {
 
     expect(server.calls.filter((c) => c === "manifest")).toHaveLength(2);
     expect(index.isServing()).toBe(true);
+  });
+
+  it("searches through the server for a while when the server expires the rebuilt copy too", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Expired again") });
+    server.changes = async () => {
+      server.calls.push("changes");
+      throw new IndexFetchError("expired", 410);
+    };
+    const { index, store } = makeIndex(server, undefined, { unavailableRetryMs: 60_000 });
+    await started(index);
+    // The first expiry rebuilds immediately; let it run.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await index.sync();
+
+    const manifests = () => server.calls.filter((c) => c === "manifest").length;
+    expect(manifests()).toBe(2);
+    expect(index.currentState).toBe("unavailable");
+    expect(store.meta?.cursor).toBeNull();
+
+    clock += 30_000;
+    await index.sync();
+    expect(manifests()).toBe(2);
+
+    clock += 30_000;
+    await index.sync();
+    expect(manifests()).toBe(3);
   });
 
   it("drops the local copy when the workspace is no longer accessible", async () => {

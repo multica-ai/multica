@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/extension"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -21,8 +22,8 @@ import (
 
 // privateProjectAudience narrows realtime fanout for events about a private
 // project (MUL-8472): the project itself, its resources, its issues, their
-// comments and their runs reach only project members and workspace
-// owners/admins. Every other event keeps workspace fanout, and so does an
+// comments and their runs reach only project members; a workspace role
+// adds nobody (MUL-9284). Every other event keeps workspace fanout, and so does an
 // event whose project cannot be resolved (a deleted issue's id, a
 // workspace-level object): narrowing anything wider is how #9133 silenced
 // realtime for whole workspaces.
@@ -31,15 +32,20 @@ type privateProjectAudience interface {
 	// user ids that may receive it. err means the decision could not be made;
 	// the caller drops the event rather than widen it.
 	Audience(ctx context.Context, e events.Event) (userIDs []string, private bool, err error)
+	// IssueRefReaders and Members narrow what an event says about issues other
+	// than its own; see issue_ref_realtime.go.
+	IssueRefReaders(ctx context.Context, e events.Event) (map[string]map[string]bool, error)
+	Members(ctx context.Context, workspaceID string) ([]string, error)
 }
 
 type audienceQuerier interface {
 	ListPrivateProjectAudience(ctx context.Context, workspaceID pgtype.UUID) ([]db.ListPrivateProjectAudienceRow, error)
-	ListWorkspaceManagerUserIDs(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.UUID, error)
 	GetIssueProjectID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	GetCommentIssueProjectID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	GetAutopilot(ctx context.Context, id pgtype.UUID) (db.Autopilot, error)
+	ListMembers(ctx context.Context, workspaceID pgtype.UUID) ([]db.Member, error)
+	ListProjects(ctx context.Context, arg db.ListProjectsParams) ([]db.Project, error)
 	projectaccess.TaskQuerier
 }
 
@@ -54,12 +60,13 @@ type dbPrivateProjectAudience struct {
 
 	mu         sync.Mutex
 	workspaces map[string]workspaceAudience
-	tasks      map[taskAudienceKey]taskProjects
+	// tasks maps a run (id: task id) to its projects.
+	tasks map[projectCacheKey]taskProjects
 }
 
-type taskAudienceKey struct {
+type projectCacheKey struct {
 	workspaceID string
-	taskID      string
+	id          string
 }
 
 type taskProjects struct {
@@ -71,7 +78,6 @@ type workspaceAudience struct {
 	loadedAt time.Time
 	// projects maps a private project id to its member user ids.
 	projects map[string][]string
-	managers []string
 }
 
 const (
@@ -82,7 +88,7 @@ const (
 
 func newPrivateProjectAudience(q audienceQuerier) *dbPrivateProjectAudience {
 	return &dbPrivateProjectAudience{q: q, ttl: audienceTTL, now: time.Now,
-		workspaces: map[string]workspaceAudience{}, tasks: map[taskAudienceKey]taskProjects{}}
+		workspaces: map[string]workspaceAudience{}, tasks: map[projectCacheKey]taskProjects{}}
 }
 
 // audienceInvalidatingEvents change who may see a private project.
@@ -150,18 +156,7 @@ func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e events.Event)
 	if !private {
 		return nil, false, nil
 	}
-	seen := make(map[string]struct{}, len(members)+len(ws.managers))
-	out := make([]string, 0, len(members)+len(ws.managers))
-	for _, ids := range [][]string{ws.managers, members} {
-		for _, id := range ids {
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
-		}
-	}
-	return out, true, nil
+	return members, true, nil
 }
 
 func intersect(a, b []string) []string {
@@ -202,15 +197,6 @@ func (a *dbPrivateProjectAudience) workspace(ctx context.Context, workspaceID st
 		}
 		loaded.projects[pid] = members
 	}
-	if len(loaded.projects) > 0 {
-		managers, err := a.q.ListWorkspaceManagerUserIDs(ctx, wsUUID)
-		if err != nil {
-			return workspaceAudience{}, err
-		}
-		for _, id := range managers {
-			loaded.managers = append(loaded.managers, util.UUIDToString(id))
-		}
-	}
 	a.mu.Lock()
 	a.workspaces[workspaceID] = loaded
 	a.mu.Unlock()
@@ -241,6 +227,13 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 		return []string{util.UUIDToString(projectID)}, nil
 	}
 	if refs.issueID != "" {
+		// A transcript batch states the project its own request read, so its
+		// messages cost no read here. Otherwise read the issue: never answer
+		// from a cache, because a move into a private project made on another
+		// replica does not invalidate this one's (MUL-11337).
+		if e.IssueProjectKnown {
+			return []string{e.IssueProjectID}, nil
+		}
 		return lookup(refs.issueID, a.q.GetIssueProjectID)
 	}
 	if refs.commentID != "" {
@@ -269,34 +262,45 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 	return nil, nil
 }
 
-// Cache only project references; membership is always taken from workspace().
-// The short TTL also bounds staleness on replicas that did not handle a move.
 func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.Event) ([]string, error) {
-	key := taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID}
+	return a.cachedProjects(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID}, func(ctx context.Context) ([]string, error) {
+		taskUUID, err := util.ParseUUID(e.TaskID)
+		if err != nil {
+			return nil, nil
+		}
+		task, err := a.q.GetAgentTask(ctx, taskUUID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		projects, err := projectaccess.TaskProjects(ctx, a.q, task)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(projects))
+		for _, id := range projects {
+			ids = append(ids, util.UUIDToString(id))
+		}
+		return ids, nil
+	})
+}
+
+// cachedProjects answers key's projects from cache, loading and storing them
+// on a miss. Cache only project references; membership is always taken from
+// workspace(). The short TTL also bounds staleness on replicas that did not
+// handle a move. A failed load is not cached.
+func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, key projectCacheKey, load func(context.Context) ([]string, error)) ([]string, error) {
 	a.mu.Lock()
 	cached, ok := a.tasks[key]
 	a.mu.Unlock()
 	if ok && a.now().Sub(cached.loadedAt) < a.ttl {
 		return cached.projectIDs, nil
 	}
-	taskUUID, err := util.ParseUUID(e.TaskID)
-	if err != nil {
-		return nil, nil
-	}
-	task, err := a.q.GetAgentTask(ctx, taskUUID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+	ids, err := load(ctx)
 	if err != nil {
 		return nil, err
-	}
-	projects, err := projectaccess.TaskProjects(ctx, a.q, task)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(projects))
-	for _, id := range projects {
-		ids = append(ids, util.UUIDToString(id))
 	}
 	a.mu.Lock()
 	// Bound memory even when completed runs never emit another event here.
@@ -322,7 +326,7 @@ func (a *dbPrivateProjectAudience) invalidateTaskProjects(e events.Event) {
 	switch e.Type {
 	case protocol.EventTaskQueued, protocol.EventTaskCompleted, protocol.EventTaskFailed, protocol.EventTaskCancelled:
 		a.mu.Lock()
-		delete(a.tasks, taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID})
+		delete(a.tasks, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID})
 		a.mu.Unlock()
 	}
 }
@@ -381,8 +385,9 @@ func extractEventRefs(eventType string, payload any) eventRefs {
 			}
 		}
 	}
-	// A deleted issue states its project, since its row is gone by now.
-	if id, ok := str(top, "project_id"); ok && id != "" && (isProjectEvent || eventType == protocol.EventProjectMembersChanged || eventType == protocol.EventIssueDeleted) {
+	// A deleted issue states its project, since its row is gone by now, and
+	// commercial packages declare their own project events.
+	if id, ok := str(top, "project_id"); ok && id != "" && (isProjectEvent || eventType == protocol.EventProjectMembersChanged || eventType == protocol.EventIssueDeleted || extension.IsProjectEvent(eventType)) {
 		return eventRefs{projectKnown: true, projectID: id}
 	}
 	// An autopilot bound to a private project carries its prompt and runs.

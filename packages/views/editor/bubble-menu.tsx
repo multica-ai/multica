@@ -20,6 +20,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useReducedMotion } from "@multica/core/appearance";
 import {
   computePosition,
   offset,
@@ -36,6 +37,7 @@ import { toast } from "sonner";
 import { useCreateIssue } from "@multica/core/issues/mutations";
 import { useT } from "../i18n";
 import { createShortcutChord, type ShortcutChord } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
 import { Toggle, toggleVariants } from "@multica/ui/components/ui/toggle";
@@ -75,6 +77,7 @@ import {
   FilePlus,
   Loader2,
   MessageSquarePlus,
+  SquarePlus,
 } from "@multica/ui/icons";
 
 // Helpers
@@ -213,6 +216,7 @@ function LinkEditBar({
         aria-label={t(($) => $.bubble_menu.url_aria_label)}
         className="h-7 flex-1 text-caption"
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Enter") { e.preventDefault(); apply(); }
           if (e.key === "Escape") { e.preventDefault(); onClose(); editor.commands.focus(); }
         }}
@@ -463,7 +467,7 @@ function CreateSubIssueButton({
         }
       >
         {pending ? (
-          <Loader2 className="size-3.5 animate-spin" />
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
         ) : (
           <FilePlus className="size-3.5" />
         )}
@@ -481,10 +485,13 @@ function EditorBubbleMenu({
   editor,
   currentIssueId,
   selectionAction,
+  onCreateIssueFromSelection,
 }: {
   editor: Editor;
   currentIssueId?: string;
   selectionAction?: { label: string; onSelect: () => boolean | void };
+  /** Docs surface: opens the shared InlineCreateIssuePopover for the current text selection. */
+  onCreateIssueFromSelection?: () => void;
 }) {
   const { t } = useT("editor");
   const [visible, setVisible] = useState(false);
@@ -571,6 +578,7 @@ function EditorBubbleMenu({
       }).then(({ x, y, middlewareData }) => {
         if (!el.isConnected) return;
         const hidden = middlewareData.hide?.referenceHidden;
+        el.dataset.state = hidden ? "closed" : "open";
         el.style.visibility = hidden ? "hidden" : "visible";
         el.style.left = `${x}px`;
         el.style.top = `${y}px`;
@@ -609,19 +617,35 @@ function EditorBubbleMenu({
     [editor],
   );
 
+  const reduceMotion = useReducedMotion();
+  const prevModeRef = useRef(mode);
+  const modeChanged = prevModeRef.current !== mode;
+  useEffect(() => {
+    prevModeRef.current = mode;
+  }, [mode]);
+
   return (
     <div
       ref={floatingRef}
       data-mc="editor-toolbar"
       data-mode={mode === "link-edit" ? "link" : "format"}
+      data-state={visible ? "open" : "closed"}
       style={{
         position: "fixed",
-        zIndex: 50,
+        zIndex: "var(--z-popover)",
         width: "max-content",
         visibility: visible ? "visible" : "hidden",
       }}
       onMouseDown={(e) => e.preventDefault()}
     >
+      <div
+        key={mode}
+        className={
+          modeChanged && !reduceMotion
+            ? "animate-in fade-in duration-[120ms] ease-ui-out motion-reduce:animate-none"
+            : undefined
+        }
+      >
       {mode === "link-edit" ? (
         <LinkEditBar editor={editor} onClose={() => { setMode("toolbar"); editor.commands.focus(); }} />
       ) : (
@@ -691,28 +715,58 @@ function EditorBubbleMenu({
               </>
             )}
             </>}
-            {selectionAction && <>
-              {!fmt.codeBlock && <Separator orientation="vertical" className="mx-0.5 h-5" />}
-              <Tooltip>
-                <TooltipTrigger render={
-                  <button type="button" className={toggleVariants({ size: "sm" })}
-                    aria-label={selectionAction.label}
-                    onClick={() => {
-                      if (selectionAction.onSelect() === false) return;
-                      // Keep later editor transactions from reopening the formatting
-                      // toolbar over the annotation's note field. The text is untouched.
-                      editor.commands.setTextSelection(editor.state.selection.to);
-                      setVisible(false);
-                    }} />
-                }>
-                  <MessageSquarePlus className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={8}>{selectionAction.label}</TooltipContent>
-              </Tooltip>
-            </>}
+            {(onCreateIssueFromSelection && !fmt.codeBlock || selectionAction) && (
+              <>
+                {!fmt.codeBlock && <Separator orientation="vertical" className="mx-0.5 h-5" />}
+                {onCreateIssueFromSelection && !fmt.codeBlock && (
+                  <Tooltip>
+                    <TooltipTrigger render={
+                      <button
+                        type="button"
+                        className={toggleVariants({ size: "sm" })}
+                        aria-label={t(($) => $.inline_create_issue.trigger)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          onCreateIssueFromSelection();
+                          // Collapse the native selection (matching the adjacent
+                          // comment button) so remote Yjs transactions cannot
+                          // reopen the formatting toolbar over the inline popover.
+                          editor.commands.setTextSelection(editor.state.selection.to);
+                          setVisible(false);
+                        }}
+                      />
+                    }>
+                      <SquarePlus className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={8}>
+                      {t(($) => $.inline_create_issue.trigger)}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+                {selectionAction && (
+                  <Tooltip>
+                    <TooltipTrigger render={
+                      <button type="button" className={toggleVariants({ size: "sm" })}
+                        aria-label={selectionAction.label}
+                        onClick={() => {
+                          if (selectionAction.onSelect() === false) return;
+                          // Keep later editor transactions from reopening the formatting
+                          // toolbar over the annotation's note field. The text is untouched.
+                          editor.commands.setTextSelection(editor.state.selection.to);
+                          setVisible(false);
+                        }} />
+                    }>
+                      <MessageSquarePlus className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={8}>{selectionAction.label}</TooltipContent>
+                  </Tooltip>
+                )}
+              </>
+            )}
           </div>
         </TooltipProvider>
       )}
+      </div>
     </div>
   );
 }

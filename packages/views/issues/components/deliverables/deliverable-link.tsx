@@ -8,7 +8,8 @@ import {
   type DeliverableFile,
 } from "@multica/core/attachments/deliverables";
 import { issueTimelineOptions } from "@multica/core/issues/queries";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { defaultQueryRetry } from "@multica/core/query-client";
+import { useWorkspacePaths, type IssueRouteRef } from "@multica/core/paths";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useNavigation } from "../../../navigation";
 import { useT } from "../../../i18n";
@@ -25,7 +26,7 @@ import { useOpenAttachment } from "./use-open-attachment";
  * UUID. Returns undefined without one, so callers render no button.
  */
 export function useCopyDeliverableLink(
-  issueRef: string | undefined,
+  issueRef: IssueRouteRef | undefined,
 ): ((filename: string) => void) | undefined {
   const { t } = useT("issues");
   const paths = useWorkspacePaths();
@@ -84,9 +85,9 @@ export function useFreshTimelineRead(
     if (key === null) return;
     let cancelled = false;
     setRead({ key, status: "pending", at: 0 });
-    // staleTime 0: fetch even when the cache counts as fresh. `retry: 1`
-    // matches the app's default for queries; fetchQuery's own default is none.
-    qc.fetchQuery({ ...issueTimelineOptions(issueId), staleTime: 0, retry: 1 }).then(
+    // staleTime 0: fetch even when the cache counts as fresh. The retry is the
+    // app's default for queries; fetchQuery's own default is none.
+    qc.fetchQuery({ ...issueTimelineOptions(issueId), staleTime: 0, retry: defaultQueryRetry }).then(
       () => {
         if (cancelled) return;
         const at = qc.getQueryState(issueTimelineOptions(issueId).queryKey)?.dataUpdatedAt ?? 0;

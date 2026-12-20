@@ -61,7 +61,7 @@ func TestAntigravityRuntimeDiagnosticsPreserveRecoveryAndDeduplicateSnapshots(t 
 		{"repeated snapshot", step(10, "user_input", "DONE") + step(11, "error_message", "ACTIVE") + step(11, "error_message", "DONE") + step(11, "error_message", "DONE"), 1},
 		{"distinct errors", step(10, "user_input", "DONE") + step(11, "error_message", "DONE") + step(12, "error_message", "DONE"), 2},
 		{"replayed earlier step", step(10, "user_input", "DONE") + step(1, "error_message", "DONE"), 0},
-		{"conflicting replayed boundary", step(10, "user_input", "DONE") + step(0, "user_input", "DONE") + step(1, "error_message", "DONE"), 0},
+		{"conflicting replayed boundary", step(10, "user_input", "DONE") + step(0, "user_input", "DONE") + step(12, "error_message", "DONE"), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakePath := filepath.Join(t.TempDir(), "agy")

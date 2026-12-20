@@ -1,6 +1,6 @@
 ---
 title: Thèmes et apparence
-description: Choisir le mode clair ou sombre et un thème, installer des thèmes de la communauté depuis la boutique, les tenir à jour, importer les vôtres et revenir au thème par défaut quand un thème casse quelque chose.
+description: Choisir le mode clair ou sombre et un thème, installer des thèmes officiels et communautaires depuis la boutique, les tenir à jour, importer les vôtres et revenir au thème par défaut quand un thème casse quelque chose.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -16,7 +16,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 Le **Mode** est Clair, Sombre ou Système (suit votre système d'exploitation). Vous pouvez aussi taper « thème » dans la recherche (`⌘K`) pour en changer.
 
-Le **Thème** définit les couleurs, bordures, ombres et coins de toute l'app. Multica inclut Default, Pop, GitHub, Blueprint et Notion ; choisissez-en un dans la liste. **Gérer**, juste à côté, sert à installer, mettre à jour et supprimer d'autres thèmes. Un thème prend en charge le mode clair, le mode sombre ou les deux, et suit le mode choisi.
+Le **Thème** définit les couleurs, bordures, ombres et coins de toute l'app. Multica inclut uniquement **Default** par défaut ; installez les thèmes officiels et communautaires — dont Pop, GitHub, Blueprint et Notion — depuis **Boutique de thèmes**, juste à côté. Un thème prend en charge le mode clair, le mode sombre ou les deux, et suit le mode choisi.
 
 Certains thèmes ont des options, comme une couleur d'accent ou une largeur de page. Elles apparaissent sous **Options du thème** tant que ce thème est utilisé ; **Réinitialiser les options** rétablit les valeurs par défaut du thème.
 
@@ -26,7 +26,7 @@ Le reste de la page ne dépend pas du thème :
 |---|---|
 | **Texte de l'interface** | Police et taille des menus, boutons, listes, de la barre latérale et des titres. |
 | **Texte du contenu** | Police, taille et interligne des descriptions de tâches, commentaires, discussions et documents, ainsi que la police du code. |
-| **Mise en page et accessibilité** | Densité, Réduire les animations et Augmenter le contraste. |
+| **Mise en page et accessibilité** | Largeur de page (Standard, Large, Pleine ; aussi via `⌘K` et `⇧W`), Densité (listes, tableaux et pages de détail), Réduire les animations et Augmenter le contraste. |
 
 La taille du contenu suit celle de l’interface par défaut. Déplacer le curseur de taille du contenu définit une taille indépendante ; activez **Suivre la taille de l’interface** pour les lier à nouveau. Ces curseurs changent la taille du texte, pas les espacements ni la mise en page.
 
@@ -34,7 +34,7 @@ Si vous choisissez une police autre que celle par défaut, ou activez Augmenter 
 
 ## La boutique de thèmes
 
-**Gérer** ouvre une fenêtre avec les thèmes que vous avez installés et ceux de la boutique de la communauté. Les thèmes intégrés n'y figurent pas : ils sont toujours dans la liste. Cherchez par nom ou par auteur, et activez **Afficher uniquement les thèmes installés** pour masquer le reste.
+**Boutique de thèmes** ouvre une fenêtre avec les thèmes que vous avez installés ainsi que les thèmes officiels et communautaires. Default n'y figure pas : il est toujours dans la liste. Cherchez par nom ou par auteur, et activez **Afficher uniquement les thèmes installés** pour masquer le reste.
 
 Chaque thème de la boutique a une carte avec une capture d'écran (basculez entre la capture claire et sombre dans le coin), son auteur, une description, son nombre de téléchargements et un lien vers son dépôt GitHub. Les thèmes que vous n'avez pas installés sont classés du plus téléchargé au moins téléchargé.
 
@@ -62,7 +62,7 @@ Cliquez sur **Supprimer** sur un thème installé. S'il était utilisé, Multica
 </Step>
 </Steps>
 
-Les thèmes de la boutique sont créés par la communauté et vérifiés automatiquement avant d'être listés : ils ne peuvent pas exécuter de code, charger quoi que ce soit depuis Internet ni utiliser de fichiers hors du thème. Un thème peut tout de même modifier le style de toutes les pages, y compris les boîtes de dialogue et les avertissements.
+La boutique propose des thèmes officiels et communautaires, tous vérifiés automatiquement avant d'être listés : ils ne peuvent pas exécuter de code, charger quoi que ce soit depuis Internet ni utiliser de fichiers hors du thème. Un thème peut tout de même modifier le style de toutes les pages, y compris les boîtes de dialogue et les avertissements.
 
 Le nombre de téléchargements compte chaque installation et chaque mise à jour, de toutes les personnes qui utilisent le même serveur Multica.
 
@@ -88,7 +88,7 @@ Pour créer votre propre thème, voir [Créer un thème](/developers/themes).
 N’importe quel agent peut créer un thème à partir d’une description. Demandez-le dans un chat, une tâche ou un commentaire, par exemple « fais-moi un thème sombre et calme avec un ciel nocturne qui défile lentement ». Les agents connaissent le format des thèmes et doivent passer les vérifications avant de livrer.
 
 - **Dans l’application de bureau**, un agent qui tourne sur le même ordinateur écrit le thème dans le dossier des thèmes. Dès qu’il passe les vérifications, il apparaît sous **Thème** : choisissez-le une fois, et chaque modification demandée ensuite s’affiche en une seconde environ.
-- **Sur le web, ou avec un agent sur une autre machine**, l’agent joint le thème sous forme de `.zip`. Cliquez sur **Installer le thème** sur la pièce jointe : Multica applique les mêmes vérifications et la même confirmation qu’avec **Importer un thème**.
+- **Sur le web, ou avec un agent sur une autre machine**, l’agent joint le thème sous forme de `.zip`. Téléchargez-le, puis installez-le avec **Créer le vôtre → Importer un thème → Fichier de thème (.zip)**.
 
 ## Quand un thème casse quelque chose
 

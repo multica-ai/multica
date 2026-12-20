@@ -9,10 +9,9 @@ import {
   AlertTriangle,
   ShieldOff,
   RotateCw,
-  Copy,
-  Check,
   Webhook,
 } from "@multica/ui/icons";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { useQuery } from "@tanstack/react-query";
 import {
   autopilotDeliveriesOptions,
@@ -39,12 +38,13 @@ import type {
   WebhookDeliveryStatus,
   WebhookSignatureStatus,
 } from "@multica/core/types";
+import { formatConditionValue } from "./webhook-payload-condition";
 
 // --- Status visuals -------------------------------------------------------
 
 // Mapping is exhaustive over the current backend enum but every consumer
 // site falls back to a generic "unknown" visual when the server adds a new
-// value — see the API Response Compatibility rules in CLAUDE.md.
+// value.
 type StatusVisual = {
   color: string;
   icon: typeof CheckCircle2;
@@ -179,7 +179,7 @@ function DeliveryRow({
           className={cn(
             "h-4 w-4 shrink-0",
             visual.color,
-            visual.spin && "animate-spin",
+            visual.spin && "animate-spin motion-reduce:animate-none",
           )}
         />
         <span className={cn("w-24 shrink-0 text-caption font-medium", visual.color)}>
@@ -188,8 +188,11 @@ function DeliveryRow({
         <span className="w-20 shrink-0 text-caption text-muted-foreground truncate">
           {providerLabel}
         </span>
-        <span className="flex-1 min-w-0 text-caption text-muted-foreground truncate font-mono">
-          {delivery.event || t(($) => $.webhook_payload.unknown_event)}
+        <span className="flex-1 min-w-0 text-caption text-muted-foreground">
+          <span className="block truncate font-mono">
+            {delivery.event || t(($) => $.webhook_payload.unknown_event)}
+          </span>
+          <DeliveryIgnoreReason delivery={delivery} />
         </span>
         {delivery.replayed_from_delivery_id && (
           <Badge variant="secondary" className="shrink-0">
@@ -266,7 +269,7 @@ function DeliveryDetailDialog({
                 className={cn(
                   "h-4 w-4 shrink-0",
                   visual.color,
-                  visual.spin && "animate-spin",
+                  visual.spin && "animate-spin motion-reduce:animate-none",
                 )}
               />
               <span className={cn("text-body font-medium", visual.color)}>
@@ -334,7 +337,9 @@ function DeliveryDetailDialog({
             )}
           </dl>
 
-          {full.error && (
+          {full.status === "ignored" && <DeliveryIgnoreDetails delivery={full} />}
+
+          {full.error && full.status !== "ignored" && (
             <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-caption text-destructive">
               <div className="font-medium">
                 {t(($) => $.deliveries.detail.error_label)}
@@ -358,6 +363,66 @@ function DeliveryDetailDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function useDeliveryIgnoreReason(delivery: WebhookDelivery): string | null {
+  const { t } = useT("autopilots");
+  if (delivery.status !== "ignored") return null;
+  // Servers predating reason_code stored these codes in error.
+  const code = delivery.reason_code ?? delivery.error;
+  switch (code) {
+    case "payload_filtered": return t(($) => $.deliveries.ignore.payload_filtered);
+    case "event_filtered": return t(($) => $.deliveries.ignore.event_filtered);
+    case "trigger_disabled": return t(($) => $.deliveries.ignore.trigger_disabled);
+    case "autopilot_paused": return t(($) => $.deliveries.ignore.autopilot_paused);
+    case "autopilot_archived": return t(($) => $.deliveries.ignore.autopilot_archived);
+    case "quota_exceeded": return t(($) => $.deliveries.ignore.quota_exceeded);
+    default: return code;
+  }
+}
+
+function DeliveryIgnoreReason({ delivery }: { delivery: WebhookDelivery }) {
+  const reason = useDeliveryIgnoreReason(delivery);
+  if (!reason) return null;
+  const path = delivery.payload_condition_failure?.condition.path;
+  const label = path ? `${reason} · ${path}` : reason;
+  return (
+    <TruncatedTooltip content={label}>
+      <span className="block truncate text-micro">{label}</span>
+    </TruncatedTooltip>
+  );
+}
+
+function DeliveryIgnoreDetails({ delivery }: { delivery: WebhookDelivery }) {
+  const { t } = useT("autopilots");
+  const reason = useDeliveryIgnoreReason(delivery);
+  const failure = delivery.payload_condition_failure;
+  if (!reason) return null;
+  return (
+    <section aria-label={t(($) => $.deliveries.ignore.title)} className="min-w-0 space-y-2 rounded-md border bg-muted/30 px-3 py-2 text-caption">
+      <div className="font-medium">{t(($) => $.deliveries.ignore.title)}</div>
+      <p className="text-muted-foreground">{reason}</p>
+      {failure && (
+        <>
+          <p className="break-all">
+            <code>{failure.condition.path}</code>{" "}
+            {t(($) => $.dialog.event_filter_condition_ops[failure.condition.op])}{" "}
+            {failure.condition.op !== "exists" && <code>{formatConditionValue(failure.condition)}</code>}
+            {failure.condition.ignore_case && <span className="ml-1 text-muted-foreground">({t(($) => $.dialog.event_filter_condition_ignore_case)})</span>}
+          </p>
+          <dl className="space-y-1">
+            <dt className="text-muted-foreground">{t(($) => $.deliveries.ignore.actual_value)}</dt>
+            <dd className="break-all font-mono">
+              {failure.missing
+                ? t(($) => $.deliveries.ignore.missing)
+                : failure.actual_values.length === 0 ? "[]" : failure.actual_values.join(", ")}
+            </dd>
+          </dl>
+          {failure.truncated && <p className="text-muted-foreground">{t(($) => $.deliveries.ignore.truncated)}</p>}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -474,11 +539,7 @@ function CodeBlock({ label, value }: { label: string; value: string }) {
           onClick={handleCopy}
           className="flex items-center gap-1 rounded-xs px-2 py-0.5 hover:bg-accent transition-colors"
         >
-          {copied ? (
-            <Check className="h-3 w-3 text-emerald-500" />
-          ) : (
-            <Copy className="h-3 w-3" />
-          )}
+          <CopyCheckIcon copied={copied} className="size-3" />
           {copied
             ? t(($) => $.webhook_payload.copied_short)
             : t(($) => $.webhook_payload.copy)}
@@ -562,7 +623,7 @@ function ReplayButton({
       <RotateCw
         className={cn(
           "h-3.5 w-3.5 mr-1",
-          replay.isPending && "animate-spin",
+          replay.isPending && "animate-spin motion-reduce:animate-none",
         )}
       />
       {replay.isPending

@@ -8,8 +8,7 @@
  * Mirrored from `packages/core/issues/status-category.ts` and
  * `packages/core/issue-statuses/queries.ts` rather than imported: those modules
  * reach `../issue-statuses/index`, which pulls web's API client and React Query
- * key factories into the graph — not on mobile's import whitelist
- * (apps/mobile/CLAUDE.md). The TYPES are shared, so the two sides cannot drift
+ * key factories into the graph, which mobile cannot import. The TYPES are shared, so the two sides cannot drift
  * on shape; the fallback rules below are restated verbatim so they cannot drift
  * on behavior either.
  */
@@ -83,13 +82,6 @@ export const STATUS_LABEL: Record<BuiltInIssueStatus, string> = {
   cancelled: "issues:status.cancelled",
 };
 
-export const CATEGORY_LABEL: Record<IssueStatusCategory, string> = {
-  unstarted: "issues:category.unstarted",
-  started: "issues:category.started",
-  done: "issues:category.done",
-  closed: "issues:category.closed",
-};
-
 export const PRIORITY_LABEL: Record<IssuePriority, string> = {
   none: "issues:priority.none",
   low: "issues:priority.low",
@@ -154,8 +146,7 @@ export function issueStatusCategory(
  *
  * The unresolved fallback lands in `unstarted` rather than nowhere: a row in a
  * possibly-wrong section is recoverable, a row in no section is invisible, and
- * invisible is the bug this exists to prevent ("counts and visibility must
- * agree", apps/mobile/CLAUDE.md). Unreachable in practice — the server sends a
+ * invisible is the bug this exists to prevent. Unreachable in practice — the server sends a
  * category on every issue payload, and every built-in key has a fixed category.
  */
 export function issueColumnCategory(
@@ -211,6 +202,22 @@ export function issueStatusColor(entry: IssueStatusEntry | undefined): string | 
 }
 
 /**
+ * Whether assigning an agent/squad on `statusKey` leaves it parked instead of
+ * auto-starting. Mirrors `packages/core/issue-statuses/queries.ts`.
+ */
+export function isIssueStatusEntryParked(
+  statusKey: string,
+  entry: IssueStatusEntry | undefined,
+): boolean {
+  const category = entry
+    ? normalizeIssueStatusCategory(entry.category) ?? statusCategoryOfKey(statusKey)
+    : statusCategoryOfKey(statusKey);
+  if (category === "done" || category === "closed") return false;
+  if (entry && entry.parks_agent !== undefined) return entry.parks_agent;
+  return statusKey === "backlog";
+}
+
+/**
  * A resolved view over the workspace catalog. Every lookup falls back to
  * something renderable, because an issue can legitimately carry a status this
  * client has not heard of: one created moments ago in another session, or one
@@ -235,6 +242,8 @@ export interface IssueStatusCatalog {
   /** See {@link issueStatusColor} — null keeps the category's token colour. */
   colorOf: (statusKey: string) => string | null;
   iconOf: (statusKey: string) => string | null;
+  /** Whether assigning an agent/squad in this status stays parked. */
+  isParked: (statusKey: string) => boolean;
   /** ACTIVE statuses in one category, in display order. */
   inCategory: (category: IssueStatusCategory) => IssueStatusEntry[];
   /** True once the catalog has loaded; false while it is still in flight. */
@@ -265,6 +274,7 @@ export function buildIssueStatusCatalog(
     entryOf: (statusKey) => byKey.get(statusKey),
     colorOf: (statusKey) => issueStatusColor(byKey.get(statusKey)),
     iconOf: (statusKey) => byKey.get(statusKey)?.icon ?? null,
+    isParked: (statusKey) => isIssueStatusEntryParked(statusKey, byKey.get(statusKey)),
     labelOf: (statusKey) => {
       // Built-in first, so a workspace that never opened status settings reads
       // exactly as it did before the catalog existed.

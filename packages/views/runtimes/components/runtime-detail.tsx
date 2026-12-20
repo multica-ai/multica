@@ -25,6 +25,7 @@ import {
   runtimeDisplayName,
   runtimeProfileListOptions,
 } from "@multica/core/runtimes";
+import { runtimeReportsRateLimits } from "@multica/core/runtimes/rate-limits";
 import {
   type AgentPresenceDetail,
   useWorkspacePresenceMap,
@@ -37,7 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   OBJECT_PAGE_BODY,
@@ -54,6 +55,7 @@ import { availabilityConfig, workloadConfig } from "../../agents/presence";
 import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
 import { ProviderLogo } from "./provider-logo";
 import { UsageSection } from "./usage-section";
+import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
@@ -199,7 +201,7 @@ export function RuntimeDetail({
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={
               <div className="flex size-12 items-center justify-center rounded-xl border bg-muted/50">
@@ -231,6 +233,12 @@ export function RuntimeDetail({
               agentHref={(id) => paths.agentDetail(id)}
             />
           </ObjectSection>
+
+          {canReadRuntime && runtimeReportsRateLimits(runtime.provider) && (
+            <ObjectSection title={t(($) => $.rate_limits.title)}>
+              <RateLimitSection runtime={runtime} />
+            </ObjectSection>
+          )}
 
           {canReadRuntime && (
             <ObjectSection title={t(($) => $.detail.usage_title)}>
@@ -446,9 +454,11 @@ export function ServingAgentList({
               {wl && detail && detail.workload !== "idle" && (
                 <span className={`inline-flex items-center gap-1 ${wl.textClass}`}>
                   <span className="text-muted-foreground">·</span>
-                  <wl.icon
-                    className={`h-3 w-3 ${detail.workload === "working" ? "animate-spin" : ""}`}
-                  />
+                  {detail.workload === "working" ? (
+                    <Spinner icon={wl.icon} aria-hidden className="size-3" />
+                  ) : (
+                    <wl.icon className="h-3 w-3" />
+                  )}
                   {tAgents(($) => $.workload[detail.workload])}
                   {running > 0 && (
                     <span className="text-muted-foreground">{t(($) => $.detail.running_chip, { count: running })}</span>

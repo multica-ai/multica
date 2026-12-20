@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildIssueStatusCatalog,
+  canConfigureStatusParking,
   compareIssueStatusEntries,
   isIssueStatusCategory,
+  isIssueStatusEntryParked,
   issueStatusColor,
 } from "./queries";
 import type { IssueStatusEntry } from "../types";
@@ -176,5 +178,47 @@ describe("compareIssueStatusEntries", () => {
       at("qa", "started", 2),
     ].sort(compareIssueStatusEntries);
     expect(sorted.map((e) => e.key)).toEqual(["in_review", "qa", "in_progress"]);
+  });
+});
+
+describe("status parking helpers", () => {
+  it("falls back to legacy backlog parking when parks_agent is absent or catalog unloaded", () => {
+    const unloaded = buildIssueStatusCatalog(undefined);
+    expect(unloaded.isParked("backlog")).toBe(true);
+    expect(unloaded.isParked("todo")).toBe(false);
+    expect(unloaded.isParked("done")).toBe(false);
+
+    const legacyEntry = { ...entry("backlog", "unstarted", "Backlog"), is_system: true };
+    expect(isIssueStatusEntryParked("backlog", legacyEntry)).toBe(true);
+    expect(buildIssueStatusCatalog([legacyEntry]).isParked("backlog")).toBe(true);
+  });
+
+  it("honors explicit parks_agent for backlog and custom non-terminal statuses", () => {
+    const c = buildIssueStatusCatalog([
+      { ...entry("backlog", "unstarted", "Backlog"), is_system: true, parks_agent: false },
+      { ...entry("todo", "unstarted", "Todo"), is_system: true, parks_agent: false },
+      { ...entry("triage_wait", "unstarted", "Triage"), parks_agent: true },
+      { ...entry("waiting_design", "started", "Waiting Design"), parks_agent: true },
+      { ...entry("shipped", "done", "Shipped"), parks_agent: true },
+      { ...entry("wontfix", "closed", "Won't Fix"), parks_agent: true },
+    ]);
+    expect(c.isParked("backlog")).toBe(false);
+    expect(c.isParked("todo")).toBe(false);
+    expect(c.isParked("triage_wait")).toBe(true);
+    expect(c.isParked("waiting_design")).toBe(true);
+    // Terminal categories never park (they never start runs at all).
+    expect(c.isParked("shipped")).toBe(false);
+    expect(c.isParked("wontfix")).toBe(false);
+  });
+
+  it("canConfigureStatusParking allows backlog and custom non-terminal statuses only", () => {
+    expect(canConfigureStatusParking({ ...entry("backlog", "unstarted"), is_system: true })).toBe(true);
+    expect(canConfigureStatusParking({ ...entry("todo", "unstarted"), is_system: true })).toBe(false);
+    expect(canConfigureStatusParking({ ...entry("in_progress", "started"), is_system: true })).toBe(false);
+    expect(canConfigureStatusParking({ ...entry("done", "done"), is_system: true })).toBe(false);
+    expect(canConfigureStatusParking({ ...entry("triage_wait", "unstarted"), is_system: false })).toBe(true);
+    expect(canConfigureStatusParking({ ...entry("waiting_design", "started"), is_system: false })).toBe(true);
+    expect(canConfigureStatusParking({ ...entry("shipped", "done"), is_system: false })).toBe(false);
+    expect(canConfigureStatusParking({ ...entry("wontfix", "closed"), is_system: false })).toBe(false);
   });
 });

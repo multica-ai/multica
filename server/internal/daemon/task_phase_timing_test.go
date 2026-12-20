@@ -71,7 +71,7 @@ func TestTaskPhaseRecorderClassifiesOutputReceived(t *testing.T) {
 		{name: "empty text", msg: agent.Message{Type: agent.MessageText}, want: false},
 		{name: "text", msg: agent.Message{Type: agent.MessageText, Content: "working"}, want: true},
 		{name: "tool use", msg: agent.Message{Type: agent.MessageToolUse, Tool: "shell"}, want: true},
-		{name: "runtime diagnostic", msg: agent.Message{Type: agent.MessageDiagnostic, Content: "retrying"}, want: true},
+		{name: "runtime diagnostic", msg: agent.Message{Type: agent.MessageDiagnostic, Content: "retrying"}, want: false},
 	}
 
 	for _, tc := range cases {
@@ -145,7 +145,7 @@ func TestTaskPhaseRecorderHandleTaskMarksBoundaryPhases(t *testing.T) {
 		return TaskResult{Status: "completed"}, nil
 	})
 
-	d.handleTask(context.Background(), Task{ID: "task-1", RuntimeID: "runtime-1"}, 0)
+	d.handleTask(context.Background(), Task{ID: "task-1", RuntimeID: "runtime-1"}, newTestTaskSlot(0))
 
 	want := []taskPhase{taskPhaseClaimed, taskPhaseFinished}
 	if got := capture.phasesSnapshot(); !slices.Equal(got, want) {

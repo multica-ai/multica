@@ -27,6 +27,8 @@ import { isIssueUuid } from "@multica/core/issues/canonical-id";
 export interface ScrollMementoEntry {
   top: number;
   height: number;
+  /** Horizontal offset, present only when > 0. */
+  left?: number;
   contentKey?: string;
 }
 
@@ -62,9 +64,8 @@ export function scrollMementoKey(routeKey: string, containerKey: string): string
 }
 
 /**
- * Upper bound on a tab's view-state entries. Scroll entries are bounded by
- * REPLACE-per-route, but view entries are only cleared by the views that own
- * them — a long-lived (persisted) tab would otherwise accumulate one entry
+ * Upper bound on a tab's view-state entries. View entries are only cleared by
+ * the views that own them — a long-lived (persisted) tab could accumulate one entry
  * per notification ever opened in it. Oldest-written entries evict first;
  * losing one merely re-runs a deep-link landing that old. Same bound as the
  * in-session scroll cache (use-issue-detail-scroll-restore).
@@ -147,6 +148,13 @@ export interface WorkspaceTabGroup {
   issueAliases?: Record<string, string>;
 }
 
+export interface ClosedTabEntry {
+  url: string;
+  title: string;
+}
+
+const MAX_CLOSED_TABS_PER_WORKSPACE = 20;
+
 interface TabStore {
   /**
    * The workspace currently visible in the TabBar / TabContent. Null in three
@@ -168,7 +176,7 @@ interface TabStore {
 
   /**
    * Bumped by reloadActiveTab. The ActiveTabHost keys its subtree on
-   * `${activeTabId}:${mountGeneration}` so a bump force-remounts the whole
+   * `${workspaceSlug}:${mountGeneration}` so a bump force-remounts the whole
    * page tree (RFC: reload is a remount, never router.revalidate()).
    * Deliberately NOT persisted.
    */
@@ -184,6 +192,14 @@ interface TabStore {
   /** Drop the attention signal, unless a newer one has replaced it. */
   clearTabAttention: (sequence: number) => void;
 
+  /**
+   * Recently closed tabs per workspace, most recently closed last (stack).
+   * Deliberately in-memory only (not persisted across app restarts) and
+   * scoped per workspace so Cmd/Ctrl+Shift+T never leaks tabs across workspaces.
+   */
+  closedTabs: Record<string, ClosedTabEntry[]>;
+  /** Pop and reopen the most recently closed tab in the active workspace. */
+  reopenClosedTab: () => string | null;
   /**
    * Switch to a workspace.
    *   - If the group doesn't exist yet, create it with a single default tab.
@@ -243,14 +259,10 @@ interface TabStore {
   /** Jump directly to one entry in the active session's virtual history. */
   goToHistoryIndex: (historyIndex: number) => void;
   /**
-   * Persist captured scroll offsets for one route of a tab (Coordinator, on
-   * deactivate / before in-tab navigation). REPLACE semantics per route: all
-   * of the route's previous entries are dropped and the given ones written —
-   * so a container scrolled back to 0 (captured as "no entry") clears its
-   * stale offset instead of resurrecting it on the next visit. External
-   * sources (iframe documents) always write an entry, including top:0, so a
-   * contentKey change can replace a stale positive offset rather than leave
-   * it behind.
+   * Update captured containers for one route of a tab, preserving entries for
+   * unmounted views. A plain container captured at zero on both axes clears
+   * its stale offset. External sources retain zero entries with a contentKey
+   * so a content change can invalidate a stale positive offset.
    */
   commitScrollMemento: (
     tabId: string,
@@ -790,11 +802,26 @@ function findTabLocation(
   return null;
 }
 
+function appendClosedTabs(
+  closedTabs: Record<string, ClosedTabEntry[]>,
+  slug: string,
+  entries: readonly ClosedTabEntry[],
+): Record<string, ClosedTabEntry[]> {
+  if (entries.length === 0) return closedTabs;
+  const prev = closedTabs[slug] ?? [];
+  const next = [...prev, ...entries].slice(-MAX_CLOSED_TABS_PER_WORKSPACE);
+  return { ...closedTabs, [slug]: next };
+}
+
 function buildCloseOtherTabsResult(
   byWorkspace: Record<string, WorkspaceTabGroup>,
   tabId: string,
   scope: "others" | "right" = "others",
-): Record<string, WorkspaceTabGroup> | null {
+): {
+  byWorkspace: Record<string, WorkspaceTabGroup>;
+  slug: string;
+  closed: ClosedTabEntry[];
+} | null {
   const hit = findTabLocation(byWorkspace, tabId);
   if (!hit) return null;
   const { slug, group, index } = hit;
@@ -810,8 +837,12 @@ function buildCloseOtherTabsResult(
     : group.activeTabId;
 
   return {
-    ...byWorkspace,
-    [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
+    byWorkspace: {
+      ...byWorkspace,
+      [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
+    },
+    slug,
+    closed: closingTabs.map((tab) => ({ url: tab.url, title: tab.title })),
   };
 }
 
@@ -827,8 +858,30 @@ export const useTabStore = create<TabStore>()(
     (set, get) => ({
       activeWorkspaceSlug: null,
       byWorkspace: {},
+      closedTabs: {},
       mountGeneration: 0,
       tabAttention: null,
+
+      reopenClosedTab() {
+        const { activeWorkspaceSlug, closedTabs, openTab } = get();
+        if (!activeWorkspaceSlug) return null;
+        const stack = closedTabs[activeWorkspaceSlug];
+        if (!stack || stack.length === 0) return null;
+        const entry = stack[stack.length - 1];
+        const remaining = stack.slice(0, -1);
+        set({
+          closedTabs:
+            remaining.length > 0
+              ? { ...closedTabs, [activeWorkspaceSlug]: remaining }
+              : Object.fromEntries(
+                  Object.entries(closedTabs).filter(
+                    ([slug]) => slug !== activeWorkspaceSlug,
+                  ),
+                ),
+        });
+        const id = openTab(entry.url, entry.title, { activate: true });
+        return id || null;
+      },
 
       switchWorkspace(slug, openPath) {
         // Defensive no-op if slug is empty/invalid — callers like the
@@ -1037,10 +1090,11 @@ export const useTabStore = create<TabStore>()(
       },
 
       closeTab(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const hit = findTabLocation(byWorkspace, tabId);
         if (!hit) return;
         const { slug, group, index } = hit;
+        const closing = group.tabs[index];
 
         if (group.tabs.length === 1) {
           // Last tab in this workspace — reseed a default so the workspace
@@ -1053,11 +1107,18 @@ export const useTabStore = create<TabStore>()(
             fresh.url,
             { title: fresh.title },
           );
+          const nextClosedTabs =
+            closing.url !== fresh.url
+              ? appendClosedTabs(closedTabs, slug, [
+                  { url: closing.url, title: closing.title },
+                ])
+              : closedTabs;
           set({
             byWorkspace: {
               ...byWorkspace,
               [slug]: nextGroup,
             },
+            closedTabs: nextClosedTabs,
           });
           return;
         }
@@ -1073,21 +1134,30 @@ export const useTabStore = create<TabStore>()(
             ...byWorkspace,
             [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
           },
+          closedTabs: appendClosedTabs(closedTabs, slug, [
+            { url: closing.url, title: closing.title },
+          ]),
         });
       },
 
       closeOtherTabs(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const next = buildCloseOtherTabsResult(byWorkspace, tabId);
         if (!next) return;
-        set({ byWorkspace: next });
+        set({
+          byWorkspace: next.byWorkspace,
+          closedTabs: appendClosedTabs(closedTabs, next.slug, next.closed),
+        });
       },
 
       closeTabsToRight(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const next = buildCloseOtherTabsResult(byWorkspace, tabId, "right");
         if (!next) return;
-        set({ byWorkspace: next });
+        set({
+          byWorkspace: next.byWorkspace,
+          closedTabs: appendClosedTabs(closedTabs, next.slug, next.closed),
+        });
       },
 
       setActiveTab(tabId) {
@@ -1223,17 +1293,18 @@ export const useTabStore = create<TabStore>()(
         const { slug, group, index } = hit;
         const current = group.tabs[index];
 
-        const prefix = `${routeKey}::`;
-        const nextScroll: TabMemento["scroll"] = {};
-        for (const [key, value] of Object.entries(current.memento.scroll)) {
-          if (!key.startsWith(prefix)) nextScroll[key] = value;
-        }
+        const nextScroll = { ...current.memento.scroll };
         for (const [containerKey, value] of Object.entries(entries)) {
-          nextScroll[scrollMementoKey(routeKey, containerKey)] = value;
+          const key = scrollMementoKey(routeKey, containerKey);
+          if (value.top <= 0 && (value.left ?? 0) <= 0 && value.contentKey === undefined) {
+            delete nextScroll[key];
+          } else {
+            nextScroll[key] = value;
+          }
         }
 
-        // Skip the write when nothing changed (common: an unscrolled route
-        // captured as empty over an already-empty route scope) — avoids a
+        // Skip the write when nothing changed (common: a zero-offset capture
+        // for a container with no saved entry) — avoids a
         // re-entrant store tick from inside the Coordinator's subscription.
         const prevKeys = Object.keys(current.memento.scroll);
         const nextKeys = Object.keys(nextScroll);
@@ -1246,6 +1317,7 @@ export const useTabStore = create<TabStore>()(
               prev !== undefined &&
               prev.top === next.top &&
               prev.height === next.height &&
+              prev.left === next.left &&
               prev.contentKey === next.contentKey
             );
           });
@@ -1429,6 +1501,7 @@ export const useTabStore = create<TabStore>()(
         set({
           activeWorkspaceSlug: null,
           byWorkspace: {},
+          closedTabs: {},
           mountGeneration: 0,
           tabAttention: null,
         });

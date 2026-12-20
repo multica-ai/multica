@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MoreHorizontal, Pause, Play, Unplug } from "@multica/ui/icons";
+import { MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -21,7 +21,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useConfigStore } from "@multica/core/config";
@@ -29,7 +28,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceKeys } from "@multica/core/workspace/queries";
-import { deriveGitHubSettings, githubInstallationsOptions } from "@multica/core/github";
+import { deriveGitHubSettings, githubInstallationsOptions, type AgentGitIdentityMode } from "@multica/core/github";
+import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -78,13 +78,14 @@ export function CodeTab() {
   const configured = installationData?.configured ?? false;
   const canManageGitHub = installationData?.can_manage === true;
   const connected = installations.length > 0;
-  const primaryInstallation = installations[0] ?? null;
 
   const flags = deriveGitHubSettings(workspace);
-  const [savingKey, setSavingKey] = useState<GitHubSettingsKey | null>(null);
+  const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
   const githubConnection = useConnectGitHub(wsId);
   const { connecting, connect: handleConnect } = githubConnection;
-  const [disconnectTarget, setDisconnectTarget] = useState<string | null>(null);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+  // Retain the last target while the dialog animates out.
+  const [disconnectTarget, setDisconnectTarget] = useState<(typeof installations)[number] | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
   async function persistSetting(key: GitHubSettingsKey, next: boolean) {
@@ -106,14 +107,34 @@ export function CodeTab() {
     }
   }
 
+  async function persistAgentGitIdentityMode(mode: AgentGitIdentityMode) {
+    if (!workspace || savingKey || flags.agentGitIdentityMode === mode) return;
+    setSavingKey("agent_git_identity_mode");
+    try {
+      const merged = {
+        ...((workspace.settings as Record<string, unknown>) ?? {}),
+        agent_git_identity_mode: mode,
+      };
+      const updated = await api.updateWorkspace(workspace.id, { settings: merged });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+      toast.success(t(($) => $.code.agent_git_identity.toast_updated));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t(($) => $.code.agent_git_identity.toast_failed));
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
   async function handleDisconnect() {
     if (!disconnectTarget || disconnecting) return;
     setDisconnecting(true);
     try {
-      await api.deleteGitHubInstallation(wsId, disconnectTarget);
+      await api.deleteGitHubInstallation(wsId, disconnectTarget.id);
       await qc.invalidateQueries({ queryKey: ["github", wsId] });
       toast.success(t(($) => $.github.toast_disconnected));
-      setDisconnectTarget(null);
+      setDisconnectOpen(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.github.toast_disconnect_failed));
     } finally {
@@ -134,17 +155,7 @@ export function CodeTab() {
   const pausedNote = !flags.enabled ? (
     <span className="block">{t(($) => $.github.master_description_off)}</span>
   ) : null;
-  const githubDetail = connected ? (
-    <>
-      {t(($) => $.github.connected_to, {
-        login: installations.map((i) => i.account_login).join(", "),
-      })}
-      {primaryInstallation?.connected_by
-        ? ` · ${t(($) => $.github.connected_by, { name: primaryInstallation.connected_by })}`
-        : null}
-      {pausedNote}
-    </>
-  ) : !canManageGitHub ? (
+  const githubDetail = connected ? pausedNote : !canManageGitHub ? (
     <>
       {t(($) => $.github.contact_admin_to_connect)}
       {pausedNote}
@@ -153,8 +164,12 @@ export function CodeTab() {
     <>
       {t(($) => $.github.not_configured)}{" "}
       <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_SLUG</code>{" "}
+      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>{" "}
+      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_ID</code>{" "}
+      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_SECRET</code>{" "}
+      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_ID</code>{" "}
       {t(($) => $.github.not_configured_and)}{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>
+      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_PRIVATE_KEY</code>
       {pausedNote}
     </>
   ) : (
@@ -172,6 +187,7 @@ export function CodeTab() {
         <SettingsCard>
           <SettingsRow
             anchor="github"
+            size="none"
             label={
               <span className="flex min-w-0 items-center gap-3">
                 <HostMark>
@@ -187,22 +203,21 @@ export function CodeTab() {
           >
             {canManageGitHub ? (
               <span className="flex items-center gap-1">
-                {connected ? null : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleConnect}
-                    disabled={connecting || !configured}
-                    aria-busy={connecting || undefined}
-                  >
-                    {connecting
-                      ? t(($) => $.github.connect_opening)
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleConnect}
+                  disabled={connecting || !configured}
+                  aria-busy={connecting || undefined}
+                >
+                  {connecting
+                    ? t(($) => $.github.connect_opening)
+                    : connected
+                      ? t(($) => $.github.add_account)
                       : t(($) => $.github.connect_github)}
-                  </Button>
-                )}
+                </Button>
                 {/* Resume stays reachable after a disconnect: the pause is a
-                    workspace setting, and Co-authored-by works without an App.
-                    Only disconnecting needs an installation. */}
+                    workspace setting, and Co-authored-by works without an App. */}
                 {connected || !flags.enabled ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -226,25 +241,150 @@ export function CodeTab() {
                           ? t(($) => $.github.pause)
                           : t(($) => $.github.resume)}
                       </DropdownMenuItem>
-                      {primaryInstallation ? (
-                        <>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => setDisconnectTarget(primaryInstallation.id)}
-                          >
-                            <Unplug />
-                            {t(($) => $.github.disconnect)}
-                          </DropdownMenuItem>
-                        </>
-                      ) : null}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
               </span>
             ) : null}
           </SettingsRow>
+          {installations.map((installation) => (
+            <SettingsRow
+              key={installation.id}
+              className="pl-16"
+              label={
+                <span className="break-words">
+                  {t(($) => $.github.connected_to, { login: installation.account_login })}
+                </span>
+              }
+              description={installation.connected_by
+                ? t(($) => $.github.connected_by, { name: installation.connected_by })
+                : undefined}
+            >
+              {canManageGitHub ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t(($) => $.github.disconnect_account, { login: installation.account_login })}
+                  onClick={() => {
+                    setDisconnectTarget(installation);
+                    setDisconnectOpen(true);
+                  }}
+                >
+                  <Unplug />
+                  {t(($) => $.github.disconnect)}
+                </Button>
+              ) : null}
+            </SettingsRow>
+          ))}
           {vcsAvailable ? <VCSConnectionRows /> : null}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t(($) => $.code.agent_git_identity.section_title)}
+        description={t(($) => $.code.agent_git_identity.section_description)}
+        anchor="agent-git-identity"
+      >
+        <SettingsCard>
+          <div
+            role="radiogroup"
+            aria-label={t(($) => $.code.agent_git_identity.section_title)}
+            className="divide-y divide-surface-border"
+          >
+            {(
+              [
+                {
+                  mode: "bot" as const,
+                  label: t(($) => $.code.agent_git_identity.bot_label),
+                  badge: t(($) => $.code.agent_git_identity.bot_badge),
+                  badgeTone: "success" as const,
+                  description: t(($) => $.code.agent_git_identity.bot_description),
+                },
+                {
+                  mode: "host" as const,
+                  label: t(($) => $.code.agent_git_identity.host_label),
+                  badge: t(($) => $.code.agent_git_identity.host_badge),
+                  badgeTone: "muted" as const,
+                  description: t(($) => $.code.agent_git_identity.host_description),
+                },
+              ] as const
+            ).map((option) => {
+              const selected = flags.agentGitIdentityMode === option.mode;
+              const disabled = !isManager || savingKey === "agent_git_identity_mode";
+              return (
+                <button
+                  key={option.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={disabled}
+                  onClick={() => persistAgentGitIdentityMode(option.mode)}
+                  className={cn(
+                    "flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    selected ? "bg-surface-selected/40" : "hover:bg-surface-hover/50",
+                    disabled && "cursor-not-allowed opacity-70",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                      selected
+                        ? "border-primary bg-primary"
+                        : "border-input bg-surface",
+                    )}
+                  >
+                    {selected ? (
+                      <span className="size-1.5 rounded-full bg-primary-foreground" />
+                    ) : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2 text-body font-medium text-foreground">
+                      <span>{option.label}</span>
+                      <span
+                        className={cn(
+                          "inline-flex h-5 items-center rounded-full px-2 text-micro font-medium",
+                          option.badgeTone === "success"
+                            ? "bg-success/10 text-success"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {option.badge}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-caption leading-5 text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {connected && flags.agentGitIdentityMode === "host" && isManager ? (
+            <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <Sparkles
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 text-caption leading-5 text-muted-foreground">
+                  <span className="font-medium text-foreground">
+                    {t(($) => $.code.agent_git_identity.upgrade_title)}
+                  </span>{" "}
+                  — {t(($) => $.code.agent_git_identity.upgrade_description)}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 self-start sm:self-center"
+                disabled={savingKey === "agent_git_identity_mode"}
+                onClick={() => persistAgentGitIdentityMode("bot")}
+              >
+                {t(($) => $.code.agent_git_identity.upgrade_action)}
+              </Button>
+            </div>
+          ) : null}
         </SettingsCard>
       </SettingsSection>
 
@@ -285,13 +425,17 @@ export function CodeTab() {
             anchor="co-author"
             label={t(($) => $.github.feature_co_author_label)}
             description={
-              <>
-                {t(($) => $.github.feature_co_author_description_prefix)}{" "}
-                <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
-                  {"Co-authored-by: multica-agent <github@multica.ai>"}
-                </code>
-                {t(($) => $.github.feature_co_author_description_suffix)}
-              </>
+              flags.agentGitIdentityMode === "bot" ? (
+                t(($) => $.github.feature_co_author_bot_description)
+              ) : (
+                <>
+                  {t(($) => $.github.feature_co_author_description_prefix)}{" "}
+                  <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
+                    {"Co-authored-by: multica-agent <github@multica.ai>"}
+                  </code>
+                  {t(($) => $.github.feature_co_author_description_suffix)}
+                </>
+              )
             }
           >
             <Switch
@@ -306,16 +450,16 @@ export function CodeTab() {
       </SettingsSection>
 
       <AlertDialog
-        open={!!disconnectTarget}
+        open={disconnectOpen}
         onOpenChange={(v) => {
-          if (!v && !disconnecting) setDisconnectTarget(null);
+          if (!v && !disconnecting) setDisconnectOpen(false);
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.github.disconnect_confirm_title)}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.github.disconnect_confirm_description)}
+              {t(($) => $.github.disconnect_confirm_description, { login: disconnectTarget?.account_login ?? "" })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import {
   Bell,
   Blocks,
@@ -25,17 +26,21 @@ import {
   Workflow,
   Zap,
 } from "@multica/ui/icons";
+import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useCurrentMember } from "@multica/core/permissions";
+import { isImeComposing } from "@multica/core/utils";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
 } from "@multica/core/feature-flags";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { resolveSettingsLocation, settingsHref } from "./settings-navigation";
+import { movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { AppLink, useNavigation } from "../../navigation";
+import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { AccountTab } from "./account-tab";
 import { PreferencesTab } from "./preferences-tab";
 import { AppearanceTab } from "./appearance-tab";
@@ -44,7 +49,6 @@ import { WorkspaceTab } from "./workspace-tab";
 import { MembersTab } from "./members-tab";
 import { CodeTab } from "./code-tab";
 import { ChannelsTab } from "./channels-tab";
-import { ConnectedAppsTab, useComposioAvailable } from "./connected-apps-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
 import { WorkflowsTab } from "../../workflows/workflows-tab";
@@ -55,6 +59,7 @@ import { localVoiceAPI } from "../../platform/local-voice";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
+import { MulticaMcpTab } from "./multica-mcp-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -70,6 +75,7 @@ import { PanelHeader } from "../../layout/panel-nav";
 import { useListColumnCollapsed } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
 import { useT } from "../../i18n";
+import { getSecretScanningExtension, useSecretScanningSettingsLabel } from "../../extensions";
 
 export interface ExtraSettingsTab {
   value: string;
@@ -117,7 +123,7 @@ interface SettingsScopeGroup {
 const SETTINGS_HEADER_RAIL = cn(
   "flex min-w-0 flex-1 items-center gap-2",
   "md:pl-[max(1rem,calc(50%-var(--settings-column)/2+2rem))]",
-  "md:group-has-[[data-slot=sidebar-trigger]]/settings-header:pl-[max(0px,calc(50%-var(--settings-column)/2-0.25rem))]",
+  "md:group-has-[[data-sidebar=trigger]]/settings-header:pl-[max(0px,calc(50%-var(--settings-column)/2-0.25rem))]",
   "md:pr-[max(1.5rem,calc(50%-var(--settings-column)/2+2.5rem))]",
 );
 
@@ -126,10 +132,13 @@ const ANCHOR_WAIT_MS = 1500;
 
 export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   const { t } = useT("settings");
+  const reduceMotion = useReducedMotion();
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
-  const { role } = useCurrentMember(workspace?.id ?? "");
+  const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
   const isMember = role === "member";
+  // A guest (MUL-9420) has personal settings only.
+  const isGuest = role === "guest";
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const listCollapsed = useListColumnCollapsed();
@@ -138,8 +147,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
   );
-  const appsAvailable = useComposioAvailable();
   const voiceInputAvailable = localVoiceAPI() !== undefined;
+  const secretScanning = getSecretScanningExtension()?.settings;
+  const secretScanningLabel = useSecretScanningSettingsLabel();
   const entry = (
     value: string,
     label: string,
@@ -148,7 +158,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     options: { wide?: boolean; adminOnly?: boolean } = {},
   ): SettingsEntry => ({ value, label, icon, content, ...options });
 
-  const groups: SettingsScopeGroup[] = [
+  const scopeGroups: SettingsScopeGroup[] = [
     {
       key: "personal",
       label: t(($) => $.page.groups.personal),
@@ -203,6 +213,17 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
             entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
               adminOnly: true,
             }),
+            ...(secretScanning
+              ? [
+                  entry(
+                    secretScanning.value,
+                    secretScanningLabel,
+                    secretScanning.icon,
+                    <secretScanning.Content />,
+                    { adminOnly: true },
+                  ),
+                ]
+              : []),
             ...(billingEnabled
               ? [
                   entry(
@@ -254,12 +275,15 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               MessagesSquare,
               <ChannelsTab />,
             ),
-            ...(appsAvailable
-              ? [entry("apps", t(($) => $.page.tabs.apps), Plug, <ConnectedAppsTab />)]
-              : []),
             entry("mcp", t(($) => $.page.tabs.mcp), Server, <McpTab />, {
               adminOnly: true,
             }),
+            entry(
+              "multica-mcp",
+              t(($) => $.page.tabs.multica_mcp),
+              Plug,
+              <MulticaMcpTab />,
+            ),
             ...(pluginsEnabled
               ? [
                   entry("plugins", t(($) => $.page.tabs.plugins), Blocks, <PluginsTab />, {
@@ -281,6 +305,11 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
         ]
       : []),
   ];
+  // Workspace pages wait for the role below: until it is known a guest would
+  // mount them and read data the server refuses guests.
+  const groups = isGuest
+    ? scopeGroups.filter((group) => group.key !== "workspace")
+    : scopeGroups;
   const allEntries = groups.flatMap((group) =>
     group.subgroups.flatMap((subgroup) => subgroup.entries),
   );
@@ -288,10 +317,14 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   // Wakeup defaults moved to the issue wakeups list; old links land there.
   const wakeupsMoved = location.tab === "wakeups";
   const wakeupsTarget = wakeupsHref(paths.autopilots());
+  // The workspace's apps and accounts moved to their own page.
+  const appsMoved = location.tab === "apps";
+  const appsTarget = movedAppsHref(paths.apps(), navigation.searchParams, location.section);
   const { replace } = navigation;
   useEffect(() => {
     if (wakeupsMoved) replace(wakeupsTarget);
-  }, [wakeupsMoved, wakeupsTarget, replace]);
+    else if (appsMoved) replace(appsTarget);
+  }, [wakeupsMoved, wakeupsTarget, appsMoved, appsTarget, replace]);
   const candidate =
     location.tab === "billing" && !billingEnabled ? "workspace" : location.tab;
   const active =
@@ -350,6 +383,16 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   // page. Tab content can still be loading on the first frame, so wait briefly
   // for the anchor before scrolling it into view and flashing it.
   const contentRef = useRef<HTMLDivElement>(null);
+  // Every settings page shares the route, so each restores its own offset.
+  const contentKey = `${active.value}:${location.integration ?? ""}`;
+  const restoreScrollRef = useRestoredScrollRef(`settings:${contentKey}`);
+  const attachContent = useCallback(
+    (el: HTMLDivElement | null) => {
+      contentRef.current = el;
+      restoreScrollRef(el);
+    },
+    [restoreScrollRef],
+  );
   useEffect(() => {
     const anchor = location.section;
     if (!anchor) return;
@@ -367,12 +410,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
         }
         return;
       }
-      const reduceMotion =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       target.scrollIntoView?.({
         block: "center",
-        behavior: reduceMotion ? "auto" : "smooth",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
       });
       target.setAttribute("data-flash", "true");
       flashTimer = setTimeout(() => target.removeAttribute("data-flash"), FLASH_MS);
@@ -506,7 +546,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               setActiveResult(0);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActiveResult((current) =>
@@ -543,7 +583,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
         </div>
         <nav
           aria-label={t(($) => $.page.title)}
-          className="hidden min-h-0 overflow-y-auto px-2 pb-6 md:block"
+          className="hidden min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-6 md:block"
         >
           {query ? (
             searchResults
@@ -601,14 +641,31 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
           </div>
         </PageHeader>
         <SettingsHeaderContext.Provider value={headerSlots}>
+          {/* scrollbar-gutter both-edges: keeps the centered column's width and
+              horizontal centre steady when content toggles between overflowing
+              and fitting (e.g. Storage All vs Cleanable), and keeps it aligned
+              with SETTINGS_HEADER_RAIL on wide windows under classic scrollbars;
+              overlay scrollbars reserve nothing and render unchanged. */}
           <div
-            ref={contentRef}
-            key={`${active.value}:${location.integration ?? ""}`}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+            ref={attachContent}
+            key={contentKey}
+            data-tab-scroll-root={`settings:${contentKey}`}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
-            <div className="mx-auto w-full max-w-(--settings-column) px-4 py-6 sm:px-6 md:px-10 md:py-8">
-              {active.content}
-            </div>
+            <motion.div
+              initial={reduceMotion ? false : { opacity: 0, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                reduceMotion
+                  ? { duration: 0 }
+                  : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
+              }
+              className="mx-auto w-full max-w-(--settings-column) px-4 py-6 sm:px-6 md:px-10 md:py-8"
+            >
+              {roleLoading && scopeOf(active.value)?.key === "workspace"
+                ? null
+                : active.content}
+            </motion.div>
           </div>
         </SettingsHeaderContext.Provider>
       </div>

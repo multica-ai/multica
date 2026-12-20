@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_THEMES } from "./built-in-themes";
+import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 import { checkThemeFiles, checkThemePackage } from "./theme-check";
 import { basePaletteFromTokens, contrastRatio, parseColor, resolveColor } from "./theme-contrast";
 import { exportTheme, themeCopyTarget } from "./theme-export";
@@ -17,7 +18,7 @@ const errors = (css: string, extra?: Record<string, unknown>) =>
     .map((issue) => issue.message);
 
 describe("theme check", () => {
-  it.each(BUILT_IN_THEMES.map((theme) => [theme.name, theme] as const))(
+  it.each([...BUILT_IN_THEMES, ...LEGACY_BUILT_IN_THEMES].map((theme) => [theme.name, theme] as const))(
     "passes %s, duplicated as a theme folder",
     (_name, theme) => {
       const report = checkThemeFiles(exportTheme(theme, themeCopyTarget(theme, [])), base);
@@ -360,6 +361,26 @@ describe("theme check", () => {
     const chips = check("").contrast.filter((c) => c.area === "display chip");
     expect(chips.map((c) => c.mode)).toEqual(["light", "dark"]);
     expect(chips.every((c) => c.ratio >= c.required)).toBe(true);
+  });
+
+  it("warns when --accent disappears into the popover it highlights rows in", () => {
+    const warnings = (css: string) => check(css).issues.map((i) => `${i.level}: ${i.message}`);
+    // Blueprint dark set --accent to the popover's --surface-raised, so the selected row in pickers vanished.
+    expect(warnings(".theme-dark { --accent: var(--surface-raised); }")).toEqual([
+      expect.stringMatching(/^warning: Popover highlight, dark mode: --accent is 1\.00:1 against --popover\b/),
+    ]);
+    // A theme that colours the popover on its own slot is measured there.
+    expect(warnings('.theme-light [data-slot="popover-content"] { --popover: oklch(0.967 0.001 286.375); }')).toEqual([
+      expect.stringMatching(/^warning: Popover highlight, light mode: --accent is 1\.00:1 against --popover\b/),
+    ]);
+    // A translucent --accent is measured over the popover.
+    const highlight = (css: string) => warnings(css).filter((w) => w.includes("Popover highlight"));
+    expect(highlight(".theme-dark { --accent: rgb(255 255 255 / 0.01); }")).toEqual([
+      expect.stringMatching(/^warning: Popover highlight, dark mode: --accent is 1\.0\d:1 against --popover\b/),
+    ]);
+    expect(highlight(".theme-dark { --accent: rgb(255 255 255 / 0.08); }")).toEqual([]);
+    // The app's own tokens keep --accent a step off the popover.
+    expect(check("")).toMatchObject({ ok: true, issues: [] });
   });
 
   describe("rail items", () => {

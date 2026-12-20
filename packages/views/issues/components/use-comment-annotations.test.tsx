@@ -344,6 +344,42 @@ describe("selection to reply", () => {
     expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
   });
 
+  it.each(["on the padding", "outside the card"])("quotes through the last character when the drag ends %s", async (release) => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source);
+    window.getSelection()!.setBaseAndExtent(text, 9, text, text.textContent!.length);
+    fireEvent.pointerUp(release === "on the padding" ? source.parentElement! : document.body);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "A note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toMatchObject([{ sourceCommentId: "root", quote: "text" }]);
+  });
+
+  it("ignores unrelated releases and stops listening after a cancelled selection", () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source, { pointerId: 1 });
+    window.getSelection()!.setBaseAndExtent(text, 0, text, text.textContent!.length);
+    fireEvent.pointerUp(document.body, { pointerId: 2 });
+    fireEvent.pointerCancel(document.body, { pointerId: 1 });
+    fireEvent.pointerUp(document.body, { pointerId: 1 });
+    expect(document.querySelector("[data-reply-annotation-overlay]")).toBeNull();
+  });
+
+  it("still captures a backwards drag from the padding into the text", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source.parentElement!);
+    window.getSelection()!.setBaseAndExtent(text, text.textContent!.length, text, 0);
+    fireEvent.pointerUp(source);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeVisible();
+  });
+
   it("keeps the action open through the mouseup and click that finish a drag", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);
@@ -378,5 +414,50 @@ describe("selection to reply", () => {
     const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     action.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("preserves an in-progress annotation note across unmount and remount without stealing focus", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    const first = renderWithI18n(<Fixture child />);
+    selectText(first.container, "mouse", '[data-comment-content="child"]');
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    const input = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(input, { target: { value: "In-progress draft note" } });
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toHaveLength(0);
+
+    // Simulate Virtuoso unmounting the thread card on scroll-out.
+    first.unmount();
+    expect(useCommentDraftStore.getState().getPendingAnnotation(key)?.annotation.note).toBe("In-progress draft note");
+
+    // Remounting the card restores the open popup with the typed draft intact.
+    renderWithI18n(<Fixture child />);
+    const restored = await screen.findByRole("textbox", { name: "Comment" });
+    expect(restored).toHaveValue("In-progress draft note");
+    expect(restored).not.toHaveFocus();
+
+    // Explicit dismiss clears the persisted pending draft so it does not reopen.
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(useCommentDraftStore.getState().drafts[key]).toBeUndefined();
+  });
+
+  it("preserves unsaved edits to an existing annotation across unmount and remount", async () => {
+    useCommentDraftStore.getState().addAnnotation(key, {
+      id: "saved-1", sourceCommentId: "root", sourceActorName: "agent",
+      quote: "Selected text", start: 0, prefix: "", suffix: "", note: "Original note",
+    });
+    const first = renderWithI18n(<Fixture />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit annotation 1" }));
+    const edit = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(edit, { target: { value: "Half-finished revision" } });
+    expect(useCommentDraftStore.getState().getAnnotations(key)[0]?.note).toBe("Original note");
+
+    first.unmount();
+    renderWithI18n(<Fixture />);
+    const restored = await screen.findByRole("textbox", { name: "Comment" });
+    expect(restored).toHaveValue("Half-finished revision");
+    fireEvent.click(screen.getByRole("button", { name: "Save annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)[0]?.note).toBe("Half-finished revision");
+    expect(useCommentDraftStore.getState().getPendingAnnotation(key)).toBeUndefined();
   });
 });

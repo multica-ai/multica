@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,7 +90,10 @@ func TestPrivateProjectDashboardsKeepWorkspaceTotals(t *testing.T) {
 				t.Fatalf("outsider: hidden project_id returned %d rows, want the missing-project answer (0)", len(rows))
 			}
 			outside := get(ep.h, ep.path, f.outsider, "")
-			for name, userID := range map[string]string{"project member": f.insider, "workspace owner": testUserID} {
+			if rows := get(ep.h, ep.path, f.outsideAdmin, secret); len(rows) != 0 {
+				t.Fatalf("workspace admin outside the project: hidden project_id returned %d rows, want 0", len(rows))
+			}
+			for name, userID := range map[string]string{"project member": f.insider, "workspace admin outside the project": f.outsideAdmin} {
 				if got, want := sum(outside, ep.count), sum(get(ep.h, ep.path, userID, ""), ep.count); got != want || got < share {
 					t.Fatalf("workspace %s: outsider = %v, %s = %v, want equal totals that include the private project's %v", ep.count, got, name, want, share)
 				}
@@ -184,4 +189,35 @@ func TestPrivateProjectSearchIndexManifestLeavesOutHiddenRows(t *testing.T) {
 	if owner.IssueCount != inside.IssueCount || owner.ProjectCount != inside.ProjectCount {
 		t.Errorf("owner counts %d/%d, want the member's %d/%d", owner.IssueCount, owner.ProjectCount, inside.IssueCount, inside.ProjectCount)
 	}
+}
+
+// An oversized unit in a private project reaches only those who can see it,
+// and them without its comments; everyone else never sees the issue at all.
+func TestPrivateProjectSearchIndexOversizedUnitReachesOnlyMembers(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	withSearchIndexSnapshotBounds(t, searchIndexSnapshotPageBytes, 256<<10)
+	huge := dbfx.Comment(t, f.secretIssue, strings.Repeat("z", 300<<10))
+	call := func(handler http.HandlerFunc, path, userID string) *testutil.Response {
+		return testutil.Call(t, handler, asUser(searchIndexRequest(http.MethodGet, path, testWorkspaceID, nil), userID))
+	}
+	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.insider).Want(http.StatusOK)
+	call(testHandler.GetSearchIndexManifest, "/api/search-index/manifest", f.outsider).Want(http.StatusOK)
+
+	// The fixture numbers the secret issue just before the public one.
+	var secretNumber int32
+	if err := testPool.QueryRow(context.Background(), `SELECT number FROM issue WHERE id = $1`, f.secretIssue).Scan(&secretNumber); err != nil {
+		t.Fatalf("read secret issue number: %v", err)
+	}
+	path := fmt.Sprintf("/api/search-index/snapshot?after_number=%d&limit=2", secretNumber-1)
+	var page SearchIndexSnapshotResponse
+	call(testHandler.GetSearchIndexSnapshot, path, f.insider).Want(http.StatusOK).JSON(&page)
+	assertIDs(t, "insider page issues", issueIDs(page.Issues), []string{f.secretIssue, f.publicIssue})
+	for _, c := range page.Comments {
+		if c.ID == huge {
+			t.Fatal("insider page carries the comment that made its unit oversized")
+		}
+	}
+	page = SearchIndexSnapshotResponse{}
+	call(testHandler.GetSearchIndexSnapshot, path, f.outsider).Want(http.StatusOK).JSON(&page)
+	assertIDs(t, "outsider page issues", issueIDs(page.Issues), []string{f.publicIssue})
 }

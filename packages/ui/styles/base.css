@@ -37,30 +37,61 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
-/* The 6px ::-webkit-scrollbar below is ignored by Chromium (Chrome 121+, so
- * every Electron build we ship) on any element whose scrollbar-width or
- * scrollbar-color is set, which the base layer does for all elements; with
- * always-on macOS scrollbars that leaves the native `thin`, 11px wide. This
- * resets both so the 6px bar applies. A styled scrollbar is never an overlay,
- * so the thumb only shows while the pointer is over the scroller — trackpad
- * users would otherwise get a permanent bar where they had none. The thumb
- * colour goes through a custom property because Chromium does not repaint
- * scrollbar pseudo-elements on the scroller's own :hover. Firefox keeps the
- * standard properties. */
-@utility scrollbar-slim {
-  @supports selector(::-webkit-scrollbar) {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-  }
-  &:hover {
-    --scrollbar-slim-thumb: var(--scrollbar-thumb);
-  }
-  &::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-slim-thumb, transparent);
-  }
-  &::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
-  }
+/* Z-index layer tokens from packages/ui/styles/tokens.css. */
+@utility z-sticky {
+  z-index: var(--z-sticky);
+}
+
+@utility z-chrome {
+  z-index: var(--z-chrome);
+}
+
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+
+@utility z-popover {
+  z-index: var(--z-popover);
+}
+
+@utility z-devtools {
+  z-index: var(--z-devtools);
+}
+
+/* Smoothly interpolable scrollbar thumb color for fine-pointer WebKit/Blink
+ * scrollbars. Each element resets `--sb-thumb` to `transparent` inside
+ * `@layer base` so nested scroll containers never inherit an ancestor's active
+ * scrollbar state. Driven by `ScrollbarActivityTracker` via `data-sb-active`
+ * and `data-sb-fade`. */
+@property --sb-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+/* Stable vertical scrollbar gutter with inline-end inset compensation for
+ * scrollable panels and lists whose visual edge padding is `--sb-pad` (default
+ * 0.5rem / 8px). On fine-pointer WebKit/Blink, `*::-webkit-scrollbar` allocates
+ * a classic 10px track (`--sb-gutter`) even while the thumb rests transparent;
+ * without `scrollbar-gutter: stable`, toggling collapsible sections across the
+ * overflow boundary shifts content width by 10px. Trimming inline-end padding
+ * down to a 2px floor keeps focus rings unclipped inside the scrollport, leaves
+ * 4px clear of the 6px capsule thumb, and avoids a lopsided 18px right gap. On
+ * coarse-pointer / overlay-scrollbar platforms (`--sb-gutter: 0px`), padding
+ * stays symmetric at `--sb-pad`. */
+@utility scrollbar-gutter-panel {
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--sb-pad, 0.5rem);
+  padding-inline-end: max(0.125rem, calc(var(--sb-pad, 0.5rem) - var(--sb-gutter)));
+}
+
+/* Matches `PanelHeader`'s 28px trailing action centre to a 24px `PanelSection`
+ * action inside `scrollbar-gutter-panel` for standard overlay (`--sb-gutter:
+ * 0px` → 24px) and fine-pointer WebKit/Blink (`--sb-gutter: 10px` → 28px)
+ * scrollbars. Under `forced-colors: active`, the OS restores native `thin`
+ * scrollbars whose width is platform-defined, so `--sb-gutter` stays `0px`. */
+@utility pe-panel-header {
+  padding-inline-end: calc(0.625rem + max(0px, var(--sb-gutter) - 0.375rem));
 }
 
 /* Shiki dual themes: CSS-only light/dark switching via CSS variables */
@@ -137,6 +168,139 @@
 
 .animate-onboarding-enter {
   animation: onboarding-enter 0.4s ease both;
+}
+
+/* Inbox auto-advance / undo detail transition (MUL-9865).
+ * `backwards` fill-mode commits the initial offset pre-paint and releases
+ * `transform` once finished so sticky/fixed descendants inside the reading
+ * column keep their normal containing block. */
+@keyframes inbox-enter-next {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inbox-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inbox-enter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-inbox-enter-next {
+  animation: inbox-enter-next 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-inbox-enter-prev {
+  animation: inbox-enter-prev 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-inbox-enter-fade {
+  animation: inbox-enter-fade 130ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-inbox-enter-next,
+  .animate-inbox-enter-prev,
+  .animate-inbox-enter-fade {
+    animation: none;
+  }
+}
+
+/* Chat session switch / archive-advance message transition (MUL-9881).
+ * Plays once the virtualized list has landed on its live end (`hasReachedLiveEnd`),
+ * so the reader never sees Virtuoso's unmeasured scroll jump. `backwards`
+ * releases `transform` on finish so sticky/fixed descendants keep their normal
+ * containing block. */
+@keyframes chat-enter-next {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-enter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-chat-enter-next {
+  animation: chat-enter-next 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-chat-enter-prev {
+  animation: chat-enter-prev 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+.animate-chat-enter-fade {
+  animation: chat-enter-fade 130ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-chat-enter-next,
+  .animate-chat-enter-prev,
+  .animate-chat-enter-fade {
+    animation: none;
+  }
+}
+
+/* AI streaming text reveal: newly appended top-level markdown blocks ease in
+ * gently instead of popping in abruptly while a task streams. Existing blocks
+ * keep their DOM identity so text selection is untouched. */
+@keyframes streaming-block-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
+  animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
+    animation: none;
+  }
 }
 
 /* Chat FAB: gentle color + border tint while a chat task is running.
@@ -301,6 +465,37 @@
   animation: border-beam-rotate 3.2s linear infinite;
 }
 
+.border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 10%, transparent);
+}
+
+.dark .border-beam-ring[data-variant="brand"] {
+  background: color-mix(in oklch, var(--brand) 14%, transparent);
+}
+
+.border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 28%, transparent) 265deg,
+    color-mix(in oklch, var(--brand) 85%, transparent) 305deg,
+    var(--brand) 335deg,
+    transparent 360deg
+  );
+  animation-duration: 4.5s;
+}
+
+.dark .border-beam-ring[data-variant="brand"] .border-beam-light {
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 225deg,
+    color-mix(in oklch, var(--brand) 35%, transparent) 265deg,
+    var(--brand) 305deg,
+    color-mix(in oklch, var(--brand) 55%, var(--foreground)) 335deg,
+    transparent 360deg
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .border-beam-ring {
     background: linear-gradient(
@@ -311,6 +506,14 @@
       #a07cfe,
       #5b9dff
     );
+  }
+
+  .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 28%, transparent);
+  }
+
+  .dark .border-beam-ring[data-variant="brand"] {
+    background: color-mix(in oklch, var(--brand) 38%, transparent);
   }
 
   .border-beam-light {
@@ -376,7 +579,18 @@ html[data-sidebar-resizing="true"] {
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-group]:has(> [data-separator="active"]) > [data-right-sidebar-panel] {
+/* While a panel separator is dragged (ResizableHandle marks <html>), the
+ * resize cursor follows the captured pointer across the panels, and the
+ * right sidebar's flex-grow tracks the pointer without easing. */
+html[data-resizing="col"] * {
+  cursor: col-resize;
+}
+
+html[data-resizing="row"] * {
+  cursor: row-resize;
+}
+
+html[data-resizing] [data-right-sidebar-panel] {
   transition: none;
 }
 
@@ -423,7 +637,11 @@ html[data-sidebar-resizing="true"] {
   }
 
   [data-comment-actions],
-  [data-right-sidebar-panel] {
+  [data-right-sidebar-panel],
+  [data-sb-fade],
+  [data-sb-active="true"],
+  .transition-colors[data-sb-fade],
+  .transition-colors[data-sb-active="true"] {
     transition: none;
   }
 }
@@ -441,15 +659,29 @@ html[data-sidebar-resizing="true"] {
   .shimmer-text-window {
     display: none;
   }
+
+  /* Restore native high-contrast system scrollbars (non-auto scrollbar-width
+     disables ::-webkit-scrollbar in Chromium 121+). */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: auto;
+    --sb-gutter: 0px;
+  }
 }
 
-/* Sonner toast: align icon to first line of text, not vertically centered */
-[data-sonner-toast] {
-  align-items: flex-start !important;
+/* A docked preview keeps its PDF frame inside the page when expanded.
+   Raise that page over the desktop toolbar even under backdrop isolation.
+   The viewer can then cover in-page floating windows while its menus and
+   tooltips, portaled later to the body at z-50, stay above the page. */
+[data-mc="page"]:has([data-preview-fullscreen]) {
+  z-index: 50;
 }
 
-[data-sonner-toast] [data-icon] {
-  margin-top: 2.5px;
+/* Sonner toast: keep single-line icon, title, and action vertically centered;
+   when a description is present, align the icon to the title's first line. */
+[data-sonner-toast]:has([data-description]) [data-icon] {
+  align-self: flex-start;
+  margin-top: 1.75px;
 }
 
 /* Sonner's phone layout sizes a toast with the left offset on both sides.
@@ -466,11 +698,51 @@ html[data-sidebar-resizing="true"] {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    --sb-gutter: 0px;
   }
-  *::-webkit-scrollbar { width: 6px; height: 6px; }
-  *::-webkit-scrollbar-track { background: var(--scrollbar-track); }
-  *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 3px; }
-  *::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+  /* Unified quiet slim-capsule scrollbar for fine-pointer WebKit/Blink
+   * (Chrome, Electron, Safari). Setting standard `scrollbar-width` /
+   * `scrollbar-color` disables `::-webkit-scrollbar*` in Chromium 121+, so we
+   * reset both here inside `@layer base` (still yielding to utilities like
+   * `no-scrollbar` / `[scrollbar-width:none]` and unlayered overrides).
+   * Touch devices (`pointer: coarse`) keep native OS overlay indicators. */
+  @supports selector(::-webkit-scrollbar) {
+    @media (hover: hover) and (pointer: fine) {
+      * {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+        --sb-thumb: transparent;
+        --sb-gutter: 10px;
+      }
+      *::-webkit-scrollbar {
+        width: var(--sb-gutter);
+        height: var(--sb-gutter);
+      }
+      *::-webkit-scrollbar-track {
+        background: var(--scrollbar-track);
+      }
+      *::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      *::-webkit-scrollbar-thumb {
+        background-color: var(--sb-thumb);
+        border: 2px solid transparent;
+        background-clip: content-box;
+        border-radius: 999px;
+      }
+      *::-webkit-scrollbar-thumb:hover,
+      *::-webkit-scrollbar-thumb:active {
+        background-color: var(--scrollbar-thumb-hover);
+      }
+      [data-sb-fade] {
+        transition: --sb-thumb 200ms var(--ease-ui-in);
+      }
+      [data-sb-active="true"] {
+        --sb-thumb: var(--scrollbar-thumb);
+        transition: --sb-thumb 100ms var(--ease-ui-out);
+      }
+    }
+  }
   body {
     @apply bg-background text-foreground;
   }
@@ -499,6 +771,12 @@ html[data-sidebar-resizing="true"] {
      * every editor italic mark, and every hljs comment to upright. */
     font-synthesis: style;
   }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-feature-settings: normal;
+  }
 
   @media (max-width: 767px), (pointer: coarse) {
     input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]),
@@ -507,6 +785,39 @@ html[data-sidebar-resizing="true"] {
     [contenteditable]:not([contenteditable="false"]) {
       /* iOS Safari zooms the page when focused editable text is below 16px. */
       font-size: 16px !important;
+    }
+  }
+}
+
+/* Preserve Tailwind's `transition-colors` on scroll containers that combine
+ * `overflow-*-auto` with `transition-colors` (e.g. Kanban columns, project
+ * boards, dialogs) while letting `--sb-thumb` fade independently. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    @layer utilities {
+      .transition-colors[data-sb-fade] {
+        transition:
+          color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          background-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          border-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          outline-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          text-decoration-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          fill var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          stroke var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          --sb-thumb 200ms var(--ease-ui-in);
+      }
+      .transition-colors[data-sb-active="true"] {
+        --sb-thumb: var(--scrollbar-thumb);
+        transition:
+          color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          background-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          border-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          outline-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          text-decoration-color var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          fill var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          stroke var(--default-transition-duration, 150ms) var(--default-transition-timing-function, cubic-bezier(0.4, 0, 0.2, 1)),
+          --sb-thumb 100ms var(--ease-ui-out);
+      }
     }
   }
 }
@@ -523,4 +834,16 @@ html[data-sidebar-resizing="true"] {
 ::highlight(multica-find-active) {
   background-color: var(--find-match-active);
   color: var(--find-match-foreground);
+}
+/* Doc discussions (packages/views/docs): the quoted text of each open
+   discussion, and a stronger tint for the one being read. */
+::highlight(doc-comment) {
+  background-color: color-mix(in oklch, var(--warning) 22%, transparent);
+}
+::highlight(doc-comment-active) {
+  background-color: color-mix(in oklch, var(--warning) 42%, transparent);
+}
+/* Persistent selection tint while the inline Create Issue popover owns focus. */
+::highlight(doc-create-issue) {
+  background-color: color-mix(in oklch, var(--brand) 18%, transparent);
 }

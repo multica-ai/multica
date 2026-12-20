@@ -55,6 +55,25 @@ func TestRedisRelayStopPreventsNewConsumers(t *testing.T) {
 	relay.Wait()
 }
 
+func TestRedisRelayStartsNoConsumerForTaskScope(t *testing.T) {
+	hub := NewHub()
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
+	t.Cleanup(func() { client.Close() })
+
+	relay := NewRedisRelay(hub, client)
+	ctx, cancel := context.WithCancel(context.Background())
+	relay.startConsumer(ctx, ScopeTask, "task-1")
+
+	relay.mu.Lock()
+	consumerCount := len(relay.consumers)
+	relay.mu.Unlock()
+	cancel()
+	relay.Wait()
+	if consumerCount != 0 {
+		t.Fatalf("expected no consumer for a task scope, got %d", consumerCount)
+	}
+}
+
 func TestRedisRelaySweepUsesExactTimeTrimAndRepairsTTL(t *testing.T) {
 	M.Reset()
 	t.Cleanup(M.Reset)

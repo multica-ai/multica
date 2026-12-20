@@ -8,7 +8,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
 )
 
@@ -137,14 +139,17 @@ func TestRunRuntimeDeleteCascadeConfirmsActiveAgentSnapshot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/runtimes/rt-1":
+			if r.URL.Query().Get("cascade_preflight") != "true" {
+				t.Errorf("cascade must identify its initial DELETE as a preflight")
+			}
 			deleteCount++
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code":  "runtime_has_active_agents",
 				"error": "cannot delete runtime: it has active agents bound to it.",
 				"active_agents": []map[string]any{
-					{"id": "agent-1", "name": "Codex"},
-					{"id": "agent-2", "name": "Claude"},
+					{"id": "agent-1", "name": "Codex", "instructions": strings.Repeat("a", 40<<10)},
+					{"id": "agent-2", "name": "Claude", "instructions": strings.Repeat("b", 40<<10)},
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/runtimes/rt-1/unbind-agents-and-delete":
@@ -247,6 +252,76 @@ func TestRunRuntimeDeleteConflictWithoutMessageKeepsWrapper(t *testing.T) {
 	}
 }
 
+func TestRuntimeDeleteDoesNotConfirmIncompleteSnapshot(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	const marker = "fixture-instruction"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"oversized", `{"active_agents":[{"id":"agent-1","instructions":"` + marker + strings.Repeat("a", 8<<20) + `"}],"code":"runtime_has_active_agents"}`},
+		{"truncated", `{"active_agents":[{"instructions":"` + marker},
+		{"JSON with BOM", "\ufeff" + `{"error":"` + marker + `"}`},
+		{"JSON string", `"` + marker + `"`},
+		{"proxy plaintext", "proxy: " + marker},
+		{"missing ID", `{"code":"runtime_has_active_agents","active_agents":[{"id":"agent-1"},{"name":"second"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					t.Errorf("unexpected confirmation request: %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			cmd := newRuntimeDeleteTestCmd(srv.URL)
+			_ = cmd.Flags().Set("cascade", "true")
+			err := runRuntimeDelete(cmd, []string{"rt-1"})
+			if err == nil || strings.Contains(err.Error(), marker) {
+				t.Fatal("expected a safe error without agent instructions")
+			}
+		})
+	}
+}
+
+func TestRuntimeDeleteCascadeRefusalDoesNotExposeInstructions(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	const marker = "private-instruction-fixture"
+	for _, tc := range []struct{ name, body string }{
+		{"complete JSON", `{"code":"runtime_delete_plan_changed","error":"bindings changed","active_agents":[{"instructions":"` + marker + `"}]}`},
+		{"large JSON", `{"code":"runtime_delete_plan_changed","error":"bindings changed","active_agents":[{"instructions":"` + marker + strings.Repeat("a", 80<<10) + `"}]}`},
+		{"malformed JSON", `{"active_agents":[{"instructions":"` + marker},
+		{"proxy plaintext", "proxy: " + marker},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deletes, confirmations := 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+				if r.Method == http.MethodDelete {
+					deletes++
+					_, _ = io.WriteString(w, `{"code":"runtime_has_active_agents","active_agents":[{"id":"agent-1"}]}`)
+					return
+				}
+				confirmations++
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			cmd := newRuntimeDeleteTestCmd(srv.URL)
+			_ = cmd.Flags().Set("cascade", "true")
+			err := runRuntimeDelete(cmd, []string{"rt-1"})
+			if err == nil || strings.Contains(cli.FormatError(err, true), marker) {
+				t.Fatal("expected a safe cascade refusal, including debug output")
+			}
+			if deletes != 1 || confirmations != 1 {
+				t.Fatalf("requests DELETE/POST=%d/%d, want 1/1 without retry", deletes, confirmations)
+			}
+		})
+	}
+}
+
 func newRuntimeUpdateTestCmd(serverURL, output string) *cobra.Command {
 	cmd := &cobra.Command{Use: "update"}
 	cmd.Flags().String("server-url", "", "")
@@ -287,6 +362,9 @@ func isolateRuntimeUpdateTest(t *testing.T) {
 	clearDaemonTaskEnv(t)
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "test-token")
+	interval := runtimeUpdatePollInterval
+	runtimeUpdatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { runtimeUpdatePollInterval = interval })
 }
 
 func TestRuntimeUpdateWaitFailedReturnsError(t *testing.T) {
@@ -358,5 +436,20 @@ func TestRuntimeUpdateWaitFailedJSONStillPrintsBody(t *testing.T) {
 	}
 	if got["status"] != "failed" || got["error"] != "mismatch" {
 		t.Fatalf("stdout = %#v, want the failed update object", got)
+	}
+}
+
+func TestRuntimeDeleteHelpDocumentsCustomProfileRetirementLimits(t *testing.T) {
+	help := runtimeDeleteCmd.Long
+	for _, want := range []string{
+		"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+		"It must be offline with no active agents or unfinished runs. Omit --cascade.",
+		"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.",
+		"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way.",
+		"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("runtimeDeleteCmd.Long missing %q\nfull help:\n%s", want, help)
+		}
 	}
 }

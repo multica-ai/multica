@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Workflow } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses";
 import { statusAcceptsHandoff, workflowStep } from "@multica/core/issue-workflows";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { IssueWorkflow, Project } from "@multica/core/types";
@@ -30,6 +31,7 @@ export function ColumnHandoff({
 }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
+  const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
   const handlerLabel = useStepHandlerLabel(project);
   const { getActorName } = useActorName();
@@ -37,7 +39,7 @@ export function ColumnHandoff({
   const [open, setOpen] = useState(false);
   const sharing = useWorkflowSharing(workflow, project.id);
   const step = workflowStep(workflow, status);
-  if (!step || !statusAcceptsHandoff(status)) return null;
+  if (!step || !statusAcceptsHandoff(status, catalog)) return null;
   const label = handlerLabel(step);
   if (!label && !canEdit) return null;
   const actor = stepHandlerActor(step, project);

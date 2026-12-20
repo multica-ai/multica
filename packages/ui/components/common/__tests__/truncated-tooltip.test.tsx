@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isContentTruncated, TruncatedTooltip } from "../truncated-tooltip";
-import { TooltipProvider } from "../../ui/tooltip";
+import { Tooltip, TooltipProvider, TooltipTrigger } from "../../ui/tooltip";
 
 afterEach(() => {
   cleanup();
@@ -165,6 +165,46 @@ describe("TruncatedTooltip", () => {
     }
   });
 
+  it("yields to a descendant's own tooltip while the pointer is on it", async () => {
+    renderWithTooltips(
+      <TruncatedTooltip content="A very long project name">
+        <button type="button">
+          <span data-testid="label" style={{ overflowX: "hidden", overflowY: "hidden" }}>
+            A very long project name
+          </span>
+          <Tooltip>
+            <TooltipTrigger render={<span data-testid="lock" />} />
+          </Tooltip>
+        </button>
+      </TruncatedTooltip>,
+    );
+    setBox(screen.getByTestId("label"), { scrollWidth: 240, clientWidth: 120 });
+
+    vi.useFakeTimers();
+    try {
+      // Arriving straight on the lock: React derives the row's enter from this.
+      fireEvent.pointerOver(screen.getByTestId("lock"), { pointerType: "mouse" });
+      await act(async () => {
+        vi.advanceTimersByTime(550);
+      });
+      expect(tooltipPopup()).toBeNull();
+
+      fireEvent.pointerOver(screen.getByTestId("label"), { pointerType: "mouse" });
+      await act(async () => {
+        vi.advanceTimersByTime(550);
+      });
+      expect(tooltipPopup()).toHaveTextContent("A very long project name");
+
+      fireEvent.pointerOver(screen.getByTestId("lock"), { pointerType: "mouse" });
+      await act(async () => {
+        vi.advanceTimersByTime(550);
+      });
+      expect(tooltipPopup()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders the child alone without content", () => {
     renderWithTooltips(
       <TruncatedTooltip content="">
@@ -257,6 +297,18 @@ describe("TruncatedTooltip focusable", () => {
     setBox(text, { scrollWidth: 30, clientWidth: 120 });
     act(() => triggerResizeObservers());
     expect(text).not.toHaveAttribute("tabindex");
+  });
+
+  it("measures once the observer first reports, not while mounting", () => {
+    const scrollWidth = vi.spyOn(Element.prototype, "scrollWidth", "get");
+    try {
+      renderWithTooltips(<Panel />);
+      expect(scrollWidth).not.toHaveBeenCalled();
+      act(() => triggerResizeObservers());
+      expect(scrollWidth).toHaveBeenCalled();
+    } finally {
+      scrollWidth.mockRestore();
+    }
   });
 
   it("keeps the trigger's own ref and classes", () => {

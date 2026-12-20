@@ -1,7 +1,9 @@
 package composio
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -16,7 +18,8 @@ import (
 // The SDK leaves provider-specific identity validation to the upstream.
 type ExecuteToolRequest struct {
 	// Arguments is the structured input to the tool. Shape varies per tool.
-	Arguments map[string]any `json:"arguments,omitempty"`
+	// ExecuteTool sends nil as an empty object.
+	Arguments map[string]any `json:"arguments"`
 
 	// ConnectedAccountID pins execution to a specific connected account.
 	ConnectedAccountID string `json:"connected_account_id,omitempty"`
@@ -50,6 +53,15 @@ type ExecuteToolResponse struct {
 	Error       string         `json:"error,omitempty"`
 	LogID       string         `json:"log_id,omitempty"`
 	SessionInfo map[string]any `json:"session_info,omitempty"`
+}
+
+// UnmarshalJSON decodes the numbers in Data as json.Number. A float64 cannot
+// hold every integer above 2^53, so a record's ID could come back changed.
+func (r *ExecuteToolResponse) UnmarshalJSON(raw []byte) error {
+	type plain ExecuteToolResponse
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return dec.Decode((*plain)(r))
 }
 
 // Tool mirrors the subset of a Composio tool definition the gateway exposes to
@@ -134,6 +146,9 @@ func (c *Client) ExecuteTool(ctx context.Context, toolSlug string, req ExecuteTo
 	}
 	if req.ConnectedAccountID == "" && req.UserID == "" {
 		return nil, errors.New("composio: ExecuteTool: either ConnectedAccountID or UserID must be set")
+	}
+	if req.Arguments == nil {
+		req.Arguments = map[string]any{}
 	}
 	var out ExecuteToolResponse
 	if err := c.do(c.newRequest(ctx).SetBody(req),

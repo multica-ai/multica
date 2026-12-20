@@ -104,7 +104,7 @@ func isTaskOutputReceived(msg agent.Message) bool {
 	switch msg.Type {
 	case agent.MessageText, agent.MessageThinking:
 		return msg.Content != ""
-	case agent.MessageToolUse, agent.MessageToolResult, agent.MessageError, agent.MessageDiagnostic:
+	case agent.MessageToolUse, agent.MessageToolResult, agent.MessageError:
 		return true
 	default:
 		return false
