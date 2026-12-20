@@ -1311,7 +1311,8 @@
       "issues": "Issues",
       "checks": "Checks",
       "statuses": "Commit statuses"
-    }
+    },
+    "connect_existing": "既存のインストールを接続"
   },
   "vcs": {
     "section_title": "セルフホスト Git",

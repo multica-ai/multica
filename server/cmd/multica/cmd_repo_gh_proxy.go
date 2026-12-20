@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,9 +41,11 @@ type ghProxyAuthResponse struct {
 }
 
 type ghInvocationInfo struct {
-	RepoURL       string
-	OperationKind string // "repo" | "host_only"
-	PRMutating    bool
+	RepoURL        string
+	OperationKind  string // "repo" | "host_only"
+	PRMutating     bool
+	PRSubcommand   string
+	TargetPRNumber int
 }
 
 var ghPRURLPattern = regexp.MustCompile(`https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)`)
@@ -57,10 +60,20 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	}
 
 	cwd, _ := os.Getwd()
-	info := classifyGHInvocation(args, cwd)
+	info := classifyGHInvocation(args, os.Getenv("GH_REPO"), cwd)
 
 	daemonPort := strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PORT"))
 	taskToken := strings.TrimSpace(os.Getenv("MULTICA_TOKEN"))
+
+	// Fail closed whenever invoked inside a daemon task context: if the daemon
+	// auth endpoint rejects the task token or is unreachable, refuse to invoke
+	// host `gh` rather than silently borrowing personal credentials.
+	if daemonPort != "" || taskToken != "" || strings.TrimSpace(os.Getenv("MULTICA_GH_PATH")) != "" {
+		if daemonPort == "" || taskToken == "" {
+			fmt.Fprintln(os.Stderr, "[multica] gh blocked: missing active task credential for managed gh proxy")
+			os.Exit(1)
+		}
+	}
 
 	authResp := ghProxyAuthResponse{Mode: "host"}
 	if daemonPort != "" && taskToken != "" {
@@ -69,28 +82,29 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 			OperationKind: info.OperationKind,
 		})
 		if err != nil {
-			// If the daemon rejected the task token or cannot be reached while
-			// GH_CONFIG_DIR was isolated, fail safely rather than silently
-			// bypassing policy.
-			if strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")) != "" {
-				fmt.Fprintf(os.Stderr, "[multica] gh auth error: %v\n", err)
-				os.Exit(1)
-			}
-		} else {
-			authResp = resp
+			fmt.Fprintf(os.Stderr, "[multica] gh auth error: %v\n", err)
+			os.Exit(1)
 		}
+		authResp = resp
 	}
 
-	if authResp.Mode == "blocked" {
+	switch authResp.Mode {
+	case "bot":
+		if authResp.Token == "" {
+			fmt.Fprintln(os.Stderr, "[multica] gh blocked: daemon returned empty bot token")
+			os.Exit(1)
+		}
+	case "host", "host_fallback":
+		if authResp.Mode == "host_fallback" && authResp.Reason != "" {
+			fmt.Fprintf(os.Stderr, "[multica] Using local gh identity (%s)\n", authResp.Reason)
+		}
+	default:
 		reason := authResp.Reason
 		if reason == "" {
 			reason = "operation is not permitted in this task context"
 		}
 		fmt.Fprintf(os.Stderr, "[multica] gh blocked: %s\n", reason)
 		os.Exit(1)
-	}
-	if authResp.Mode == "host_fallback" && authResp.Reason != "" {
-		fmt.Fprintf(os.Stderr, "[multica] Using local gh identity (%s)\n", authResp.Reason)
 	}
 
 	cmdEnv := buildGHEnv(os.Environ(), authResp)
@@ -99,8 +113,12 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	execCmd.Stdin = os.Stdin
 	execCmd.Stderr = os.Stderr
 
+	// Only capture stdout for post-command local PR sync on non-App runs
+	// (when authResp.Mode != "bot"). Bot-authenticated repos already receive
+	// authoritative GitHub App webhooks.
+	shouldLocalSync := info.PRMutating && authResp.Mode != "bot" && daemonPort != "" && taskToken != ""
 	var stdoutBuf bytes.Buffer
-	if info.PRMutating && daemonPort != "" && taskToken != "" {
+	if shouldLocalSync {
 		execCmd.Stdout = io.MultiWriter(os.Stdout, &stdoutBuf)
 	} else {
 		execCmd.Stdout = os.Stdout
@@ -115,11 +133,8 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 		return runErr
 	}
 
-	// Best-effort instant PR sync for non-App (or host-mode) PR mutations so
-	// the Multica issue PR sidebar reflects newly created/updated/merged PRs
-	// immediately without waiting for a polling tick (#8111).
-	if info.PRMutating && daemonPort != "" && taskToken != "" {
-		syncObservedGHPR(realGH, cmdEnv, cwd, info.RepoURL, args, stdoutBuf.String(), daemonPort, taskToken)
+	if shouldLocalSync {
+		syncObservedGHPR(realGH, cmdEnv, cwd, info, stdoutBuf.String(), daemonPort, taskToken)
 	}
 	return nil
 }
@@ -185,31 +200,65 @@ func requestDaemonGHAuth(daemonPort, taskToken string, reqBody ghProxyAuthReques
 }
 
 func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
-	out := make([]string, 0, len(base)+1)
+	var hostGHConfigDir string
+	var isolatedGHConfigDir string
 	for _, kv := range base {
-		key, _, _ := strings.Cut(kv, "=")
+		key, val, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(key) {
+		case "MULTICA_HOST_GH_CONFIG_DIR":
+			hostGHConfigDir = strings.TrimSpace(val)
+		case "MULTICA_ISOLATED_GH_CONFIG_DIR":
+			isolatedGHConfigDir = strings.TrimSpace(val)
+		}
+	}
+	out := make([]string, 0, len(base)+2)
+	droppedIsolated := false
+	for _, kv := range base {
+		key, val, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
 		if auth.Mode == "bot" && (upper == "GH_TOKEN" || upper == "GITHUB_TOKEN") {
 			continue
+		}
+		if (auth.Mode == "host_fallback" || auth.Mode == "host") && upper == "GH_CONFIG_DIR" {
+			// Only drop GH_CONFIG_DIR when it points to the daemon's read-only
+			// empty isolation directory; preserve user/custom GH_CONFIG_DIR in
+			// explicit host compatibility mode.
+			if isolatedGHConfigDir != "" && strings.TrimSpace(val) == isolatedGHConfigDir {
+				droppedIsolated = true
+				continue
+			}
 		}
 		out = append(out, kv)
 	}
 	if auth.Mode == "bot" && auth.Token != "" {
 		out = append(out, "GH_TOKEN="+auth.Token)
 	}
+	if droppedIsolated && hostGHConfigDir != "" {
+		out = append(out, "GH_CONFIG_DIR="+hostGHConfigDir)
+	}
 	return out
 }
 
-// classifyGHInvocation inspects a `gh` command line and working directory to
-// determine the target GitHub repository, whether the command requires
-// account/admin permissions outside a single-repo GitHub App token, and
-// whether it mutates a pull request (for immediate sidebar sync).
-func classifyGHInvocation(args []string, cwd string) ghInvocationInfo {
+// classifyGHInvocation inspects a `gh` command line, GH_REPO env var, and
+// working directory using a single unified target resolver shared by both
+// credential routing and local PR sync.
+//
+// Target repository precedence matches `gh`:
+//  1. Explicit `-R` / `--repo` flag
+//  2. Positional GitHub URL argument, `gh api repos/<o>/<r>/...`, or `gh repo view/clone <o>/<r>`
+//  3. `GH_REPO` environment variable
+//  4. Current directory's git remote (`origin`, then `upstream`)
+//
+// Text/metadata flag values (`--body`, `--comment`, `--title`, `-c`, `-b`,
+// `-t`, `-f`, etc.) are NEVER scanned for repository or PR URLs.
+func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo {
 	var info ghInvocationInfo
 	info.OperationKind = "repo"
 
 	var positionals []string
 	var explicitRepo string
+	var positionalRepo string
+	var positionalPRNum int
 	var apiMethod string
 
 	for i := 0; i < len(args); i++ {
@@ -245,18 +294,13 @@ func classifyGHInvocation(args []string, cwd string) ghInvocationInfo {
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			// Skip value for common short/long flags that take a parameter so
-			// flag values are not mistaken for subcommands.
+			// Skip flag value completely without inspecting its contents so
+			// links mentioned in --body / --comment / -c / --title are never
+			// mistaken for the target repository or PR.
 			if ghFlagTakesValue(arg) && i+1 < len(args) {
-				if repoFromURL := extractGitHubRepoURL(args[i+1]); repoFromURL != "" && explicitRepo == "" {
-					explicitRepo = repoFromURL
-				}
 				i++
 			}
 			continue
-		}
-		if repoFromURL := extractGitHubRepoURL(arg); repoFromURL != "" && explicitRepo == "" {
-			explicitRepo = repoFromURL
 		}
 		positionals = append(positionals, arg)
 	}
@@ -269,6 +313,23 @@ func classifyGHInvocation(args []string, cwd string) ghInvocationInfo {
 		subCmd = strings.ToLower(positionals[1])
 	}
 
+	// Inspect positional target argument (index >= 2 for `<cmd> <subcmd> <target>`).
+	if len(positionals) >= 3 && topCmd != "api" {
+		targetArg := strings.TrimSpace(positionals[2])
+		if m := ghPRURLPattern.FindStringSubmatch(targetArg); len(m) == 4 {
+			positionalRepo = fmt.Sprintf("https://github.com/%s/%s", strings.ToLower(m[1]), strings.ToLower(m[2]))
+			if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
+				positionalPRNum = n
+			}
+		} else if repoFromURL := extractGitHubRepoURL(targetArg); repoFromURL != "" {
+			positionalRepo = repoFromURL
+		} else if topCmd == "pr" {
+			if n, err := strconv.Atoi(strings.TrimPrefix(targetArg, "#")); err == nil && n > 0 {
+				positionalPRNum = n
+			}
+		}
+	}
+
 	switch topCmd {
 	case "secret", "variable", "ssh-key", "gpg-key", "auth", "config", "gist", "org", "codespace", "extension", "project", "copilot", "ruleset":
 		info.OperationKind = "host_only"
@@ -277,32 +338,40 @@ func classifyGHInvocation(args []string, cwd string) ghInvocationInfo {
 		case "create", "delete", "rename", "fork", "archive", "unarchive", "edit", "deploy-key", "set-default", "sync", "autolink", "gitignore", "license":
 			info.OperationKind = "host_only"
 		case "view", "clone", "list":
-			if len(positionals) >= 3 && explicitRepo == "" {
+			if len(positionals) >= 3 && positionalRepo == "" {
 				if u := normalizeGHRepoSpec(positionals[2]); u != "" {
-					explicitRepo = u
+					positionalRepo = u
 				}
 			}
 		}
 	case "api":
 		if len(positionals) >= 2 {
 			apiPath := strings.TrimSpace(positionals[1])
-			if u := extractGitHubRepoFromAPIPath(apiPath); u != "" && explicitRepo == "" {
-				explicitRepo = u
+			if u := extractGitHubRepoFromAPIPath(apiPath); u != "" {
+				positionalRepo = u
 			}
 			if isHostOnlyGitHubAPIPath(apiPath, apiMethod) {
 				info.OperationKind = "host_only"
 			}
 		}
 	case "pr":
+		info.PRSubcommand = subCmd
+		info.TargetPRNumber = positionalPRNum
 		switch subCmd {
 		case "create", "edit", "merge", "close", "reopen", "ready":
 			info.PRMutating = true
 		}
 	}
 
-	if normalized := normalizeGHRepoSpec(explicitRepo); normalized != "" {
-		info.RepoURL = normalized
-	} else if cwd != "" {
+	// Unified repo target resolution: -R/--repo > positional URL/slug/api > GH_REPO > cwd git remote.
+	switch {
+	case normalizeGHRepoSpec(explicitRepo) != "":
+		info.RepoURL = normalizeGHRepoSpec(explicitRepo)
+	case normalizeGHRepoSpec(positionalRepo) != "":
+		info.RepoURL = normalizeGHRepoSpec(positionalRepo)
+	case normalizeGHRepoSpec(envGHRepo) != "":
+		info.RepoURL = normalizeGHRepoSpec(envGHRepo)
+	case cwd != "":
 		info.RepoURL = detectGitHubRepoFromDir(cwd)
 	}
 	return info
@@ -314,9 +383,14 @@ func ghFlagTakesValue(flag string) bool {
 	}
 	switch flag {
 	case "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-H", "--head",
-		"-l", "--label", "-a", "--assignee", "-r", "--reviewer", "-m", "--milestone", "-p", "--project",
-		"-f", "--field", "--raw-field", "--header", "--input", "--jq", "--template", "--json", "--hostname",
-		"-L", "--limit", "-S", "--search", "--state", "--author", "-e", "--env", "-o", "--org":
+		"-c", "--comment", "--subject", "--author-email", "--match-head-commit",
+		"-l", "--label", "--add-label", "--remove-label",
+		"-a", "--assignee", "--add-assignee", "--remove-assignee",
+		"-r", "--reviewer", "--add-reviewer", "--remove-reviewer",
+		"-m", "--milestone", "--remove-milestone", "-p", "--project", "--add-project", "--remove-project",
+		"-f", "--field", "--raw-field", "--header", "--input", "-q", "--jq", "--template", "--json", "--hostname",
+		"-L", "--limit", "-S", "--search", "--state", "--author", "-e", "--env", "-o", "--org",
+		"-n", "--notes", "--notes-file", "-d", "--description", "--homepage", "--source", "--remote":
 		return true
 	}
 	return false
@@ -383,7 +457,6 @@ func extractGitHubRepoFromAPIPath(rawPath string) string {
 		return ""
 	}
 	owner, repo := parts[1], parts[2]
-	// Placeholders like repos/{owner}/{repo} defer to cwd git remote.
 	if strings.HasPrefix(owner, "{") || strings.HasPrefix(owner, ":") ||
 		strings.HasPrefix(repo, "{") || strings.HasPrefix(repo, ":") {
 		return ""
@@ -407,7 +480,6 @@ func isHostOnlyGitHubAPIPath(rawPath, method string) bool {
 	}
 	if strings.HasPrefix(p, "repos/") {
 		parts := strings.Split(p, "/")
-		// PATCH/DELETE on /repos/{owner}/{repo} edits or deletes repo settings.
 		if len(parts) == 3 && (method == http.MethodPatch || method == http.MethodDelete) {
 			return true
 		}

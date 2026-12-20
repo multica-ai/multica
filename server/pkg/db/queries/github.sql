@@ -142,6 +142,45 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+   OR (github_pull_request.installation_id = 0 AND EXCLUDED.installation_id > 0)
+RETURNING *;
+
+-- name: UpsertLocalGitHubPullRequest :one
+-- Atomic local-gh PR upsert (installation_id = 0). Never overwrites a row
+-- owned by a connected GitHub App installation (installation_id > 0), even
+-- under concurrent webhook delivery. Returns no row when an App-managed row
+-- or newer local row already exists.
+INSERT INTO github_pull_request (
+    workspace_id, installation_id, repo_owner, repo_name, pr_number,
+    title, state, html_url, branch, author_login, author_avatar_url,
+    merged_at, closed_at, pr_created_at, pr_updated_at,
+    head_sha, mergeable_state,
+    additions, deletions, changed_files
+)
+SELECT
+    $1, 0, $2, $3, $4,
+    $5, $6, $7, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    sqlc.narg('merged_at'), sqlc.narg('closed_at'), $8, $9,
+    $10, NULL,
+    $11, $12, $13
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
+    title = EXCLUDED.title,
+    state = EXCLUDED.state,
+    html_url = EXCLUDED.html_url,
+    branch = EXCLUDED.branch,
+    author_login = EXCLUDED.author_login,
+    author_avatar_url = EXCLUDED.author_avatar_url,
+    merged_at = EXCLUDED.merged_at,
+    closed_at = EXCLUDED.closed_at,
+    pr_updated_at = EXCLUDED.pr_updated_at,
+    head_sha = EXCLUDED.head_sha,
+    additions     = EXCLUDED.additions,
+    deletions     = EXCLUDED.deletions,
+    changed_files = EXCLUDED.changed_files,
+    updated_at = now()
+WHERE github_pull_request.installation_id = 0
+  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
 RETURNING *;
 
 -- name: GetGitHubPullRequest :one
@@ -290,6 +329,18 @@ SELECT $1, $2, 'system', NULL
 WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 
+-- name: LinkIssueToPullRequestWithOwner :execrows
+-- Automatic link created by a local-gh daemon sync. Keeps linked_by_type =
+-- 'system' so reconcileAutoLinks can clean it up when a PR title/branch stops
+-- claiming the issue, while recording the authenticated daemon owner in
+-- linked_by_id so only that owner's local daemon polls the PR.
+INSERT INTO issue_pull_request (
+    issue_id, pull_request_id, linked_by_type, linked_by_id
+)
+SELECT $1, $2, 'system', sqlc.narg('linked_by_id')
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
+ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
+
 -- name: LinkIssueToPullRequestManually :execrows
 -- A member linked this PR by hand. Marking an existing automatic link as
 -- manual keeps a later title edit from removing it. Returns 1 when the row was
@@ -329,20 +380,30 @@ WHERE workspace_id = $1
 ORDER BY pr_updated_at DESC
 LIMIT 1;
 
--- name: ListLocalSyncedOpenGitHubPRs :many
+-- name: ListLocalSyncedOpenGitHubPRsForOwner :many
 -- Open/draft GitHub PRs synced without a GitHub App (installation_id = 0)
--- that are linked to at least one issue in the workspace. Returns the linked
--- actor IDs so the daemon polling endpoint can restrict polling to workspace
--- repositories or PRs linked by the runtime owner.
-SELECT
-    pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha,
-    pr.snapshot_fetched_at,
-    COALESCE(array_agg(DISTINCT ipr.linked_by_id) FILTER (WHERE ipr.linked_by_id IS NOT NULL), '{}')::uuid[] AS linked_by_ids
-FROM github_pull_request pr
-JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
-WHERE pr.workspace_id = $1
-  AND pr.installation_id = 0
-  AND pr.state IN ('open', 'draft')
-GROUP BY pr.id
-ORDER BY pr.updated_at ASC
-LIMIT $2;
+-- that are linked to at least one issue in the workspace by the calling
+-- daemon's authenticated owner. Filtering happens in SQL before the LIMIT so
+-- one member's PRs can never crowd out another's, and the keyset cursor wraps
+-- around so persistently failing PRs yield to the rest of the queue.
+WITH owned AS (
+    SELECT DISTINCT pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = sqlc.arg('workspace_id')
+      AND pr.installation_id = 0
+      AND pr.state IN ('open', 'draft')
+      AND ipr.linked_by_id = sqlc.arg('owner_id')
+)
+SELECT id, repo_owner, repo_name, pr_number, head_sha
+FROM owned
+ORDER BY (
+    ROW(repo_owner, repo_name, pr_number) >
+    ROW(
+        sqlc.arg('after_repo_owner')::TEXT,
+        sqlc.arg('after_repo_name')::TEXT,
+        sqlc.arg('after_pr_number')::INTEGER
+    )
+) DESC,
+repo_owner, repo_name, pr_number
+LIMIT sqlc.arg('max_rows');

@@ -1311,7 +1311,8 @@
       "issues": "Issues 讀寫",
       "checks": "Checks 唯讀",
       "statuses": "Commit statuses 唯讀"
-    }
+    },
+    "connect_existing": "綁定已有安裝"
   },
   "vcs": {
     "section_title": "自託管 Git",

@@ -10,6 +10,7 @@ import enSettings from "../../locales/en/settings.json";
 const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockDeleteInstallation = vi.hoisted(() => vi.fn());
 const mockConnectGitHub = vi.hoisted(() => vi.fn());
+const mockConnectExistingGitHub = vi.hoisted(() => vi.fn());
 const mockInvalidate = vi.hoisted(() => vi.fn());
 
 const workspaceRef = vi.hoisted(() => ({
@@ -78,7 +79,13 @@ vi.mock("@multica/core/api", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // The repository list and self-hosted rows have their own tests.
 vi.mock("./use-connect-github", () => ({
-  useConnectGitHub: () => ({ connecting: false, connect: mockConnectGitHub, connectedInstallationID: "", reset: vi.fn() }),
+  useConnectGitHub: () => ({
+    connecting: false,
+    connect: mockConnectGitHub,
+    connectExisting: mockConnectExistingGitHub,
+    connectedInstallationID: "",
+    reset: vi.fn(),
+  }),
 }));
 vi.mock("./repositories-section", () => ({ RepositoriesSection: () => null }));
 vi.mock("./code-vcs", () => ({ VCSConnectionRows: () => <div>VCS rows</div> }));
@@ -371,6 +378,7 @@ describe("CodeTab — pull requests", () => {
       expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
         settings: { pr_merge_status: "done", agent_git_identity_mode: "bot" },
       });
+      expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["github", "workspace-1"] });
     });
   });
 
@@ -443,5 +451,19 @@ describe("CodeTab — pull requests", () => {
 
     expect(screen.getByText(/Missing permissions: Contents, Workflows/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Update permissions/i })).not.toBeInTheDocument();
+  });
+
+  it("offers Connect existing installation from the GitHub actions menu even with zero connections", async () => {
+    installationsRef.current = { installations: [], configured: true, can_manage: true };
+    const user = userEvent.setup();
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Connect existing installation" }));
+
+    await waitFor(() => {
+      expect(mockConnectExistingGitHub).toHaveBeenCalledTimes(1);
+    });
   });
 });

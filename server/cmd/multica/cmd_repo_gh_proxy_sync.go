@@ -19,8 +19,8 @@ const ghProxyPRViewJSONFields = "number,title,body,state,isDraft,url,headRefName
 // syncObservedGHPR best-effort fetches the mutated PR's current metadata via
 // `gh pr view --json` and pushes it to the local daemon's /repo/gh-sync-pr
 // endpoint so non-App repositories show up immediately in the issue PR sidebar.
-func syncObservedGHPR(realGH string, cmdEnv []string, cwd, repoURL string, args []string, stdoutText, daemonPort, taskToken string) {
-	owner, repo, number := extractPRTarget(stdoutText, args, repoURL)
+func syncObservedGHPR(realGH string, cmdEnv []string, cwd string, info ghInvocationInfo, stdoutText, daemonPort, taskToken string) {
+	owner, repo, number := resolveObservedPRTarget(info, stdoutText)
 	viewArgs := []string{"pr", "view"}
 	if number > 0 {
 		viewArgs = append(viewArgs, strconv.Itoa(number))
@@ -66,48 +66,26 @@ func syncObservedGHPR(realGH string, cmdEnv []string, cwd, repoURL string, args 
 	_ = res.Body.Close()
 }
 
-func extractPRTarget(stdoutText string, args []string, repoURL string) (owner, repo string, number int) {
-	// 1. Check stdout first (`gh pr create` prints the canonical PR URL).
-	if m := ghPRURLPattern.FindStringSubmatch(stdoutText); len(m) == 4 {
-		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
-			return m[1], m[2], n
-		}
-	}
-	// 2. Check command args for a PR URL or explicit PR number.
-	for _, arg := range args {
-		if m := ghPRURLPattern.FindStringSubmatch(arg); len(m) == 4 {
-			if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
-				return m[1], m[2], n
+// resolveObservedPRTarget shares the unified target resolver from
+// classifyGHInvocation so comment/body text containing links to other PRs can
+// never hijack which PR gets synced. Only `gh pr create` extracts the created
+// PR URL from stdout (taking the final matching URL line that `gh pr create`
+// prints).
+func resolveObservedPRTarget(info ghInvocationInfo, stdoutText string) (owner, repo string, number int) {
+	if info.PRSubcommand == "create" {
+		matches := ghPRURLPattern.FindAllStringSubmatch(stdoutText, -1)
+		if len(matches) > 0 {
+			last := matches[len(matches)-1]
+			if n, err := strconv.Atoi(last[3]); err == nil && n > 0 {
+				return last[1], last[2], n
 			}
 		}
 	}
-	if u := extractGitHubRepoURL(repoURL); u != "" {
+	if u := extractGitHubRepoURL(info.RepoURL); u != "" {
 		parts := strings.Split(strings.TrimPrefix(u, "https://github.com/"), "/")
 		if len(parts) == 2 {
 			owner, repo = parts[0], parts[1]
 		}
 	}
-	// Look for positional PR number after `pr <subcmd>`.
-	seenSub := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "-") {
-			if ghFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		if !seenSub {
-			if strings.EqualFold(arg, "pr") {
-				continue
-			}
-			seenSub = true
-			continue
-		}
-		if n, err := strconv.Atoi(strings.TrimPrefix(arg, "#")); err == nil && n > 0 {
-			number = n
-			break
-		}
-	}
-	return owner, repo, number
+	return owner, repo, info.TargetPRNumber
 }

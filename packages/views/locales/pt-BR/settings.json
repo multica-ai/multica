@@ -1321,7 +1321,8 @@
       "issues": "Issues",
       "checks": "Checks",
       "statuses": "Commit statuses"
-    }
+    },
+    "connect_existing": "Conectar instalação existente"
   },
   "vcs": {
     "section_title": "Git auto-hospedado",

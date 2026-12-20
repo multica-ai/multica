@@ -15,16 +15,24 @@ import (
 )
 
 const (
-	localGHPRPollInterval  = 90 * time.Second
-	localGHPRPollPerTick   = 15
-	localGHPRViewTimeout   = 8 * time.Second
-	localGHPRJSONFields    = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
+	localGHPRPollInterval = 90 * time.Second
+	localGHPRPollPerTick  = 15
+	localGHPRViewTimeout  = 8 * time.Second
+	localGHPRJSONFields   = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
 )
+
+type localPRCursor struct {
+	Owner  string
+	Repo   string
+	Number int32
+}
 
 // ghSyncPRHandler serves localhost POST /repo/gh-sync-pr for the task `gh`
 // proxy shim. After `gh pr create|edit|merge|close|reopen|ready` succeeds in a
-// task, the shim posts the freshly viewed PR metadata here so non-App
-// repositories appear in the Multica issue PR sidebar immediately (#8111).
+// non-App context, the shim posts the freshly viewed PR metadata here so
+// non-App repositories appear in the Multica issue PR sidebar immediately
+// (#8111). Linking follows the server's normal auto-link rules (title, branch,
+// closing keyword); task context never forces an unrelated manual link.
 func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -48,14 +56,6 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 		if item.RepoOwner == "" || item.RepoName == "" || item.Number <= 0 {
 			http.Error(w, "repo_owner, repo_name, and number are required", http.StatusBadRequest)
 			return
-		}
-		if activeTask.IssueID != "" {
-			item.IssueID = activeTask.IssueID
-		}
-		if activeTask.InitiatorID != "" {
-			item.LinkedByID = activeTask.InitiatorID
-		} else if activeTask.RuntimeOwnerID != "" {
-			item.LinkedByID = activeTask.RuntimeOwnerID
 		}
 
 		syncCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -92,6 +92,21 @@ func (d *Daemon) runLocalGHPRSyncLoop(ctx context.Context) {
 	}
 }
 
+func (d *Daemon) localPRCursorFor(wsID string) localPRCursor {
+	d.localPRPollCursorMu.Lock()
+	defer d.localPRPollCursorMu.Unlock()
+	return d.localPRPollCursor[wsID]
+}
+
+func (d *Daemon) advanceLocalPRCursor(wsID string, next localPRCursor) {
+	d.localPRPollCursorMu.Lock()
+	defer d.localPRPollCursorMu.Unlock()
+	if d.localPRPollCursor == nil {
+		d.localPRPollCursor = make(map[string]localPRCursor)
+	}
+	d.localPRPollCursor[wsID] = next
+}
+
 func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
 	if d.client == nil {
 		return
@@ -116,25 +131,31 @@ func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		cursor := d.localPRCursorFor(wsID)
 		listCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		prs, err := d.client.ListDaemonLocalGitHubPRs(listCtx, wsID)
+		prs, err := d.client.ListDaemonLocalGitHubPRs(listCtx, wsID, cursor.Owner, cursor.Repo, cursor.Number, localGHPRPollPerTick)
 		cancel()
 		if err != nil || len(prs) == 0 {
 			continue
 		}
-		if len(prs) > localGHPRPollPerTick {
-			prs = prs[:localGHPRPollPerTick]
-		}
 		batch := make([]SyncGitHubPRItem, 0, len(prs))
+		var lastAttempted localPRCursor
 		for _, pr := range prs {
 			if ctx.Err() != nil {
-				return
+				break
 			}
+			lastAttempted = localPRCursor{Owner: pr.RepoOwner, Repo: pr.RepoName, Number: pr.Number}
 			item, ok := fetchLocalGHPRSnapshot(ctx, realGH, pr.RepoOwner, pr.RepoName, pr.Number)
 			if !ok {
 				continue
 			}
 			batch = append(batch, item)
+		}
+		// Always advance the cursor past the last attempted PR (even when
+		// fetches fail) so persistently failing PRs yield to the rest of the
+		// queue on the next tick.
+		if lastAttempted.Number > 0 {
+			d.advanceLocalPRCursor(wsID, lastAttempted)
 		}
 		if len(batch) == 0 {
 			continue
@@ -169,6 +190,8 @@ func fetchLocalGHPRSnapshot(ctx context.Context, realGH, owner, repo string, num
 
 // ParseGHPRViewJSON decodes `gh pr view --json ...` output into a normalized
 // SyncGitHubPRItem ready for POST /api/daemon/workspaces/{id}/github/sync-prs.
+// Check run normalization and rollup classification mirror ghsnapshot/snapshot.go
+// so unknown or incomplete check conclusions never falsely report SUCCESS.
 func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitHubPRItem, bool) {
 	var payload struct {
 		Number           int32  `json:"number"`
@@ -227,8 +250,6 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 	}
 
 	var checkRuns []SyncGitHubPRCheckRun
-	hasFailed := false
-	hasPending := false
 	for _, entry := range payload.StatusCheckRollup {
 		isStatus := strings.EqualFold(entry.TypeName, "StatusContext") || (entry.Name == "" && entry.Context != "")
 		if isStatus {
@@ -236,19 +257,7 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 			if name == "" {
 				continue
 			}
-			st := strings.ToUpper(strings.TrimSpace(entry.State))
-			status, conclusion := "completed", "success"
-			switch st {
-			case "FAILURE", "ERROR":
-				conclusion = strings.ToLower(st)
-				hasFailed = true
-			case "PENDING", "EXPECTED", "":
-				status = "in_progress"
-				conclusion = ""
-				hasPending = true
-			default:
-				conclusion = "success"
-			}
+			status, conclusion := normalizeLocalStatusContextState(entry.State)
 			checkRuns = append(checkRuns, SyncGitHubPRCheckRun{
 				Name:            name,
 				Status:          status,
@@ -262,35 +271,15 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 		if name == "" {
 			continue
 		}
-		st := strings.ToLower(strings.TrimSpace(entry.Status))
-		conc := strings.ToLower(strings.TrimSpace(entry.Conclusion))
-		if st != "completed" || conc == "" {
-			hasPending = true
-		} else {
-			switch conc {
-			case "failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale", "error":
-				hasFailed = true
-			}
-		}
 		checkRuns = append(checkRuns, SyncGitHubPRCheckRun{
 			Name:       name,
-			Status:     st,
-			Conclusion: conc,
+			Status:     normalizeLocalCheckRunStatus(entry.Status),
+			Conclusion: strings.ToLower(strings.TrimSpace(entry.Conclusion)),
 			DetailsURL: strings.TrimSpace(entry.DetailsURL),
 		})
 	}
 
-	rollupState := ""
-	if len(checkRuns) > 0 {
-		switch {
-		case hasFailed:
-			rollupState = "FAILURE"
-		case hasPending:
-			rollupState = "PENDING"
-		default:
-			rollupState = "SUCCESS"
-		}
-	}
+	rollupState := deriveLocalChecksRollup(checkRuns)
 
 	htmlURL := strings.TrimSpace(payload.URL)
 	if htmlURL == "" {
@@ -322,6 +311,62 @@ func ParseGHPRViewJSON(raw []byte, fallbackOwner, fallbackRepo string) (SyncGitH
 		ChecksRollupState: rollupState,
 		CheckRuns:         checkRuns,
 	}, true
+}
+
+// normalizeLocalCheckRunStatus mirrors ghsnapshot.normalizeRunStatus.
+func normalizeLocalCheckRunStatus(s string) string {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "COMPLETED":
+		return "completed"
+	case "IN_PROGRESS":
+		return "in_progress"
+	default:
+		return "queued"
+	}
+}
+
+// normalizeLocalStatusContextState mirrors ghsnapshot.normalizeStatusState.
+func normalizeLocalStatusContextState(s string) (status, conclusion string) {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "SUCCESS":
+		return "completed", "success"
+	case "FAILURE":
+		return "completed", "failure"
+	case "ERROR":
+		return "completed", "error"
+	case "PENDING":
+		return "in_progress", ""
+	default: // EXPECTED and any unknown state stay non-terminal
+		return "queued", ""
+	}
+}
+
+// deriveLocalChecksRollup mirrors ghsnapshot's rollupConclusion semantics:
+// only explicit passing conclusions (success, neutral, skipped) allow SUCCESS;
+// any failure/cancelled/error wins FAILURE; any non-completed or unknown
+// conclusion keeps the rollup PENDING.
+func deriveLocalChecksRollup(runs []SyncGitHubPRCheckRun) string {
+	if len(runs) == 0 {
+		return ""
+	}
+	pending := false
+	for _, r := range runs {
+		if r.Status != "completed" {
+			pending = true
+			continue
+		}
+		switch r.Conclusion {
+		case "failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale", "error":
+			return "FAILURE"
+		case "success", "neutral", "skipped":
+		default:
+			pending = true
+		}
+	}
+	if pending {
+		return "PENDING"
+	}
+	return "SUCCESS"
 }
 
 func parseOwnerRepoFromPRURL(raw string) (owner, repo string, ok bool) {

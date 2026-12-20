@@ -894,10 +894,15 @@ type Daemon struct {
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
 
-	// ghTokenCache caches per-repository GitHub App installation tokens minted
-	// on demand for the task `gh` proxy (45m TTL inside GitHub's 60m window).
+	// ghTokenCache caches per-task, per-repository GitHub App installation tokens
+	// minted on demand for the task `gh` proxy (45m TTL inside GitHub's 60m window).
 	ghTokenCacheMu sync.Mutex
 	ghTokenCache   map[string]cachedGHToken
+
+	// localPRPollCursor tracks per-workspace keyset pagination for local `gh` PR
+	// polling so persistently failing PRs yield to the rest of the queue.
+	localPRPollCursorMu sync.Mutex
+	localPRPollCursor   map[string]localPRCursor
 
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each
@@ -10197,20 +10202,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	var daemonManagedEnvKeys []string
 	botMode := d.isTaskBotGitIdentityMode(task)
-	useGHShim := d.cfg.HealthPort > 0
-	if !useGHShim {
+	var ghShimDir, ghShimPath, realGHPath string
+	ghShimReady := false
+	if d.cfg.HealthPort > 0 {
+		var shimErr error
+		ghShimDir, ghShimPath, realGHPath, shimErr = d.ensureGHShim()
+		if shimErr != nil {
+			taskLog.Warn("gh proxy shim setup failed; falling back to static token path", "error", shimErr)
+		} else if ghShimDir != "" && ghShimPath != "" && realGHPath != "" {
+			ghShimReady = true
+		}
+	}
+	if !ghShimReady {
 		if ghToken, _ := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
 			agentEnv["GH_TOKEN"] = ghToken
 			daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
-		}
-	}
-	if botMode && isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID) && agentEnv["GH_TOKEN"] == "" {
-		// Prevent gh CLI from silently borrowing the runtime owner's host
-		// ~/.config/gh credentials on cross-user or unattended tasks, even if
-		// an agent invokes the real gh binary directly bypassing PATH.
-		emptyGHConfig := filepath.Join(taskTempDir, "gh-config")
-		if mkErr := os.MkdirAll(emptyGHConfig, 0o700); mkErr == nil {
-			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
 		}
 	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
@@ -10298,18 +10304,38 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 	}
-	// Install the stable `gh` proxy shim AFTER custom_env so agent settings
-	// cannot hijack credential routing or bypass Managed Bot / cross-user policy.
-	if useGHShim {
-		if shimDir, realGH, shimErr := d.ensureGHShim(); shimErr != nil {
-			taskLog.Warn("gh proxy shim setup failed", "error", shimErr)
-		} else if shimDir != "" && realGH != "" {
-			agentEnv["MULTICA_REAL_GH_PATH"] = realGH
-			if cur := agentEnv["PATH"]; cur != "" {
-				agentEnv["PATH"] = shimDir + string(os.PathListSeparator) + cur
-			} else {
-				agentEnv["PATH"] = shimDir
+	// Install the stable `gh` proxy shim and GH_CONFIG_DIR isolation AFTER
+	// custom_env so agent settings cannot hijack credential routing or bypass
+	// Managed Bot / cross-user policy.
+	if ghShimReady {
+		agentEnv["MULTICA_REAL_GH_PATH"] = realGHPath
+		agentEnv["MULTICA_GH_PATH"] = ghShimPath
+		if cur := agentEnv["PATH"]; cur != "" {
+			agentEnv["PATH"] = ghShimDir + string(os.PathListSeparator) + cur
+		} else {
+			agentEnv["PATH"] = ghShimDir
+		}
+	}
+	// In Managed Bot mode, isolate GH_CONFIG_DIR to a constant read-only empty
+	// directory:
+	//  - prevents cross-user/unattended/cloud tasks from touching ~/.config/gh;
+	//  - prevents macOS login shells (whose path_helper reorders PATH past
+	//    .multica-shims) from silently running bare `gh` as the host owner;
+	//  - keeps the path constant across tasks so warm-pooled sessions keep
+	//    reusing cleanly.
+	// When the proxy confirms personal local fallback, it unsets this isolated
+	// GH_CONFIG_DIR (restoring MULTICA_HOST_GH_CONFIG_DIR if the host set one).
+	if botMode && (ghShimReady || !canUsePersonalLocalFallback(activeRepoCheckoutTask{
+		RuntimeMode:    task.RuntimeMode,
+		RuntimeOwnerID: task.RuntimeOwnerID,
+		InitiatorID:    task.InitiatorID,
+	})) {
+		if emptyGHConfig := d.ensureEmptyGHConfigDir(taskTempDir); emptyGHConfig != "" {
+			if origHostGHConfig := strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")); origHostGHConfig != "" && origHostGHConfig != emptyGHConfig {
+				agentEnv["MULTICA_HOST_GH_CONFIG_DIR"] = origHostGHConfig
 			}
+			agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = emptyGHConfig
+			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
 		}
 	}
 	// In the user's repository, keep the runtime brief's rule files and the
@@ -10597,6 +10623,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentID:              task.AgentID,
 		AgentName:            task.Agent.Name,
 		WorkDir:              env.WorkDir,
+		RuntimeMode:          task.RuntimeMode,
 		RuntimeOwnerID:       task.RuntimeOwnerID,
 		AccountableUserID:    task.AccountableUserID,
 		InitiatorID:          task.InitiatorID,

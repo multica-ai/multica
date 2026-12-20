@@ -332,6 +332,7 @@ type activeRepoCheckoutTask struct {
 	AgentID              string
 	AgentName            string
 	WorkDir              string
+	RuntimeMode          string
 	RuntimeOwnerID       string
 	AccountableUserID    string
 	InitiatorID          string
@@ -360,8 +361,12 @@ func (d *Daemon) registerActiveRepoCheckoutTask(token string, task activeRepoChe
 
 func (d *Daemon) clearActiveRepoCheckoutTask(token string) {
 	d.repoCheckoutTasksMu.Lock()
+	task, ok := d.repoCheckoutTasks[token]
 	delete(d.repoCheckoutTasks, token)
 	d.repoCheckoutTasksMu.Unlock()
+	if ok && task.TaskID != "" {
+		d.clearGHRepoTokensForTask(task.TaskID)
+	}
 }
 
 // repoCheckoutAuthResult distinguishes the two ways /repo/checkout auth fails.

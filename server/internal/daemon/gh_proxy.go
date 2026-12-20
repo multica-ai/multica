@@ -15,16 +15,18 @@ import (
 )
 
 const (
-	// ghTokenCacheTTL keeps per-repository GitHub App installation tokens warm
-	// inside the daemon for 45 minutes (GitHub issues 60-minute tokens), so
-	// repeated `gh` calls stay fast while long-running tasks (>1h) seamlessly
-	// rotate before expiration.
+	// ghTokenCacheTTL keeps per-task, per-repository GitHub App installation
+	// tokens warm for 45 minutes (GitHub issues 60-minute tokens), so repeated
+	// `gh` calls stay fast while long tasks (>1h) rotate before expiration and
+	// every new task starts fresh after disconnects or permission updates.
 	ghTokenCacheTTL = 45 * time.Minute
 
-	ghShimDirName = ".multica-shims"
+	ghShimDirName        = ".multica-shims"
+	emptyGHConfigDirName = "empty-gh-config"
 )
 
 type cachedGHToken struct {
+	taskID    string
 	token     string
 	expiresAt time.Time
 }
@@ -40,8 +42,15 @@ type ghAuthResponse struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-func (d *Daemon) cachedGHRepoToken(workspaceID, repoURL string) (string, bool) {
-	key := workspaceID + "|" + repoIdentity(repoURL)
+func ghTokenCacheKey(taskID, repoURL string) string {
+	return taskID + "|" + repoIdentity(repoURL)
+}
+
+func (d *Daemon) cachedGHRepoToken(taskID, repoURL string) (string, bool) {
+	if taskID == "" {
+		return "", false
+	}
+	key := ghTokenCacheKey(taskID, repoURL)
 	d.ghTokenCacheMu.Lock()
 	defer d.ghTokenCacheMu.Unlock()
 	if d.ghTokenCache == nil {
@@ -58,18 +67,17 @@ func (d *Daemon) cachedGHRepoToken(workspaceID, repoURL string) (string, bool) {
 	return entry.token, true
 }
 
-func (d *Daemon) storeGHRepoToken(workspaceID, repoURL, token string) {
-	if token == "" {
+func (d *Daemon) storeGHRepoToken(taskID, repoURL, token string) {
+	if taskID == "" || token == "" {
 		return
 	}
-	key := workspaceID + "|" + repoIdentity(repoURL)
+	key := ghTokenCacheKey(taskID, repoURL)
 	now := time.Now()
 	d.ghTokenCacheMu.Lock()
 	defer d.ghTokenCacheMu.Unlock()
 	if d.ghTokenCache == nil {
 		d.ghTokenCache = make(map[string]cachedGHToken)
 	}
-	// Evict expired entries opportunistically to keep cache bounded.
 	if len(d.ghTokenCache) >= 64 {
 		for k, v := range d.ghTokenCache {
 			if now.After(v.expiresAt) {
@@ -78,15 +86,53 @@ func (d *Daemon) storeGHRepoToken(workspaceID, repoURL, token string) {
 		}
 	}
 	d.ghTokenCache[key] = cachedGHToken{
+		taskID:    taskID,
 		token:     token,
 		expiresAt: now.Add(ghTokenCacheTTL),
 	}
 }
 
+// clearGHRepoTokensForTask evicts every cached GitHub App token belonging to
+// a finished task so revocations, disconnects, and permission updates take
+// effect immediately on the next task.
+func (d *Daemon) clearGHRepoTokensForTask(taskID string) {
+	if taskID == "" {
+		return
+	}
+	d.ghTokenCacheMu.Lock()
+	defer d.ghTokenCacheMu.Unlock()
+	for k, v := range d.ghTokenCache {
+		if v.taskID == taskID {
+			delete(d.ghTokenCache, k)
+		}
+	}
+}
+
+// canUsePersonalLocalFallback reports whether a Managed Bot task is permitted
+// to fall back to the host user's personal local `gh` credentials for
+// operations outside the connected GitHub App scope. It fails closed unless
+// the server explicitly confirmed ALL FOUR invariants:
+//  1. the runtime is local (never cloud or unknown);
+//  2. the runtime has a confirmed owner;
+//  3. the run has a direct human initiator (never unattended autopilot);
+//  4. the initiator IS the runtime owner.
+func canUsePersonalLocalFallback(task activeRepoCheckoutTask) bool {
+	if !strings.EqualFold(strings.TrimSpace(task.RuntimeMode), "local") {
+		return false
+	}
+	owner := strings.TrimSpace(task.RuntimeOwnerID)
+	initiator := strings.TrimSpace(task.InitiatorID)
+	if owner == "" || initiator == "" {
+		return false
+	}
+	return initiator == owner
+}
+
 // ghAuthHandler serves POST /repo/gh-auth for the task `gh` proxy shim.
 // It resolves on-demand GitHub App credentials scoped to the target repository
-// in Managed Bot mode, routes admin/unconnected operations to local `gh` on
-// personal local runtimes, and blocks credential borrowing on cross-user runs.
+// in Managed Bot mode, routes admin/unconnected operations to local `gh` ONLY
+// on confirmed personal local runtimes, and blocks credential borrowing on
+// cloud, ownerless, unattended, or cross-user runs.
 func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -114,13 +160,13 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 	if d.checkoutGitIdentityMode(task) != "bot" {
 		return ghAuthResponse{Mode: "host"}
 	}
-	crossUser := isCrossUserUnconnectedTrigger(task)
+	allowPersonalFallback := canUsePersonalLocalFallback(task)
 
 	if strings.EqualFold(strings.TrimSpace(req.OperationKind), "host_only") {
-		if crossUser {
+		if !allowPersonalFallback {
 			return ghAuthResponse{
 				Mode:   "blocked",
-				Reason: "this GitHub operation requires account or repository administration permissions outside the workspace GitHub App, and cross-user or unattended tasks cannot borrow the runtime owner's local gh credentials",
+				Reason: "this GitHub operation requires account or repository administration permissions outside the workspace GitHub App, and only direct personal local runs can fall back to local gh credentials",
 			}
 		}
 		return ghAuthResponse{
@@ -131,7 +177,7 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 
 	repoURL := strings.TrimSpace(req.RepoURL)
 	if repoURL != "" && d.client != nil && strings.Contains(strings.ToLower(repoURL), "github.com") {
-		if tok, ok := d.cachedGHRepoToken(task.WorkspaceID, repoURL); ok {
+		if tok, ok := d.cachedGHRepoToken(task.TaskID, repoURL); ok {
 			return ghAuthResponse{Mode: "bot", Token: tok}
 		}
 		tokCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -143,23 +189,19 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 				"task_id", task.TaskID,
 				"error", err,
 			)
-			if crossUser {
-				return ghAuthResponse{
-					Mode:   "blocked",
-					Reason: "failed to verify workspace GitHub App access for this repository: " + err.Error(),
-				}
-			}
+			// Fail closed on server/auth errors instead of silently borrowing
+			// personal credentials when authorization could not be verified.
 			return ghAuthResponse{
-				Mode:   "host_fallback",
-				Reason: "could not reach workspace GitHub App token service; falling back to local gh",
+				Mode:   "blocked",
+				Reason: "failed to verify workspace GitHub App access for this repository: " + err.Error(),
 			}
 		}
 		if tokenResp != nil && tokenResp.Managed && tokenResp.Token != "" {
-			d.storeGHRepoToken(task.WorkspaceID, repoURL, tokenResp.Token)
+			d.storeGHRepoToken(task.TaskID, repoURL, tokenResp.Token)
 			return ghAuthResponse{Mode: "bot", Token: tokenResp.Token}
 		}
 		if tokenResp != nil && tokenResp.PermissionsMissing {
-			if crossUser {
+			if !allowPersonalFallback {
 				return ghAuthResponse{
 					Mode:   "blocked",
 					Reason: "workspace GitHub App installation is missing required write permissions (Contents / Pull requests); update permissions in Workspace Settings -> Code",
@@ -172,10 +214,10 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 		}
 	}
 
-	if crossUser {
+	if !allowPersonalFallback {
 		return ghAuthResponse{
 			Mode:   "blocked",
-			Reason: "repository is outside the connected workspace GitHub App scope, and cross-user or unattended tasks cannot borrow the runtime owner's local gh credentials",
+			Reason: "repository is outside the connected workspace GitHub App scope, and only direct personal local runs can fall back to local gh credentials",
 		}
 	}
 	return ghAuthResponse{
@@ -185,23 +227,23 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 }
 
 // ensureGHShim writes the stable `gh` proxy wrapper inside the daemon's shared
-// shim directory (keeping PATH constant across tasks so warm-pooled sessions
-// remain reusable) and returns the shim directory plus the resolved real `gh`
-// executable path.
-func (d *Daemon) ensureGHShim() (shimDir, realGH string, err error) {
+// shim directory (keeping PATH and MULTICA_GH_PATH constant across tasks so
+// warm-pooled sessions remain reusable) and returns the shim directory, full
+// shim executable path, and resolved real `gh` executable path.
+func (d *Daemon) ensureGHShim() (shimDir, shimPath, realGH string, err error) {
 	baseDir := strings.TrimSpace(d.cfg.WorkspacesRoot)
 	if baseDir == "" {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	shimDir = filepath.Join(baseDir, ghShimDirName)
 	realGH = findRealGHPath(shimDir)
 	if realGH == "" {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	if err := os.MkdirAll(shimDir, 0o755); err != nil {
-		return "", "", fmt.Errorf("create gh shim directory: %w", err)
+		return "", "", "", fmt.Errorf("create gh shim directory: %w", err)
 	}
-	var shimPath, content string
+	var content string
 	var perm os.FileMode
 	if runtime.GOOS == "windows" {
 		shimPath = filepath.Join(shimDir, "gh.cmd")
@@ -213,17 +255,50 @@ func (d *Daemon) ensureGHShim() (shimDir, realGH string, err error) {
 		perm = 0o755
 	}
 	if existing, readErr := os.ReadFile(shimPath); readErr == nil && string(existing) == content {
-		return shimDir, realGH, nil
+		return shimDir, shimPath, realGH, nil
 	}
 	tmpPath := shimPath + ".tmp"
 	if err := os.WriteFile(tmpPath, []byte(content), perm); err != nil {
-		return "", "", fmt.Errorf("write gh shim: %w", err)
+		return "", "", "", fmt.Errorf("write gh shim: %w", err)
 	}
 	if err := os.Rename(tmpPath, shimPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return "", "", fmt.Errorf("publish gh shim: %w", err)
+		return "", "", "", fmt.Errorf("publish gh shim: %w", err)
 	}
-	return shimDir, realGH, nil
+	return shimDir, shimPath, realGH, nil
+}
+
+// ensureEmptyGHConfigDir prepares a constant, read-only empty directory for
+// GH_CONFIG_DIR isolation. Using a stable daemon-wide path instead of a
+// per-task temp directory preserves warm-pool session reuse across tasks while
+// ensuring a bare `gh` invocation (for example in a macOS login shell whose
+// path_helper reorders PATH) can never silently borrow ~/.config/gh.
+func (d *Daemon) ensureEmptyGHConfigDir(fallbackTempDir string) string {
+	baseDir := strings.TrimSpace(d.cfg.WorkspacesRoot)
+	if baseDir != "" {
+		dir := filepath.Join(baseDir, ghShimDirName, emptyGHConfigDirName)
+		if err := os.MkdirAll(dir, 0o700); err == nil {
+			// Ensure no stray files exist and lock read-only on Unix so tasks
+			// cannot persist credentials into the shared isolation directory.
+			if entries, readErr := os.ReadDir(dir); readErr == nil {
+				for _, e := range entries {
+					_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+				}
+			}
+			if runtime.GOOS != "windows" {
+				_ = os.Chmod(dir, 0o500)
+			}
+			return dir
+		}
+	}
+	if fallbackTempDir == "" {
+		return ""
+	}
+	dir := filepath.Join(fallbackTempDir, "gh-config")
+	if err := os.MkdirAll(dir, 0o700); err == nil {
+		return dir
+	}
+	return ""
 }
 
 // findRealGHPath locates the host `gh` executable while skipping shimDir so
@@ -252,8 +327,6 @@ func findRealGHPath(shimDir string) string {
 	if len(filtered) == 0 {
 		return ""
 	}
-	// Temporarily search within the filtered PATH segments without mutating
-	// process environment.
 	names := []string{"gh"}
 	if runtime.GOOS == "windows" {
 		names = []string{"gh.exe", "gh.cmd", "gh.bat", "gh"}
@@ -271,7 +344,6 @@ func findRealGHPath(shimDir string) string {
 			return candidate
 		}
 	}
-	// Fallback to exec.LookPath if PATH used non-standard resolution.
 	if p, err := exec.LookPath("gh"); err == nil {
 		if absP, err := filepath.Abs(filepath.Dir(p)); err != nil || filepath.Clean(absP) != cleanShim {
 			return p

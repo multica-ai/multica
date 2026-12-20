@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1633,8 +1634,6 @@ type SyncGitHubPRItem struct {
 	MergeStateStatus  string                 `json:"merge_state_status,omitempty"`
 	ChecksRollupState string                 `json:"checks_rollup_state,omitempty"`
 	CheckRuns         []SyncGitHubPRCheckRun `json:"check_runs,omitempty"`
-	IssueID           string                 `json:"issue_id,omitempty"`
-	LinkedByID        string                 `json:"linked_by_id,omitempty"`
 }
 
 // LocalGitHubPRItem mirrors GET /api/daemon/workspaces/{workspaceId}/github/local-prs.
@@ -1645,11 +1644,28 @@ type LocalGitHubPRItem struct {
 	HeadSHA   string `json:"head_sha,omitempty"`
 }
 
-func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID string) ([]LocalGitHubPRItem, error) {
+func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID, afterOwner, afterRepo string, afterNumber int32, limit int) ([]LocalGitHubPRItem, error) {
 	var resp struct {
 		PullRequests []LocalGitHubPRItem `json:"pull_requests"`
 	}
-	err := c.getJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID), &resp)
+	q := url.Values{}
+	if afterOwner != "" {
+		q.Set("after_owner", afterOwner)
+	}
+	if afterRepo != "" {
+		q.Set("after_repo", afterRepo)
+	}
+	if afterNumber > 0 {
+		q.Set("after_number", strconv.Itoa(int(afterNumber)))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.getJSON(ctx, path, &resp)
 	if err != nil {
 		var reqErr *requestError
 		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {

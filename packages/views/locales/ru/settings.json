@@ -1341,7 +1341,8 @@
       "issues": "Issues",
       "checks": "Checks",
       "statuses": "Commit statuses"
-    }
+    },
+    "connect_existing": "Подключить существующую установку"
   },
   "vcs": {
     "section_title": "Git (self-hosted)",

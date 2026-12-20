@@ -18,15 +18,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
-	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
-	maxDaemonSyncPRBatch    = 50
-	maxDaemonLocalPRsResult = 50
-	maxLocalPRCheckRuns     = 200
+	maxDaemonSyncPRBatch       = 50
+	defaultDaemonLocalPRsLimit = 20
+	maxDaemonLocalPRsLimit     = 50
+	maxLocalPRCheckRuns        = 200
 )
 
 type daemonSyncGitHubPRCheckRun struct {
@@ -62,8 +63,6 @@ type daemonSyncGitHubPRItem struct {
 	MergeStateStatus  string                       `json:"merge_state_status,omitempty"`
 	ChecksRollupState string                       `json:"checks_rollup_state,omitempty"`
 	CheckRuns         []daemonSyncGitHubPRCheckRun `json:"check_runs,omitempty"`
-	IssueID           string                       `json:"issue_id,omitempty"`
-	LinkedByID        string                       `json:"linked_by_id,omitempty"`
 }
 
 type daemonSyncGitHubPRsRequest struct {
@@ -77,11 +76,44 @@ type daemonLocalGitHubPRItem struct {
 	HeadSHA   string `json:"head_sha,omitempty"`
 }
 
+// authenticatedDaemonOwnerID returns the verified user ID of the runtime owner
+// behind this daemon request. On the mdt_ daemon-token path, DaemonAuth strips
+// X-User-ID and binds the verified owner in context; ownerless tokens (such as
+// cloud-managed runtimes) return "". On PAT/JWT paths, it reads the verified
+// X-User-ID stamped by DaemonAuth.
+func authenticatedDaemonOwnerID(r *http.Request) string {
+	if ownerID := strings.TrimSpace(middleware.DaemonTokenOwnerIDFromContext(r.Context())); ownerID != "" {
+		return ownerID
+	}
+	if middleware.DaemonAuthPathFromContext(r.Context()) == middleware.DaemonAuthPathDaemonToken {
+		return ""
+	}
+	return strings.TrimSpace(requestUserID(r))
+}
+
+func (h *Handler) requireAuthenticatedDaemonOwner(ctx context.Context, wsUUID pgtype.UUID, r *http.Request) (pgtype.UUID, bool) {
+	ownerID := authenticatedDaemonOwnerID(r)
+	if ownerID == "" {
+		return pgtype.UUID{}, false
+	}
+	ownerUUID, err := parseStrictUUID(ownerID)
+	if err != nil {
+		return pgtype.UUID{}, false
+	}
+	if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      ownerUUID,
+		WorkspaceID: wsUUID,
+	}); err != nil {
+		return pgtype.UUID{}, false
+	}
+	return ownerUUID, true
+}
+
 // ListDaemonLocalGitHubPRs (GET /api/daemon/workspaces/{workspaceId}/github/local-prs)
-// returns open/draft local-gh-synced GitHub PRs (installation_id = 0) linked
-// to issues in this workspace that the calling daemon is authorized to poll
-// with its host's local `gh` CLI (either belonging to a workspace-configured
-// repository or linked by the daemon's owner).
+// returns open/draft local-gh-synced GitHub PRs (installation_id = 0) that the
+// calling daemon's authenticated owner explicitly linked or synced themselves.
+// Filtering happens in SQL before the page limit, and the keyset cursor wraps
+// around so one member's PRs or persistently failing PRs cannot starve others.
 func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceId"))
 	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
@@ -96,6 +128,11 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid workspace id")
 		return
 	}
+	ownerUUID, ok := h.requireAuthenticatedDaemonOwner(r.Context(), wsUUID, r)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"pull_requests": []daemonLocalGitHubPRItem{}})
+		return
+	}
 	ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "workspace not found")
@@ -106,9 +143,32 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	rows, err := h.Queries.ListLocalSyncedOpenGitHubPRs(r.Context(), db.ListLocalSyncedOpenGitHubPRsParams{
-		WorkspaceID: wsUUID,
-		Limit:       maxDaemonLocalPRsResult,
+	q := r.URL.Query()
+	afterOwner := strings.TrimSpace(q.Get("after_owner"))
+	afterRepo := strings.TrimSpace(q.Get("after_repo"))
+	var afterNum int32
+	if rawNum := strings.TrimSpace(q.Get("after_number")); rawNum != "" {
+		if parsed, parseErr := strconv.ParseInt(rawNum, 10, 32); parseErr == nil && parsed > 0 {
+			afterNum = int32(parsed)
+		}
+	}
+	limit := int32(defaultDaemonLocalPRsLimit)
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		if parsed, parseErr := strconv.ParseInt(rawLimit, 10, 32); parseErr == nil && parsed > 0 {
+			if parsed > maxDaemonLocalPRsLimit {
+				parsed = maxDaemonLocalPRsLimit
+			}
+			limit = int32(parsed)
+		}
+	}
+
+	rows, err := h.Queries.ListLocalSyncedOpenGitHubPRsForOwner(r.Context(), db.ListLocalSyncedOpenGitHubPRsForOwnerParams{
+		WorkspaceID:    wsUUID,
+		OwnerID:        ownerUUID,
+		AfterRepoOwner: afterOwner,
+		AfterRepoName:  afterRepo,
+		AfterPrNumber:  afterNum,
+		MaxRows:        limit,
 	})
 	if err != nil {
 		slog.WarnContext(r.Context(), "daemon local github prs: query failed", "workspace_id", workspaceID, "error", err)
@@ -116,24 +176,8 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	callerUserID := strings.TrimSpace(requestUserID(r))
-	allowedRepos := workspaceGitHubRepoSet(ws.Repos)
-
 	out := make([]daemonLocalGitHubPRItem, 0, len(rows))
 	for _, row := range rows {
-		repoKey := strings.ToLower(row.RepoOwner + "/" + row.RepoName)
-		authorized := allowedRepos[repoKey]
-		if !authorized && callerUserID != "" {
-			for _, id := range row.LinkedByIds {
-				if strings.EqualFold(uuidToString(id), callerUserID) {
-					authorized = true
-					break
-				}
-			}
-		}
-		if !authorized {
-			continue
-		}
 		out = append(out, daemonLocalGitHubPRItem{
 			RepoOwner: row.RepoOwner,
 			RepoName:  row.RepoName,
@@ -144,30 +188,11 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"pull_requests": out})
 }
 
-func workspaceGitHubRepoSet(rawRepos json.RawMessage) map[string]bool {
-	out := make(map[string]bool)
-	if len(rawRepos) == 0 {
-		return out
-	}
-	var repos []struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(rawRepos, &repos); err != nil {
-		return out
-	}
-	for _, repo := range repos {
-		if owner, name, ok := parseGitHubOwnerRepo(repo.URL); ok {
-			out[owner+"/"+name] = true
-		}
-	}
-	return out
-}
-
 // SyncDaemonGitHubPRs (POST /api/daemon/workspaces/{workspaceId}/github/sync-prs)
-// ingests pull request metadata and CI/mergeability snapshots observed by a
-// local daemon via `gh` CLI for repositories not backed by a GitHub App
-// installation (#8111). Existing GitHub App-managed PRs (installation_id > 0)
-// are never overwritten so webhooks remain authoritative.
+// ingests pull request metadata and CI/mergeability snapshots observed by an
+// owner-bound local daemon via `gh` CLI for repositories not backed by a GitHub
+// App installation (#8111). GitHub App rows (installation_id > 0) are protected
+// atomically in SQL so webhooks remain authoritative under concurrent writes.
 func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceId"))
 	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
@@ -180,6 +205,11 @@ func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 	wsUUID, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid workspace id")
+		return
+	}
+	ownerUUID, ok := h.requireAuthenticatedDaemonOwner(r.Context(), wsUUID, r)
+	if !ok {
+		writeError(w, http.StatusForbidden, "local pull request sync requires an owner-bound workspace daemon")
 		return
 	}
 	ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID)
@@ -201,13 +231,12 @@ func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 		req.PullRequests = req.PullRequests[:maxDaemonSyncPRBatch]
 	}
 
-	callerUserID := strings.TrimSpace(requestUserID(r))
 	autoLink, _ := autoLinkPRsEnabledForWorkspace(ws)
 	resolver := issuestatus.NewResolver(wsUUID)
 	synced := 0
 
 	for _, item := range req.PullRequests {
-		if h.syncOneDaemonLocalGitHubPR(r.Context(), ws, callerUserID, autoLink, resolver, item) {
+		if h.syncOneDaemonLocalGitHubPR(r.Context(), ws, ownerUUID, autoLink, resolver, item) {
 			synced++
 		}
 	}
@@ -217,7 +246,7 @@ func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) syncOneDaemonLocalGitHubPR(
 	ctx context.Context,
 	ws db.Workspace,
-	callerUserID string,
+	ownerUUID pgtype.UUID,
 	autoLink bool,
 	resolver *issuestatus.Resolver,
 	item daemonSyncGitHubPRItem,
@@ -253,28 +282,25 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	}
 
 	state := normalizeLocalPRState(item.State, item.Draft, item.Merged)
-	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
-		WorkspaceID:         ws.ID,
-		InstallationID:      0,
-		RepoOwner:           owner,
-		RepoName:            repo,
-		PrNumber:            item.Number,
-		Title:               coalesce(item.Title, fmt.Sprintf("#%d", item.Number)),
-		State:               state,
-		HtmlUrl:             htmlURL,
-		Branch:              ptrToText(strPtrOrNil(item.Branch)),
-		AuthorLogin:         ptrToText(strPtrOrNil(item.AuthorLogin)),
-		AuthorAvatarUrl:     ptrToText(strPtrOrNil(item.AuthorAvatarURL)),
-		MergedAt:            parseGHTime(item.MergedAt),
-		ClosedAt:            parseGHTime(item.ClosedAt),
-		PrCreatedAt:         parseGHTimeRequired(item.CreatedAt),
-		PrUpdatedAt:         parseGHTimeRequired(item.UpdatedAt),
-		HeadSha:             strings.TrimSpace(item.HeadSHA),
-		MergeableState:      pgtype.Text{},
-		ClearMergeableState: pgtype.Bool{Bool: false, Valid: true},
-		Additions:           item.Additions,
-		Deletions:           item.Deletions,
-		ChangedFiles:        item.ChangedFiles,
+	pr, err := h.Queries.UpsertLocalGitHubPullRequest(ctx, db.UpsertLocalGitHubPullRequestParams{
+		WorkspaceID:     ws.ID,
+		RepoOwner:       owner,
+		RepoName:        repo,
+		PrNumber:        item.Number,
+		Title:           coalesce(item.Title, fmt.Sprintf("#%d", item.Number)),
+		State:           state,
+		HtmlUrl:         htmlURL,
+		Branch:          ptrToText(strPtrOrNil(item.Branch)),
+		AuthorLogin:     ptrToText(strPtrOrNil(item.AuthorLogin)),
+		AuthorAvatarUrl: ptrToText(strPtrOrNil(item.AuthorAvatarURL)),
+		MergedAt:        parseGHTime(item.MergedAt),
+		ClosedAt:        parseGHTime(item.ClosedAt),
+		PrCreatedAt:     parseGHTimeRequired(item.CreatedAt),
+		PrUpdatedAt:     parseGHTimeRequired(item.UpdatedAt),
+		HeadSha:         strings.TrimSpace(item.HeadSHA),
+		Additions:       item.Additions,
+		Deletions:       item.Deletions,
+		ChangedFiles:    item.ChangedFiles,
 	})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -291,62 +317,50 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	touched := map[pgtype.UUID]struct{}{}
 	linkedIssueIDs := make([]string, 0)
 
+	// Reconcile automatic links using the exact same rules as GitHub webhooks.
+	// Always call reconcileAutoLinks when autoLink is enabled (even when idents
+	// is empty) so removing the last identifier from an open PR's title/branch
+	// clears the stale automatic link. Manual links are only created by explicit
+	// user action via POST /api/issues/{id}/pull-requests.
 	if autoLink {
 		idents := prClaimedIdentifiers(item.Title, item.Body, item.Branch)
-		if len(idents) > 0 {
-			autoLinked, autoTouched := h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
-				idents:    idents,
-				permits:   func(string) bool { return true },
-				ambiguous: func(string) bool { return false },
-				link: func(issueID pgtype.UUID) (int64, error) {
-					return h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
-				},
-				unlink: func(issueID pgtype.UUID) (int64, error) {
-					return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
-				},
-				listAuto: func() ([]pgtype.UUID, error) {
-					return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
-				},
-			})
-			linkedIssueIDs = append(linkedIssueIDs, autoLinked...)
-			for id := range autoTouched {
-				touched[id] = struct{}{}
-			}
-		}
-	}
-
-	// Explicit issue link from an active task (`gh pr create` inside an issue run).
-	if rawIssueID := strings.TrimSpace(item.IssueID); rawIssueID != "" {
-		if issueUUID, parseErr := util.ParseUUID(rawIssueID); parseErr == nil {
-			if issue, getErr := h.Queries.GetIssue(ctx, issueUUID); getErr == nil && issue.WorkspaceID == ws.ID {
-				excluded, exErr := h.Queries.IsPullRequestExcludedFromIssue(ctx, db.IsPullRequestExcludedFromIssueParams{
-					IssueID:       issue.ID,
+		autoLinked, autoTouched := h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
+			idents:    idents,
+			permits:   func(string) bool { return true },
+			ambiguous: func(string) bool { return false },
+			link: func(issueID pgtype.UUID) (int64, error) {
+				return h.Queries.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
+					IssueID:       issueID,
 					PullRequestID: pr.ID,
+					LinkedByID:    ownerUUID,
 				})
-				if exErr == nil && !excluded {
-					linkedByUUID := pgtype.UUID{}
-					if parsed, uErr := util.ParseUUID(coalesce(item.LinkedByID, callerUserID)); uErr == nil {
-						linkedByUUID = parsed
-					}
-					if rows, linkErr := h.Queries.LinkIssueToPullRequestManually(ctx, db.LinkIssueToPullRequestManuallyParams{
-						IssueID:       issue.ID,
-						PullRequestID: pr.ID,
-						LinkedByID:    linkedByUUID,
-					}); linkErr == nil {
-						linkedIssueIDs = append(linkedIssueIDs, uuidToString(issue.ID))
-						if rows > 0 {
-							touched[issue.ID] = struct{}{}
-						}
-					}
-				}
-			}
+			},
+			unlink: func(issueID pgtype.UUID) (int64, error) {
+				return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
+			},
+			listAuto: func() ([]pgtype.UUID, error) {
+				return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
+			},
+		})
+		linkedIssueIDs = append(linkedIssueIDs, autoLinked...)
+		for id := range autoTouched {
+			touched[id] = struct{}{}
 		}
 	}
 
-	if state == "merged" && prevState != "merged" {
-		if issueIDs, listErr := h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID); listErr == nil {
-			for _, id := range issueIDs {
+	if allIssueIDs, listErr := h.Queries.ListIssueIDsForPullRequest(ctx, pr.ID); listErr == nil {
+		seenLinked := make(map[string]struct{}, len(linkedIssueIDs)+len(allIssueIDs))
+		for _, id := range linkedIssueIDs {
+			seenLinked[id] = struct{}{}
+		}
+		for _, id := range allIssueIDs {
+			if state == "merged" && prevState != "merged" {
 				touched[id] = struct{}{}
+			}
+			s := uuidToString(id)
+			if _, ok := seenLinked[s]; !ok {
+				seenLinked[s] = struct{}{}
+				linkedIssueIDs = append(linkedIssueIDs, s)
 			}
 		}
 	}
@@ -354,7 +368,6 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		h.maybeAutoCompleteIssue(ctx, ws.ID, issueID, resolver)
 	}
 
-	// Reload to broadcast with fresh snapshot fields.
 	if fresh, getErr := h.Queries.GetGitHubPullRequestByID(ctx, pr.ID); getErr == nil {
 		pr = fresh
 	}
@@ -414,7 +427,7 @@ func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UU
 		}
 		status := strings.ToLower(strings.TrimSpace(cr.Status))
 		if status == "" {
-			status = "completed"
+			status = "queued"
 		}
 		conc := pgtype.Text{}
 		if c := strings.ToLower(strings.TrimSpace(cr.Conclusion)); c != "" {
@@ -553,34 +566,67 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 	htmlURL := coalesce(payload.HTMLURL, fmt.Sprintf("https://github.com/%s/%s/pull/%d", repoOwner, repoName, payload.Number))
 	state := derivePRState(payload.State, payload.Draft, payload.Merged)
 
-	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
-		WorkspaceID:         workspaceID,
-		InstallationID:      installationID,
-		RepoOwner:           repoOwner,
-		RepoName:            repoName,
-		PrNumber:            payload.Number,
-		Title:               coalesce(payload.Title, fmt.Sprintf("#%d", payload.Number)),
-		State:               state,
-		HtmlUrl:             htmlURL,
-		Branch:              ptrToText(strPtrOrNil(payload.Head.Ref)),
-		AuthorLogin:         ptrToText(strPtrOrNil(payload.User.Login)),
-		AuthorAvatarUrl:     ptrToText(strPtrOrNil(payload.User.AvatarURL)),
-		MergedAt:            parseGHTime(payload.MergedAt),
-		ClosedAt:            parseGHTime(payload.ClosedAt),
-		PrCreatedAt:         parseGHTimeRequired(payload.CreatedAt),
-		PrUpdatedAt:         parseGHTimeRequired(payload.UpdatedAt),
-		HeadSha:             payload.Head.SHA,
-		MergeableState:      pgtype.Text{},
-		ClearMergeableState: pgtype.Bool{Bool: false, Valid: true},
-		Additions:           payload.Additions,
-		Deletions:           payload.Deletions,
-		ChangedFiles:        payload.ChangedFiles,
-	})
+	var pr db.GithubPullRequest
+	if installationID > 0 {
+		pr, err = h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+			WorkspaceID:         workspaceID,
+			InstallationID:      installationID,
+			RepoOwner:           repoOwner,
+			RepoName:            repoName,
+			PrNumber:            payload.Number,
+			Title:               coalesce(payload.Title, fmt.Sprintf("#%d", payload.Number)),
+			State:               state,
+			HtmlUrl:             htmlURL,
+			Branch:              ptrToText(strPtrOrNil(payload.Head.Ref)),
+			AuthorLogin:         ptrToText(strPtrOrNil(payload.User.Login)),
+			AuthorAvatarUrl:     ptrToText(strPtrOrNil(payload.User.AvatarURL)),
+			MergedAt:            parseGHTime(payload.MergedAt),
+			ClosedAt:            parseGHTime(payload.ClosedAt),
+			PrCreatedAt:         parseGHTimeRequired(payload.CreatedAt),
+			PrUpdatedAt:         parseGHTimeRequired(payload.UpdatedAt),
+			HeadSha:             payload.Head.SHA,
+			MergeableState:      pgtype.Text{},
+			ClearMergeableState: pgtype.Bool{Bool: false, Valid: true},
+			Additions:           payload.Additions,
+			Deletions:           payload.Deletions,
+			ChangedFiles:        payload.ChangedFiles,
+		})
+	} else {
+		pr, err = h.Queries.UpsertLocalGitHubPullRequest(ctx, db.UpsertLocalGitHubPullRequestParams{
+			WorkspaceID:     workspaceID,
+			RepoOwner:       repoOwner,
+			RepoName:        repoName,
+			PrNumber:        payload.Number,
+			Title:           coalesce(payload.Title, fmt.Sprintf("#%d", payload.Number)),
+			State:           state,
+			HtmlUrl:         htmlURL,
+			Branch:          ptrToText(strPtrOrNil(payload.Head.Ref)),
+			AuthorLogin:     ptrToText(strPtrOrNil(payload.User.Login)),
+			AuthorAvatarUrl: ptrToText(strPtrOrNil(payload.User.AvatarURL)),
+			MergedAt:        parseGHTime(payload.MergedAt),
+			ClosedAt:        parseGHTime(payload.ClosedAt),
+			PrCreatedAt:     parseGHTimeRequired(payload.CreatedAt),
+			PrUpdatedAt:     parseGHTimeRequired(payload.UpdatedAt),
+			HeadSha:         payload.Head.SHA,
+			Additions:       payload.Additions,
+			Deletions:       payload.Deletions,
+			ChangedFiles:    payload.ChangedFiles,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Concurrent App webhook or newer row won — load existing row.
+			pr, err = h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+				WorkspaceID: workspaceID,
+				RepoOwner:   repoOwner,
+				RepoName:    repoName,
+				PrNumber:    payload.Number,
+			})
+		}
+	}
 	if err != nil {
 		return linkedPR{}, false
 	}
-	if installationID > 0 && (state == "open" || state == "draft") {
-		h.PRRefresh.Enqueue(installationID, repoOwner, repoName, payload.Number)
+	if pr.InstallationID > 0 && (state == "open" || state == "draft") {
+		h.PRRefresh.Enqueue(pr.InstallationID, repoOwner, repoName, payload.Number)
 	}
 	return linkedPR{
 		ID:        pr.ID,

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ExternalLink, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
+import { ExternalLink, Link2, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -83,7 +83,7 @@ export function CodeTab() {
   const flags = deriveGitHubSettings(workspace);
   const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
   const githubConnection = useConnectGitHub(wsId);
-  const { connecting, connect: handleConnect } = githubConnection;
+  const { connecting, connect: handleConnect, connectExisting: handleConnectExisting } = githubConnection;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   // Retain the last target while the dialog animates out.
   const [disconnectTarget, setDisconnectTarget] = useState<(typeof installations)[number] | null>(null);
@@ -120,6 +120,7 @@ export function CodeTab() {
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
+      await qc.invalidateQueries({ queryKey: ["github", wsId] });
       toast.success(t(($) => $.code.agent_git_identity.toast_updated));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.code.agent_git_identity.toast_failed));
@@ -217,9 +218,10 @@ export function CodeTab() {
                       ? t(($) => $.github.add_account)
                       : t(($) => $.github.connect_github)}
                 </Button>
-                {/* Resume stays reachable after a disconnect: the pause is a
-                    workspace setting, and Co-authored-by works without an App. */}
-                {connected || !flags.enabled ? (
+                {/* Offer connecting an already-installed GitHub App (#6280) and
+                    pausing/resuming GitHub features in the overflow menu so the
+                    main row stays uncluttered. */}
+                {configured || connected || !flags.enabled ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={
@@ -233,15 +235,26 @@ export function CodeTab() {
                       <MoreHorizontal />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-auto">
-                      <DropdownMenuItem
-                        disabled={savingKey === "github_enabled"}
-                        onClick={() => persistSetting("github_enabled", !flags.enabled)}
-                      >
-                        {flags.enabled ? <Pause /> : <Play />}
-                        {flags.enabled
-                          ? t(($) => $.github.pause)
-                          : t(($) => $.github.resume)}
-                      </DropdownMenuItem>
+                      {configured ? (
+                        <DropdownMenuItem
+                          disabled={connecting}
+                          onClick={handleConnectExisting}
+                        >
+                          <Link2 />
+                          {t(($) => $.github.connect_existing)}
+                        </DropdownMenuItem>
+                      ) : null}
+                      {connected || !flags.enabled ? (
+                        <DropdownMenuItem
+                          disabled={savingKey === "github_enabled"}
+                          onClick={() => persistSetting("github_enabled", !flags.enabled)}
+                        >
+                          {flags.enabled ? <Pause /> : <Play />}
+                          {flags.enabled
+                            ? t(($) => $.github.pause)
+                            : t(($) => $.github.resume)}
+                        </DropdownMenuItem>
+                      ) : null}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
@@ -249,7 +262,9 @@ export function CodeTab() {
             ) : null}
           </SettingsRow>
           {installations.map((installation) => {
-            const missingPermissions = installation.missing_permissions ?? [];
+            const missingPermissions = Array.isArray(installation.missing_permissions)
+              ? installation.missing_permissions
+              : [];
             const hasMissingPermissions = missingPermissions.length > 0;
             const permissionDetail = hasMissingPermissions
               ? missingPermissions.length === 1 && missingPermissions[0] === "workflows"

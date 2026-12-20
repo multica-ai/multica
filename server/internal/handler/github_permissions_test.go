@@ -2,14 +2,23 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestManagedAgentTokenPermissions_IncludesWorkflowsWhenGranted(t *testing.T) {
@@ -114,6 +123,206 @@ func TestGitHubInstallOAuthState_RoundTripAndDisjoint(t *testing.T) {
 	if _, _, _, ok := verifyGitHubInstallOAuthState(expired); ok {
 		t.Fatal("expired install-oauth state must fail verification")
 	}
+}
+
+func TestGitHubBindExistingFlow_ZeroOneMultipleAndAdminCheck(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}))
+
+	t.Setenv("GITHUB_APP_SLUG", "multica-test-app")
+	t.Setenv("GITHUB_APP_ID", "12345")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", pemKey)
+	t.Setenv("GITHUB_WEBHOOK_SECRET", "bind-existing-secret")
+	t.Setenv("GITHUB_APP_CLIENT_ID", "Iv1.existingclient")
+	t.Setenv("GITHUB_APP_CLIENT_SECRET", "existing-client-secret")
+	t.Setenv("FRONTEND_ORIGIN", "https://app.multica.test")
+
+	var installationsPayload []map[string]any
+	var adminByInstall = map[int64]bool{}
+	mockGH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/login/oauth/access_token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ghu_mock_user_token"})
+		case r.URL.Path == "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 5001, "login": "alice"})
+		case r.URL.Path == "/user/installations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"installations": installationsPayload})
+		case strings.HasPrefix(r.URL.Path, "/user/installations/") && strings.HasSuffix(r.URL.Path, "/repositories"):
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			var instID int64
+			_, _ = fmt.Sscanf(parts[2], "%d", &instID)
+			isAdmin := adminByInstall[instID]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"repositories": []map[string]any{{
+					"id":          instID,
+					"permissions": map[string]bool{"admin": isAdmin},
+				}},
+			})
+		case strings.HasPrefix(r.URL.Path, "/app/installations/") && strings.HasSuffix(r.URL.Path, "/access_tokens") && r.Method == http.MethodPost:
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "ghs_read_" + parts[2],
+			})
+		case r.URL.Path == "/installation/repositories":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			var instID int64
+			_, _ = fmt.Sscanf(strings.TrimPrefix(tok, "ghs_read_"), "%d", &instID)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count":  1,
+				"repositories": []map[string]any{{"id": instID}},
+			})
+		case r.URL.Path == "/installation/token" && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasPrefix(r.URL.Path, "/app/installations/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"account": map[string]any{"login": "acme-org", "type": "Organization"},
+			})
+		case strings.HasPrefix(r.URL.Path, "/applications/") && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(mockGH.Close)
+
+	prevAPI, prevOAuth := githubAPIBase, githubOAuthBase
+	githubAPIBase, githubOAuthBase = mockGH.URL, mockGH.URL
+	t.Cleanup(func() {
+		githubAPIBase, githubOAuthBase = prevAPI, prevOAuth
+	})
+
+	// Clean any pre-existing installations on a fresh workspace so all 3 cases
+	// (0, 1, >1 unbound installations) are tested cleanly.
+	ws := createTestWorkspaceForBindExisting(t)
+
+	// 1. Connect endpoint returns OAuth URL with bind-existing state.
+	connectReq := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+ws+"/github/connect?mode=existing", nil), "id", ws)
+	cw := testutil.Call(t, testHandler.GitHubConnect, connectReq).Want(http.StatusOK)
+	var connectResp GitHubConnectResponse
+	if err := json.NewDecoder(cw.Body).Decode(&connectResp); err != nil {
+		t.Fatalf("decode connect response: %v", err)
+	}
+	if !connectResp.Configured || !strings.Contains(connectResp.URL, "/login/oauth/authorize?") {
+		t.Fatalf("unexpected connect response: %+v", connectResp)
+	}
+	parsedConnect, err := url.Parse(connectResp.URL)
+	if err != nil {
+		t.Fatalf("parse connect URL: %v", err)
+	}
+	state := parsedConnect.Query().Get("state")
+	if gotWS, _, ok := verifyGitHubBindExistingState(state); !ok || gotWS != ws {
+		t.Fatalf("verifyGitHubBindExistingState = (%q, %v), want (%q, true)", gotWS, ok, ws)
+	}
+
+	// 2. 0 manageable installations (including a non-admin org that must be filtered out)
+	// redirects cleanly to GitHub's install page with a valid signed workspace state.
+	installationsPayload = []map[string]any{
+		{"id": 910001, "account": map[string]any{"id": 8001, "login": "viewer-only-org", "type": "Organization"}},
+	}
+	adminByInstall[910001] = false
+	cbZero := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-zero&state="+url.QueryEscape(state), nil)
+	recZero := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(recZero, cbZero)
+	if recZero.Code != http.StatusFound {
+		t.Fatalf("0-unbound status = %d, want 302", recZero.Code)
+	}
+	if loc := recZero.Header().Get("Location"); !strings.Contains(loc, "https://github.com/apps/multica-test-app/installations/new?state=") {
+		t.Fatalf("0-unbound redirect = %q, want install page fallback", loc)
+	}
+
+	// 3. 1 unbound manageable installation binds immediately without visiting the install page.
+	installationsPayload = []map[string]any{
+		{"id": 910002, "account": map[string]any{"id": 5001, "login": "alice", "type": "User"}},
+	}
+	cbOne := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-one&state="+url.QueryEscape(state), nil)
+	recOne := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(recOne, cbOne)
+	if recOne.Code != http.StatusFound || !strings.Contains(recOne.Header().Get("Location"), "github_connected=1") {
+		t.Fatalf("1-unbound response = (%d, %q), want 302 with github_connected=1", recOne.Code, recOne.Header().Get("Location"))
+	}
+	rows, err := testHandler.Queries.ListGitHubInstallationsByWorkspace(context.Background(), parseUUID(ws))
+	if err != nil || len(rows) != 1 || rows[0].InstallationID != 910002 {
+		t.Fatalf("expected installation 910002 bound, got %+v (err=%v)", rows, err)
+	}
+
+	// 4. 2 additional unbound manageable installations render the picker HTML
+	// with signed proofs; confirming one via POST /api/github/setup/bind binds it,
+	// while a tampered proof is rejected.
+	installationsPayload = []map[string]any{
+		{"id": 910002, "account": map[string]any{"id": 5001, "login": "alice", "type": "User"}},
+		{"id": 910003, "account": map[string]any{"id": 8003, "login": "org-one", "type": "Organization"}},
+		{"id": 910004, "account": map[string]any{"id": 8004, "login": "org-two", "type": "Organization"}},
+	}
+	adminByInstall[910003] = true
+	adminByInstall[910004] = true
+	cbMulti := httptest.NewRequest(http.MethodGet, "/api/github/setup?code=code-multi&state="+url.QueryEscape(state), nil)
+	recMulti := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(recMulti, cbMulti)
+	if recMulti.Code != http.StatusOK {
+		t.Fatalf("multi-unbound status = %d, want 200 picker HTML", recMulti.Code)
+	}
+	bodyHTML := recMulti.Body.String()
+	if !strings.Contains(bodyHTML, "org-one") || !strings.Contains(bodyHTML, "org-two") || !strings.Contains(bodyHTML, "Install on another account or organization") {
+		t.Fatalf("picker HTML missing expected options:\n%s", bodyHTML)
+	}
+	proofRe := regexp.MustCompile(`name="proof" value="([^"]+)"`)
+	matches := proofRe.FindAllStringSubmatch(bodyHTML, -1)
+	if len(matches) != 2 {
+		t.Fatalf("expected 2 signed proofs in picker HTML, got %d", len(matches))
+	}
+
+	// Tampered proof is rejected.
+	badForm := url.Values{"proof": {matches[0][1] + "0"}}.Encode()
+	badPost := httptest.NewRequest(http.MethodPost, "/api/github/setup/bind", strings.NewReader(badForm))
+	badPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badRec := httptest.NewRecorder()
+	testHandler.GitHubBindExistingConfirm(badRec, badPost)
+	if badRec.Code != http.StatusFound || !strings.Contains(badRec.Header().Get("Location"), "github_error=invalid_state") {
+		t.Fatalf("tampered proof response = (%d, %q), want invalid_state redirect", badRec.Code, badRec.Header().Get("Location"))
+	}
+
+	// Valid proof binds installation 910003.
+	goodForm := url.Values{"proof": {matches[0][1]}}.Encode()
+	goodPost := httptest.NewRequest(http.MethodPost, "/api/github/setup/bind", strings.NewReader(goodForm))
+	goodPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	goodRec := httptest.NewRecorder()
+	testHandler.GitHubBindExistingConfirm(goodRec, goodPost)
+	if goodRec.Code != http.StatusFound || !strings.Contains(goodRec.Header().Get("Location"), "github_connected=1") {
+		t.Fatalf("valid proof response = (%d, %q), want github_connected=1", goodRec.Code, goodRec.Header().Get("Location"))
+	}
+	rowsAfter, err := testHandler.Queries.ListGitHubInstallationsByWorkspace(context.Background(), parseUUID(ws))
+	if err != nil || len(rowsAfter) != 2 {
+		t.Fatalf("expected 2 bound installations after picker confirm, got %+v (err=%v)", rowsAfter, err)
+	}
+}
+
+func createTestWorkspaceForBindExisting(t *testing.T) string {
+	t.Helper()
+	slug := fmt.Sprintf("bind-existing-%d", time.Now().UnixNano())
+	req := newRequest(http.MethodPost, "/api/workspaces", CreateWorkspaceRequest{
+		Name: "Bind Existing Test",
+		Slug: slug,
+	})
+	w := testutil.Call(t, testHandler.CreateWorkspace, req).Want(http.StatusCreated)
+	var resp struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil || resp.ID == "" {
+		t.Fatalf("CreateWorkspace response decode failed: err=%v id=%q", err, resp.ID)
+	}
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, resp.ID)
+	})
+	return resp.ID
 }
 
 func TestSafeGitHubPermissionsURL(t *testing.T) {

@@ -1,15 +1,36 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+func newLocalPRDaemonRequest(method, path string, body any, workspaceID, daemonID, ownerID string) *http.Request {
+	req := newDaemonTokenRequest(method, path, body, workspaceID, daemonID)
+	// Strip the default testUserID owner from newDaemonTokenRequest when a
+	// different owner (or ownerless cloud token) is requested.
+	base := httptest.NewRequest(method, path, req.Body)
+	base.Header.Set("Content-Type", "application/json")
+	ctx := middleware.WithDaemonContext(base.Context(), workspaceID, daemonID)
+	if ownerID != "" {
+		ctx = middleware.WithDaemonTokenOwnerID(ctx, ownerID)
+	}
+	return base.WithContext(ctx)
+}
 
 func TestParseGitHubPRURL(t *testing.T) {
 	owner, repo, num, ok := parseGitHubPRURL("https://github.com/n8n-io/n8n/pull/1234/files?w=1")
@@ -43,8 +64,14 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 	const appInstallationID int64 = 30990011
 	created := prAutoCompleteTestIssue(t, "local gh pr sync", appInstallationID)
 
-	// Sync a local-gh PR (installation_id = 0) with checks snapshot + explicit issue link.
-	syncReq := withURLParam(newRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+	// Use deterministic strictly ascending timestamps so wall-clock time never
+	// causes the subsequent merge sync to look older than the initial open sync.
+	openTime := "2026-12-20T18:00:00Z"
+	mergeTime := "2026-12-20T20:00:00Z"
+
+	// Sync a local-gh PR (installation_id = 0) via an owner-bound mdt_ daemon
+	// token (no X-User-ID header). Auto-linking binds the PR via identifier.
+	syncReq := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
 		"pull_requests": []map[string]any{
 			{
 				"repo_owner":          "n8n-io",
@@ -55,6 +82,8 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 				"html_url":            "https://github.com/n8n-io/n8n/pull/701",
 				"branch":              "fix/local-gh",
 				"author_login":        "forrestchang",
+				"created_at":          openTime,
+				"updated_at":          openTime,
 				"head_sha":            "deadbeef01",
 				"additions":           25,
 				"deletions":           4,
@@ -65,11 +94,9 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 				"check_runs": []map[string]any{
 					{"name": "ci/test", "status": "completed", "conclusion": "success"},
 				},
-				"issue_id":     created.ID,
-				"linked_by_id": testUserID,
 			},
 		},
-	}), "workspaceId", testWorkspaceID)
+	}, testWorkspaceID, "daemon-owner-a", testUserID), "workspaceId", testWorkspaceID)
 	w := testutil.Call(t, testHandler.SyncDaemonGitHubPRs, syncReq).Want(http.StatusOK)
 	var syncBody struct {
 		Synced int `json:"synced"`
@@ -91,8 +118,8 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 		t.Fatalf("expected mergeable snapshot on local-gh PR, got %+v", pr.Mergeable)
 	}
 
-	// Owner's daemon sees the PR in /github/local-prs for background polling.
-	listReq := withURLParam(newRequest("GET", "/api/daemon/workspaces/"+testWorkspaceID+"/github/local-prs", nil), "workspaceId", testWorkspaceID)
+	// Owner's mdt_ daemon sees the PR in /github/local-prs for background polling.
+	listReq := withURLParam(newLocalPRDaemonRequest("GET", "/api/daemon/workspaces/"+testWorkspaceID+"/github/local-prs", nil, testWorkspaceID, "daemon-owner-a", testUserID), "workspaceId", testWorkspaceID)
 	lw := testutil.Call(t, testHandler.ListDaemonLocalGitHubPRs, listReq).Want(http.StatusOK)
 	var localList struct {
 		PullRequests []daemonLocalGitHubPRItem `json:"pull_requests"`
@@ -107,11 +134,11 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("expected n8n-io/n8n#701 in local-prs list, got %+v", localList.PullRequests)
+		t.Fatalf("expected n8n-io/n8n#701 in owner's local-prs list, got %+v", localList.PullRequests)
 	}
 
 	// Merging the local-gh PR completes the issue automatically.
-	mergeReq := withURLParam(newRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+	mergeReq := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
 		"pull_requests": []map[string]any{
 			{
 				"repo_owner": "n8n-io",
@@ -121,14 +148,297 @@ func TestSyncAndListDaemonLocalGitHubPRs_EndToEnd(t *testing.T) {
 				"state":      "merged",
 				"merged":     true,
 				"html_url":   "https://github.com/n8n-io/n8n/pull/701",
-				"updated_at": "2026-12-20T20:00:00Z",
-				"merged_at":  "2026-12-20T20:00:00Z",
+				"created_at": openTime,
+				"updated_at": mergeTime,
+				"merged_at":  mergeTime,
 			},
 		},
-	}), "workspaceId", testWorkspaceID)
+	}, testWorkspaceID, "daemon-owner-a", testUserID), "workspaceId", testWorkspaceID)
 	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, mergeReq).Want(http.StatusOK)
 	if got := issueStatusForTest(t, created.ID); got != "done" {
 		t.Fatalf("issue status after local-gh PR merge = %q, want done", got)
+	}
+}
+
+func TestSyncAndListDaemonLocalGitHubPRs_OwnerlessCrossMemberAndPagination(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	const appInstallationID int64 = 30990014
+	issueA := prAutoCompleteTestIssue(t, "owner A local prs", appInstallationID)
+	issueB := prAutoCompleteTestIssue(t, "owner B local prs", appInstallationID)
+
+	// Create a second member in the same workspace.
+	memberBUser, err := testHandler.Queries.CreateUser(ctx, db.CreateUserParams{
+		Name:  "Member B",
+		Email: "member-b-" + uuid.NewString()[:8] + "@multica.test",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser member B: %v", err)
+	}
+	memberBID := uuidToString(memberBUser.ID)
+	if _, err := testHandler.Queries.CreateMember(ctx, db.CreateMemberParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		UserID:      memberBUser.ID,
+		Role:        "member",
+	}); err != nil {
+		t.Fatalf("CreateMember member B: %v", err)
+	}
+
+	// 1. Ownerless/cloud daemon token is rejected on sync and receives empty list.
+	ownerlessSync := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "ext-org",
+			"repo_name":  "ext-repo",
+			"number":     1,
+			"title":      issueA.Identifier + ": unauthorized cloud sync",
+			"state":      "open",
+			"created_at": "2026-12-20T10:00:00Z",
+			"updated_at": "2026-12-20T10:00:00Z",
+		}},
+	}, testWorkspaceID, "cloud-daemon", ""), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, ownerlessSync).Want(http.StatusForbidden)
+
+	ownerlessList := withURLParam(newLocalPRDaemonRequest("GET", "/api/daemon/workspaces/"+testWorkspaceID+"/github/local-prs", nil, testWorkspaceID, "cloud-daemon", ""), "workspaceId", testWorkspaceID)
+	olw := testutil.Call(t, testHandler.ListDaemonLocalGitHubPRs, ownerlessList).Want(http.StatusOK)
+	var olBody struct {
+		PullRequests []daemonLocalGitHubPRItem `json:"pull_requests"`
+	}
+	if err := json.NewDecoder(olw.Body).Decode(&olBody); err != nil || len(olBody.PullRequests) != 0 {
+		t.Fatalf("ownerless local-prs = %+v (err=%v), want empty", olBody, err)
+	}
+
+	// 2. Member A syncs 52 open PRs in two batches; Member B syncs 1 open PR.
+	// SQL owner filtering must prevent Member A's 52 PRs from starving Member B.
+	for batchStart := 1; batchStart <= 52; batchStart += 30 {
+		var items []map[string]any
+		for n := batchStart; n < batchStart+30 && n <= 52; n++ {
+			items = append(items, map[string]any{
+				"repo_owner": "alpha-org",
+				"repo_name":  "alpha-repo",
+				"number":     n,
+				"title":      fmt.Sprintf("%s: alpha PR #%d", issueA.Identifier, n),
+				"state":      "open",
+				"created_at": "2026-12-20T11:00:00Z",
+				"updated_at": "2026-12-20T11:00:00Z",
+			})
+		}
+		req := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+			"pull_requests": items,
+		}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+		testutil.Call(t, testHandler.SyncDaemonGitHubPRs, req).Want(http.StatusOK)
+	}
+
+	syncB := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "zeta-org",
+			"repo_name":  "zeta-repo",
+			"number":     901,
+			"title":      issueB.Identifier + ": beta PR",
+			"state":      "open",
+			"created_at": "2026-12-20T11:05:00Z",
+			"updated_at": "2026-12-20T11:05:00Z",
+		}},
+	}, testWorkspaceID, "daemon-b", memberBID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, syncB).Want(http.StatusOK)
+
+	// Member B sees ONLY zeta-org/zeta-repo#901, never Member A's PRs.
+	listBReq := withURLParam(newLocalPRDaemonRequest("GET", "/api/daemon/workspaces/"+testWorkspaceID+"/github/local-prs?limit=15", nil, testWorkspaceID, "daemon-b", memberBID), "workspaceId", testWorkspaceID)
+	lbw := testutil.Call(t, testHandler.ListDaemonLocalGitHubPRs, listBReq).Want(http.StatusOK)
+	var bBody struct {
+		PullRequests []daemonLocalGitHubPRItem `json:"pull_requests"`
+	}
+	if err := json.NewDecoder(lbw.Body).Decode(&bBody); err != nil {
+		t.Fatalf("decode member B local-prs: %v", err)
+	}
+	if len(bBody.PullRequests) != 1 || bBody.PullRequests[0].RepoOwner != "zeta-org" || bBody.PullRequests[0].Number != 901 {
+		t.Fatalf("member B local-prs = %+v, want only zeta-org/zeta-repo#901", bBody.PullRequests)
+	}
+
+	// Member A paginates through all 52 PRs using the keyset cursor and never sees zeta-org#901.
+	seenA := map[int32]bool{}
+	var afterOwner, afterRepo string
+	var afterNum int32
+	for page := 0; page < 4; page++ {
+		q := url.Values{"limit": {"20"}}
+		if afterOwner != "" {
+			q.Set("after_owner", afterOwner)
+			q.Set("after_repo", afterRepo)
+			q.Set("after_number", fmt.Sprintf("%d", afterNum))
+		}
+		req := withURLParam(newLocalPRDaemonRequest("GET", "/api/daemon/workspaces/"+testWorkspaceID+"/github/local-prs?"+q.Encode(), nil, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+		pw := testutil.Call(t, testHandler.ListDaemonLocalGitHubPRs, req).Want(http.StatusOK)
+		var pBody struct {
+			PullRequests []daemonLocalGitHubPRItem `json:"pull_requests"`
+		}
+		if err := json.NewDecoder(pw.Body).Decode(&pBody); err != nil {
+			t.Fatalf("decode member A page %d: %v", page, err)
+		}
+		if len(pBody.PullRequests) == 0 {
+			t.Fatalf("member A page %d returned 0 items", page)
+		}
+		for _, item := range pBody.PullRequests {
+			if item.RepoOwner == "zeta-org" {
+				t.Fatalf("member A saw member B's PR %+v", item)
+			}
+			if item.RepoOwner == "alpha-org" && item.RepoName == "alpha-repo" {
+				seenA[item.Number] = true
+			}
+		}
+		last := pBody.PullRequests[len(pBody.PullRequests)-1]
+		afterOwner, afterRepo, afterNum = last.RepoOwner, last.RepoName, last.Number
+	}
+	if len(seenA) != 52 {
+		t.Fatalf("member A paginated %d distinct alpha PRs, want 52", len(seenA))
+	}
+}
+
+func TestSyncDaemonGitHubPRs_AutoLinkOffRemovalAndAppPriority(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	const appInstallationID int64 = 30990015
+	issueAutoOff := prAutoCompleteTestIssue(t, "auto-link off issue", appInstallationID)
+	issueAutoOn := prAutoCompleteTestIssue(t, "auto-link on issue", appInstallationID)
+
+	// Restore workspace settings at cleanup.
+	t.Cleanup(func() {
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) - 'github_auto_link_prs_enabled' WHERE id = $1`, testWorkspaceID)
+	})
+
+	// 1. With auto-link OFF, syncing an unrelated merged PR must NOT create any
+	// link or move an issue to done.
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+	unrelatedMerge := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "unrelated-org",
+			"repo_name":  "unrelated-repo",
+			"number":     404,
+			"title":      "Completely unrelated merged PR",
+			"state":      "merged",
+			"merged":     true,
+			"created_at": "2026-12-20T12:00:00Z",
+			"updated_at": "2026-12-20T12:10:00Z",
+			"merged_at":  "2026-12-20T12:10:00Z",
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, unrelatedMerge).Want(http.StatusOK)
+	if got := issueStatusForTest(t, issueAutoOff.ID); got == "done" {
+		t.Fatalf("unrelated merged PR closed issueAutoOff while auto-link was off")
+	}
+	if len(listIssuePRsForTest(t, issueAutoOff.ID).PullRequests) != 0 {
+		t.Fatalf("expected 0 PRs linked to issueAutoOff")
+	}
+
+	// 2. With auto-link ON, removing the last identifier from an open PR title
+	// clears the stale automatic link.
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": true}'::jsonb WHERE id = $1`, testWorkspaceID)
+	openWithIdent := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "reconcile-org",
+			"repo_name":  "reconcile-repo",
+			"number":     77,
+			"title":      issueAutoOn.Identifier + ": initial title",
+			"state":      "open",
+			"created_at": "2026-12-20T13:00:00Z",
+			"updated_at": "2026-12-20T13:00:00Z",
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, openWithIdent).Want(http.StatusOK)
+	if len(listIssuePRsForTest(t, issueAutoOn.ID).PullRequests) != 1 {
+		t.Fatalf("expected PR #77 auto-linked to issueAutoOn")
+	}
+
+	openWithoutIdent := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "reconcile-org",
+			"repo_name":  "reconcile-repo",
+			"number":     77,
+			"title":      "Renamed PR with no issue identifier",
+			"state":      "open",
+			"created_at": "2026-12-20T13:00:00Z",
+			"updated_at": "2026-12-20T13:05:00Z",
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, openWithoutIdent).Want(http.StatusOK)
+	if got := listIssuePRsForTest(t, issueAutoOn.ID).PullRequests; len(got) != 0 {
+		t.Fatalf("expected stale auto-link to be removed when last identifier was deleted, got %+v", got)
+	}
+
+	// 3. Atomic App priority:
+	// (a) Local sync arrives first (installation_id=0), then App webhook upgrades to installation_id>0.
+	wsUUID := parseUUID(testWorkspaceID)
+	t0 := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Minute)
+	t2 := t0.Add(4 * time.Minute)
+
+	localFirst := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "priority-org",
+			"repo_name":  "priority-repo",
+			"number":     55,
+			"title":      "Local first title",
+			"state":      "open",
+			"created_at": t0.Format(time.RFC3339),
+			"updated_at": t0.Format(time.RFC3339),
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	testutil.Call(t, testHandler.SyncDaemonGitHubPRs, localFirst).Want(http.StatusOK)
+
+	upgraded, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID:    wsUUID,
+		InstallationID: appInstallationID,
+		RepoOwner:      "priority-org",
+		RepoName:       "priority-repo",
+		PrNumber:       55,
+		Title:          "App authoritative title",
+		State:          "open",
+		HtmlUrl:        "https://github.com/priority-org/priority-repo/pull/55",
+		PrCreatedAt:    pgtype.Timestamptz{Time: t0, Valid: true},
+		PrUpdatedAt:    pgtype.Timestamptz{Time: t1, Valid: true},
+		HeadSha:        "appsha1",
+	})
+	if err != nil {
+		t.Fatalf("UpsertGitHubPullRequest upgrade: %v", err)
+	}
+	if upgraded.InstallationID != appInstallationID || upgraded.Title != "App authoritative title" {
+		t.Fatalf("expected App upgrade to take ownership, got %+v", upgraded)
+	}
+
+	// (b) Subsequent local sync with an even newer timestamp must NOT overwrite
+	// or downgrade the App-owned PR row.
+	localAfterApp := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+		"pull_requests": []map[string]any{{
+			"repo_owner": "priority-org",
+			"repo_name":  "priority-repo",
+			"number":     55,
+			"title":      "Local attempt after App",
+			"state":      "closed",
+			"created_at": t0.Format(time.RFC3339),
+			"updated_at": t2.Format(time.RFC3339),
+		}},
+	}, testWorkspaceID, "daemon-a", testUserID), "workspaceId", testWorkspaceID)
+	rw := testutil.Call(t, testHandler.SyncDaemonGitHubPRs, localAfterApp).Want(http.StatusOK)
+	var rBody struct {
+		Synced int `json:"synced"`
+	}
+	_ = json.NewDecoder(rw.Body).Decode(&rBody)
+	if rBody.Synced != 0 {
+		t.Fatalf("expected synced=0 for App-owned PR, got %d", rBody.Synced)
+	}
+	stored, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: wsUUID,
+		RepoOwner:   "priority-org",
+		RepoName:    "priority-repo",
+		PrNumber:    55,
+	})
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequest: %v", err)
+	}
+	if stored.InstallationID != appInstallationID || stored.Title != "App authoritative title" || stored.State != "open" {
+		t.Fatalf("App row was mutated by local sync: %+v", stored)
 	}
 }
 

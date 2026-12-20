@@ -463,8 +463,24 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
+	desktop := r.URL.Query().Get("desktop") == "1"
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mode")), "existing") {
+		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to sign state")
+			return
+		}
+		authURL := fmt.Sprintf(
+			"%s/login/oauth/authorize?client_id=%s&state=%s",
+			strings.TrimRight(githubOAuthBase, "/"),
+			url.QueryEscape(githubAppClientID()),
+			url.QueryEscape(state),
+		)
+		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
+		return
+	}
 	slug := githubAppSlug()
-	state, err := signGitHubState(workspaceID, r.URL.Query().Get("desktop") == "1")
+	state, err := signGitHubState(workspaceID, desktop)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
 		return
@@ -498,6 +514,10 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if userID, _, desktop, ok := verifyGitHubUserIdentityState(state); ok {
 		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
+		return
+	}
+	if wsID, connID, ok := verifyGitHubBindExistingState(state); ok {
+		h.handleGitHubBindExistingCallback(w, r, frontend, wsID, connID, q.Get("code"))
 		return
 	}
 	var workspaceID, connectionID string

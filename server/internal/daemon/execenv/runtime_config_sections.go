@@ -48,6 +48,10 @@ func writeHeader(b *strings.Builder) {
 	if runtimeGOOS == "windows" {
 		b.WriteString("The invocation above uses PowerShell. In Git Bash, use `\"$MULTICA_CLI_PATH\" ...`.\n\n")
 	}
+	fmt.Fprintf(b, "When `MULTICA_GH_PATH` is set, invoke `%s ...` for `gh` commands instead of resolving `gh` through PATH so login shells do not bypass Multica's GitHub credential proxy and PR sync.\n\n", multicaGHCommand())
+	if runtimeGOOS == "windows" {
+		b.WriteString("In Git Bash, use `\"$MULTICA_GH_PATH\" ...`.\n\n")
+	}
 }
 
 func larkCLICommand() string {
@@ -62,6 +66,13 @@ func multicaCLICommand() string {
 		return `& "$env:MULTICA_CLI_PATH"`
 	}
 	return `"$MULTICA_CLI_PATH"`
+}
+
+func multicaGHCommand() string {
+	if runtimeGOOS == "windows" {
+		return `& "$env:MULTICA_GH_PATH"`
+	}
+	return `"$MULTICA_GH_PATH"`
 }
 
 // writeBackgroundTaskSafetySlim states the task-lifetime and external-work
@@ -189,7 +200,7 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n", strings.Join(parts, " · "))
-	b.WriteString("Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.\n\n")
+	fmt.Fprintf(&b, "When invoking the GitHub CLI, prefer `%s` when `MULTICA_GH_PATH` is set so login shells do not bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.\n\n", multicaGHCommand())
 	return b.String()
 }
 

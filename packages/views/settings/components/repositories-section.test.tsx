@@ -103,6 +103,7 @@ import { RepositoriesSection, repositoryIdentity } from "./repositories-section"
 const connection = {
   connecting: false,
   connect: mockConnectGitHub,
+  connectExisting: vi.fn(),
   connectedInstallationID: "",
   reset: vi.fn(),
 };
