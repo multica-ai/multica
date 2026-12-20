@@ -2922,6 +2922,16 @@ const ChatQueuedTaskSchema = z.object({
   status: z.string().default("queued"),
   created_at: z.string().default(""),
   message_id: z.string().optional(),
+  message_kind: z.enum([
+    "message",
+    "no_response",
+    "onboarding_kickoff",
+    "onboarding_opening",
+    "wakeup",
+    "project_notice",
+    "project_kickoff",
+    "project_checkin",
+  ]).optional().catch(undefined),
   content: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();

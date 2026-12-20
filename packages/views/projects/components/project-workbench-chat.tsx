@@ -264,10 +264,14 @@ export function ProjectWorkbenchChat({
     }
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
   const contextItems = useChatContextItems(wsId);
-  // Kickoff never enters queued_tasks. Wakeups have their own control and
-  // must not be removed when clearing the human follow-ups shown here.
+  // Kickoff and automated project check-ins never enter queued_tasks; filter
+  // by message_kind too so system/wakeup turns can never be edited or cleared
+  // alongside human follow-ups.
   const queuedTasks = (pendingTask?.queued_tasks ?? []).filter(
-    (task) => task.message_id && !task.wakeup_id,
+    (task) =>
+      task.message_id &&
+      !task.wakeup_id &&
+      (!task.message_kind || task.message_kind === "message"),
   );
 
   const insertIntoDraft = useCallback((content: string) => {

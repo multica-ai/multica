@@ -297,6 +297,7 @@ export interface ChatQueuedTask {
   status: string;
   created_at: string;
   message_id?: string;
+  message_kind?: ChatMessageKind;
   content?: string;
   /** Set when a chat wakeup started this turn; `content` is then empty. */
   wakeup_id?: string;

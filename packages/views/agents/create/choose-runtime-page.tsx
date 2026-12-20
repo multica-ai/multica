@@ -304,7 +304,7 @@ export function ChooseRuntimePage({
           ) : null
         }
       >
-        <Button variant="ghost" onClick={() => backOrReplace(paths.agents())}>
+        <Button variant="ghost" onClick={handleClose}>
           {t(($) => $.creation_studio.runtime_step.cancel)}
         </Button>
         <Button disabled={!nextRuntimeId} onClick={() => nextRuntimeId && goNext(nextRuntimeId)}>
