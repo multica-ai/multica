@@ -245,10 +245,18 @@ export function useWakeupText(workspaceId?: string) {
       case "children_done":
         return c.stage ? { key: "children_stage" as const, values: { stage: c.stage } } : { key: "children_all" as const, values: {} };
       case "pull_request":
-        return {
-          key: c.event === "merged" ? ("pr_merged" as const) : c.event === "conflicts" ? ("pr_conflicts" as const) : ("pr_checks" as const),
-          values: {},
-        };
+        switch (c.event) {
+          case "checks_passed":
+            return { key: "pr_checks_passed" as const, values: {} };
+          case "checks_failed":
+            return { key: "pr_checks_failed" as const, values: {} };
+          case "merged":
+            return { key: "pr_merged" as const, values: {} };
+          case "conflicts":
+            return { key: "pr_conflicts" as const, values: {} };
+          default:
+            return { key: "pr_checks" as const, values: {} };
+        }
       case "other_issue":
         return {
           key: c.state === "ended" ? ("other_ended" as const) : c.state === "in_review" ? ("other_in_review" as const) : c.state === "blocked" ? ("other_blocked" as const) : ("other_done" as const),

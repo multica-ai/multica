@@ -39,6 +39,12 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_finished" } } }))).toBe(
       "当关联 PR 的 CI 结束时，唤醒了 Emacs",
     );
+    expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_passed" } } }))).toBe(
+      "当关联 PR 的 CI 通过时，唤醒了 Emacs",
+    );
+    expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_failed" } } }))).toBe(
+      "当关联 PR 的 CI 失败时，唤醒了 Emacs",
+    );
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "conflicts" } } }))).toBe(
       "当关联 PR 出现合并冲突时，唤醒了 Emacs",
     );
