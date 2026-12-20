@@ -22,7 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Telepathy (see migration 862).
+// Telepathy (see migration 970).
 //
 // A running agent messages the person its run works for without ending its
 // turn. The message is carried by an ordinary record of the run's surface: an
