@@ -55,6 +55,8 @@ interface WakeupDetails {
   events?: string[];
   actor_type?: string;
   actor_id?: string;
+  triggered_by_type?: string;
+  triggered_by_id?: string;
   woke?: boolean;
   reason?: "max_fires" | "loop" | "rate";
   limit?: number;
@@ -198,7 +200,14 @@ export function wakeupActivityChip(
   ) {
     return null;
   }
-  if (entry.action === "wakeup_checkin") return text.trigger(previewOf(details.wakeup, getActorName));
+  if (entry.action === "wakeup_checkin") {
+    const condition = text.trigger(previewOf(details.wakeup, getActorName));
+    if (details.triggered_by_id) {
+      const name = getActorName(details.triggered_by_type || "member", details.triggered_by_id);
+      return t(($) => $.activity.wakeup_chip_manual, { name, condition });
+    }
+    return condition;
+  }
   const creator = details.wakeup.created_by_agent_id
     ? getActorName("agent", details.wakeup.created_by_agent_id)
     : details.wakeup.created_by

@@ -129,7 +129,8 @@
         "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
         "business_app_calls": "멤버당 매월 앱 호출 1,500회",
         "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
-        "business_dashboard": "365일 분석 기록"
+        "business_dashboard": "365일 분석 기록",
+        "business_secret_scanning": "댓글 비밀 정보 스캔"
       }
     },
     "management": {
@@ -310,6 +311,10 @@
       "runtime_member_sharing": {
         "title": "런타임을 특정 멤버와 공유하는 것은 Business 기능입니다",
         "description": "\"비공개\"와 \"공개\"는 모든 요금제에서 사용할 수 있습니다."
+      },
+      "skill_access_members": {
+        "title": "스킬을 볼 수 있는 사용자를 제한하는 것은 Business 기능입니다",
+        "description": "\"모두\"는 모든 요금제에서 사용할 수 있습니다."
       }
     }
   },

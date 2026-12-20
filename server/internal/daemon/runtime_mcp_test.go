@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -163,6 +164,64 @@ func TestMergeRuntimeAndAgentMcpConfigPiLeavesUserFileAlone(t *testing.T) {
 	}
 	if document.McpServers["agent"]["command"] != "agent-server" {
 		t.Fatalf("merged servers = %#v", document.McpServers)
+	}
+}
+
+func TestListRuntimeLocalMcpServersAntigravity(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	configDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(configDir, "mcp_config.json")
+
+	// agy creates the file empty; that is no servers, not a parse failure.
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers, supported, err := listRuntimeLocalMcpServers("antigravity", "")
+	if err != nil || !supported || len(servers) != 0 {
+		t.Fatalf("empty file: supported=%v servers=%#v err=%v", supported, servers, err)
+	}
+
+	config := `{"mcpServers":{"legacy":{"serverUrl":"https://example.test/mcp","headers":{"Authorization":"Bearer secret"}},"local":{"command":"local-server","disabled":true}}}`
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers, supported, err = listRuntimeLocalMcpServers("antigravity", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []runtimeLocalMcpServerSummary{
+		{Name: "legacy", Transport: "http", Source: "User config", Enabled: true},
+		{Name: "local", Transport: "stdio", Source: "User config", Enabled: false},
+	}
+	if !supported || !reflect.DeepEqual(servers, want) {
+		t.Fatalf("supported=%v servers=%#v", supported, servers)
+	}
+}
+
+// agy loads its global file on every run by itself, so the task config must
+// carry only what Multica manages.
+func TestMergeRuntimeAndAgentMcpConfigAntigravityLeavesUserFileAlone(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	configDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "mcp_config.json"), []byte(`{"mcpServers":{"runtime-only":{"command":"runtime-server"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agentConfig := json.RawMessage(`{"mcpServers":{"agent":{"command":"agent-server"}}}`)
+	merged, err := mergeRuntimeAndAgentMcpConfig("antigravity", "1.5.32", agentConfig, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(merged) != string(agentConfig) {
+		t.Fatalf("merged = %s, want the agent config unchanged", merged)
 	}
 }
 
@@ -1268,6 +1327,37 @@ func TestLoadClaudePluginMcpServersPrevueManifestReplacesMcpJSON(t *testing.T) {
 		if _, carried := entry[key]; carried {
 			t.Fatalf("%s carried over from .mcp.json: %#v", key, entry)
 		}
+	}
+}
+
+// Many published plugins (GitHub, Linear, Playwright) ship a .mcp.json that
+// maps server names directly, without the mcpServers wrapper.
+func TestLoadClaudePluginMcpServersReadsUnwrappedMcpJSON(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "github@fixture", "github", true)
+	writeTestJSON(t, filepath.Join(installPath, ".mcp.json"), map[string]any{
+		"github": map[string]any{"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+	})
+	writeTestJSON(t, filepath.Join(installPath, "extra.json"), map[string]any{
+		"$schema": "https://example.com/schema.json",
+		"extra":   stdioServer("${CLAUDE_PLUGIN_ROOT}/bin/extra"),
+	})
+	writeTestClaudePluginManifest(t, installPath, "github", "./extra.json")
+
+	configDir := filepath.Join(home, ".claude")
+	servers := loadClaudePluginMcpServerConfigs(configDir)
+	if len(servers) != 2 {
+		t.Fatalf("servers = %#v, want github and extra", servers)
+	}
+	if got := servers["github"].(map[string]any)["url"]; got != "https://api.githubcopilot.com/mcp/" {
+		t.Fatalf("github url = %#v", got)
+	}
+	if got, want := servers["extra"].(map[string]any)["command"], installPath+"/bin/extra"; got != want {
+		t.Fatalf("extra command = %#v, want %q", got, want)
+	}
+	if got := listClaudePluginMcpServers(configDir); len(got) != 2 {
+		t.Fatalf("inventory = %#v, want github and extra", got)
 	}
 }
 

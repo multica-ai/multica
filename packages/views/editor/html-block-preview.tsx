@@ -33,6 +33,7 @@ import { CodeBlockIframe } from "./code-block-iframe";
 import {
   DYNAMIC_BLOCK_CHROME_PX,
   DYNAMIC_BLOCK_COLLAPSE_AT_PX,
+  DYNAMIC_BLOCK_GENERATING_BODY_PX,
   DYNAMIC_BLOCK_MIN_BODY_PX,
   DynamicBlock,
   DynamicBlockSkeleton,
@@ -41,6 +42,7 @@ import {
   type DynamicBlockError,
 } from "./dynamic-block";
 import { useThemeVersion } from "./hooks/use-theme-version";
+import { usePreviewReady } from "./hooks/use-preview-ready";
 import { readEmbedTheme } from "../common/embed-theme";
 import {
   HTML_BLOCK_EMBED_OPTIONS,
@@ -94,9 +96,7 @@ export const HTML_BLOCK_DEFAULT_RESERVED_PX = DYNAMIC_BLOCK_CHROME_PX + DYNAMIC_
 /**
  * Height the near-viewport lazy shell (rich-content/lazy-rich-block.tsx)
  * reserves: the collapsed height this exact HTML had earlier in the session,
- * else the minimum. Unknown blocks reserve the minimum rather than a guess,
- * because the shell keeps its reservation — a guess that is too tall would
- * leave a permanent gap under a short chart.
+ * else the same minimum as the mounted preview's skeleton.
  *
  * NOT safe to call during render (reads sessionStorage); see
  * useReservedHeightPx in rich-content/rich-code-block.tsx.
@@ -113,11 +113,18 @@ interface HtmlBlockPreviewProps {
   html: string;
   /** From the fence info string: ```html title="…". */
   title?: string | null;
+  /** True while the fence is still streaming; defers iframe creation until closed. */
+  generating?: boolean;
   /** Set by the editor's NodeView. */
   editing?: DynamicBlockEditing;
 }
 
-export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPreviewProps) {
+export function HtmlBlockPreview({
+  html: source,
+  title,
+  generating = false,
+  editing,
+}: HtmlBlockPreviewProps) {
   const { t } = useT("editor");
   const hostRef = useRef<HTMLDivElement>(null);
   const themeVersion = useThemeVersion();
@@ -129,6 +136,9 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
   // turns it into the collapse decision in the same paint the height lands
   // (see the flicker note in the file header).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
   const frameTitle = t(($) => $.code_block.html_preview);
   // While the editor shows the source, edits wait for the preview to be shown
   // (or enlarged) instead of reloading a hidden frame on every pause.
@@ -149,6 +159,7 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
   // switch does not reload it and lose what was typed or toggled inside.
   const builtRef = useRef<string | null>(null);
   useEffect(() => {
+    if (generating) return;
     const host = hostRef.current;
     if (!host) return;
     const theme = mentionsThemeTokens(html)
@@ -159,7 +170,7 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
     builtRef.current = next;
     setError(null);
     setSrcDoc(next);
-  }, [html, themeVersion]);
+  }, [generating, html, themeVersion]);
 
   return (
     <div ref={hostRef} className="contents">
@@ -167,11 +178,13 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
         kind="html"
         title={title}
         source={source}
-        error={error}
-        fullscreen={fullscreen}
-        onFullscreen={() => setFullscreen(true)}
-        onReload={reload}
-        bodyHeight={bodyHeight}
+        generating={generating}
+        previewReady={previewReady}
+        error={generating ? null : error}
+        fullscreen={generating ? false : fullscreen}
+        onFullscreen={generating ? undefined : () => setFullscreen(true)}
+        onReload={generating ? undefined : reload}
+        bodyHeight={generating ? null : bodyHeight}
         editing={editing}
         preview={({ active, collapsed }) => (
           // Keyed by the content: a re-authored block restarts measurement
@@ -186,9 +199,11 @@ export function HtmlBlockPreview({ html: source, title, editing }: HtmlBlockPrev
             fullscreen={fullscreen}
             collapsed={collapsed}
             reloadKey={reloadKey}
+            initialBodyHeightPx={fromGenerating ? DYNAMIC_BLOCK_GENERATING_BODY_PX : undefined}
             onReload={reload}
             onFullscreenChange={setFullscreen}
             onBodyHeightChange={setBodyHeight}
+            onReadyChange={setPreviewReady}
             onError={setError}
           />
         )}
@@ -205,9 +220,11 @@ function HtmlBlockBody({
   fullscreen,
   collapsed,
   reloadKey,
+  initialBodyHeightPx,
   onReload,
   onFullscreenChange,
   onBodyHeightChange,
+  onReadyChange,
   onError,
 }: {
   html: string;
@@ -218,9 +235,12 @@ function HtmlBlockBody({
   /** The frame is clipping the inline body at the collapse point. */
   collapsed: boolean;
   reloadKey: number;
+  /** Height held during iframe load when upgrading from a generating block. */
+  initialBodyHeightPx?: number;
   onReload: () => void;
   onFullscreenChange: (open: boolean) => void;
   onBodyHeightChange: (height: number) => void;
+  onReadyChange: (ready: boolean) => void;
   onError: (error: DynamicBlockError) => void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -269,7 +289,9 @@ function HtmlBlockBody({
       // A hidden frame lays out at zero width; what it reports is not its
       // height. It reports again once it is shown and resized back.
       if (activeRef.current) {
-        setMeasured((previous) => nextHtmlBlockHeight(previous, message.height));
+        setMeasured((previous) =>
+          nextHtmlBlockHeight(message.interaction ? INITIAL_HTML_BLOCK_HEIGHT : previous, message.height),
+        );
       }
     };
     window.addEventListener("message", onMessage);
@@ -288,20 +310,32 @@ function HtmlBlockBody({
   }, [loaded, height]);
 
   const ready = height != null || timedOut;
+  usePreviewReady(ready);
+  const pendingBodyHeight = initialBodyHeightPx ?? DYNAMIC_BLOCK_MIN_BODY_PX;
   const bodyHeight = bodyHeightPx(
-    height ?? (timedOut ? UNMEASURED_HEIGHT_PX : (cachedHeight ?? DYNAMIC_BLOCK_MIN_BODY_PX)),
+    height ??
+      (timedOut
+        ? UNMEASURED_HEIGHT_PX
+        : initialBodyHeightPx != null
+          ? initialBodyHeightPx
+          : (cachedHeight ?? pendingBodyHeight)),
   );
 
   // Hand the laid-out height up to the frame so its collapse clip applies in
   // the same paint the height lands — a layout effect keeps any intermediate
   // (unclipped) frame from painting. See the flicker note in the file header.
   const onBodyHeightChangeRef = useRef(onBodyHeightChange);
+  const onReadyChangeRef = useRef(onReadyChange);
   useLayoutEffect(() => {
     onBodyHeightChangeRef.current = onBodyHeightChange;
+    onReadyChangeRef.current = onReadyChange;
   });
   useLayoutEffect(() => {
     onBodyHeightChangeRef.current(bodyHeight);
   }, [bodyHeight]);
+  useLayoutEffect(() => {
+    onReadyChangeRef.current(ready);
+  }, [ready]);
 
   return (
     <HtmlPreviewSurface

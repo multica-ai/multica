@@ -171,8 +171,10 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
 // The transcript body renders agent markdown through RichContent; stub it to
 // keep these tests independent of the markdown pipeline.
 vi.mock("../../rich-content", () => ({
-  RichContent: ({ content }: { content: string }) => (
-    <div data-testid="rich-content">{content}</div>
+  RichContent: ({ content, phase }: { content: string; phase?: string }) => (
+    <div data-testid="rich-content" data-phase={phase ?? "settled"}>
+      {content}
+    </div>
   ),
 }));
 
@@ -1551,5 +1553,49 @@ describe("steering replies in the full log", () => {
     await waitFor(() => expect(screen.getByText("Message added by Ada")).toBeInTheDocument());
     expect(screen.getAllByTestId("rich-content")).toHaveLength(3);
     client.clear();
+  });
+
+  it("marks only the chronologically latest prose step as streaming while a run is live", () => {
+    const items: TimelineItem[] = [
+      { seq: 1, type: "text", content: "Earlier prose", created_at: "2026-06-08T08:00:01Z" },
+      { seq: 2, type: "tool_use", tool: "Bash", input: { command: "ls" }, created_at: "2026-06-08T08:00:05Z" },
+      { seq: 3, type: "tool_result", tool: "Bash", output: "ok", created_at: "2026-06-08T08:00:06Z" },
+      { seq: 4, type: "text", content: "Streaming tail", created_at: "2026-06-08T08:00:10Z" },
+    ];
+
+    // Newest-first flips visual order, yet the chronologically latest step
+    // must still be the only row receiving `phase="streaming"`.
+    useTranscriptViewStore.setState({ sortDirection: "newest_first" });
+    const live = renderDialog(items, { task: liveTask, isLive: true });
+    const liveNodes = screen.getAllByTestId("rich-content");
+    expect(
+      liveNodes.map((node) => ({ text: node.textContent, phase: node.getAttribute("data-phase") })),
+    ).toEqual([
+      { text: "Streaming tail", phase: "streaming" },
+      { text: "Earlier prose", phase: "settled" },
+    ]);
+    live.unmount();
+
+    // Once the run settles, every prose row receives `phase="settled"`.
+    renderDialog(items, { task: baseTask, isLive: false });
+    expect(
+      screen.getAllByTestId("rich-content").every((node) => node.getAttribute("data-phase") === "settled"),
+    ).toBe(true);
+  });
+
+  it("treats prose before a trailing tool_result as settled in both chronological and newest_first order", () => {
+    const items: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", callId: "call-1", input: { command: "ls" }, created_at: "2026-06-08T08:00:01Z" },
+      { seq: 2, type: "text", content: "```html\n<div>unclosed before result", created_at: "2026-06-08T08:00:03Z" },
+      { seq: 3, type: "tool_result", tool: "Bash", callId: "call-1", output: "ok", created_at: "2026-06-08T08:00:05Z" },
+    ];
+
+    for (const sortDirection of ["chronological", "newest_first"] as const) {
+      useTranscriptViewStore.setState({ sortDirection });
+      const view = renderDialog(items, { task: liveTask, isLive: true });
+      const node = screen.getByTestId("rich-content");
+      expect(node.getAttribute("data-phase"), sortDirection).toBe("settled");
+      view.unmount();
+    }
   });
 });

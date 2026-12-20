@@ -40,7 +40,11 @@ import { useT } from "../../i18n";
 import { scoreText } from "../../search/matching";
 import { boostRecentlyVisitedIssues } from "../../search/recent-boost";
 import { matchesPinyin } from "./pinyin-match";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 
 export interface IssueHashItem {
@@ -97,7 +101,11 @@ function matchesIssueQuery(item: IssueHashItem, query: string): boolean {
   );
 }
 
-function sortIssueItems(items: IssueHashItem[], query: string): IssueHashItem[] {
+function sortIssueItems(
+  items: IssueHashItem[],
+  query: string,
+  selectedKey: string | null,
+): IssueHashItem[] {
   const q = query.trim().toLowerCase();
   const active: IssueHashItem[] = [];
   const cancelled: IssueHashItem[] = [];
@@ -110,7 +118,22 @@ function sortIssueItems(items: IssueHashItem[], query: string): IssueHashItem[] 
       active.push(item);
     }
   }
-  return [...active, ...cancelled].slice(0, MAX_RESULTS);
+  const ordered = [...active, ...cancelled];
+  const sliced = ordered.slice(0, MAX_RESULTS);
+  // Preserve an explicit selection on the same query even when async remote
+  // results would push it past MAX_RESULTS, without reordering items that are
+  // already inside the window.
+  if (selectedKey && !sliced.some((item) => item.id === selectedKey)) {
+    const selected = ordered.find((item) => item.id === selectedKey);
+    if (selected) {
+      if (sliced.length >= MAX_RESULTS) {
+        sliced[sliced.length - 1] = selected;
+      } else {
+        sliced.push(selected);
+      }
+    }
+  }
+  return sliced;
 }
 
 export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
@@ -127,9 +150,10 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
       query: "",
       items: [],
     });
-    const [selectedIndex, setSelectedIndex] = useState(0);
-    const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const trimmedQuery = query.trim();
+    const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+    const handleRowMouseMove = usePointerHoverGuard();
+    const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
     useEffect(() => {
       if (!trimmedQuery) {
@@ -169,15 +193,20 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         merged.push(item);
       }
       const boosted = boostRecentlyVisitedIssues(merged, recentIssueIds, trimmedQuery);
-      return sortIssueItems(boosted, query);
-    }, [items, query, recentIssueIds, remoteState, trimmedQuery]);
+      return sortIssueItems(boosted, query, selectedKey);
+    }, [items, query, recentIssueIds, remoteState, selectedKey, trimmedQuery]);
+
+    const selectedIndex = useMemo(() => {
+      if (visible.length === 0) return -1;
+      if (selectedKey === null) return 0;
+      const idx = visible.findIndex((item) => item.id === selectedKey);
+      return idx === -1 ? 0 : idx;
+    }, [visible, selectedKey]);
 
     useEffect(() => {
-      setSelectedIndex(0);
-    }, [visible.length, query]);
-
-    useEffect(() => {
-      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      if (selectedIndex >= 0) {
+        itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      }
     }, [selectedIndex]);
 
     useImperativeHandle(ref, () => ({
@@ -187,7 +216,8 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         const direction = pickerNavigationDirection(event);
         if (direction !== null) {
           const delta = direction === "next" ? 1 : visible.length - 1;
-          setSelectedIndex((i) => (i + delta) % visible.length);
+          const next = ((selectedIndex < 0 ? 0 : selectedIndex) + delta) % visible.length;
+          setSelectedKey(visible[next]!.id);
           return true;
         }
         if (isPickerAcceptKey(event)) {
@@ -224,7 +254,7 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-body transition-colors",
                 active ? "bg-accent" : "hover:bg-accent/50",
               )}
-              onMouseEnter={() => setSelectedIndex(index)}
+              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => command(item)}
             >

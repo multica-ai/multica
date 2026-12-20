@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import type { QueryClient } from "@tanstack/react-query";
@@ -66,6 +67,8 @@ import {
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
 } from "./suggestion-popup";
 import {
   isPickerAcceptKey,
@@ -608,6 +611,16 @@ function truncateMentionItems(
   return items.filter((item) => kept.has(item));
 }
 
+type MentionFilterTab = "all" | "actors" | "objects";
+
+function isMentionActorType(type: MentionItem["type"]): boolean {
+  return type === "member" || type === "agent" || type === "squad" || type === "all";
+}
+
+function isMentionObjectType(type: MentionItem["type"]): boolean {
+  return type === "issue" || type === "project" || type === "doc";
+}
+
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(
   function MentionList({ items, query, command, contextSearch = false }, ref) {
     const { t } = useT("editor");
@@ -618,19 +631,25 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       () => new Set(recentIssues.map((entry) => entry.id)),
       [recentIssues],
     );
-    // Selection is tracked by item identity, NOT by a positional index. The
-    // list is re-bucketed by groupItems() and grows asynchronously (server
-    // search results), so a slot index is not a stable target — the row under
-    // index N changes as the list reorders. selectedKey pins the highlight to
-    // a specific item; the numeric index is derived from it against the SAME
-    // order the popup renders (orderedItems). null means "no explicit pick yet"
-    // → the first rendered row is highlighted by default.
-    const [selectedKey, setSelectedKey] = useState<string | null>(null);
+    const [activeTab, setActiveTab] = useState<MentionFilterTab>("all");
+    const [tabsAvailable, setTabsAvailable] = useState(false);
     const [serverItems, setServerItems] = useState<MentionItem[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [searchedQuery, setSearchedQuery] = useState("");
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const normalizedQuery = query.trim();
+    const handleRowMouseMove = usePointerHoverGuard();
+    // Selection is tracked by item identity, NOT by a positional index. The
+    // list is re-bucketed by groupItems() and grows asynchronously (server
+    // search results), so a slot index is not a stable target — the row under
+    // index N changes as the list reorders. selectedKey pins the highlight to
+    // a specific item within the current (tab, raw query) scope and resets to
+    // null whenever the query (including trailing spaces that alter sync
+    // actor filtering) or tab changes so an earlier query's pick can never
+    // stick or resurface when async results land (MUL-3607, MUL-11660).
+    const [selectedKey, setSelectedKey] = useScopedSelectionKey(
+      `${activeTab}\n${query}`,
+    );
 
     useEffect(() => {
       const q = normalizedQuery;
@@ -701,10 +720,42 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       };
     }, [contextSearch, normalizedQuery]);
 
+    const hasBothCategories = useMemo(() => {
+      let hasActor = false;
+      let hasObject = false;
+      for (const item of items) {
+        if (isMentionActorType(item.type)) hasActor = true;
+        else if (isMentionObjectType(item.type)) hasObject = true;
+        if (hasActor && hasObject) return true;
+      }
+      return false;
+    }, [items]);
+
+    useEffect(() => {
+      if (hasBothCategories) {
+        setTabsAvailable(true);
+      }
+    }, [hasBothCategories]);
+
+    // Never silently drop a user's explicit category choice when a query narrows
+    // sync items to another category or while async server search is in flight.
+    const showCategoryTabs = hasBothCategories || tabsAvailable || activeTab !== "all";
+    const effectiveTab: MentionFilterTab = activeTab;
+
+    const matchesTab = useCallback(
+      (item: MentionItem): boolean => {
+        if (effectiveTab === "all") return true;
+        if (effectiveTab === "actors") return isMentionActorType(item.type);
+        return isMentionObjectType(item.type);
+      },
+      [effectiveTab],
+    );
+
     const { displayItems, recentOrder } = useMemo(() => {
-      const currentServerItems = searchedQuery === normalizedQuery ? serverItems : [];
+      const currentServerItems = (searchedQuery === normalizedQuery ? serverItems : []).filter(matchesTab);
+      const tabItems = items.filter(matchesTab);
       if (!normalizedQuery) {
-        const demoted = demoteCancelledItems(items, normalizedQuery);
+        const demoted = demoteCancelledItems(tabItems, normalizedQuery);
         const recency = wsId ? getRecencyMap(wsId) : {};
         return truncateEmptyQueryMentionItems(demoted, recency, selectedKey);
       }
@@ -715,7 +766,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       const contextAndPeople: MentionItem[] = [];
       const syncDocs: MentionItem[] = [];
       const cachedResources: MentionItem[] = [];
-      for (const item of items) {
+      for (const item of tabItems) {
         if (item.group === "current" || item.group === "recent") {
           contextAndPeople.push(item);
         } else if (item.type === "doc") {
@@ -741,7 +792,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         displayItems: truncateMentionItems(boosted, normalizedQuery, selectedKey),
         recentOrder: undefined,
       };
-    }, [contextSearch, items, normalizedQuery, recentIssueIds, searchedQuery, selectedKey, serverItems, wsId]);
+    }, [contextSearch, items, matchesTab, normalizedQuery, recentIssueIds, searchedQuery, selectedKey, serverItems, wsId]);
 
     // The single index space for selection. groupItems() re-buckets displayItems
     // (current → recent → search → recentMentions → agents → members → docs →
@@ -789,6 +840,25 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         // IME is composing — don't intercept Enter/Arrow as picker actions;
         // those keys belong to the IME (Enter commits composition, etc).
         if (isImeComposing(event)) return false;
+        // Cycle category tabs with Left/Right only when the query is empty so
+        // caret movement inside a typed search string is never hijacked.
+        if (
+          showCategoryTabs &&
+          normalizedQuery === "" &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        ) {
+          const tabs: MentionFilterTab[] = ["all", "actors", "objects"];
+          const current = tabs.indexOf(effectiveTab);
+          const next =
+            event.key === "ArrowRight"
+              ? (current + 1) % tabs.length
+              : (current + tabs.length - 1) % tabs.length;
+          setActiveTab(tabs[next]!);
+          return true;
+        }
         // Arrow keys plus the Ctrl+N/J/P/K aliases the command bar accepts —
         // see pickerNavigationDirection.
         const direction = pickerNavigationDirection(event);
@@ -829,10 +899,63 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       },
     }));
 
+    const categoryTabsBar = showCategoryTabs ? (
+      <div
+        role="tablist"
+        data-slot="mention-category-tabs"
+        className="flex shrink-0 items-center gap-1 border-b border-border/70 bg-muted/30 px-2 py-1.5"
+      >
+        {(
+          [
+            { id: "all", label: t(($) => $.mention.tab_all) },
+            { id: "actors", label: t(($) => $.mention.tab_people) },
+            { id: "objects", label: t(($) => $.mention.tab_objects) },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === tab.id}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setActiveTab(tab.id);
+              setSelectedKey(null);
+            }}
+            className={cn(
+              "rounded-sm px-2 py-0.5 text-micro font-medium transition-colors",
+              effectiveTab === tab.id
+                ? "bg-surface text-foreground border border-border/80"
+                : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+    ) : null;
+
     if (orderedItems.length === 0) {
       const isWaitingForServer =
         normalizedQuery !== "" &&
         (isSearching || searchedQuery !== normalizedQuery);
+
+      if (categoryTabsBar) {
+        return (
+          <div
+            data-mc="editor-menu"
+            data-kind="mention"
+            className="flex w-72 flex-col overflow-hidden rounded-md border bg-popover shadow-menu"
+          >
+            {categoryTabsBar}
+            <div className="p-2 text-caption text-muted-foreground">
+              {isWaitingForServer
+                ? t(($) => $.mention.searching)
+                : t(($) => $.mention.no_results)}
+            </div>
+          </div>
+        );
+      }
 
       return (
         <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
@@ -877,6 +1000,11 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
             }
             showAgentBadge={group.label !== "Agents"}
             selected={idx === selectedIndex}
+            onHover={(event) => {
+              handleRowMouseMove(event, () => {
+                if (!item.disabledReason) setSelectedKey(mentionItemKey(item));
+              });
+            }}
             onSelect={() => selectItem(item)}
             buttonRef={(el) => { itemRefs.current[idx] = el; }}
           />
@@ -895,7 +1023,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         data-mc="editor-menu"
         data-kind="mention"
         className={cn(
-          "flex flex-col overflow-y-auto overscroll-contain border bg-popover py-1",
+          "flex flex-col overflow-hidden border bg-popover",
           // Height budget: clamp to whichever is smaller — the design max or the
           // viewport-aware `--suggestion-available-height` published by the
           // floating-ui `size` middleware (suggestion-popup.tsx). The var falls
@@ -904,17 +1032,20 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
           // fixed max-height above it or the list can overflow the viewport.
           contextLayout
             ? "max-h-[min(420px,var(--suggestion-available-height,420px))] w-96 rounded-lg shadow-floating"
-            : "max-h-[min(300px,var(--suggestion-available-height,300px))] w-72 rounded-md shadow-menu",
+            : "max-h-[min(320px,var(--suggestion-available-height,320px))] w-72 rounded-md shadow-menu",
         )}
       >
-        {groups.map((group) => (
-          <div key={group.label}>
-            <div className="px-3 py-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-              {groupLabel(group.label)}
+        {categoryTabsBar}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+          {groups.map((group) => (
+            <div key={group.label}>
+              <div className="px-3 py-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
+                {groupLabel(group.label)}
+              </div>
+              {renderRows(group)}
             </div>
-            {renderRows(group)}
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     );
   },
@@ -928,6 +1059,7 @@ function MentionRow({
   statusIcon,
   showAgentBadge = true,
   selected,
+  onHover,
   onSelect,
   buttonRef,
 }: {
@@ -936,6 +1068,7 @@ function MentionRow({
   statusIcon?: string | null;
   showAgentBadge?: boolean;
   selected: boolean;
+  onHover: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onSelect: () => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }) {
@@ -949,10 +1082,13 @@ function MentionRow({
     return (
       <button
         type="button"
+        data-selected={selected || undefined}
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
           selected ? "bg-accent" : "hover:bg-accent/50"
         } ${isClosed ? "opacity-60" : ""}`}
+        onMouseDown={(e) => e.preventDefault()}
+        onMouseMove={onHover}
         onClick={onSelect}
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center">
@@ -989,10 +1125,13 @@ function MentionRow({
     return (
       <button
         type="button"
+        data-selected={selected || undefined}
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
           selected ? "bg-accent" : "hover:bg-accent/50"
         }`}
+        onMouseDown={(e) => e.preventDefault()}
+        onMouseMove={onHover}
         onClick={onSelect}
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center">
@@ -1018,10 +1157,13 @@ function MentionRow({
     return (
       <button
         type="button"
+        data-selected={selected || undefined}
         ref={buttonRef}
         className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-caption transition-colors ${
           selected ? "bg-accent" : "hover:bg-accent/50"
         }`}
+        onMouseDown={(e) => e.preventDefault()}
+        onMouseMove={onHover}
         onClick={onSelect}
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center">
@@ -1040,6 +1182,7 @@ function MentionRow({
   const button = (
     <button
       type="button"
+      data-selected={selected || undefined}
       ref={buttonRef}
       aria-disabled={disabledMessage ? true : undefined}
       aria-label={
@@ -1048,6 +1191,8 @@ function MentionRow({
       className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-caption transition-colors ${
         selected ? "bg-accent" : disabledMessage ? "" : "hover:bg-accent/50"
       } ${disabledMessage ? "cursor-not-allowed opacity-50" : ""}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onMouseMove={onHover}
       onClick={onSelect}
     >
       <ActorAvatar

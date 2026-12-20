@@ -268,13 +268,21 @@ INSERT INTO webhook_delivery (
     dedupe_key, dedupe_source, signature_status, status,
     selected_headers, content_type, raw_body,
     replayed_from_delivery_id, replay_idempotency_key, reason_code, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $9, $10, $6, $7,
     $8, $11, $12,
     $13, $14,
     $15, COALESCE($16::uuid, gen_random_uuid())
-) RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+    SELECT 1 FROM autopilot_trigger
+    WHERE autopilot_trigger.id = $3
+      AND autopilot_trigger.autopilot_id = $2
+    FOR KEY SHARE
+)
+RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
 `
 
 type CreateWebhookDeliveryParams struct {
@@ -302,6 +310,19 @@ type CreateWebhookDeliveryParams struct {
 // Inserts a delivery row. On dedupe-key collision the unique partial index
 // (trigger_id, dedupe_key) raises 23505 and the handler treats it as
 // "duplicate" rather than an error.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete), then the
+// same FOR KEY SHARE lock on the trigger row: trigger_id has no foreign key
+// (migration 906). The workspace comes first because teardown locks the
+// workspace and then deletes its triggers; the other order could deadlock.
+// DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
+// that took the lock first is committed before that cleanup reads, and one
+// that waits finds the trigger gone and writes no row (pgx.ErrNoRows). The
+// trigger must also belong to the delivery's autopilot, which that cleanup's
+// autopilot_id filter relies on.
+// A replay copies its original's trigger_id, and deliveries are only ever
+// deleted together with their trigger or their workspace, so the same lock
+// keeps replayed_from_delivery_id from outliving the original.
 func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDeliveryParams) (WebhookDelivery, error) {
 	row := q.db.QueryRow(ctx, createWebhookDelivery,
 		arg.WorkspaceID,
@@ -408,6 +429,28 @@ func (q *Queries) DeferClaimedWebhookDelivery(ctx context.Context, arg DeferClai
 		&i.ReplayIdempotencyKey,
 	)
 	return i, err
+}
+
+const deleteWebhookDeliveriesForTrigger = `-- name: DeleteWebhookDeliveriesForTrigger :exec
+DELETE FROM webhook_delivery
+WHERE autopilot_id = $1
+  AND trigger_id = $2
+`
+
+type DeleteWebhookDeliveriesForTriggerParams struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	TriggerID   pgtype.UUID `json:"trigger_id"`
+}
+
+// Replaces the ON DELETE CASCADE of the dropped webhook_delivery.trigger_id
+// foreign key; DeleteAutopilotTrigger runs it after deleting the trigger.
+// autopilot_id adds nothing to the filter (a trigger belongs to one autopilot)
+// but lets the statement use idx_webhook_delivery_autopilot: no index covers
+// trigger_id alone. Replays share their original's trigger and go in the same
+// statement.
+func (q *Queries) DeleteWebhookDeliveriesForTrigger(ctx context.Context, arg DeleteWebhookDeliveriesForTriggerParams) error {
+	_, err := q.db.Exec(ctx, deleteWebhookDeliveriesForTrigger, arg.AutopilotID, arg.TriggerID)
+	return err
 }
 
 const getWebhookDelivery = `-- name: GetWebhookDelivery :one

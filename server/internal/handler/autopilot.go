@@ -901,10 +901,6 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.projectIsArchived(r.Context(), h.Queries, projectID, wsUUID) {
-		writeProjectArchived(w)
-		return
-	}
 
 	// Parse before insert so a malformed payload doesn't open a transaction.
 	subscribers, ok := parseAutopilotSubscribers(w, req.Subscribers)
@@ -926,6 +922,10 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// either this save commits first and revocation prunes it, or revocation
 	// commits first and this save rejects the departed subscriber.
 	if !h.lockAndValidateAutopilotSubscribers(w, r, qtx, subscribers, wsUUID) {
+		return
+	}
+
+	if !lockAutopilotProject(w, r, qtx, projectID, wsUUID) {
 		return
 	}
 
@@ -1237,8 +1237,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
-	if (projectChanged || resuming) && h.projectIsArchived(r.Context(), qtx, params.ProjectID, prev.WorkspaceID) {
-		writeProjectArchived(w)
+	if (projectChanged || resuming) && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
@@ -1263,8 +1262,12 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
 	}
+	// Deleting the project clears project_id without touching updated_at,
+	// so compare it too: writing back the snapshot's project_id would point
+	// the autopilot at a project that no longer exists (MUL-11572).
 	if lockedPrev.UpdatedAt.Valid != prev.UpdatedAt.Valid ||
-		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) {
+		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) ||
+		lockedPrev.ProjectID != prev.ProjectID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "the autopilot changed while it was being edited; reload and try again.",
 			"code":  "autopilot_update_conflict",
@@ -1988,15 +1991,31 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	prev, err := h.Queries.GetAutopilotTrigger(r.Context(), triggerUUID)
-	if err != nil || uuidToString(prev.AutopilotID) != uuidToString(ap.ID) {
-		writeError(w, http.StatusNotFound, "trigger not found")
-		return
-	}
-
 	var req UpdateAutopilotTriggerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Merge omitted fields and decide whether to republish against the same
+	// locked row. A concurrent edit may have committed while we waited.
+	prev, err := qtx.LockAutopilotTriggerForUpdate(r.Context(), db.LockAutopilotTriggerForUpdateParams{
+		ID: triggerUUID, AutopilotID: ap.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "trigger not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
 		return
 	}
 
@@ -2089,14 +2108,6 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	}
 
 	userID := uuidToString(actor.UserID)
-
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update trigger")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
 	trigger, err := qtx.UpdateAutopilotTrigger(r.Context(), params)
 	if err != nil {
@@ -2198,7 +2209,26 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// No foreign key cleans up after the trigger (MUL-11570). Delete it first:
+	// CreateAutopilotRun and CreateWebhookDelivery take FOR KEY SHARE on it, so
+	// once this holds the row no new run or delivery can name it, and one that
+	// locked it earlier has committed before the statements below read.
+	// autopilot_id routes both through the autopilot's index.
 	if err := qtx.DeleteAutopilotTrigger(r.Context(), triggerUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DetachAutopilotRunsFromTrigger(r.Context(), db.DetachAutopilotRunsFromTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
+		return
+	}
+	if err := qtx.DeleteWebhookDeliveriesForTrigger(r.Context(), db.DeleteWebhookDeliveriesForTriggerParams{
+		AutopilotID: ap.ID,
+		TriggerID:   triggerUUID,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete trigger")
 		return
 	}

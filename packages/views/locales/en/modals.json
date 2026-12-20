@@ -88,7 +88,19 @@
     "toast_failed": "Action failed",
     "create_will_start": "{{name}} will start working right after creation.",
     "create_will_start_squad": "{{name}}'s leader will review it and start assigning work right after creation.",
-    "create_parked": "Assigned — won't start working in Backlog."
+    "create_parked": "Assigned — won't start working in Backlog.",
+    "title_assign_parked": "Issue is in {{status}}",
+    "assign_parked_single": "Assign this issue to {{name}}. Agents stay paused while an issue is in {{status}}.",
+    "keep_parked": "Assign in {{status}}",
+    "move_todo_and_start": "Move to Todo & start",
+    "title_assign_batch_parked": "Issues are in parked statuses",
+    "assign_batch_all_parked": "All {{count}} selected issues are in parked statuses. Assigning {{name}} will not start them automatically.",
+    "keep_batch_parked": "Assign & keep parked",
+    "assign_batch_mixed": "Assign {{count}} issues to {{name}}. {{parkedCount}} of them are in parked statuses and will not start automatically.",
+    "promote_batch_parked_checkbox": "Also move those {{parkedCount}} parked issues to Todo & start",
+    "confirm_assign_and_move": "Assign & move to Todo",
+    "create_parked_status": "Assigned to {{name}}, but {{status}} is parked and will not auto-start.",
+    "switch_to_todo": "Switch to Todo"
   },
   "create_squad": {
     "title": "Create squad",
@@ -266,7 +278,11 @@
       "error_daemon_version": "This agent's daemon CLI ({{current}}) is below the required {{min}}. Upgrade the daemon to use Create with agent.",
       "error_unknown": "Failed to submit. Try again.",
       "sub_issue_of": "Sub-issue of {{identifier}}"
-    }
+    },
+    "submit_parked": "Create & park",
+    "toast_created_parked": "Issue created (paused in {{status}})",
+    "toast_move_todo_and_start": "Move to Todo & start",
+    "toast_created_suppressed": "Issue created (not started)"
   },
   "mark_duplicate": {
     "title": "Mark as duplicate",

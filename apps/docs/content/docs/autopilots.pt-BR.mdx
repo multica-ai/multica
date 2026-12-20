@@ -47,6 +47,8 @@ O modo **Somente executar** exige que o runtime esteja disponível no momento do
 
 O editor de programação permite escolher horário de execução, dias de repetição, janela de horário e fuso horário, além de pré-visualizar os próximos horários de execução. Uma automação pode ter várias programações. Para alterar, habilitar ou desabilitar um gatilho, clique no botão de edição na linha dele em **Gatilhos**, ou use `autopilot trigger-update` da CLI — veja [Usando a CLI](/cli) para os parâmetros.
 
+Ao alterar a expressão cron ou o fuso horário em vigor, o novo agendamento só vale para horários futuros. Por exemplo, se às 10h você antecipar uma execução diária das 11h para as 9h, a próxima execução será amanhã às 9h. Renomear o gatilho não afeta a recuperação de horários perdidos. O agendador ainda pode repetir uma tentativa de disparo que já havia assumido.
+
 Para regras mais complexas, edite diretamente o cron padrão de 5 campos:
 
 ```text
@@ -62,6 +64,8 @@ Por exemplo:
 | `0 3 * * *` | `UTC` | Todos os dias às 3h00 |
 
 O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
+
+A prévia mostra os horários programados. Se o servidor definir uma duração positiva em [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables), cada gatilho cujo campo de minutos inclui `0` ou `30` recebe um atraso fixo. Por exemplo, com `4m`, cada ocorrência de `*/15 * * * *` recebe o mesmo atraso de menos de quatro minutos, inclusive nos minutos 15 e 45. O padrão é `0` (desativado).
 
 <Callout type="info">
 **Multica Cloud**: execuções iniciadas por programação ou webhook consomem a cota mensal do espaço de trabalho. A contagem recomeça no início de cada mês em UTC. Execuções iniciadas por um membro com **Executar agora** ficam fora da cota. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).

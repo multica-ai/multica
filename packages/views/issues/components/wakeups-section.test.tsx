@@ -308,6 +308,35 @@ it("requires a new future time for an expired one-shot", async () => {
     }),
   );
 });
+it("accepts natural language when rescheduling a one-shot wakeup", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    wakeup.enabled = false;
+    wakeup.disabled_at = "2020-01-01T00:00:00Z";
+    wakeup.kind = "at";
+    wakeup.mode = "once";
+    wakeup.next_fire_at = "2020-01-01T00:00:00Z";
+    status = "completed";
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeup history · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Wake Emacs/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Set a new time" }));
+    const input = await screen.findByLabelText(/Time \(/);
+    fireEvent.change(input, { target: { value: "fri 3pm" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(enable).toHaveBeenCalledWith({
+        id: "wake",
+        revision: 2,
+        at: new Date(2026, 11, 25, 15, 0).toISOString(),
+        rearm: true,
+      }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("uses explicit resubscribe for a completed one-shot event", async () => {
   wakeup.enabled = false;
   wakeup.kind = "event";
