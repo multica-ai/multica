@@ -9,7 +9,7 @@ vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: s
 vi.mock("@multica/core/quick-actions", () => ({ useCreateQuickAction: () => ({ mutateAsync: state.create }) }));
 vi.mock("../../autopilots/components/pickers/agent-picker", () => ({ AgentPicker: () => null }));
 import type { QuickAction } from "@multica/core/types";
-import { CreateQuickActionDialog, QuickActionDialog } from "./quick-action-dialog";
+import { CreateQuickActionDialog, QuickActionDialog, quickActionUpdateFromForm } from "./quick-action-dialog";
 
 describe("shared quick action creation", () => {
   beforeEach(() => { state.role = "member"; state.create.mockReset(); state.create.mockResolvedValue({}); });
@@ -146,4 +146,33 @@ describe("shared quick action creation", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  describe("edit payload", () => {
+    const opened: QuickAction = {
+      id: "qa-1", workspace_id: "ws-1", name: "Review", description: "",
+      assignee_type: "agent", assignee_id: "agent-1", prompt: "Prompt A", visibility: "private",
+      status: "active", created_by_id: "user-1", created_at: "", updated_at: "",
+      last_used_at: null, use_count: 0, target_name: "", target_public: false, target_missing: false,
+    };
+    const form = {
+      name: "Review", description: "", assigneeType: "agent" as const, assigneeId: "agent-1",
+      prompt: "Prompt A", visibility: "private" as const,
+    };
+
+    it("sends only the renamed field so a stale snapshot cannot revert an earlier save", () => {
+      // The editor reopened before the earlier Prompt A -> B save refreshed the
+      // list, so its snapshot still says Prompt A. Renaming must not resend it.
+      expect(quickActionUpdateFromForm(opened, { ...form, name: "Renamed" })).toEqual({ name: "Renamed" });
+    });
+
+    it("sends nothing for an unchanged form", () => {
+      expect(quickActionUpdateFromForm(opened, form)).toEqual({});
+    });
+
+    it("keeps the assignee type and id together", () => {
+      expect(quickActionUpdateFromForm(opened, { ...form, assigneeType: "squad", assigneeId: "squad-1" }))
+        .toEqual({ assignee_type: "squad", assignee_id: "squad-1" });
+      expect(quickActionUpdateFromForm(opened, { ...form, assigneeId: "" }))
+        .toEqual({ assignee_type: "", assignee_id: "" });
+    });
+  });
 });

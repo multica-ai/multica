@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCreateQuickAction } from "@multica/core/quick-actions";
-import type { QuickAction, QuickActionAssigneeType, QuickActionVisibility } from "@multica/core/types";
+import type { QuickAction, QuickActionAssigneeType, QuickActionVisibility, UpdateQuickActionRequest } from "@multica/core/types";
 import { findQuickActionTemplateToken } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -44,6 +44,31 @@ function toFormState(action: QuickAction): FormState {
     prompt: action.prompt,
     visibility: action.visibility === "private" ? "private" : "public",
   };
+}
+
+/**
+ * The PATCH body for an edit: only the fields the author changed relative to
+ * the action the editor opened with. Sending the whole form would write back
+ * every untouched field from that snapshot, so a second editor opened before
+ * an earlier save refreshed the list would silently revert the earlier save.
+ */
+export function quickActionUpdateFromForm(
+  action: QuickAction,
+  form: FormState,
+): UpdateQuickActionRequest {
+  const opened = toFormState(action);
+  const update: UpdateQuickActionRequest = {};
+  if (form.name !== opened.name) update.name = form.name;
+  if (form.description !== opened.description) update.description = form.description;
+  if (form.prompt !== opened.prompt) update.prompt = form.prompt;
+  if (form.visibility !== opened.visibility) update.visibility = form.visibility;
+  // assignee_type and assignee_id move together on the server.
+  const assigneeType = form.assigneeId ? form.assigneeType : "";
+  if (assigneeType !== action.assignee_type || form.assigneeId !== action.assignee_id) {
+    update.assignee_type = assigneeType;
+    update.assignee_id = form.assigneeId;
+  }
+  return update;
 }
 
 export function QuickActionDialog({
