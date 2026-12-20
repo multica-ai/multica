@@ -36,12 +36,12 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import type { Attachment, ChatMessage, ChatPendingTask, Project, UpdateProjectRequest } from "@multica/core/types";
+import type { Attachment, ChatMessage, ChatPendingTask, Project } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatInput } from "../../chat/components/chat-input";
 import { ChatQueue } from "../../chat/components/chat-queue";
-import { ChatWakeupStrip, useChatWakeups } from "../../chat/components/chat-wakeups";
+import { useChatWakeups } from "../../chat/components/chat-wakeups";
 import { CollapsibleSlot } from "../../chat/components/collapsible-slot";
 import { OfflineBanner } from "../../chat/components/offline-banner";
 import { ArchivedAgentBanner } from "../../chat/components/archived-agent-banner";
@@ -54,9 +54,10 @@ import { seedAcceptedPendingTask } from "../../chat/components/use-chat-controll
 import { formatElapsedSecs } from "../../chat/lib/format";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ChatAppRequests } from "../../common/app-requests";
+import { useT } from "../../i18n";
 import { usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
-import { ProjectCheckinHeaderButton } from "./project-checkin-control";
+import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
@@ -64,7 +65,6 @@ interface ProjectWorkbenchChatProps {
   project: Project;
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
-  onUpdateProject: (data: UpdateProjectRequest) => void;
   /** Compact status signature of project issues so active wakeup progress refreshes live. */
   projectIssueStatusKey?: string;
   swappingLead?: boolean;
@@ -104,6 +104,7 @@ function ProjectKickoffPlaceholder({
   hasOverview: boolean;
   availability: AgentAvailability | undefined;
 }) {
+  const { t } = useT("projects");
   const reduceMotion = useReducedMotion();
   const taskId = pendingTask.task_id ?? "";
   const { data: liveTaskMessages = [] } = useQuery({
@@ -165,7 +166,7 @@ function ProjectKickoffPlaceholder({
               {leadAgentName}
             </span>
             <span className="shrink-0 text-caption text-muted-foreground">
-              Project lead
+              {t(($) => $.lead.agent)}
             </span>
           </div>
 
@@ -229,7 +230,6 @@ export function ProjectWorkbenchChat({
   project,
   sessionId,
   onSwapLeadAgent,
-  onUpdateProject,
   projectIssueStatusKey,
   swappingLead = false,
   menu,
@@ -238,7 +238,11 @@ export function ProjectWorkbenchChat({
 }: ProjectWorkbenchChatProps) {
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
+  const { t } = useT("projects");
+  const { t: chat } = useT("chat");
   const titleBar = usePageHeaderTitleBar();
+  const headerRef = useRef<HTMLElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
 
   const [conversationStarterRequest, setConversationStarterRequest] = useState<{
     id: number;
@@ -353,12 +357,12 @@ export function ProjectWorkbenchChat({
         const reason = dispatchReasonCode(err);
         toast.error(
           reason === "invocation_not_allowed"
-            ? "You do not have permission to invoke this Lead Agent"
+            ? chat(($) => $.input.send_blocked_toast)
             : reason === "agent_runtime_required"
-              ? "Lead Agent needs an online runtime before it can reply"
+              ? chat(($) => $.input.runtime_required_toast)
               : err instanceof Error && err.message
                 ? err.message
-                : "Failed to send message",
+                : chat(($) => $.input.send_failed_toast),
         );
         return false;
       }
@@ -389,6 +393,7 @@ export function ProjectWorkbenchChat({
       return true;
     },
     [
+      chat,
       isAgentArchived,
       leadAgent,
       pendingTask?.supports_queue,
@@ -422,35 +427,38 @@ export function ProjectWorkbenchChat({
 
   return (
     <section
-      aria-label="Project Lead Agent chat"
+      aria-label={chat(($) => $.empty_state.chat_with_named, { name: leadAgent?.name || t(($) => $.lead.agent) })}
       data-testid="project-workbench-chat"
       className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas @container"
     >
       {/* 48px Header — aligned pixel-for-pixel with PageHeader & IssueDetail peek */}
       <header
+        ref={headerRef}
         className={cn(
-          "flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4",
+          "flex h-12 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 @min-[425px]:px-3 @min-[568px]:gap-2 @min-[568px]:px-4",
           titleBar.className,
         )}
         style={titleBar.style}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <ProjectIcon project={project} size="md" className="text-muted-foreground" />
-          <span className="truncate text-label font-medium text-foreground">{project.title}</span>
+        <div className="flex min-w-0 items-center gap-1.5 @min-[568px]:gap-2">
+          <ProjectIcon project={project} size="md" className="shrink-0 text-muted-foreground" />
+          <span className="truncate text-label font-medium text-foreground" title={project.title}>{project.title}</span>
+          <ProjectWakeupControl
+            key={sessionId}
+            anchor={headerRef}
+            project={project}
+            sessionId={sessionId}
+            wakeups={wakeups}
+            onArrange={inputDisabled ? undefined : () => setFocusRequest((n) => n + 1)}
+          />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
           <ProjectWorkbenchLeadPicker
             leadAgentId={project.lead_agent_id}
             onSelect={onSwapLeadAgent}
             disabled={swappingLead || isArchived}
             variant="swap"
-          />
-          <ProjectCheckinHeaderButton
-            project={project}
-            leadAgentName={leadAgent?.name}
-            disabled={isArchived}
-            onUpdate={onUpdateProject}
           />
           {menu && (
             <DropdownMenu>
@@ -458,7 +466,7 @@ export function ProjectWorkbenchChat({
                 render={
                   <button
                     type="button"
-                    aria-label="Project actions"
+                    aria-label={t(($) => $.page.row_menu)}
                     className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none"
                   >
                     <MoreHorizontal className="size-4" />
@@ -476,7 +484,8 @@ export function ProjectWorkbenchChat({
                     variant={rightPanelOpen ? "secondary" : "ghost"}
                     size="icon-sm"
                     data-testid="project-workbench-toggle-right-btn"
-                    aria-label={rightPanelOpen ? "Hide project panel" : "Show project panel"}
+                    aria-label={t(($) => $.detail.sidebar_tooltip)}
+                    aria-pressed={rightPanelOpen}
                     className={rightPanelOpen ? "" : "text-muted-foreground"}
                     onClick={onToggleRightPanel}
                   >
@@ -485,7 +494,7 @@ export function ProjectWorkbenchChat({
                 }
               />
               <TooltipContent side="bottom">
-                {rightPanelOpen ? "Hide project panel" : "Show project panel"}
+                {t(($) => $.detail.sidebar_tooltip)}
               </TooltipContent>
             </Tooltip>
           )}
@@ -499,6 +508,7 @@ export function ProjectWorkbenchChat({
         pendingTaskLoading={pendingQuery.isLoading}
         availability={availability}
         holdEmptyUntilFirstOutput
+        hideWakeupCards
         onQuickAction={(action) => void handleSend(action.prompt)}
         onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
         quickActionsDisabled={Boolean(pendingTaskId) || inputDisabled}
@@ -579,8 +589,6 @@ export function ProjectWorkbenchChat({
         <ChatAppRequests sessionId={sessionId || null} />
       </div>
 
-      <ChatWakeupStrip sessionId={sessionId || null} wakeups={wakeups} />
-
       <ChatQueue
         tasks={queuedTasks}
         wakeups={wakeups}
@@ -593,6 +601,7 @@ export function ProjectWorkbenchChat({
 
       {/* Shared Multica ChatInput — rich multiline editor, attachments, @mentions, /skills */}
       <ChatInput
+        focusRequest={focusRequest}
         onSend={handleSend}
         restoreDraftRequest={restoreDraftRequest}
         onRestoreDraftApplied={() => setRestoreDraftRequest(null)}

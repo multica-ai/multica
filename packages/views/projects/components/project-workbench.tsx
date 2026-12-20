@@ -616,7 +616,6 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                   project={project}
                   sessionId={sessionId}
                   onSwapLeadAgent={handleSwapLeadAgent}
-                  onUpdateProject={onUpdate}
                   projectIssueStatusKey={projectIssueStatusKey}
                   swappingLead={swappingLead}
                   menu={menu}

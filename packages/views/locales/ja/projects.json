@@ -1,4 +1,45 @@
 {
+  "wakeup": {
+    "title": "起動ルール",
+    "followups_other": "フォロー {{count}} 件",
+    "short_checkin": "巡回",
+    "cadence": "{{interval}}ごとに巡回",
+    "daily_checkin": "毎日巡回",
+    "conversation": "このチャットのフォロー",
+    "empty": "まだフォローはありません。「報告書が3件そろったら教えて」と話しかけてみましょう。",
+    "arrange": "チャットで依頼",
+    "check_at": "{{time}} に再確認",
+    "every": "{{interval}}ごと",
+    "conditional": "条件付きフォロー",
+    "timed": "定時フォロー",
+    "next_check": "次回の確認",
+    "interval": "確認間隔",
+    "deadline": "期限",
+    "cancel": "フォローを解除",
+    "adjust": "時間を変更",
+    "project": "プロジェクトの巡回",
+    "description": "タスク、コメント、概要を定期的に確認し、対応が必要な場合のみ報告します。",
+    "frequency": "巡回の頻度",
+    "intervals": {
+      "1800": "30 分",
+      "3600": "1 時間",
+      "14400": "4 時間",
+      "86400": "毎日"
+    },
+    "last": "前回 {{time}}",
+    "next_checkin": "次回の巡回 {{time}}",
+    "scheduled": "設定済み",
+    "outcomes": {
+      "skipped_no_change": "変更なし",
+      "checked_in_silent": "報告不要",
+      "triggered": "概要を送信済み",
+      "skipped_offline": "担当者がオフライン",
+      "paused_idle": "一時停止"
+    },
+    "paused": "巡回停止中",
+    "idle": "しばらく動きがないため一時停止しました。メッセージを送ると再開します。",
+    "update_failed": "プロジェクトの巡回設定を更新できませんでした"
+  },
   "page": {
     "title": "プロジェクト",
     "new_project": "新規プロジェクト",
@@ -49,6 +90,7 @@
     "none": "優先度なし"
   },
   "lead": {
+    "agent": "担当エージェント",
     "no_lead": "リードなし",
     "assign_placeholder": "リードを割り当て...",
     "members_group": "メンバー",

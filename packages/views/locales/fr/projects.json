@@ -1,4 +1,46 @@
 {
+  "wakeup": {
+    "title": "Réveils",
+    "followups_one": "{{count}} suivi",
+    "followups_other": "{{count}} suivis",
+    "short_checkin": "Bilan",
+    "cadence": "Bilan toutes les {{interval}}",
+    "daily_checkin": "Bilan quotidien",
+    "conversation": "Suivis de cette conversation",
+    "empty": "Aucun suivi. Essayez « Préviens-moi à la réception des trois rapports ».",
+    "arrange": "Demander dans le chat",
+    "check_at": "Vérifier à {{time}}",
+    "every": "Toutes les {{interval}}",
+    "conditional": "Suivi conditionnel",
+    "timed": "Suivi planifié",
+    "next_check": "Prochaine vérification",
+    "interval": "Intervalle",
+    "deadline": "Échéance",
+    "cancel": "Annuler le suivi",
+    "adjust": "Modifier l’horaire",
+    "project": "Bilan du projet",
+    "description": "Vérifie les tâches, les commentaires et la vue d’ensemble. Vous prévient uniquement si votre intervention est nécessaire.",
+    "frequency": "Fréquence des bilans",
+    "intervals": {
+      "1800": "30 min",
+      "3600": "1 h",
+      "14400": "4 h",
+      "86400": "Par jour"
+    },
+    "last": "Dernier à {{time}}",
+    "next_checkin": "Prochain bilan à {{time}}",
+    "scheduled": "Planifié",
+    "outcomes": {
+      "skipped_no_change": "Aucun changement",
+      "checked_in_silent": "Rien à signaler",
+      "triggered": "Résumé envoyé",
+      "skipped_offline": "Responsable hors ligne",
+      "paused_idle": "En pause"
+    },
+    "paused": "Bilan en pause",
+    "idle": "En pause pour inactivité. Envoyez un message pour reprendre.",
+    "update_failed": "Impossible de mettre à jour le bilan du projet"
+  },
   "page": {
     "title": "Projets",
     "new_project": "Nouveau projet",
@@ -49,6 +91,7 @@
     "none": "Aucune priorité"
   },
   "lead": {
+    "agent": "Agent principal",
     "no_lead": "Aucun responsable",
     "assign_placeholder": "Assigner un responsable...",
     "members_group": "Membres",

@@ -142,6 +142,8 @@ interface ChatMessageListProps {
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
   /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
   wakeups?: ChatWakeup[];
+  /** Project workbenches manage promises in the header. Keep their return dividers. */
+  hideWakeupCards?: boolean;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -283,6 +285,7 @@ export function ChatMessageList({
   quickActionsPendingMessageId = null,
   annotations,
   wakeups,
+  hideWakeupCards,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -321,7 +324,7 @@ export function ChatMessageList({
           : undefined;
 
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const wakeupsBySourceTask = useWakeupsBySourceTask(wakeups);
+  const wakeupsBySourceTask = useWakeupsBySourceTask(hideWakeupCards ? undefined : wakeups);
   const wakeupById = useMemo(() => new Map((wakeups ?? []).map((w) => [w.id, w])), [wakeups]);
 
   // The session's newest assistant turn — the only one whose quick actions can

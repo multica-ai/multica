@@ -26,6 +26,7 @@ export function ChatWindowMessages({
   quickActionsPendingMessageId,
   onReady,
   annotations,
+  hideWakeupCards,
   holdEmptyUntilFirstOutput = false,
   children,
 }: {
@@ -46,6 +47,7 @@ export function ChatWindowMessages({
    * a visible user/assistant message lands (MUL-11612).
    */
   holdEmptyUntilFirstOutput?: boolean;
+  hideWakeupCards?: boolean;
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
@@ -147,6 +149,7 @@ export function ChatWindowMessages({
           quickActionsPendingMessageId={quickActionsPendingMessageId}
           annotations={annotations}
           wakeups={wakeups}
+          hideWakeupCards={hideWakeupCards}
         />
       ) : children}
     </motion.div>

@@ -14,6 +14,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
+import { useLocale, useT } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 
 interface ProjectWorkbenchLeadPickerProps {
@@ -35,6 +36,9 @@ export function ProjectWorkbenchLeadPicker({
   variant = "swap",
 }: ProjectWorkbenchLeadPickerProps) {
   const wsId = useWorkspaceId();
+  const { t } = useT("projects");
+  const zh = useLocale().startsWith("zh");
+  const leadLabel = t(($) => $.lead.agent);
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
 
   const activeAgents = useMemo(
@@ -57,23 +61,28 @@ export function ProjectWorkbenchLeadPicker({
           variant === "activate" ? (
             <Button variant="outline" size="sm" className="h-7 gap-1.5 text-caption">
               <Sparkles className="size-3.5 text-muted-foreground" />
-              <span>Lead Agent</span>
+              <span>{leadLabel}</span>
               <ChevronDown className="size-3 text-faint-foreground" />
             </Button>
           ) : (
             <button
               type="button"
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50"
+              aria-label={currentAgent ? `${leadLabel} · ${currentAgent.name}` : leadLabel}
+              title={currentAgent?.name}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 @min-[568px]:px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50"
             >
               {currentAgent ? (
                 <>
                   <ActorAvatar actorType="agent" actorId={currentAgent.id} size="xs" showStatusDot />
-                  <span className="max-w-[120px] truncate font-medium text-foreground">
+                  <span className={cn(
+                    "hidden max-w-[96px] truncate font-medium text-foreground @min-[568px]:max-w-[120px]",
+                    zh ? "@min-[485px]:inline" : "@min-[545px]:inline",
+                  )}>
                     {currentAgent.name}
                   </span>
                 </>
               ) : (
-                <span className="font-medium text-foreground">Lead Agent</span>
+                <span className="font-medium text-foreground">{leadLabel}</span>
               )}
               <ChevronDown className="size-3 text-faint-foreground" />
             </button>

@@ -1,4 +1,46 @@
 {
+  "wakeup": {
+    "title": "Ativações",
+    "followups_one": "{{count}} acompanhamento",
+    "followups_other": "{{count}} acompanhamentos",
+    "short_checkin": "Verificação",
+    "cadence": "Verificação a cada {{interval}}",
+    "daily_checkin": "Verificação diária",
+    "conversation": "Acompanhamentos desta conversa",
+    "empty": "Nenhum acompanhamento. Experimente dizer “Avise quando os três relatórios chegarem”.",
+    "arrange": "Pedir na conversa",
+    "check_at": "Verificar às {{time}}",
+    "every": "A cada {{interval}}",
+    "conditional": "Acompanhamento condicional",
+    "timed": "Acompanhamento agendado",
+    "next_check": "Próxima verificação",
+    "interval": "Intervalo",
+    "deadline": "Prazo",
+    "cancel": "Cancelar acompanhamento",
+    "adjust": "Ajustar horário",
+    "project": "Verificação do projeto",
+    "description": "Verifica as tarefas, os comentários e a visão geral. Avisa apenas quando algo exige sua atenção.",
+    "frequency": "Frequência de verificação",
+    "intervals": {
+      "1800": "30 min",
+      "3600": "1 h",
+      "14400": "4 h",
+      "86400": "Diária"
+    },
+    "last": "Última às {{time}}",
+    "next_checkin": "Próxima às {{time}}",
+    "scheduled": "Agendada",
+    "outcomes": {
+      "skipped_no_change": "Sem alterações",
+      "checked_in_silent": "Sem novidades",
+      "triggered": "Resumo enviado",
+      "skipped_offline": "Responsável offline",
+      "paused_idle": "Em pausa"
+    },
+    "paused": "Verificação pausada",
+    "idle": "Pausada por inatividade. Envie uma mensagem para retomar.",
+    "update_failed": "Não foi possível atualizar a verificação do projeto"
+  },
   "page": {
     "title": "Projetos",
     "new_project": "Novo projeto",
@@ -49,6 +91,7 @@
     "none": "Sem prioridade"
   },
   "lead": {
+    "agent": "Agente responsável",
     "no_lead": "Sem responsável",
     "assign_placeholder": "Atribuir responsável...",
     "members_group": "Membros",

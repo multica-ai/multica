@@ -1,4 +1,45 @@
 {
+  "wakeup": {
+    "title": "唤醒规则",
+    "followups_other": "{{count}} 条跟进",
+    "short_checkin": "巡检",
+    "cadence": "每 {{interval}}巡检",
+    "daily_checkin": "每天巡检",
+    "conversation": "本次对话的跟进",
+    "empty": "暂无跟进。试试说\"等三份调研交齐了告诉我\"。",
+    "arrange": "在对话中安排",
+    "check_at": "{{time}} 再查",
+    "every": "每 {{interval}}",
+    "conditional": "条件跟进",
+    "timed": "定时跟进",
+    "next_check": "下次检查",
+    "interval": "检查间隔",
+    "deadline": "截止时间",
+    "cancel": "取消跟进",
+    "adjust": "调整时间",
+    "project": "项目巡检",
+    "description": "定期查看任务、评论和概览，只在需要你介入时汇报。",
+    "frequency": "巡检频率",
+    "intervals": {
+      "1800": "30 分钟",
+      "3600": "1 小时",
+      "14400": "4 小时",
+      "86400": "每天"
+    },
+    "last": "上次 {{time}}",
+    "next_checkin": "下次巡检 {{time}}",
+    "scheduled": "已安排",
+    "outcomes": {
+      "skipped_no_change": "无变化",
+      "checked_in_silent": "无需汇报",
+      "triggered": "已发简报",
+      "skipped_offline": "负责人离线",
+      "paused_idle": "已暂停"
+    },
+    "paused": "巡检已暂停",
+    "idle": "项目近期无活动，巡检已暂停。发送消息后恢复。",
+    "update_failed": "无法更新项目巡检设置"
+  },
   "page": {
     "title": "项目",
     "new_project": "新建项目",
@@ -49,6 +90,7 @@
     "none": "无优先级"
   },
   "lead": {
+    "agent": "负责智能体",
     "no_lead": "无负责人",
     "assign_placeholder": "指派负责人...",
     "members_group": "成员",

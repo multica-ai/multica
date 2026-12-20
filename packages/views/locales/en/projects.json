@@ -1,4 +1,46 @@
 {
+  "wakeup": {
+    "title": "Wakeups",
+    "followups_one": "{{count}} follow-up",
+    "followups_other": "{{count}} follow-ups",
+    "short_checkin": "Check-in",
+    "cadence": "Check-in every {{interval}}",
+    "daily_checkin": "Daily check-in",
+    "conversation": "Follow-ups in this chat",
+    "empty": "No follow-ups yet. Try “Let me know when all three reports are in.”",
+    "arrange": "Arrange in chat",
+    "check_at": "Check at {{time}}",
+    "every": "Every {{interval}}",
+    "conditional": "Conditional follow-up",
+    "timed": "Scheduled follow-up",
+    "next_check": "Next check",
+    "interval": "Check interval",
+    "deadline": "Deadline",
+    "cancel": "Cancel follow-up",
+    "adjust": "Adjust timing",
+    "project": "Project check-in",
+    "description": "Checks issues, comments, and the overview. Reports only when something needs your attention.",
+    "frequency": "Check-in frequency",
+    "intervals": {
+      "1800": "30 min",
+      "3600": "1 hr",
+      "14400": "4 hr",
+      "86400": "Daily"
+    },
+    "last": "Last {{time}}",
+    "next_checkin": "Next check-in {{time}}",
+    "scheduled": "Scheduled",
+    "outcomes": {
+      "skipped_no_change": "No changes",
+      "checked_in_silent": "No report needed",
+      "triggered": "Brief sent",
+      "skipped_offline": "Lead offline",
+      "paused_idle": "Paused"
+    },
+    "paused": "Check-in paused",
+    "idle": "Paused due to inactivity. Send a message to resume.",
+    "update_failed": "Couldn’t update project check-in"
+  },
   "page": {
     "title": "Projects",
     "new_project": "New project",
@@ -49,6 +91,7 @@
     "none": "No priority"
   },
   "lead": {
+    "agent": "Lead Agent",
     "no_lead": "No lead",
     "assign_placeholder": "Assign lead...",
     "members_group": "Members",
