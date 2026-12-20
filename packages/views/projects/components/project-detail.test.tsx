@@ -56,6 +56,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryFn: async () => [{ user_id: "user-1", name: "User One", role: mocks.role }],
   }),
   agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => [] }),
+  workspaceListOptions: () => ({ queryKey: ["workspaces"], queryFn: async () => [] }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({

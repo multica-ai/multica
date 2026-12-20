@@ -31,7 +31,7 @@ import {
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useCurrentWorkspace, useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { PROJECT_WORKBENCH_V0_FLAG } from "@multica/core/feature-flags/keys";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -163,7 +163,7 @@ export function CreateProjectModal({
   const { t: tProjects } = useT("projects");
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
-  const workbenchEnabled = useWorkspaceFeatureEnabled(PROJECT_WORKBENCH_V0_FLAG);
+  const workbenchEnabled = workspace?.feature_flags?.[PROJECT_WORKBENCH_V0_FLAG] === true;
   const workspaceName = workspace?.name;
   const wsPaths = useWorkspacePaths();
   const wsId = useWorkspaceId();

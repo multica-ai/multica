@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
@@ -18,10 +18,10 @@ import { useUpdateProject, useDeleteProject, useSetProjectSubscription, ProjectD
 import { pinListOptions } from "@multica/core/pins";
 import { useCreatePin, useDeletePin } from "@multica/core/pins";
 import { useModalStore } from "@multica/core/modals";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, agentListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
-import { useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths } from "@multica/core/paths";
 import { PROJECT_WORKBENCH_V0_FLAG } from "@multica/core/feature-flags/keys";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
@@ -30,8 +30,11 @@ import { ProjectActivityPage } from "./project-activity";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
-import { ProjectWorkbench } from "./project-workbench";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+
+const ProjectWorkbench = lazy(() =>
+  import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
+);
 import {
   defaultProjectTab,
   isProjectTab,
@@ -232,7 +235,9 @@ export function ProjectDetailSkeleton({
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
-  const workbenchEnabled = useWorkspaceFeatureEnabled(PROJECT_WORKBENCH_V0_FLAG);
+  const { data: workspaceList = [] } = useQuery(workspaceListOptions());
+  const workbenchEnabled =
+    workspaceList.find((w) => w.id === wsId)?.feature_flags?.[PROJECT_WORKBENCH_V0_FLAG] === true;
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
@@ -689,7 +694,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     Boolean(project.chat_session_id);
 
   const projectPage = showWorkbench ? (
-    <ProjectWorkbench project={project} onUpdate={handleUpdateField} menu={projectMenu} />
+    <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
+      <ProjectWorkbench project={project} onUpdate={handleUpdateField} menu={projectMenu} />
+    </Suspense>
   ) : !breakpointReady ? (
     <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
       {detailContent}
