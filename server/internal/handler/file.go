@@ -408,6 +408,40 @@ func (h *Handler) UploadDocAttachment(w http.ResponseWriter, r *http.Request) {
 	h.uploadFile(w, r, true)
 }
 
+// DiscardDocAttachmentDraft removes only the caller's still-unbound upload.
+// A concurrent create or another owner binding wins if it commits first.
+func (h *Handler) DiscardDocAttachmentDraft(w http.ResponseWriter, r *http.Request) {
+	userID, wsUUID, workspaceID, ok := h.docWorkspace(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "attachment id")
+	if !ok {
+		return
+	}
+	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
+	if err != nil || projectaccess.IsGuestRole(member.Role) {
+		writeError(w, http.StatusForbidden, "cannot discard doc uploads")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	link, err := wakeupWrite(h, r, func(q *db.Queries) (string, error) {
+		return q.DiscardDocAttachmentDraft(r.Context(), db.DiscardDocAttachmentDraftParams{
+			ID: id, WorkspaceID: wsUUID, UploaderType: actorType, UploaderID: parseUUID(actorID),
+		})
+	})
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "draft attachment not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to discard draft attachment")
+		return
+	}
+	h.deleteS3Object(r.Context(), link)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request, docUpload bool) {
 	r = h.withWakeupActor(r)
 	if h.Storage == nil {

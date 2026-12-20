@@ -586,6 +586,7 @@ func runDocCreate(cmd *cobra.Command, _ []string) error {
 	}
 	uploaded, err := uploadDocAttachments(ctx, client, "", pending)
 	if err != nil {
+		discardDocDrafts(client, uploaded)
 		return fmt.Errorf("upload attachment (no doc created): %w", err)
 	}
 	if len(uploaded) > 0 {
@@ -598,6 +599,13 @@ func runDocCreate(cmd *cobra.Command, _ []string) error {
 	}
 	var doc map[string]any
 	if err := client.PostJSON(ctx, "/api/docs", body, &doc); err != nil {
+		var httpErr *cli.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 {
+			discardDocDrafts(client, uploaded)
+		} else if len(uploaded) > 0 {
+			// A lost response does not tell us whether the server committed.
+			fmt.Fprintf(os.Stderr, "Check whether the doc was created before retrying. Uploaded attachment IDs: %v\n", body["attachment_ids"])
+		}
 		return fmt.Errorf("create doc: %w", err)
 	}
 	output, _ := cmd.Flags().GetString("output")

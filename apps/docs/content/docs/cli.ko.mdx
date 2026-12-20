@@ -272,6 +272,8 @@ multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc attachment upload <doc-id> ./checklist.txt
 ```
 
+`doc create`에서 다음 파일을 업로드하지 못하거나 서버가 문서 생성을 거부하면(HTTP 4xx) CLI는 이미 업로드한 임시 첨부 파일의 삭제를 시도합니다. 문서 생성 여부를 확인할 수 없으면 파일을 그대로 두고 재시도 전에 확인할 수 있도록 파일 ID를 표시합니다.
+
 `doc get`이 반환한 `revision`을 `--base-revision`에 지정하세요. 새 본문 없이 파일을 첨부하면 `doc update`는 업로드 전에 revision을 확인하고 현재 본문을 유지합니다. 업로드 후 편집에 실패하면 CLI가 Markdown 참조를 표준 오류로 출력합니다. 문서를 다시 읽고 파일을 다시 올리지 않고도 이 참조를 사용할 수 있습니다.
 
 `doc attachment upload`는 본문을 바꾸지 않고 파일 하나를 첨부합니다. JSON 출력에는 `doc edit`에 사용할 `markdown`과 링크 대상인 `markdown_url`이 포함됩니다.

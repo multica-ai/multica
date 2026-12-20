@@ -192,3 +192,58 @@ func TestDocAttachmentFlagsAreLiteralAndRepeatable(t *testing.T) {
 		}
 	}
 }
+
+func TestDocCreateCleansUpOnlyRejectedDrafts(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		failUpload                 bool
+		createStatus, deleteStatus int
+		wantDeleted                []string
+		wantRecovery               string
+	}{
+		{"second upload refused", true, 0, 204, []string{"draft-1"}, ""},
+		{"create refused", false, 400, 204, []string{"draft-1", "draft-2"}, ""},
+		{"cleanup failed", false, 403, 503, []string{"draft-1", "draft-2"}, "draft-2"},
+		{"unknown create outcome", false, 502, 0, nil, "draft-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var deleted []string
+			uploads := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case r.Method == "POST" && r.URL.Path == "/api/docs/attachments":
+					uploads++
+					if tc.failUpload && uploads == 2 {
+						http.Error(w, "quota exceeded", http.StatusRequestEntityTooLarge)
+						return
+					}
+					fmt.Fprintf(w, `{"id":"draft-%d","content_type":"text/plain"}`, uploads)
+				case r.Method == "POST" && r.URL.Path == "/api/docs" && tc.createStatus != 0:
+					http.Error(w, "create failed", tc.createStatus)
+				case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/docs/attachments/") && tc.deleteStatus != 0:
+					deleted = append(deleted, filepath.Base(r.URL.Path))
+					w.WriteHeader(tc.deleteStatus)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			for _, name := range []string{"a.txt", "b.txt"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, stderr, err := runDocAttachmentArgv(t, server.URL, dir, "create", "--title", "Guide", "--attachment", "a.txt", "--attachment", "b.txt")
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil || !slices.Equal(deleted, tc.wantDeleted) || !strings.Contains(stderr, tc.wantRecovery) {
+				t.Fatalf("deleted %v, err %v, stderr %s", deleted, err, stderr)
+			}
+		})
+	}
+}

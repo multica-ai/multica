@@ -475,3 +475,18 @@ RETURNING id;
 DELETE FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id) AND doc_id = sqlc.arg(doc_id)
 RETURNING url;
+
+-- name: DiscardDocAttachmentDraft :one
+-- A different writer may have adopted the upload before cleanup started.
+DELETE FROM attachment
+WHERE id = sqlc.arg(id) AND workspace_id = sqlc.arg(workspace_id)
+  AND uploader_type = sqlc.arg(uploader_type)
+  AND uploader_id = sqlc.arg(uploader_id)
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+RETURNING url;

@@ -393,3 +393,47 @@ func TestCreateDocRejectsAttachmentsItCannotAdopt(t *testing.T) {
 		})
 	}
 }
+
+func TestDocAttachmentDraftCleanupOnlyDiscardsOwnUnboundFiles(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	h := *testHandler
+	store := &mockStorage{}
+	h.Storage = store
+	upload := func() string {
+		t.Helper()
+		var att AttachmentResponse
+		testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, "", nil)).Want(http.StatusOK).JSON(&att)
+		return att.ID
+	}
+	discard := func(id, user string, want int) {
+		t.Helper()
+		req := newRequestAs(user, http.MethodDelete, "/api/docs/attachments/"+id, nil)
+		testutil.Call(t, h.DiscardDocAttachmentDraft, withURLParam(req, "id", id)).Want(want)
+	}
+	other := dbfx.User(t, "Other", "other-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	draft, adopted := upload(), upload()
+	discard(draft, other, http.StatusNotFound)
+	discard(draft, testUserID, http.StatusNoContent)
+	discard(draft, testUserID, http.StatusNotFound)
+	var doc DocResponse
+	testutil.Call(t, h.CreateDoc, newRequest("POST", "/api/docs", map[string]any{
+		"title": "Retain adopted file", "attachment_ids": []string{adopted},
+	})).Want(http.StatusCreated).JSON(&doc)
+	t.Cleanup(func() {
+		testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
+	})
+	discard(adopted, testUserID, http.StatusNotFound)
+	discard(unlinkedIssueAttachment(t, dbfx.Issue(t, "Issue file")), testUserID, http.StatusNotFound)
+	if dbfx.Count(t, "SELECT count(*) FROM attachment WHERE id=$1", draft) != 0 ||
+		dbfx.Count(t, "SELECT count(*) FROM attachment WHERE id=$1 AND doc_id=$2", adopted, doc.ID) != 1 {
+		t.Fatal("unexpected attachment rows after draft cleanup")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.files) != 1 {
+		t.Fatalf("stored files = %d, want the adopted file only", len(store.files))
+	}
+}

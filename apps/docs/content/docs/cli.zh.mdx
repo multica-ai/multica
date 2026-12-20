@@ -272,6 +272,8 @@ multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc attachment upload <doc-id> ./checklist.txt
 ```
 
+使用 `doc create` 时，如果后续文件上传失败，或服务器拒绝创建文档（HTTP 4xx），CLI 会尝试删除已上传的临时附件。如果无法确认文档是否已创建，CLI 会保留这些文件并显示文件 ID，方便你在重试前核对。
+
 将 `doc get` 返回的 `revision` 传给 `--base-revision`。只添加附件、不提供新正文时，`doc update` 会在上传前核对版本并保留当前正文。如果上传成功但编辑失败，CLI 会将 Markdown 引用写入标准错误输出。重新读取文档后，直接使用这些引用即可，无需重复上传。
 
 `doc attachment upload` 一次上传一个附件，保留原文不变。返回的 JSON 中，`markdown` 可用于 `doc edit`，`markdown_url` 可用作链接目标。

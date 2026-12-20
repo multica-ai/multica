@@ -635,6 +635,41 @@ func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context
 	return items, nil
 }
 
+const discardDocAttachmentDraft = `-- name: DiscardDocAttachmentDraft :one
+DELETE FROM attachment
+WHERE id = $1 AND workspace_id = $2
+  AND uploader_type = $3
+  AND uploader_id = $4
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+RETURNING url
+`
+
+type DiscardDocAttachmentDraftParams struct {
+	ID           pgtype.UUID `json:"id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	UploaderType string      `json:"uploader_type"`
+	UploaderID   pgtype.UUID `json:"uploader_id"`
+}
+
+// A different writer may have adopted the upload before cleanup started.
+func (q *Queries) DiscardDocAttachmentDraft(ctx context.Context, arg DiscardDocAttachmentDraftParams) (string, error) {
+	row := q.db.QueryRow(ctx, discardDocAttachmentDraft,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.UploaderType,
+		arg.UploaderID,
+	)
+	var url string
+	err := row.Scan(&url)
+	return url, err
+}
+
 const getAttachment = `-- name: GetAttachment :one
 SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE id = $1 AND workspace_id = $2

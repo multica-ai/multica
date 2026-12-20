@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -59,6 +60,20 @@ func uploadDocAttachments(ctx context.Context, client *cli.APIClient, docID stri
 func docAttachmentContent(content string, pending []pendingAttachment, uploaded []cli.AttachmentResponse) string {
 	content = applyAttachmentLinks(os.Stderr, content, "doc content", pending, uploaded)
 	return appendAttachmentReferences(content, uploaded)
+}
+
+func discardDocDrafts(client *cli.APIClient, uploaded []cli.AttachmentResponse) {
+	if len(uploaded) == 0 {
+		return
+	}
+	// An upload timeout may have exhausted the original command deadline.
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	for _, att := range uploaded {
+		if err := client.DeleteJSON(ctx, "/api/docs/attachments/"+url.PathEscape(att.ID)); err != nil {
+			fmt.Fprintf(os.Stderr, "Could not discard draft attachment %s: %v\n", att.ID, err)
+		}
+	}
 }
 
 func printDocAttachmentRecovery(docID string, uploaded []cli.AttachmentResponse) {

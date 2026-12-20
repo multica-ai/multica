@@ -272,6 +272,8 @@ multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc attachment upload <doc-id> ./checklist.txt
 ```
 
+Se o envio de outro arquivo falhar ou o servidor recusar `doc create` com um código HTTP 4xx, a CLI tenta excluir os anexos temporários já enviados. Se não puder confirmar se o documento foi criado, a CLI mantém os arquivos e exibe os IDs para você conferir antes de tentar novamente.
+
 Use o valor de `revision` retornado por `doc get` em `--base-revision`. Ao anexar arquivos sem fornecer um novo conteúdo, `doc update` confere a revisão antes do envio e mantém o texto atual. Se a edição falhar após o envio, a CLI exibe as referências em Markdown em stderr. Leia o documento de novo e reutilize as referências sem reenviar os arquivos.
 
 `doc attachment upload` anexa um arquivo sem alterar o texto. O resultado em JSON inclui `markdown` para usar com `doc edit` e `markdown_url` para o destino de um link.

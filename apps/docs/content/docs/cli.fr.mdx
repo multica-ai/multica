@@ -272,6 +272,8 @@ multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc attachment upload <doc-id> ./checklist.txt
 ```
 
+Si l’envoi d’un autre fichier échoue ou si le serveur refuse `doc create` avec un code HTTP 4xx, le CLI tente de supprimer les pièces jointes temporaires déjà envoyées. Si la création du document reste incertaine, le CLI conserve ces fichiers et affiche leurs identifiants pour que vous puissiez les vérifier avant de réessayer.
+
 Utilisez la valeur `revision` de `doc get` pour `--base-revision`. Si vous joignez des fichiers sans fournir de nouveau contenu, `doc update` vérifie cette révision avant l’envoi et conserve le texte actuel. Si la modification échoue après l’envoi, le CLI affiche les références Markdown sur stderr. Relisez le document et réutilisez ces références sans renvoyer les fichiers.
 
 `doc attachment upload` joint un fichier sans modifier le texte. Le résultat JSON contient `markdown` pour `doc edit` et `markdown_url` pour la cible d’un lien.

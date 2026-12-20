@@ -272,6 +272,8 @@ multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc attachment upload <doc-id> ./checklist.txt
 ```
 
+`doc create` で次のファイルのアップロードに失敗した場合や、サーバーが作成を拒否した場合（HTTP 4xx）、CLI は一時保存した添付ファイルの削除を試みます。ドキュメントが作成されたかどうか確認できない場合は、ファイルを残し、再試行前に確認できるように ID を表示します。
+
 `--base-revision` には `doc get` で取得した `revision` を指定します。本文を指定せずにファイルを添付すると、`doc update` はアップロード前に revision を確認し、現在の本文を保持します。アップロード後に編集が失敗した場合、CLI は Markdown の参照を標準エラー出力に表示します。ドキュメントを読み直し、ファイルを再送せずにその参照を使ってください。
 
 `doc attachment upload` は本文を変更せずにファイルを 1 つ添付します。出力される JSON には、`doc edit` で使える `markdown` と、リンク先に使える `markdown_url` が含まれます。

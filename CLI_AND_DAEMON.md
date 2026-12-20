@@ -1562,6 +1562,8 @@ multica doc folder move <folder-id> --parent <folder-id>|root [--visibility work
 
 On `doc create` and `doc update`, pass `--attachment <path>` once per local file. The CLI rewrites matching inline Markdown links and images in place and appends references for any remaining files. Use `--allow-external-file` for attachments outside the working directory.
 
+If a later upload fails or the server rejects `doc create` with HTTP 4xx, the CLI tries to delete earlier draft uploads. If it can’t confirm whether the doc was created, it keeps the uploads and prints their IDs so you can check them before retrying.
+
 Run `doc get` to find the `revision` for `--base-revision`. With attachments and no new body, `doc update` checks that revision before uploading and keeps the current text. If the edit fails after upload, the CLI prints the Markdown references on stderr. Read the doc again and reuse those references without uploading the files again.
 
 `doc attachment upload` attaches one file without changing the text. Its JSON output includes `markdown` for use with `doc edit` and `markdown_url` for a link destination.
