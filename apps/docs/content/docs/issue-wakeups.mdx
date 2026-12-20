@@ -78,6 +78,7 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 - When a regular check finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
+- When the same agent coordinates a parent issue and its direct children, a wakeup on one can join a coordination run on another. If the run cannot take more input yet, the wakeup waits for it to finish. Children assigned directly to the agent keep their own runs and can run in parallel.
 
 ## Workflow steps on continued work [#workflow-steps]
 

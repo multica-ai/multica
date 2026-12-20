@@ -79,7 +79,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -162,17 +162,18 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		PinnedAt:       timestampToPtr(c.PinnedAt),
 		PinnedByType:   textToPtr(c.PinnedByType),
 		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:     uuidToPtr(c.SourceTaskID),
-		DeletedAt:        timestampToPtr(c.DeletedAt),
-		QuickActionID:    uuidToPtr(c.QuickActionID),
+
+		SourceTaskID:            uuidToPtr(c.SourceTaskID),
+		DeletedAt:               timestampToPtr(c.DeletedAt),
+		QuickActionID:           uuidToPtr(c.QuickActionID),
 		Question:                jsonOrNil(c.Question),
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
-		ActorSource:      textToPtr(c.ActorSource),
-		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
-		Reactions:        reactions,
-		Attachments:    attachments,
+		ActorSource:             textToPtr(c.ActorSource),
+		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		Reactions:               reactions,
+		Attachments:             attachments,
 	}
 }
 
@@ -874,6 +875,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					PinnedAt:       r.PinnedAt,
 					PinnedByType:   r.PinnedByType,
 					PinnedByID:     r.PinnedByID,
+
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -974,6 +976,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
+
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1068,6 +1071,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
+
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -2584,7 +2588,8 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				// enqueue; a duplicate rechecks the slot before durable deferral.
 			}
 		}
-		if err := h.enqueueSingleCommentTrigger(ctx, issue, obligation, trigger); err != nil {
+		task, err := h.enqueueSingleCommentTrigger(ctx, issue, obligation, trigger)
+		if err != nil {
 			// Lost the enqueue race: a sibling task for this (issue, agent) now
 			// exists. Re-resolve as pending so the next attempt folds this
 			// comment into that sibling (queued) or durably registers it
@@ -2597,7 +2602,8 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 			reason, retry := commentDeliveryEnqueueFailure(err)
 			return DispatchBlocked, reason, retry
 		}
-		return DispatchQueued, ReasonQueued, false
+		status, reason = issueTaskOutcome(task)
+		return status, reason, false
 	}
 	// The caller persists deferred input before acknowledging it. This also
 	// covers a queued blocker at another head without folding into that run.
@@ -2954,30 +2960,27 @@ func logCommentEnqueueFailure(msg string, err error, attrs ...any) {
 	slog.Warn(msg, append(attrs, "error", err)...)
 }
 
-// enqueueSingleCommentTrigger creates a fresh task for one computed trigger.
-// Split out of enqueueCommentAgentTriggers so the merge-not-drop path
-// (MUL-4195) can fall back to it when a pending task vanished mid-flight.
-// enqueueSingleCommentTrigger enqueues one resolved trigger and returns the
-// enqueue error (nil on success) so the caller can surface a
-// trigger_outcome (MUL-4525 §2).
-func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issue, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+// enqueueSingleCommentTrigger creates a fresh task for one computed trigger
+// and returns the persisted plan so a family wait is reported as deferred even
+// when this issue had no pending task.
+func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issue, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) (db.AgentTaskQueue, error) {
 	origin := service.OriginNamed
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
 		origin = service.OriginDerived
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
-		return errors.New("unsupported comment trigger source")
+		return db.AgentTaskQueue{}, errors.New("unsupported comment trigger source")
 	}
 	var squadID pgtype.UUID
 	if trigger.Squad != nil {
 		squadID = trigger.Squad.ID
 	}
-	_, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
+	task, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
 	if err != nil {
 		logCommentEnqueueFailure("enqueue accepted comment failed", err, "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "source", trigger.Source)
 	}
-	return err
+	return task, err
 }
 
 // computeCommentAgentTriggers resolves which agents a comment triggers (deduped

@@ -385,10 +385,10 @@ func (q *Queries) CreateIssueWakeup(ctx context.Context, arg CreateIssueWakeupPa
 
 const createWakeupTask = `-- name: CreateWakeupTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $25::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $26::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $25::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $26::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -399,20 +399,21 @@ INSERT INTO agent_task_queue (
     workflow_step, id
 )
 SELECT
-    $1, enqueue_agent.runtime_id, $2, 'queued', $3, $4,
-    COALESCE($5::uuid[], '{}'),
-    $6,
-    COALESCE($7::boolean, FALSE),
+    $1, enqueue_agent.runtime_id, $2,
+    CASE WHEN $3::jsonb IS NULL THEN 'queued' ELSE 'deferred' END,
+    $4, $5,
+    COALESCE($6::uuid[], '{}'),
+    $7,
     COALESCE($8::boolean, FALSE),
-    $9,
+    COALESCE($9::boolean, FALSE),
     $10,
     $11,
+    $12,
     CASE
-        WHEN COALESCE($12::text, '') <> ''
-        THEN jsonb_build_object('head_sha', $12::text)
+        WHEN COALESCE($13::text, '') <> ''
+        THEN jsonb_build_object('head_sha', $13::text)
         ELSE '{}'::jsonb
-    END || $13::jsonb,
-    $14,
+    END || $14::jsonb || COALESCE($3::jsonb, '{}'::jsonb),
     $15,
     $16,
     $17,
@@ -422,15 +423,16 @@ SELECT
     $21,
     $22,
     $23,
+    $24,
     -- The workflow step this run works on (MUL-7420). A wakeup continues the
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
     -- would be. A wakeup a member registered starts from the issue's status.
     COALESCE(
-        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2),
+        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $20 AND s.issue_id = $2),
         (SELECT i.status FROM issue i WHERE i.id = $2)
     ),
-    COALESCE($24::uuid, gen_random_uuid())
+    COALESCE($25::uuid, gen_random_uuid())
 FROM enqueue_agent
 WHERE $4::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -446,6 +448,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 type CreateWakeupTaskParams struct {
 	AgentID              pgtype.UUID   `json:"agent_id"`
 	IssueID              pgtype.UUID   `json:"issue_id"`
+	FamilyWait           []byte        `json:"family_wait"`
 	Priority             int32         `json:"priority"`
 	TriggerCommentID     pgtype.UUID   `json:"trigger_comment_id"`
 	CoalescedCommentIds  []pgtype.UUID `json:"coalesced_comment_ids"`
@@ -498,6 +501,7 @@ func (q *Queries) CreateWakeupTask(ctx context.Context, arg CreateWakeupTaskPara
 	row := q.db.QueryRow(ctx, createWakeupTask,
 		arg.AgentID,
 		arg.IssueID,
+		arg.FamilyWait,
 		arg.Priority,
 		arg.TriggerCommentID,
 		arg.CoalescedCommentIds,

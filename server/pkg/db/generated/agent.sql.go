@@ -2482,10 +2482,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $28::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $28::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $29::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2497,29 +2497,29 @@ INSERT INTO agent_task_queue (
 )
 SELECT
     $1, enqueue_agent.runtime_id, $2,
-    CASE WHEN $3::timestamptz IS NULL THEN 'queued' ELSE 'deferred' END,
-    $4, $5,
-    COALESCE($6::uuid[], '{}'),
-    $7,
-    COALESCE($8::boolean, FALSE),
+    CASE WHEN $3::timestamptz IS NULL AND $4::jsonb IS NULL
+         THEN 'queued' ELSE 'deferred' END,
+    $5, $6,
+    COALESCE($7::uuid[], '{}'),
+    $8,
     COALESCE($9::boolean, FALSE),
-    $10,
+    COALESCE($10::boolean, FALSE),
     $11,
     $12,
+    $13,
     NULLIF(CASE
-        WHEN COALESCE($13::text, '') <> ''
-        THEN jsonb_build_object('head_sha', $13::text)
+        WHEN COALESCE($14::text, '') <> ''
+        THEN jsonb_build_object('head_sha', $14::text)
         ELSE '{}'::jsonb
     END || CASE
-        WHEN COALESCE($14::boolean, FALSE)
+        WHEN COALESCE($15::boolean, FALSE)
         THEN '{"fresh_rerun":true}'::jsonb
         ELSE '{}'::jsonb
     END || CASE
-        WHEN $15::bigint IS NOT NULL
-        THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
+        WHEN $16::bigint IS NOT NULL
+        THEN jsonb_build_object('workflow_handoff_revision', $16::bigint)
         ELSE '{}'::jsonb
-    END, '{}'::jsonb),
-    $16,
+    END || COALESCE($4::jsonb, '{}'::jsonb), '{}'::jsonb),
     $17,
     $18,
     $19,
@@ -2529,10 +2529,11 @@ SELECT
     $23,
     $24,
     $25,
+    $26,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($26::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($27::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($27::uuid, gen_random_uuid())
+    COALESCE($28::uuid, gen_random_uuid())
 FROM enqueue_agent
 WHERE $5::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -2549,6 +2550,7 @@ type CreateAgentTaskParams struct {
 	AgentID                 pgtype.UUID        `json:"agent_id"`
 	IssueID                 pgtype.UUID        `json:"issue_id"`
 	FireAt                  pgtype.Timestamptz `json:"fire_at"`
+	FamilyWait              []byte             `json:"family_wait"`
 	Priority                int32              `json:"priority"`
 	TriggerCommentID        pgtype.UUID        `json:"trigger_comment_id"`
 	CoalescedCommentIds     []pgtype.UUID      `json:"coalesced_comment_ids"`
@@ -2610,6 +2612,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.AgentID,
 		arg.IssueID,
 		arg.FireAt,
+		arg.FamilyWait,
 		arg.Priority,
 		arg.TriggerCommentID,
 		arg.CoalescedCommentIds,
