@@ -43,6 +43,17 @@
     "role_placeholder": "e.g. Reviewer, Frontend Lead",
     "add": "Add"
   },
+  "member_env_dialog": {
+    "title": "Environment variables",
+    "description": "Injected into {{name}} when it runs as a member of this squad.",
+    "scope_hint": "Same-named variables override the agent's own. Runs outside this squad are not affected.",
+    "masked_hint": "Stored values are never shown. Leave **** to keep one, or type a new value to replace it.",
+    "close": "Done",
+    "discard_title": "Discard unsaved changes?",
+    "discard_description": "Closing this dialog discards the variables you changed.",
+    "keep_editing": "Keep editing",
+    "discard": "Discard"
+  },
   "role_editor": {
     "empty": "Add role...",
     "placeholder": "Role (e.g. Reviewer)"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "Open agent detail",
     "make_leader_tooltip": "Make squad leader",
     "remove_member_tooltip": "Remove from squad",
+    "member_env_tooltip": "Environment variables",
     "status_working": "Working",
     "status_idle": "Idle",
     "status_offline": "Offline",

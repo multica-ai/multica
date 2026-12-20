@@ -1651,6 +1651,19 @@ func (s *TaskService) EnqueueTaskForThreadParent(ctx context.Context, issue db.I
 	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, OriginNamed)
 }
 
+// EnqueueTaskForSquadMember creates a squad-scoped worker task: a run the
+// agent performs as a member of squadID rather than in its own right. The
+// caller has already proved the delegation (a leader run naming one of its
+// agent members, or a reply continuing such a run).
+//
+// is_leader_task stays false — no leader briefing, no coordinator role — and
+// squad_id is stamped so the claim path layers that member's env over the
+// agent's own (handler/squad_env.go). Retries and reruns inherit both columns
+// from the row, exactly as they do for leader tasks.
+func (s *TaskService) EnqueueTaskForSquadMember(ctx context.Context, issue db.Issue, agentID, squadID, triggerCommentID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
+	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin)
+}
+
 // EnqueueTaskForSquadLeader is the leader-role variant of EnqueueTaskForMention.
 // The resulting task carries is_leader_task=true so that downstream
 // self-trigger guards can distinguish a comment posted while the agent was

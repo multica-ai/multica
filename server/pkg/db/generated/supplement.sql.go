@@ -104,19 +104,25 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = $4
       AND t.status = 'running'
       AND (
-          $5::uuid IS NULL
-          OR (t.is_leader_task AND t.squad_id = $5::uuid)
+          ($5::uuid IS NULL
+           AND $6::uuid IS NULL)
+          OR ($5::uuid IS NOT NULL
+              AND t.is_leader_task
+              AND t.squad_id = $5::uuid)
+          OR ($6::uuid IS NOT NULL
+              AND NOT t.is_leader_task
+              AND t.squad_id = $6::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
       AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
-      AND ($6::text <> 'agent' OR (
+      AND ($7::text <> 'agent' OR (
           (SELECT count(*) FROM task_supplement s
            JOIN comment c ON c.id = s.comment_id
-           WHERE s.task_id = t.id AND c.author_type = 'agent') < $7::int
+           WHERE s.task_id = t.id AND c.author_type = 'agent') < $8::int
           AND (SELECT count(*) FROM task_supplement s
                JOIN comment c ON c.id = s.comment_id
                WHERE s.task_id = t.id AND c.author_type = 'agent'
-                 AND s.author_id = $8) < $9::int
+                 AND s.author_id = $9) < $10::int
       ))
     FOR UPDATE OF t
 ), cleared_checkin AS (
@@ -130,8 +136,8 @@ WITH locked_task AS MATERIALIZED (
         task_id, workspace_id, issue_id, comment_id, author_id,
         client_request_id, status
     )
-    SELECT t.id, $4, t.issue_id, $10, $8,
-           $11, 'pending'
+    SELECT t.id, $4, t.issue_id, $11, $9,
+           $12, 'pending'
     FROM locked_task t
     WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
@@ -147,6 +153,7 @@ type BindCommentTaskSupplementParams struct {
 	AgentID               pgtype.UUID `json:"agent_id"`
 	WorkspaceID           pgtype.UUID `json:"workspace_id"`
 	RequiredLeaderSquadID pgtype.UUID `json:"required_leader_squad_id"`
+	RequiredMemberSquadID pgtype.UUID `json:"required_member_squad_id"`
 	AuthorType            string      `json:"author_type"`
 	MaxAgentBindings      int32       `json:"max_agent_bindings"`
 	AuthorID              pgtype.UUID `json:"author_id"`
@@ -185,6 +192,7 @@ func (q *Queries) BindCommentTaskSupplement(ctx context.Context, arg BindComment
 		arg.AgentID,
 		arg.WorkspaceID,
 		arg.RequiredLeaderSquadID,
+		arg.RequiredMemberSquadID,
 		arg.AuthorType,
 		arg.MaxAgentBindings,
 		arg.AuthorID,

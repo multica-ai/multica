@@ -124,6 +124,7 @@ import type {
   SkillVersion,
   SkillVersionSummary,
   Squad,
+  SquadMember,
   TimelineEntry,
   User,
   WebhookDelivery,
@@ -3199,6 +3200,35 @@ export const SquadBriefsResponseSchema = z.object({
 
 export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] };
 
+
+// Squad member rows back the Members tab. has_custom_env / custom_env_key_count
+// are additive fields, so an older backend omits them and the UI reads
+// undefined as "none configured". Values are never part of this shape — only
+// SquadMemberEnvSchema below ever carries them.
+export const SquadMemberSchema = z.object({
+  id: z.string(),
+  squad_id: z.string(),
+  member_type: z.string(),
+  member_id: z.string(),
+  role: z.string().default(""),
+  created_at: z.string(),
+  has_custom_env: z.boolean().optional(),
+  custom_env_key_count: z.number().optional(),
+}).loose();
+
+export const SquadMemberListSchema = z.array(SquadMemberSchema);
+export const EMPTY_SQUAD_MEMBER_LIST: SquadMember[] = [];
+
+// Dedicated member env endpoint. custom_env is required: a body without it is
+// not a successful reveal, and defaulting to {} would show an empty editor
+// whose next Save wipes the stored values.
+export const SquadMemberEnvSchema = z.object({
+  squad_id: z.string(),
+  member_id: z.string(),
+  custom_env: z.record(z.string(), z.string()),
+}).loose();
+
+// ---------------------------------------------------------------------------
 // Structured error body — POST /api/workspaces/:wsId/issues 409 conflict.
 //
 // When the server detects an active issue with the same title in the same

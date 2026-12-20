@@ -201,6 +201,7 @@ func (h *Handler) ListQoderEnvironments(w http.ResponseWriter, r *http.Request) 
 // that fails every task.
 type qoderOverrides struct {
 	skills, customEnv, customArgs     int
+	memberEnv                         int
 	mcpConfig                         json.RawMessage
 	model, thinkingLevel, serviceTier string
 }
@@ -210,12 +211,20 @@ func (o qoderOverrides) validate() error {
 	if o.skills > 0 || o.customEnv > 0 || o.customArgs > 0 || (mcp != "" && mcp != "null" && mcp != "{}") || o.model != "" || o.thinkingLevel != "" || o.serviceTier != "" {
 		return fmt.Errorf("Qoder agents take skills, tools, credentials and model from the Qoder Agent; remove them from this agent")
 	}
+	// Squad member variables are layered onto the same claim payload as the
+	// agent's own, so an agent that already carries them would fail every
+	// member run at the bridge. The member env endpoint refuses to add them
+	// once the agent is on Qoder, so the switch is the place to catch them.
+	if o.memberEnv > 0 {
+		return fmt.Errorf("Qoder agents take credentials from the Qoder Agent; remove this agent's squad member variables first")
+	}
 	return nil
 }
 
-// storedQoderOverrides reads an agent's saved execution settings. Skills live
-// in their own table and are counted by the caller when they matter.
-func (h *Handler) storedQoderOverrides(agent db.Agent) (qoderOverrides, error) {
+// storedQoderOverrides reads an agent's saved execution settings, including
+// the squad member variables it carries. Skills live in their own table and
+// are counted by the caller when they matter.
+func (h *Handler) storedQoderOverrides(ctx context.Context, agent db.Agent) (qoderOverrides, error) {
 	env, err := h.agentCustomEnv(agent)
 	if err != nil {
 		return qoderOverrides{}, err
@@ -228,9 +237,25 @@ func (h *Handler) storedQoderOverrides(agent db.Agent) (qoderOverrides, error) {
 	if err != nil {
 		return qoderOverrides{}, err
 	}
+	members, err := h.Queries.ListSquadAgentMemberEnvsForAgent(ctx, db.ListSquadAgentMemberEnvsForAgentParams{
+		MemberID:    agent.ID,
+		WorkspaceID: agent.WorkspaceID,
+	})
+	if err != nil {
+		return qoderOverrides{}, err
+	}
+	memberEnv := 0
+	for _, member := range members {
+		memberMap, err := h.squadMemberCustomEnv(member, agent.WorkspaceID)
+		if err != nil {
+			return qoderOverrides{}, err
+		}
+		memberEnv += len(memberMap)
+	}
 	return qoderOverrides{
 		customEnv:     len(env),
 		customArgs:    len(args),
+		memberEnv:     memberEnv,
 		mcpConfig:     mcpConfig,
 		model:         agent.Model.String,
 		thinkingLevel: agent.ThinkingLevel.String,
@@ -242,7 +267,19 @@ func (h *Handler) storedQoderOverrides(agent db.Agent) (qoderOverrides, error) {
 // Qoder and o would leave it with settings the bridge refuses at run time.
 func (h *Handler) rejectQoderOverrides(w http.ResponseWriter, r *http.Request, agent db.Agent, o qoderOverrides) bool {
 	provider, ok := h.resolveAgentProvider(r, agent.WorkspaceID, agent.RuntimeID)
-	if !ok || provider != "qoder_cloud" {
+	if !ok {
+		return false
+	}
+	return rejectQoderOverridesForProvider(w, provider, o)
+}
+
+// rejectQoderOverridesForProvider is rejectQoderOverrides with the runtime
+// provider already resolved. A caller that holds a transaction connection must
+// use this: resolving the provider through h.Queries would borrow a second
+// connection from the same pool while the first is still held, which
+// deadlocks a single-connection pool and stalls under saturation.
+func rejectQoderOverridesForProvider(w http.ResponseWriter, provider string, o qoderOverrides) bool {
+	if provider != "qoder_cloud" {
 		return false
 	}
 	if err := o.validate(); err != nil {

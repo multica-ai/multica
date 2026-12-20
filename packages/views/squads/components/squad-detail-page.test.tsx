@@ -1,6 +1,6 @@
 import type React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Issue, Squad, SquadMember, SquadMemberStatus } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -189,21 +189,29 @@ function seed(squad: Squad | undefined = SQUAD, extra: Record<string, QueryResul
   };
 }
 
-function renderPage(search = "") {
-  const adapter: NavigationAdapter = {
+function adapterFor(pathname = "/acme/squads/sq-1", search = ""): NavigationAdapter {
+  return {
     push: vi.fn(),
     replace: vi.fn(),
     back: vi.fn(),
-    pathname: "/acme/squads/sq-1",
+    pathname,
     searchParams: new URLSearchParams(search),
     hash: "",
     getShareableUrl: (path) => `https://multica.test${path}`,
   };
-  renderWithI18n(
+}
+
+function renderPageWith(adapter: NavigationAdapter) {
+  return renderWithI18n(
     <NavigationProvider value={adapter}>
       <SquadDetailPage />
     </NavigationProvider>,
   );
+}
+
+function renderPage(search = "") {
+  const adapter = adapterFor("/acme/squads/sq-1", search);
+  renderPageWith(adapter);
   return adapter;
 }
 
@@ -463,5 +471,98 @@ describe("SquadDetailPage", () => {
     expect(screen.getByRole("link", { name: "Squads" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Squad not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "All squads" })).toBeInTheDocument();
+  });
+});
+
+describe("SquadDetailPage member env", () => {
+  // The squad creator owns Kappa; Lambda belongs to someone else.
+  const ownedAgent = { id: "agent-2", name: "Kappa", archived_at: null, owner_id: "creator" };
+  const foreignAgent = { id: "agent-lead", name: "Lambda", archived_at: null, owner_id: "someone-else" };
+  const viewerMembership = { data: [{ user_id: "creator", name: "Jiayuan", role: "member" }, { user_id: "viewer", name: "Viewer", role: "admin" }] };
+
+  function rowMenu(name: string) {
+    return screen.getByRole("button", { name: `Actions for ${name}` });
+  }
+
+  it("offers member env only for agents the squad creator owns", async () => {
+    seed(SQUAD, { agents: { data: [foreignAgent, ownedAgent] } });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(rowMenu("Kappa"));
+    expect(await screen.findByRole("menuitem", { name: "Environment variables" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await user.click(rowMenu("Lambda"));
+    expect(await screen.findByRole("menuitem", { name: "Open agent detail" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Environment variables" })).toBeNull();
+  });
+
+  it("hides member env from a viewer who cannot manage the squad", async () => {
+    // The default seed has "viewer" as a plain member who did not create
+    // the squad, and Kappa is not theirs either.
+    mocks.userId = "viewer";
+    seed(SQUAD, { agents: { data: [foreignAgent, ownedAgent] } });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(rowMenu("Kappa"));
+    expect(await screen.findByRole("menuitem", { name: "Open agent detail" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Environment variables" })).toBeNull();
+  });
+
+  it("offers member env to a workspace admin for every agent member", async () => {
+    mocks.userId = "viewer";
+    seed(SQUAD, { agents: { data: [foreignAgent, ownedAgent] }, members: viewerMembership });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(rowMenu("Lambda"));
+    expect(await screen.findByRole("menuitem", { name: "Environment variables" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(rowMenu("Kappa"));
+    expect(await screen.findByRole("menuitem", { name: "Environment variables" })).toBeInTheDocument();
+  });
+
+  it("opens the member env dialog for that member", async () => {
+    seed(SQUAD, { agents: { data: [foreignAgent, ownedAgent] } });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(rowMenu("Kappa"));
+    await user.click(await screen.findByRole("menuitem", { name: "Environment variables" }));
+
+    expect(await screen.findByText("Injected into Kappa when it runs as a member of this squad.")).toBeInTheDocument();
+    expect(screen.getByText("No environment variables configured.")).toBeInTheDocument();
+  });
+
+  it("drops an open member env dialog when the route moves to another squad", async () => {
+    seed(SQUAD, { agents: { data: [foreignAgent, ownedAgent] } });
+    const user = userEvent.setup();
+    const { rerender } = renderPageWith(adapterFor());
+
+    await user.click(rowMenu("Kappa"));
+    await user.click(await screen.findByRole("menuitem", { name: "Environment variables" }));
+    expect(await screen.findByText("Injected into Kappa when it runs as a member of this squad.")).toBeInTheDocument();
+
+    // The same desktop tab switches to another squad's already cached detail
+    // page. The dialog must not survive with the previous squad's member and
+    // form, or its next Save would write there.
+    const nextSquad = { ...SQUAD, id: "sq-2", name: "Night Shift" };
+    seed(SQUAD, {
+      agents: { data: [foreignAgent, ownedAgent] },
+      "squads/sq-2": { data: nextSquad },
+      "squads/sq-2/members": { data: MEMBERS },
+      "squads/sq-2/recent-issues": { data: { issues: [], total: 0 } },
+    });
+    rerender(
+      <NavigationProvider value={adapterFor("/acme/squads/sq-2")}>
+        <SquadDetailPage />
+      </NavigationProvider>,
+    );
+
+    await waitFor(() => expect(
+      screen.queryByText("Injected into Kappa when it runs as a member of this squad."),
+    ).toBeNull());
   });
 });

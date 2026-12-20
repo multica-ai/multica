@@ -37,7 +37,12 @@ WITH RECURSIVE candidates AS (
     FROM ancestry a
     WHERE a.trigger_comment_id = @trigger_comment_id AND a.trigger_evidence_kind = 'issue_wakeup'
 )
-SELECT DISTINCT ON (agent_id) agent_id, squad_id
+-- A task's squad_id names its squad in either role, so the role travels with
+-- it: a leader task continues as leader (squad_id), a same-squad worker task
+-- as a member (member_squad_id). Only one column is set per row.
+SELECT DISTINCT ON (agent_id) agent_id,
+       CASE WHEN is_leader_task THEN squad_id END::uuid AS squad_id,
+       CASE WHEN is_leader_task THEN NULL ELSE squad_id END::uuid AS member_squad_id
 FROM agent_task_queue t
 WHERE t.issue_id = @issue_id AND t.agent_id IS NOT NULL
   AND ((t.id IN (SELECT id FROM candidates) AND t.id NOT IN (SELECT id FROM wakeup_anchored))

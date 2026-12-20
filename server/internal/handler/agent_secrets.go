@@ -11,10 +11,11 @@ import (
 )
 
 // This file is the only place in the handler package that reads or writes the
-// raw secret-bearing columns: agent.custom_env / custom_args / mcp_config and
-// workspace_mcp_server.config, plus their *_sealed siblings. Everything else
-// goes through these helpers so a sealed value is never mistaken for the
-// plaintext one (TestAgentSecretColumnsOnlyAccessedThroughCodec enforces it).
+// raw secret-bearing columns: agent.custom_env / custom_args / mcp_config,
+// squad_member.custom_env and workspace_mcp_server.config, plus their *_sealed
+// siblings. Everything else goes through these helpers so a sealed value is
+// never mistaken for the plaintext one
+// (TestAgentSecretColumnsOnlyAccessedThroughCodec enforces it).
 
 var (
 	agentEnvPlaceholder  = []byte("{}")
@@ -35,12 +36,30 @@ func (h *Handler) agentCustomEnv(a db.Agent) (map[string]string, error) {
 		logAgentSecretReadFailure(agentsecret.FieldAgentCustomEnv, a.ID, err)
 		return nil, err
 	}
+	return decodeCustomEnv(raw, "agent_id", a.ID)
+}
+
+// squadMemberCustomEnv returns a squad member's custom_env map, never nil,
+// with the same rules as agentCustomEnv. The member row carries no workspace
+// of its own, so the caller names the one its squad belongs to.
+func (h *Handler) squadMemberCustomEnv(m db.SquadMember, workspaceID pgtype.UUID) (map[string]string, error) {
+	raw, err := h.AgentSecrets.Read(agentsecret.FieldSquadMemberCustomEnv, workspaceID, m.CustomEnv, m.CustomEnvSealed)
+	if err != nil {
+		logAgentSecretReadFailure(agentsecret.FieldSquadMemberCustomEnv, m.ID, err)
+		return nil, err
+	}
+	return decodeCustomEnv(raw, "squad_member_id", m.ID)
+}
+
+// decodeCustomEnv decodes an opened custom_env document. A malformed document
+// is an empty map (logged), matching the behaviour before values were sealed.
+func decodeCustomEnv(raw []byte, idKey string, id pgtype.UUID) (map[string]string, error) {
 	out := map[string]string{}
 	if len(raw) == 0 {
 		return out, nil
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		slog.Warn("failed to unmarshal agent custom_env", "agent_id", uuidToString(a.ID), "error", err)
+		slog.Warn("failed to unmarshal custom_env", idKey, uuidToString(id), "error", err)
 		return map[string]string{}, nil
 	}
 	if out == nil {
@@ -124,6 +143,12 @@ func (h *Handler) boundMcpServerConfig(agentID pgtype.UUID, server db.ListEnable
 // sealAgentCustomEnv returns the (custom_env, custom_env_sealed) pair to store.
 func (h *Handler) sealAgentCustomEnv(workspaceID pgtype.UUID, raw []byte) ([]byte, []byte, error) {
 	return h.AgentSecrets.Write(agentsecret.FieldAgentCustomEnv, workspaceID, raw, agentEnvPlaceholder)
+}
+
+// sealSquadMemberCustomEnv returns the squad member's (custom_env,
+// custom_env_sealed) pair to store.
+func (h *Handler) sealSquadMemberCustomEnv(workspaceID pgtype.UUID, raw []byte) ([]byte, []byte, error) {
+	return h.AgentSecrets.Write(agentsecret.FieldSquadMemberCustomEnv, workspaceID, raw, agentEnvPlaceholder)
 }
 
 // sealAgentCustomArgs returns the (custom_args, custom_args_sealed) pair.

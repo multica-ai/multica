@@ -43,6 +43,17 @@
     "role_placeholder": "예: 리뷰어, 프런트엔드 리드",
     "add": "추가"
   },
+  "member_env_dialog": {
+    "title": "환경 변수",
+    "description": "{{name}}이(가) 이 스쿼드의 멤버로 실행될 때 주입됩니다.",
+    "scope_hint": "이름이 같은 변수는 에이전트 자체의 변수보다 우선합니다. 이 스쿼드 외부에서 실행되는 작업에는 적용되지 않습니다.",
+    "masked_hint": "저장된 값은 표시되지 않습니다. **** 를 그대로 두면 유지되고, 새 값을 입력하면 교체됩니다.",
+    "close": "완료",
+    "discard_title": "저장하지 않은 변경사항을 버릴까요?",
+    "discard_description": "이 대화상자를 닫으면 변경한 변수가 삭제됩니다.",
+    "keep_editing": "계속 편집",
+    "discard": "버리기"
+  },
   "role_editor": {
     "empty": "역할 추가...",
     "placeholder": "역할(예: 리뷰어)"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "에이전트 상세 열기",
     "make_leader_tooltip": "스쿼드 리더로 지정",
     "remove_member_tooltip": "스쿼드에서 제거",
+    "member_env_tooltip": "환경 변수",
     "status_working": "작업 중",
     "status_idle": "유휴",
     "status_offline": "오프라인",

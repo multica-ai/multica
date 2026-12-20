@@ -60,7 +60,7 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | 変数 | デフォルト | 説明 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（`JWT_SECRET` から導出） | メール認証コードの HMAC-SHA256 ダイジェスト用の専用シークレット（任意）。未設定の場合は HKDF-SHA256 で `JWT_SECRET` からドメイン分離された 32 バイト鍵を導出します |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、スクワッドメンバーの `custom_env`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | `data_encryption_key` テーブルから新しい鍵をポーリングする間隔（Go duration、最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` または `plaintext`。`plaintext` でも暗号化済みの値は読み取れ、ロールバック時の書き込みモードとして使用します |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true` にすると Linux 起動時のプロセス強化（コアダンプ無効化と non-dumpable 設定）を無効にします。デバッグ専用です |

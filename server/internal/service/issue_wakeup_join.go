@@ -519,8 +519,11 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if len(chain) > wakeupChainLimit {
 		chain = chain[len(chain)-wakeupChainLimit:]
 	}
+	// Send only the wakeup keys. The query merges them into the row's CURRENT
+	// context, so a key another writer added after this claim read the row (a
+	// planned comment's reconcile-only marker, for example) is not overwritten
+	// by a snapshot taken before it.
 	values := map[string]json.RawMessage{}
-	_ = json.Unmarshal(task.Context, &values)
 	values["wakeup_joined"], _ = json.Marshal(joined)
 	delete(values, "wakeup_legacy_stripped_joins")
 	if hasBaseChain {

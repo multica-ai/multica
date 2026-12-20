@@ -532,6 +532,7 @@
       "hide_value_aria": "Ocultar valor",
       "remove_aria": "Remover variável",
       "duplicate_keys_toast": "Chaves de variável de ambiente duplicadas",
+       "masked_new_key_hint": "Uma variável renomeada precisa de um novo valor: os valores salvos não são exibidos.",
       "saved_toast": "Variáveis de ambiente salvas",
       "save_failed_toast": "Falha ao salvar variáveis de ambiente",
       "not_revealed_title_one": "{{count}} variável configurada",
@@ -539,6 +540,8 @@
       "not_revealed_empty": "Nenhuma variável de ambiente configurada.",
       "not_revealed_hint": "Os valores ficam ocultos até que você os revele. Cada revelação e edição é registrada no log de auditoria do espaço de trabalho.",
       "reveal_action": "Revelar e editar",
+      "masked_edit_action": "Editar variáveis",
+      "masked_loading": "Carregando...",
       "revealing": "Revelando...",
       "reveal_failed_toast": "Falha ao carregar os valores das variáveis",
       "empty_editable": "Nenhuma variável de ambiente configurada."

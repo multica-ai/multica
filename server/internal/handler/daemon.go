@@ -3481,6 +3481,28 @@ func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 // feed the same delivery receipt into FinalizeTaskClaim. A non-nil failure
 // means the task must not be dispatched; the builder has already cancelled it
 // where the failure semantics require it.
+// reconcileOnlyCommentIDs reads the comment ids
+// RegisterPlannedCommentForActiveTask parked for completion reconciliation.
+// They remain in coalesced_comment_ids so the completion replay sees them, and
+// this marker is what keeps a requeued claim from delivering them to a run
+// whose squad scope they do not share.
+func reconcileOnlyCommentIDs(raw []byte) map[string]struct{} {
+	if len(raw) == 0 {
+		return nil
+	}
+	var taskContext struct {
+		ReconcileOnly []string `json:"reconcile_only_comment_ids"`
+	}
+	if err := json.Unmarshal(raw, &taskContext); err != nil || len(taskContext.ReconcileOnly) == 0 {
+		return nil
+	}
+	parked := make(map[string]struct{}, len(taskContext.ReconcileOnly))
+	for _, id := range taskContext.ReconcileOnly {
+		parked[id] = struct{}{}
+	}
+	return parked
+}
+
 func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQueue, runtime db.AgentRuntime, runtimeID, runtimeWorkspaceID string) (resp AgentTaskResponse, deliveredCommentIDs []pgtype.UUID, issueSnapshot []byte, agentSkillCount, builtinSkillCount int, failure *claimBuildFailure) {
 	// Build response with fresh agent data (name + skills + custom_env + custom_args).
 	resp = taskToResponse(*task, runtimeWorkspaceID)
@@ -3663,6 +3685,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error_agent_secret_unavailable", http.StatusConflict, "agent settings could not be decrypted",
 		)
 	}
+	// A member row that cannot be READ is not a member that is not in the
+	// squad: only the latter may fall back to the agent's own env, so a read
+	// failure preserves the task for redelivery instead of launching it with
+	// the wrong squad's credentials.
+	squadMemberEnvFailure := func(squadID pgtype.UUID, err error) *claimBuildFailure {
+		var loadErr *squadMemberEnvLoadError
+		if errors.As(err, &loadErr) {
+			return h.rejectClaimSourceLoad(r.Context(), task, loadErr.err, "squad member env", uuidToString(squadID))
+		}
+		return failSecretUnavailable(err)
+	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
 	var mcpConfig json.RawMessage
@@ -3775,6 +3808,25 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if runtime.Provider == "openclaw" {
 		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
 	}
+	// A task that carries a squad_id runs as a member of that squad: its
+	// leader (leader tasks are stamped at enqueue) or a worker the leader
+	// delegated to. Layer that member's env over the agent's own. This is the
+	// single place a claimed task's agent payload is assembled, so every task
+	// kind gets the same overlay; read per claim, an edit lands on the next
+	// task with nothing to restart. A sealed member value that cannot be
+	// opened fails the claim like the agent's own settings.
+	//
+	// claimSquadID records which squad this run belongs to. The member env
+	// overlay below and the member briefing further down both read it, so a
+	// run cannot end up with one squad's variables and another squad's
+	// instructions.
+	var claimSquadID pgtype.UUID
+	if task.SquadID.Valid {
+		claimSquadID = task.SquadID
+		if err := h.applySquadMemberEnv(r.Context(), task.SquadID, agent, resp.Agent); err != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, squadMemberEnvFailure(task.SquadID, err)
+		}
+	}
 	// System agents carry a product-owned instruction layer that ships with
 	// this binary instead of being copied into their row at creation. Skipped
 	// on quick-create (MUL-11485) so filing stays neutral and fast.
@@ -3847,6 +3899,26 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.WorkspaceID = uuidToString(issue.WorkspaceID)
 		if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, false); failure != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
+		}
+		// An unstamped task still runs as squad work when the issue itself
+		// belongs to a squad the agent is a member of — a squad-assigned
+		// issue, or a child issue one of the squad's leader runs handed to a
+		// member. A stamped squad_id above always wins: it is the delegation's
+		// own record of which squad delegated.
+		if !task.SquadID.Valid {
+			squadID, scopeErr := h.squadScopeForClaim(r.Context(), issue)
+			if scopeErr != nil {
+				// Deciding the squad scope failed. Falling back to "no squad"
+				// would start a run that exists to use this squad's credentials
+				// on the agent's global ones.
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, scopeErr, "squad scope", uuidToString(issue.ID))
+			}
+			if squadID.Valid {
+				claimSquadID = squadID
+				if err := h.applySquadMemberEnv(r.Context(), squadID, agent, resp.Agent); err != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, squadMemberEnvFailure(squadID, err)
+				}
+			}
 		}
 		resp.ThreadName = issue.Title
 		issueNumber = issue.Number
@@ -3999,10 +4071,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				)
 			}
 		} else if resp.Agent != nil {
-			// A member's run on its squad's issue carries the squad context the
-			// leader already gets: roster, rules, its role, and how to hand off.
+			// A member's run carries the squad context the leader already gets:
+			// roster, rules, its role, and how to hand off. The squad is the one
+			// this claim resolved for the env overlay, never the issue's current
+			// assignee: a run delegated by another squad's leader executes with
+			// that squad's variables and must be told that squad's rules.
 			if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
-				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent); brief != "" {
+				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, claimSquadID, issue.WorkspaceID, agent); brief != "" {
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = brief
 					} else {
@@ -4035,7 +4110,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// first prefix of additional comments; overflow is reconciled later.
 		// Workspace-scoped load (MUL-4252) so a foreign comment UUID resolves to
 		// "missing" instead of leaking another tenant's text into the prompt.
-		plannedCommentIDs := append([]pgtype.UUID{}, task.CoalescedCommentIds...)
+		// Parked inputs are for completion reconciliation only. They stay in
+		// coalesced_comment_ids so the replay sees them, but a claim retry must
+		// not hand them to this run: they were registered against a turn whose
+		// squad scope they do not share, and a requeued row would otherwise
+		// deliver them here and record them as delivered.
+		reconcileOnly := reconcileOnlyCommentIDs(task.Context)
+		plannedCommentIDs := make([]pgtype.UUID, 0, len(task.CoalescedCommentIds)+1)
+		for _, commentID := range task.CoalescedCommentIds {
+			if _, parked := reconcileOnly[uuidToString(commentID)]; parked {
+				continue
+			}
+			plannedCommentIDs = append(plannedCommentIDs, commentID)
+		}
 		if task.TriggerCommentID.Valid {
 			plannedCommentIDs = append(plannedCommentIDs, task.TriggerCommentID)
 		}
@@ -4897,17 +4984,26 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				wsUUID, wsErr := util.ParseUUID(qc.WorkspaceID)
 				squadUUID, sqErr := util.ParseUUID(qc.SquadID)
 				if wsErr == nil && sqErr == nil {
-					if squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
-						ID:          squadUUID,
-						WorkspaceID: wsUUID,
-					}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
-						resp.SquadID = uuidToString(squad.ID)
-						resp.SquadName = squad.Name
-						slog.Debug("resolved squad ownership for quick-create without leader briefing",
-							"squad_id", uuidToString(squad.ID),
-							"squad_name", squad.Name,
-							"leader_agent_id", resp.Agent.ID,
-						)
+					squad, squadErr := h.quickCreateSquadForClaim(r.Context(), wsUUID, squadUUID)
+					if squadErr != nil {
+						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, squadErr, "quick create squad", qc.SquadID)
+					}
+					if squad.ID.Valid {
+						// The user picked this squad, so the run is squad work
+						// whoever its leader is today: member env follows
+						// membership, as it does for issue-bound tasks.
+						if err := h.applySquadMemberEnv(r.Context(), squad.ID, agent, resp.Agent); err != nil {
+							return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, squadMemberEnvFailure(squad.ID, err)
+						}
+						if uuidToString(squad.LeaderID) == resp.Agent.ID {
+							resp.SquadID = uuidToString(squad.ID)
+							resp.SquadName = squad.Name
+							slog.Debug("resolved squad ownership for quick-create without leader briefing",
+								"squad_id", uuidToString(squad.ID),
+								"squad_name", squad.Name,
+								"leader_agent_id", resp.Agent.ID,
+							)
+						}
 					}
 				}
 			}

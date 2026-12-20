@@ -21,6 +21,8 @@ SELECT
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NOT NULL)::bigint AS workspace_mcp_sealed,
+    (SELECT COUNT(*) FROM squad_member WHERE custom_env_sealed IS NULL AND custom_env <> '{}'::jsonb)::bigint AS squad_member_env_plaintext,
+    (SELECT COUNT(*) FROM squad_member WHERE custom_env_sealed IS NOT NULL)::bigint AS squad_member_env_sealed,
     (SELECT COUNT(*) FROM agent_task_queue
      WHERE status NOT IN ('completed', 'failed', 'cancelled')
        AND runtime_mcp_overlay IS NOT NULL
@@ -28,15 +30,17 @@ SELECT
 `
 
 type CountAgentSecretStorageRow struct {
-	CustomEnvPlaintext    int64 `json:"custom_env_plaintext"`
-	CustomEnvSealed       int64 `json:"custom_env_sealed"`
-	CustomArgsPlaintext   int64 `json:"custom_args_plaintext"`
-	CustomArgsSealed      int64 `json:"custom_args_sealed"`
-	McpConfigPlaintext    int64 `json:"mcp_config_plaintext"`
-	McpConfigSealed       int64 `json:"mcp_config_sealed"`
-	WorkspaceMcpPlaintext int64 `json:"workspace_mcp_plaintext"`
-	WorkspaceMcpSealed    int64 `json:"workspace_mcp_sealed"`
-	TaskOverlayPlaintext  int64 `json:"task_overlay_plaintext"`
+	CustomEnvPlaintext      int64 `json:"custom_env_plaintext"`
+	CustomEnvSealed         int64 `json:"custom_env_sealed"`
+	CustomArgsPlaintext     int64 `json:"custom_args_plaintext"`
+	CustomArgsSealed        int64 `json:"custom_args_sealed"`
+	McpConfigPlaintext      int64 `json:"mcp_config_plaintext"`
+	McpConfigSealed         int64 `json:"mcp_config_sealed"`
+	WorkspaceMcpPlaintext   int64 `json:"workspace_mcp_plaintext"`
+	WorkspaceMcpSealed      int64 `json:"workspace_mcp_sealed"`
+	SquadMemberEnvPlaintext int64 `json:"squad_member_env_plaintext"`
+	SquadMemberEnvSealed    int64 `json:"squad_member_env_sealed"`
+	TaskOverlayPlaintext    int64 `json:"task_overlay_plaintext"`
 }
 
 // Plaintext counts exclude the placeholders a sealed row leaves behind.
@@ -52,6 +56,8 @@ func (q *Queries) CountAgentSecretStorage(ctx context.Context) (CountAgentSecret
 		&i.McpConfigSealed,
 		&i.WorkspaceMcpPlaintext,
 		&i.WorkspaceMcpSealed,
+		&i.SquadMemberEnvPlaintext,
+		&i.SquadMemberEnvSealed,
 		&i.TaskOverlayPlaintext,
 	)
 	return i, err
@@ -75,6 +81,10 @@ FROM (
     SELECT (get_byte(config_sealed, 1)::bigint << 24 | get_byte(config_sealed, 2) << 16
             | get_byte(config_sealed, 3) << 8 | get_byte(config_sealed, 4))::bigint
     FROM workspace_mcp_server WHERE length(config_sealed) >= 5
+    UNION ALL
+    SELECT (get_byte(custom_env_sealed, 1)::bigint << 24 | get_byte(custom_env_sealed, 2) << 16
+            | get_byte(custom_env_sealed, 3) << 8 | get_byte(custom_env_sealed, 4))::bigint
+    FROM squad_member WHERE length(custom_env_sealed) >= 5
     UNION ALL
     -- Task overlays are JSON strings "multica-sealed:v1:<unpadded base64>";
     -- the first 8 base64 characters decode to the format byte and key id.
@@ -125,6 +135,8 @@ SELECT EXISTS (
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
 ) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
+) OR EXISTS (
+    SELECT 1 FROM squad_member WHERE custom_env_sealed IS NOT NULL
 ) AS present
 `
 
@@ -187,6 +199,53 @@ func (q *Queries) ListAgentSecretBatch(ctx context.Context, arg ListAgentSecretB
 			&i.CustomEnvSealed,
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSquadMemberSecretBatch = `-- name: ListSquadMemberSecretBatch :many
+SELECT sm.id, s.workspace_id, sm.custom_env, sm.custom_env_sealed
+FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.id > $1
+ORDER BY sm.id
+LIMIT $2
+`
+
+type ListSquadMemberSecretBatchParams struct {
+	AfterID   pgtype.UUID `json:"after_id"`
+	BatchSize int32       `json:"batch_size"`
+}
+
+type ListSquadMemberSecretBatchRow struct {
+	ID              pgtype.UUID `json:"id"`
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	CustomEnv       []byte      `json:"custom_env"`
+	CustomEnvSealed []byte      `json:"custom_env_sealed"`
+}
+
+// Squad member env, with the workspace it is sealed for (the squad's).
+func (q *Queries) ListSquadMemberSecretBatch(ctx context.Context, arg ListSquadMemberSecretBatchParams) ([]ListSquadMemberSecretBatchRow, error) {
+	rows, err := q.db.Query(ctx, listSquadMemberSecretBatch, arg.AfterID, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSquadMemberSecretBatchRow{}
+	for rows.Next() {
+		var i ListSquadMemberSecretBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.CustomEnv,
+			&i.CustomEnvSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -356,6 +415,25 @@ func (q *Queries) ResealAgentMcpConfig(ctx context.Context, arg ResealAgentMcpCo
 	return result.RowsAffected(), nil
 }
 
+const resealSquadMemberCustomEnv = `-- name: ResealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env_sealed = $1::bytea
+WHERE id = $2 AND custom_env_sealed = $3::bytea
+`
+
+type ResealSquadMemberCustomEnvParams struct {
+	Sealed         []byte      `json:"sealed"`
+	ID             pgtype.UUID `json:"id"`
+	ExpectedSealed []byte      `json:"expected_sealed"`
+}
+
+func (q *Queries) ResealSquadMemberCustomEnv(ctx context.Context, arg ResealSquadMemberCustomEnvParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resealSquadMemberCustomEnv, arg.Sealed, arg.ID, arg.ExpectedSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resealWorkspaceMcpServerConfig = `-- name: ResealWorkspaceMcpServerConfig :execrows
 UPDATE workspace_mcp_server SET config_sealed = $1::bytea
 WHERE id = $2 AND config_sealed = $3::bytea
@@ -432,6 +510,25 @@ func (q *Queries) SealAgentMcpConfig(ctx context.Context, arg SealAgentMcpConfig
 	return result.RowsAffected(), nil
 }
 
+const sealSquadMemberCustomEnv = `-- name: SealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env = '{}'::jsonb, custom_env_sealed = $1::bytea
+WHERE id = $2 AND custom_env_sealed IS NULL AND custom_env = $3::jsonb
+`
+
+type SealSquadMemberCustomEnvParams struct {
+	Sealed   []byte      `json:"sealed"`
+	ID       pgtype.UUID `json:"id"`
+	Expected []byte      `json:"expected"`
+}
+
+func (q *Queries) SealSquadMemberCustomEnv(ctx context.Context, arg SealSquadMemberCustomEnvParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sealSquadMemberCustomEnv, arg.Sealed, arg.ID, arg.Expected)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sealWorkspaceMcpServerConfig = `-- name: SealWorkspaceMcpServerConfig :execrows
 UPDATE workspace_mcp_server SET config = NULL, config_sealed = $1::bytea
 WHERE id = $2 AND config_sealed IS NULL AND config = $3::jsonb
@@ -502,6 +599,25 @@ type UnsealAgentMcpConfigParams struct {
 
 func (q *Queries) UnsealAgentMcpConfig(ctx context.Context, arg UnsealAgentMcpConfigParams) (int64, error) {
 	result, err := q.db.Exec(ctx, unsealAgentMcpConfig, arg.Plain, arg.ID, arg.ExpectedSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unsealSquadMemberCustomEnv = `-- name: UnsealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env = $1::jsonb, custom_env_sealed = NULL
+WHERE id = $2 AND custom_env_sealed = $3::bytea
+`
+
+type UnsealSquadMemberCustomEnvParams struct {
+	Plain          []byte      `json:"plain"`
+	ID             pgtype.UUID `json:"id"`
+	ExpectedSealed []byte      `json:"expected_sealed"`
+}
+
+func (q *Queries) UnsealSquadMemberCustomEnv(ctx context.Context, arg UnsealSquadMemberCustomEnvParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unsealSquadMemberCustomEnv, arg.Plain, arg.ID, arg.ExpectedSealed)
 	if err != nil {
 		return 0, err
 	}

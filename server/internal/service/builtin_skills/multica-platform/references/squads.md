@@ -137,6 +137,18 @@ leader and every agent member read it, so write it for both.
 - `member_id` — ID of the agent or workspace member.
 - `role` — roster role label. A non-empty `role` appears in the leader briefing
   roster. It does not create scheduling, permissions, or routing behavior.
+- `has_custom_env` / `custom_env_key_count` — whether an agent member has
+  squad-scoped environment variables and how many. Values are never returned:
+  `GET|PUT /api/squads/{id}/members/{agentId}/env` answers with the variable
+  names and `****` in place of every value, and a `****` in a PUT keeps the
+  stored value. They are layered into that agent's process env when it runs as
+  a member of this squad (a leader-delegated run, or an issue assigned to the
+  squad); the member value wins over the agent's own on the same name. They
+  are stored like agent `custom_env`, sealed at rest when data keys are
+  configured. Only a human who manages both the squad and the agent can read
+  the names or change them, through the web UI or that endpoint. An agent task
+  token or machine credential gets a 403, and there is no CLI command for
+  them.
 
 ## Creation and leader membership
 
@@ -312,6 +324,9 @@ These actions can trigger agent work or mutate durable state:
   member-to-member or member-to-person handoff skips it.
 - `description` has no proven runtime prompt effect.
 - `role` is roster context, not automatic scheduling.
+- A squad member's environment variables are not prompt content and not
+  readable by agents: they are process env for that member's squad-scoped
+  runs only.
 - Assignment in a parked or terminal status does not immediately start work; in
   workspaces where `backlog` has auto-start enabled (the default for new
   workspaces), assigning in `backlog` starts immediately.

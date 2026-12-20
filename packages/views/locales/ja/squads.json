@@ -43,6 +43,17 @@
     "role_placeholder": "例：レビュアー、フロントエンドリード",
     "add": "追加"
   },
+  "member_env_dialog": {
+    "title": "環境変数",
+    "description": "{{name}} がこのスクワッドのメンバーとして実行されるときに注入されます。",
+    "scope_hint": "同名の変数はエージェント自身の値より優先されます。このスクワッド外での実行には影響しません。",
+    "masked_hint": "保存済みの値は表示されません。**** のままにすると維持され、新しい値を入力すると置き換わります。",
+    "close": "完了",
+    "discard_title": "保存していない変更を破棄しますか？",
+    "discard_description": "このダイアログを閉じると、変更した変数は破棄されます。",
+    "keep_editing": "編集を続ける",
+    "discard": "破棄"
+  },
   "role_editor": {
     "empty": "役割を追加…",
     "placeholder": "役割（例：レビュアー）"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "エージェントの詳細を開く",
     "make_leader_tooltip": "スクワッドリーダーに指定",
     "remove_member_tooltip": "スクワッドから削除",
+    "member_env_tooltip": "環境変数",
     "status_working": "作業中",
     "status_idle": "アイドル",
     "status_offline": "オフライン",

@@ -60,7 +60,7 @@ The primary and replica connection limits are independent. Budget their sum acro
 | Variable | Default | Description |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | empty (derived from `JWT_SECRET`) | Optional dedicated secret for HMAC-SHA256 email verification code digests; when unset, a domain-separated 32-byte key is derived from `JWT_SECRET` via HKDF-SHA256 |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | empty (plaintext) | Enables AES-256-GCM encryption at rest for agent `custom_env`, `custom_args`, `mcp_config`, workspace MCP server configs, and per-run MCP overlays, pinning the AWS KMS key ARN used to unwrap rows in `data_encryption_key`. Unset keeps plaintext storage with a startup warning (refuses to start if keys or sealed values already exist) |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | empty (plaintext) | Enables AES-256-GCM encryption at rest for agent `custom_env`, `custom_args`, `mcp_config`, squad member `custom_env`, workspace MCP server configs, and per-run MCP overlays, pinning the AWS KMS key ARN used to unwrap rows in `data_encryption_key`. Unset keeps plaintext storage with a startup warning (refuses to start if keys or sealed values already exist) |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Go duration (minimum `1m`) for polling `data_encryption_key` for newly added keys |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` or `plaintext`; `plaintext` still reads sealed values and serves as the rollback write mode |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Set to `true` to turn off Linux startup hardening (disabling core dumps and marking the process non-dumpable); debugging only |

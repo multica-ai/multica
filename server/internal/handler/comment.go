@@ -79,7 +79,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -146,33 +146,33 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		attachments = []AttachmentResponse{}
 	}
 	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:     uuidToPtr(c.SourceTaskID),
-		DeletedAt:        timestampToPtr(c.DeletedAt),
-		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ID:                      uuidToString(c.ID),
+		IssueID:                 uuidToString(c.IssueID),
+		AuthorType:              c.AuthorType,
+		AuthorID:                uuidToString(c.AuthorID),
+		Content:                 c.Content,
+		Type:                    c.Type,
+		ParentID:                uuidToPtr(c.ParentID),
+		CreatedAt:               timestampToString(c.CreatedAt),
+		UpdatedAt:               timestampToString(c.UpdatedAt),
+		Revision:                c.Revision,
+		ResolvedAt:              timestampToPtr(c.ResolvedAt),
+		ResolvedByType:          textToPtr(c.ResolvedByType),
+		ResolvedByID:            uuidToPtr(c.ResolvedByID),
+		PinnedAt:                timestampToPtr(c.PinnedAt),
+		PinnedByType:            textToPtr(c.PinnedByType),
+		PinnedByID:              uuidToPtr(c.PinnedByID),
+		SourceTaskID:            uuidToPtr(c.SourceTaskID),
+		DeletedAt:               timestampToPtr(c.DeletedAt),
+		QuickActionID:           uuidToPtr(c.QuickActionID),
 		Question:                jsonOrNil(c.Question),
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
-		ActorSource:      textToPtr(c.ActorSource),
-		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
-		Reactions:        reactions,
-		Attachments:    attachments,
+		ActorSource:             textToPtr(c.ActorSource),
+		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		Reactions:               reactions,
+		Attachments:             attachments,
 	}
 }
 
@@ -858,22 +858,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -958,22 +958,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1052,22 +1052,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1652,6 +1652,13 @@ type commentAgentTrigger struct {
 	// from worker context. The worker need not be a squad member. Completion may
 	// replay it only if creation recorded it as a planned input.
 	NonLeaderAgentReply bool
+	// MemberSquadID marks a run that executes as a MEMBER of this squad rather
+	// than as its leader. The task keeps is_leader_task=false — no briefing, no
+	// coordinator role — and is stamped with squad_id, so the claim path layers
+	// that member's env over the agent's own (squad_env.go). Set when a squad
+	// leader's run delegates to one of its agent members by @mention, and for
+	// the replies that continue such a run.
+	MemberSquadID pgtype.UUID
 }
 
 type commentTriggerComputeOptions struct {
@@ -2818,6 +2825,15 @@ func commentMergeFailureResult(err error) commentMergeResult {
 // refreshed — so a different member's comment safely folds into a task another
 // member created, the coalescing run carrying the latest instruction's
 // originator and matching connected-app overlay.
+//
+// The queued run's squad role is not part of that re-stamp: it keeps the role
+// it was enqueued with, and only a run with no squad role yet adopts the one
+// this trigger routes to. So a member turn stays a member turn under a later
+// plain @mention (the run keeps that squad's member env), and a leader turn
+// stays a leader turn under a member-role reply. Leader input never folds into
+// a member turn, even of the same squad: it defers and is replayed as the
+// leader turn after that run completes. Which combinations may merge at all
+// is the query's predicate; see MergeCommentIntoPendingTask.
 func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation, headSha pgtype.Text) commentMergeResult {
 	newTriggerCommentID := obligation.CommentID
 	// Re-attribute the coalescing run to the new comment's human atomically: the
@@ -2856,6 +2872,7 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 	}
 	params := db.MergeCommentIntoPendingTaskParams{
 		NewLeaderSquadID:        leaderSquadID,
+		NewMemberSquadID:        trigger.MemberSquadID,
 		IssueID:                 issue.ID,
 		AgentID:                 trigger.Agent.ID,
 		NewTriggerCommentID:     newTriggerCommentID,
@@ -2973,7 +2990,14 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	if trigger.Squad != nil {
 		squadID = trigger.Squad.ID
 	}
-	_, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
+	// A trigger with MemberSquadID and no leader squad is a squad-member
+	// delegation: the worker task carries the member squad so the claim path
+	// layers the member's env, without the leader role.
+	var memberSquadID pgtype.UUID
+	if trigger.Squad == nil && trigger.MemberSquadID.Valid {
+		memberSquadID = trigger.MemberSquadID
+	}
+	_, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, memberSquadID, origin)
 	if err != nil {
 		logCommentEnqueueFailure("enqueue accepted comment failed", err, "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "source", trigger.Source)
 	}
@@ -3010,7 +3034,6 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	if opts.handoffPlan != nil {
 		opts.handoffPlan.author = handoffAuthor
 	}
-	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
 
 	// EXPLICIT @agent / @squad mentions are a direct request and win over the
 	// @all broadcast (MUL-5411). @all only suppresses the IMPLICIT routing
@@ -3036,7 +3059,7 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	}
 
 	if actorType != "member" {
-		return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts), nil
+		return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, handoffAuthor, opts), nil
 	}
 
 	if discussesOpenQuestion(parentComment, opts) {
@@ -3082,7 +3105,8 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 // resolved from the issue (MUL-3879), while a guest squad is resolved from the
 // exact covered leader delegation (GH-8301). It runs only when no explicit
 // mention produced a run, so neither fallback double-enqueues a named target.
-func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue, parentComment *db.Comment, mentions []util.Mention, actorType, actorID string, memberHandoff bool, opts commentTriggerComputeOptions) []commentAgentTrigger {
+func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue, parentComment *db.Comment, mentions []util.Mention, actorType, actorID string, handoffAuthor *squadHandoffAuthor, opts commentTriggerComputeOptions) []commentAgentTrigger {
+	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
 	if actorType == "agent" {
 		if triggers, handled := h.routeGuestSquadLeaderFallback(ctx, issue, parentComment, actorID, opts); handled {
 			return triggers
@@ -3096,12 +3120,24 @@ func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue,
 			return nil
 		}
 	}
+	// A member of a direct-mode squad that names no next owner hands the
+	// issue back to ITS OWN squad's leader. The squad the handoff was
+	// authored in delegated this run and briefed it, so that is the leader
+	// the chain returns to — not the leader of whichever squad the issue
+	// is assigned to. Failing to route it must not fall through to the
+	// assignee's leader, which would run the hand-back under its own
+	// squad's rules.
+	if memberHandoff {
+		if trigger, ok := h.routeSquadLeaderFallback(ctx, issue, handoffAuthor.squad, actorType, actorID, opts); ok {
+			trigger.NonLeaderAgentReply = actorType == "agent" && actorID != uuidToString(trigger.Agent.ID)
+			opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: trigger.Agent.ID, agentID: trigger.Agent.ID})
+			return []commentAgentTrigger{trigger}
+		}
+		return nil
+	}
 	if issue.AssigneeType.Valid && issue.AssigneeType.String == "squad" {
 		if trigger, ok := h.routeAssignedSquadLeaderFallback(ctx, issue, actorType, actorID, opts); ok {
 			trigger.NonLeaderAgentReply = actorType == "agent" && actorID != uuidToString(trigger.Agent.ID)
-			if memberHandoff {
-				opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: trigger.Agent.ID, agentID: trigger.Agent.ID})
-			}
 			return []commentAgentTrigger{trigger}
 		}
 	}
@@ -3123,8 +3159,7 @@ func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Iss
 		opts.ThreadCommentID = parentComment.ID
 	}
 	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
-	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
-	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, memberHandoff, opts)
+	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, handoffAuthor, opts)
 }
 
 // mentionTargetsAllRefused reports whether every explicit mention was refused
@@ -3219,6 +3254,8 @@ func (h *Handler) routeReplyToParentAuthor(ctx context.Context, issue db.Issue, 
 	trigger := commentAgentTrigger{Agent: agent, Source: commentTriggerSourceThreadParent, AlreadyPending: hasPending}
 	if squad, ok := h.squadLeaderRoleOfAuthoringTask(ctx, issue, *parent, agent); ok {
 		trigger.Squad = squad
+	} else if squadID, ok := h.squadMemberRoleOfAuthoringTask(ctx, issue, *parent, agent); ok {
+		trigger.MemberSquadID = squadID
 	}
 	return trigger, true
 }
@@ -3256,21 +3293,76 @@ func (h *Handler) routeReplyToParentAuthor(ctx context.Context, issue db.Issue, 
 // reviving a deleted squad from a stale comment would be a role this issue no
 // longer has any assignment for — so the archived check belongs here.
 func (h *Handler) squadLeaderRoleOfAuthoringTask(ctx context.Context, issue db.Issue, parent db.Comment, agent db.Agent) (*db.Squad, bool) {
-	if !parent.SourceTaskID.Valid {
+	squad, ok := h.squadOfLeaderRun(ctx, issue, parent.SourceTaskID, agent.ID)
+	if !ok {
 		return nil, false
 	}
+	return &squad, true
+}
+
+// squadMemberRoleOfAuthoringTask is the worker counterpart of
+// squadLeaderRoleOfAuthoringTask: it reports the squad a reply should continue
+// under when the replied-to comment was written by a run executing as a MEMBER
+// of that squad (a worker task: is_leader_task=false with a squad_id). Without
+// it a member asking a delegated worker for a fix in-thread would continue the
+// same work as a generic direct-agent task and silently lose the member's
+// squad env. The run must be that agent's own, and the agent must still be a
+// member of the live squad.
+func (h *Handler) squadMemberRoleOfAuthoringTask(ctx context.Context, issue db.Issue, parent db.Comment, agent db.Agent) (pgtype.UUID, bool) {
+	if !parent.SourceTaskID.Valid {
+		return pgtype.UUID{}, false
+	}
 	task, err := h.Queries.GetAgentTask(ctx, parent.SourceTaskID)
-	if err != nil || !task.IsLeaderTask || !task.SquadID.Valid {
-		return nil, false
+	if err != nil || task.IsLeaderTask || uuidToString(task.AgentID) != uuidToString(agent.ID) {
+		return pgtype.UUID{}, false
+	}
+	return h.squadOfLiveAgentMember(ctx, issue, task.SquadID, agent.ID)
+}
+
+// squadOfLeaderRun resolves the squad whose LEADER role produced a comment:
+// sourceTaskID must be a leader task carrying a squad_id and owned by
+// authorID, the squad must still exist unarchived in the issue's workspace,
+// and authorID must still be that squad's leader. Fails closed on every
+// uncertainty. Shared by the reply-continuation proof (leader comment replied
+// to) and the delegation proof (leader comment naming a member).
+func (h *Handler) squadOfLeaderRun(ctx context.Context, issue db.Issue, sourceTaskID, authorID pgtype.UUID) (db.Squad, bool) {
+	if !sourceTaskID.Valid || !authorID.Valid {
+		return db.Squad{}, false
+	}
+	task, err := h.Queries.GetAgentTask(ctx, sourceTaskID)
+	if err != nil || !task.IsLeaderTask || !task.SquadID.Valid || uuidToString(task.AgentID) != uuidToString(authorID) {
+		return db.Squad{}, false
 	}
 	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 		ID:          task.SquadID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || squad.ArchivedAt.Valid || uuidToString(squad.LeaderID) != uuidToString(agent.ID) {
-		return nil, false
+	if err != nil || squad.ArchivedAt.Valid || uuidToString(squad.LeaderID) != uuidToString(authorID) {
+		return db.Squad{}, false
 	}
-	return &squad, true
+	return squad, true
+}
+
+// squadOfLiveAgentMember validates squadID as a squad that is live in the
+// issue's workspace and that agentID still belongs to as an agent member.
+func (h *Handler) squadOfLiveAgentMember(ctx context.Context, issue db.Issue, squadID, agentID pgtype.UUID) (pgtype.UUID, bool) {
+	if !squadID.Valid {
+		return pgtype.UUID{}, false
+	}
+	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          squadID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || squad.ArchivedAt.Valid {
+		return pgtype.UUID{}, false
+	}
+	isMember, err := h.Queries.IsSquadMember(ctx, db.IsSquadMemberParams{
+		SquadID: squad.ID, MemberType: "agent", MemberID: agentID,
+	})
+	if err != nil || !isMember {
+		return pgtype.UUID{}, false
+	}
+	return squad.ID, true
 }
 
 // routeGuestSquadLeaderFallback closes the leader→worker→leader loop when the
@@ -3360,7 +3452,7 @@ func (h *Handler) routeConversationOwnersForRoot(ctx context.Context, issue db.I
 
 	triggers := make([]commentAgentTrigger, 0, len(owners))
 	for _, owner := range owners {
-		trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, owner.AgentID, owner.SquadID, memberID, opts)
+		trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, owner.AgentID, owner.SquadID, owner.MemberSquadID, memberID, opts)
 		if ok {
 			triggers = append(triggers, trigger)
 		}
@@ -3376,7 +3468,7 @@ func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue 
 			if err != nil {
 				return commentAgentTrigger{}, true, false
 			}
-			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, agentID, pgtype.UUID{}, memberID, opts)
+			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, agentID, pgtype.UUID{}, pgtype.UUID{}, memberID, opts)
 			return trigger, true, ok
 		case "squad":
 			squadID, err := util.ParseUUID(mention.ID)
@@ -3390,14 +3482,14 @@ func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue 
 			if err != nil {
 				return commentAgentTrigger{}, true, false
 			}
-			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, squad.LeaderID, squadID, memberID, opts)
+			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, squad.LeaderID, squadID, pgtype.UUID{}, memberID, opts)
 			return trigger, true, ok
 		}
 	}
 	return commentAgentTrigger{}, false, false
 }
 
-func (h *Handler) routeConversationContinuationToAgent(ctx context.Context, issue db.Issue, agentID, squadID pgtype.UUID, memberID string, opts commentTriggerComputeOptions) (commentAgentTrigger, bool) {
+func (h *Handler) routeConversationContinuationToAgent(ctx context.Context, issue db.Issue, agentID, squadID, memberSquadID pgtype.UUID, memberID string, opts commentTriggerComputeOptions) (commentAgentTrigger, bool) {
 	if !agentID.Valid {
 		return commentAgentTrigger{}, false
 	}
@@ -3423,6 +3515,8 @@ func (h *Handler) routeConversationContinuationToAgent(ctx context.Context, issu
 		}); err == nil {
 			trigger.Squad = &squad
 		}
+	} else if squadID, ok := h.squadOfLiveAgentMember(ctx, issue, memberSquadID, agentID); ok {
+		trigger.MemberSquadID = squadID
 	}
 	return trigger, true
 }
@@ -3486,6 +3580,20 @@ func (h *Handler) routeAssignedSquadLeaderFallback(ctx context.Context, issue db
 		WorkspaceID: issue.WorkspaceID,
 	})
 	if err != nil {
+		return commentAgentTrigger{}, false
+	}
+	return h.routeSquadLeaderFallback(ctx, issue, squad, authorType, authorID, opts)
+}
+
+// routeSquadLeaderFallback routes a comment to the leader of an already
+// resolved squad, under the same identity and invocation checks the issue's
+// assigned squad gets. The squad is a parameter because a squad's own
+// hand-back does not always go to the assignee: a run another squad delegated
+// on an invited issue returns to the leader of the squad that delegated it,
+// and claiming the assignee's leader instead would execute the hand-back
+// under the assignee's rules.
+func (h *Handler) routeSquadLeaderFallback(ctx context.Context, issue db.Issue, squad db.Squad, authorType, authorID string, opts commentTriggerComputeOptions) (commentAgentTrigger, bool) {
+	if issue.TriageState.Valid {
 		return commentAgentTrigger{}, false
 	}
 	if authorType == "agent" && authorID == uuidToString(squad.LeaderID) &&
@@ -3630,6 +3738,29 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 			TargetType: targetType, TargetID: targetID,
 			Status: DispatchBlocked, ReasonCode: verdict.Reason, unusable: notice,
 		})
+	}
+	// A squad leader's run delegating by @mention is the squad-member
+	// counterpart of a leader task: the mentioned agent's run is stamped with
+	// the leader's squad. Resolved once, and only once an agent is actually
+	// named, so human comments and squad-only mentions pay no extra query.
+	var delegatingSquad *db.Squad
+	var delegationResolved bool
+	resolveDelegatingSquad := func() *db.Squad {
+		if delegationResolved {
+			return delegatingSquad
+		}
+		delegationResolved = true
+		if authorType != "agent" {
+			return nil
+		}
+		authorUUID, err := util.ParseUUID(authorID)
+		if err != nil {
+			return nil
+		}
+		if squad, ok := h.squadOfLeaderRun(ctx, issue, opts.AuthoringTaskID, authorUUID); ok {
+			delegatingSquad = &squad
+		}
+		return delegatingSquad
 	}
 	for _, m := range mentions {
 		if m.Type == "squad" {
@@ -3793,7 +3924,26 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 				continue
 			}
 		}
-		add(commentAgentTrigger{Agent: agent, Source: commentTriggerSourceMentionAgent, Squad: squad, AlreadyPending: hasPending})
+		trigger := commentAgentTrigger{Agent: agent, Source: commentTriggerSourceMentionAgent, Squad: squad, AlreadyPending: hasPending}
+		// A verified delegation outranks the issue's assignment. When another
+		// squad's leader run names one of its own agent members, that run
+		// executes as a member of THAT squad even when the agent also leads the
+		// squad the issue is assigned to: the queued row, the in-flight bind and
+		// the claim would otherwise all carry the assigned squad and inject its
+		// member env instead. An agent the leader names from outside its squad
+		// keeps whatever role the issue gives it, and the leader is never its
+		// own delegate.
+		if delegated := resolveDelegatingSquad(); delegated != nil && agentUUID != delegated.LeaderID {
+			if memberSquadID, ok := h.squadOfLiveAgentMember(ctx, issue, delegated.ID, agentUUID); ok {
+				trigger = commentAgentTrigger{
+					Agent:          agent,
+					Source:         commentTriggerSourceMentionAgent,
+					MemberSquadID:  memberSquadID,
+					AlreadyPending: hasPending,
+				}
+			}
+		}
+		add(trigger)
 		addTarget(commentMentionTarget{TargetType: "agent", TargetID: m.ID, ExecAgentID: uuidToString(agentUUID)})
 	}
 	return triggers, targets

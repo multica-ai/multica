@@ -56,7 +56,7 @@ func (r BackfillReport) Failed() int {
 	return n
 }
 
-// Backfill walks agent and workspace_mcp_server in id order and seals, opens
+// Backfill walks agent, squad_member and workspace_mcp_server in id order and seals, opens
 // or reseals every stored value. Encrypt and Reencrypt use the newest key in
 // the key table. Each write is conditional on the row still holding what was
 // read, so it is safe to run against a live database and to rerun at any
@@ -77,6 +77,9 @@ func Backfill(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, b
 	}
 	report := BackfillReport{}
 	if err := backfillAgents(ctx, q, codec, dir, batchSize, report); err != nil {
+		return report, err
+	}
+	if err := backfillSquadMembers(ctx, q, codec, dir, batchSize, report); err != nil {
 		return report, err
 	}
 	if err := backfillWorkspaceMcpServers(ctx, q, codec, dir, batchSize, report); err != nil {
@@ -206,6 +209,40 @@ func backfillAgents(ctx context.Context, q *db.Queries, codec *Codec, dir Direct
 				if err := backfillValue(codec, dir, row.WorkspaceID, col.field, col.plain, col.sealed, col.placeholder, col.seal, col.unseal, col.reseal, report); err != nil {
 					return err
 				}
+			}
+		}
+		if len(rows) < int(batchSize) {
+			return nil
+		}
+		after = rows[len(rows)-1].ID
+	}
+}
+
+// backfillSquadMembers handles each squad member's env, sealed for the
+// workspace its squad belongs to.
+func backfillSquadMembers(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, batchSize int32, report BackfillReport) error {
+	var after pgtype.UUID
+	after.Valid = true
+	for {
+		rows, err := q.ListSquadMemberSecretBatch(ctx, db.ListSquadMemberSecretBatchParams{AfterID: after, BatchSize: batchSize})
+		if err != nil {
+			return fmt.Errorf("list squad members: %w", err)
+		}
+		for _, row := range rows {
+			id := row.ID
+			err := backfillValue(codec, dir, row.WorkspaceID, FieldSquadMemberCustomEnv, row.CustomEnv, row.CustomEnvSealed, []byte("{}"),
+				func(sealed, expected []byte) (int64, error) {
+					return q.SealSquadMemberCustomEnv(ctx, db.SealSquadMemberCustomEnvParams{ID: id, Sealed: sealed, Expected: expected})
+				},
+				func(plain, expectedSealed []byte) (int64, error) {
+					return q.UnsealSquadMemberCustomEnv(ctx, db.UnsealSquadMemberCustomEnvParams{ID: id, Plain: plain, ExpectedSealed: expectedSealed})
+				},
+				func(sealed, expectedSealed []byte) (int64, error) {
+					return q.ResealSquadMemberCustomEnv(ctx, db.ResealSquadMemberCustomEnvParams{ID: id, Sealed: sealed, ExpectedSealed: expectedSealed})
+				},
+				report)
+			if err != nil {
+				return err
 			}
 		}
 		if len(rows) < int(batchSize) {

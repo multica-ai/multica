@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { canEditAgent } from "@multica/core/permissions";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
@@ -32,6 +33,7 @@ import {
   Crown,
   FileQuestion,
   Globe,
+  KeyRound,
   Link2,
   ListTodo,
   Loader2,
@@ -100,6 +102,7 @@ import { toast } from "sonner";
 import type { Issue, Squad, SquadHandoffMode, SquadMember, SquadMemberStatus, Agent, MemberWithUser } from "@multica/core/types";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { SquadBriefsSection, SquadHandoffSection } from "./squad-handoff-sections";
+import { SquadMemberEnvDialog } from "./squad-member-env-dialog";
 
 const RECENT_WORK_LIMIT = 5;
 
@@ -170,8 +173,31 @@ export function SquadDetailPage() {
   const canManage =
     isWorkspaceAdmin || (!!currentUser && squad?.creator_id === currentUser.id);
 
+  // A member's env is injected into that agent's process, so editing it needs
+  // both gates the API enforces: manage the squad, and be the agent's owner or
+  // a workspace owner/admin (the agent env rule). A squad creator therefore
+  // cannot reach the env of an agent they do not own.
+  const canManageMemberEnv = (m: SquadMember) => {
+    if (!canManage || squad?.archived_at || m.member_type !== "agent") return false;
+    const agent = agents.find((a: Agent) => a.id === m.member_id);
+    return (
+      !!agent &&
+      canEditAgent(agent, { userId: currentUser?.id ?? null, role: myRole }).allowed
+    );
+  };
+
   const [showAddMember, setShowAddMember] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  // The member env dialog edits one member of ONE squad, so it is bound to
+  // the squad and member it was opened for: the same desktop tab switching to
+  // another squad's cached detail must never save the previous squad's
+  // variables into the new one, and leaving this squad's detail drops it.
+  const [envTarget, setEnvTarget] = useState<{
+    squadId: string;
+    member: SquadMember;
+    memberName: string;
+  } | null>(null);
+  useEffect(() => { setEnvTarget(null); }, [squadId]);
   // TitleEditor takes its text at mount, so remounting is how a rejected or
   // emptied name goes back to the saved one.
   const [nameResetToken, setNameResetToken] = useState(0);
@@ -460,6 +486,12 @@ export function SquadDetailPage() {
           onSetLeader={(id) => setLeaderMut.mutate(id)}
           onRemoveMember={(m) => removeMemberMut.mutate(m)}
           onUpdateRole={async (m, role) => { await updateRoleMut.mutateAsync({ member: m, role }); }}
+          canManageMemberEnv={canManageMemberEnv}
+          onEditMemberEnv={(m) => setEnvTarget({
+            squadId,
+            member: m,
+            memberName: getEntityName("agent", m.member_id),
+          })}
           setLeaderPending={setLeaderMut.isPending}
         />
 
@@ -484,6 +516,17 @@ export function SquadDetailPage() {
           loading={recentWorkPending}
         />
       </div>
+
+      {envTarget && envTarget.squadId === squadId && (
+        <SquadMemberEnvDialog
+          key={`${envTarget.squadId}:${envTarget.member.member_id}`}
+          squadId={envTarget.squadId}
+          member={envTarget.member}
+          memberName={envTarget.memberName}
+          onClose={() => setEnvTarget(null)}
+          onSaved={() => { void refetchMembers(); }}
+        />
+      )}
 
       {showAddMember && (
         <AddMemberDialog
@@ -601,6 +644,8 @@ function SquadMembersSection({
   onSetLeader,
   onRemoveMember,
   onUpdateRole,
+  canManageMemberEnv,
+  onEditMemberEnv,
   setLeaderPending,
 }: {
   members: SquadMember[];
@@ -616,6 +661,10 @@ function SquadMembersSection({
   onSetLeader: (agentId: string) => void;
   onRemoveMember: (m: SquadMember) => void;
   onUpdateRole: (m: SquadMember, role: string) => Promise<void>;
+  // True for agent members whose env the viewer may edit, per the API's two
+  // gates (manage the squad, and manage that agent's env).
+  canManageMemberEnv: (m: SquadMember) => boolean;
+  onEditMemberEnv: (m: SquadMember) => void;
   setLeaderPending: boolean;
 }) {
   const { t } = useT("squads");
@@ -651,7 +700,8 @@ function SquadMembersSection({
             const extraIssueCount = Math.max(0, activeIssues.length - 1);
             const canMakeLeader = canManage && m.member_type === "agent" && !leader && !isArchived(m);
             const canRemove = canManage && !leader;
-            const hasMenu = m.member_type === "agent" || canMakeLeader || canRemove;
+            const canEditEnv = canManageMemberEnv(m);
+            const hasMenu = m.member_type === "agent" || canMakeLeader || canRemove || canEditEnv;
             return (
               <div key={m.id} className="group/member flex min-h-11 items-center gap-3 px-3 py-1.5 text-body">
                 <ActorAvatar
@@ -733,6 +783,12 @@ function SquadMembersSection({
                         <DropdownMenuItem onClick={() => push(p.agentDetail(m.member_id))}>
                           <Bot className="size-3.5" />
                           {t(($) => $.members_tab.view_agent_tooltip)}
+                        </DropdownMenuItem>
+                      )}
+                      {canEditEnv && (
+                        <DropdownMenuItem onClick={() => onEditMemberEnv(m)}>
+                          <KeyRound className="size-3.5" />
+                          {t(($) => $.members_tab.member_env_tooltip)}
                         </DropdownMenuItem>
                       )}
                       {canMakeLeader && (

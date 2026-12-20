@@ -109,6 +109,7 @@ import type {
   SkillVersion,
   SkillVersionSummary,
   CreateSkillRequest,
+  UpdateSquadMemberEnvRequest,
   UpdateSkillRequest,
   SetAgentSkillsRequest,
   SetAgentRuntimeSkillEnabledRequest,
@@ -297,6 +298,7 @@ import type {
   RedeemTelegramBindingTokenResponse,
   Squad,
   SquadMember,
+  SquadMemberEnvResponse,
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
   SquadHandoffMode,
@@ -402,6 +404,7 @@ import {
   EMPTY_SEARCH_PROJECTS_RESPONSE,
   EMPTY_SQUAD,
   EMPTY_SQUAD_LIST,
+  EMPTY_SQUAD_MEMBER_LIST,
   EMPTY_SQUAD_MEMBER_STATUS_LIST,
   EMPTY_TIMELINE_ENTRIES,
   EMPTY_USER,
@@ -466,6 +469,8 @@ import {
   SearchIndexChangesSchema,
   SquadSchema,
   SquadListSchema,
+  SquadMemberEnvSchema,
+  SquadMemberListSchema,
   SquadMemberStatusListResponseSchema,
   SquadBriefsResponseSchema,
   EMPTY_SQUAD_BRIEFS,
@@ -930,6 +935,24 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
     if (skill.id) return skill;
   }
   throw new Error(result.reason || "Import failed");
+}
+
+// A squad member env body that is not a string map must fail the call rather
+// than read as an empty map: an empty editor would let the next Save wipe the
+// stored values. The response is validated with redactPayload, so a
+// structural failure logs the endpoint, the field names and the issue types —
+// never the body.
+function requireSquadMemberEnv(raw: unknown, endpoint: string): SquadMemberEnvResponse {
+  const env = parseWithFallback<SquadMemberEnvResponse | null>(
+    raw,
+    SquadMemberEnvSchema,
+    null,
+    { endpoint, redactPayload: true },
+  );
+  if (!env) {
+    throw new Error(`${endpoint} returned a malformed env response`);
+  }
+  return env;
 }
 
 /**
@@ -6129,7 +6152,34 @@ export class ApiClient {
   }
 
   async listSquadMembers(squadId: string): Promise<SquadMember[]> {
-    return this.fetch(`/api/squads/${squadId}/members`);
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/members`);
+    return parseWithFallback(raw, SquadMemberListSchema, EMPTY_SQUAD_MEMBER_LIST, {
+      endpoint: "GET /api/squads/:id/members",
+    }) as SquadMember[];
+  }
+
+  // Per-member env — the squad analogue of getAgentEnv / updateAgentEnv.
+  // Admits a human who manages both the squad and the agent's env; agent
+  // actors get a 403. Every reveal and write is audited server-side.
+  async getSquadMemberEnv(squadId: string, memberId: string): Promise<SquadMemberEnvResponse> {
+    const endpoint = "GET /api/squads/:id/members/:memberId/env";
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/members/${memberId}/env`);
+    return requireSquadMemberEnv(raw, endpoint);
+  }
+
+  // Replaces a member's custom_env wholesale. Values equal to "****" are
+  // preserved server-side, exactly like PUT /api/agents/:id/env.
+  async updateSquadMemberEnv(
+    squadId: string,
+    memberId: string,
+    data: UpdateSquadMemberEnvRequest,
+  ): Promise<SquadMemberEnvResponse> {
+    const endpoint = "PUT /api/squads/:id/members/:memberId/env";
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/members/${memberId}/env`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+    return requireSquadMemberEnv(raw, endpoint);
   }
 
   async addSquadMember(squadId: string, data: { member_type: string; member_id: string; role?: string }): Promise<SquadMember> {

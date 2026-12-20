@@ -2434,7 +2434,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			overrides, err := h.storedQoderOverrides(existing)
+			overrides, err := h.storedQoderOverrides(r.Context(), existing)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to read agent settings")
 				return

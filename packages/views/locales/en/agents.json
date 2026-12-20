@@ -532,6 +532,7 @@
       "hide_value_aria": "Hide value",
       "remove_aria": "Remove variable",
       "duplicate_keys_toast": "Duplicate environment variable keys",
+       "masked_new_key_hint": "A renamed variable needs a new value — stored values are never shown.",
       "saved_toast": "Environment variables saved",
       "save_failed_toast": "Failed to save environment variables",
       "not_revealed_title_one": "{{count}} variable configured",
@@ -539,6 +540,8 @@
       "not_revealed_empty": "No environment variables configured.",
       "not_revealed_hint": "Values stay masked until you reveal them. Every reveal and edit is recorded in the workspace audit log.",
       "reveal_action": "Reveal & edit",
+      "masked_edit_action": "Edit variables",
+      "masked_loading": "Loading...",
       "revealing": "Revealing...",
       "reveal_failed_toast": "Failed to load env values",
       "empty_editable": "No environment variables configured."

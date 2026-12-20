@@ -134,8 +134,14 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = @workspace_id
       AND t.status = 'running'
       AND (
-          sqlc.narg('required_leader_squad_id')::uuid IS NULL
-          OR (t.is_leader_task AND t.squad_id = sqlc.narg('required_leader_squad_id')::uuid)
+          (sqlc.narg('required_leader_squad_id')::uuid IS NULL
+           AND sqlc.narg('required_member_squad_id')::uuid IS NULL)
+          OR (sqlc.narg('required_leader_squad_id')::uuid IS NOT NULL
+              AND t.is_leader_task
+              AND t.squad_id = sqlc.narg('required_leader_squad_id')::uuid)
+          OR (sqlc.narg('required_member_squad_id')::uuid IS NOT NULL
+              AND NOT t.is_leader_task
+              AND t.squad_id = sqlc.narg('required_member_squad_id')::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
       AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
