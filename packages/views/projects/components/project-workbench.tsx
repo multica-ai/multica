@@ -278,14 +278,6 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
     [allIssues, projectIssues, selectedIssueId],
   );
 
-  const clientSearchFilter = useMemo(() => {
-    const q = issueSearch.trim().toLowerCase();
-    if (!q) return undefined;
-    return (issue: Issue) =>
-      issue.identifier.toLowerCase().includes(q) ||
-      issue.title.toLowerCase().includes(q);
-  }, [issueSearch]);
-
   const peekActions = useMemo<IssuePeekActions>(
     () => ({
       open: (issueId) => {
@@ -586,10 +578,9 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               modes={["list"]}
               createDefaults={{ project_id: project.id }}
               allowCreate={!isArchived}
+              search={issueSearch}
               compact
               externalPeekHost
-              clientFilter={clientSearchFilter}
-              showClientEmpty={() => Boolean(issueSearch.trim())}
               renderHeader={renderIssuesHeader}
               renderEmpty={renderIssuesEmpty}
               batchToolbar="list"

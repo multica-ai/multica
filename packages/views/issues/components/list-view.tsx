@@ -395,16 +395,36 @@ function ListViewImpl({
     [restoreScrollRef],
   );
 
+  const renderedStatuses = useMemo(
+    () =>
+      compact
+        ? visibleStatuses.filter((status) => {
+            const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
+            const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
+            // Collapsed list branches intentionally skip row fetches (`ids` is
+            // empty), while server facets keep `page.total` authoritative.
+            return page.total > 0 || ids.length > 0 || page.isLoading || page.isError;
+          })
+        : visibleStatuses,
+    [compact, visibleStatuses, columns, statusPagination],
+  );
+
+  const expandedRenderedStatuses = useMemo(
+    () =>
+      renderedStatuses.filter((s) => !listCollapsedStatuses.includes(s)),
+    [renderedStatuses, listCollapsedStatuses],
+  );
+
   const content = (
     <>
       <Accordion
         multiple
         className="space-y-1"
-        value={expandedStatuses}
+        value={expandedRenderedStatuses}
         onValueChange={(value: string[]) => {
           if (isDraggingRef.current) return;
-          for (const status of visibleStatuses) {
-            const wasExpanded = expandedStatuses.includes(status);
+          for (const status of renderedStatuses) {
+            const wasExpanded = expandedRenderedStatuses.includes(status);
             const isExpanded = value.includes(status);
             if (wasExpanded !== isExpanded) {
               toggleListCollapsed(status as IssueStatus);
@@ -412,15 +432,8 @@ function ListViewImpl({
           }
         }}
       >
-        {visibleStatuses
-          .filter((status) => {
-            if (!compact) return true;
-            const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
-            const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
-            return ids.length > 0 || page.isLoading || page.isError;
-          })
-          .map((status) => {
-            const isExpanded = expandedStatuses.includes(status);
+        {renderedStatuses.map((status) => {
+            const isExpanded = expandedRenderedStatuses.includes(status);
             return (
               <StatusAccordionItem
                 key={status}
