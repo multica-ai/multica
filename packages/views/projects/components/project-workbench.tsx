@@ -50,6 +50,7 @@ import {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
+import { sameFilterMeaning } from "@multica/core/issue-views/definition";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import type { Issue, Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
@@ -115,7 +116,7 @@ function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
   });
 }
 
-function extractFilterSnapshot(state: IssueViewState): FilterSnapshot {
+function extractFilterSnapshot(state: IssueViewState) {
   return {
     assigneeTypeFilter: state.assigneeTypeFilter,
     statusFilters: [...state.statusFilters],
@@ -136,7 +137,7 @@ function extractFilterSnapshot(state: IssueViewState): FilterSnapshot {
     agentIdleFilter: state.agentIdleFilter,
     unreadFilter: state.unreadFilter,
     dateFilter: state.dateFilter,
-  };
+  } satisfies FilterSnapshot;
 }
 
 interface ProjectWorkbenchProps {
@@ -299,12 +300,30 @@ export function ProjectWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
+  // A breakdown is a temporary query until the user edits it. Subscribe to
+  // the visible store only, so copying filters during resize/restore and
+  // changing the layout don't count as manual filter changes.
+  useEffect(() => {
+    const active = expanded ? getIssueSurfaceViewStore(fullScopeKey) : workbenchIssueStore;
+    return active.subscribe((next, prev) => {
+      if (previousQuery.current && !sameFilterMeaning(extractFilterSnapshot(prev), extractFilterSnapshot(next))) {
+        previousQuery.current = null;
+      }
+    });
+  }, [expanded, fullScopeKey, workbenchIssueStore]);
+
+  const changeSearch = useCallback((value: string) => {
+    previousQuery.current = null;
+    setIssueSearch(value);
+  }, []);
+
   const handleSelectTab = useCallback(
     (tab: WorkbenchRightTab) => {
       if (tab === "overview" && previousQuery.current) {
-        setIssueSearch(previousQuery.current.search);
-        workbenchIssueStore.setState(previousQuery.current.filters);
+        const { search, filters } = previousQuery.current;
         previousQuery.current = null;
+        setIssueSearch(search);
+        workbenchIssueStore.setState(filters);
       }
       setAnchor(null);
       setRightTab(tab);
@@ -358,7 +377,7 @@ export function ProjectWorkbench({
   const handleBreakdownFilter = useCallback(
     (filter: BreakdownFilter) => {
       const state = workbenchIssueStore.getState();
-      previousQuery.current = { search: issueSearch, filters: extractFilterSnapshot(state) };
+      const previous = { search: issueSearch, filters: extractFilterSnapshot(state) };
       setIssueSearch("");
       state.clearFilters();
       if (filter.kind === "assignee") {
@@ -368,6 +387,7 @@ export function ProjectWorkbench({
       } else {
         workbenchIssueStore.setState({ labelFilters: [filter.id] });
       }
+      previousQuery.current = previous;
       handleSelectTab("issues");
     },
     [handleSelectTab, issueSearch, workbenchIssueStore],
@@ -467,11 +487,11 @@ export function ProjectWorkbench({
     (context: IssueSurfaceRenderContext) => (
       <WorkbenchIssuesToolbar
         search={issueSearch}
-        onSearchChange={setIssueSearch}
+        onSearchChange={changeSearch}
         context={context}
       />
     ),
-    [issueSearch],
+    [changeSearch, issueSearch],
   );
 
   const renderIssuesEmpty = useCallback(
@@ -540,7 +560,7 @@ export function ProjectWorkbench({
         <button
           type="button"
           aria-label={t(($) => $.workbench.clear_search)}
-          onClick={() => setIssueSearch("")}
+          onClick={() => changeSearch("")}
           className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground cursor-pointer"
         >
           <X className="size-3" />
