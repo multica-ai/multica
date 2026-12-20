@@ -135,4 +135,41 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
     expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: statusWakeup, note: "clear", triggered_by_type: "member", triggered_by_id: "u1" }), actor))
       .toBe("Jiayuan woke now · When this issue's status changes");
   });
+
+  it("formats system wakeups (blockers_done and child_done) with exact outcomes across en, zh-Hans, and zh-Hant", async () => {
+    const actor = (_t: string | null | undefined, id: string | null | undefined) =>
+      id === "a1" ? "Lambda" : id === "u1" ? "Jiayuan" : "";
+
+    await i18n.changeLanguage("zh-Hans");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "agent", target_id: "a1", outcome: "woke" }), actor))
+      .toBe("等待的任务已结束，唤醒了 Lambda");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified" }), actor))
+      .toBe("等待的任务已结束，已通知 Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", outcome: "none" }), actor))
+      .toBe("等待的任务已结束");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "member", target_id: "u1", outcome: "notified" }), actor))
+      .toBe("第 1 阶段的 2 个子任务已全部结束，已通知 Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, outcome: "none" }), actor))
+      .toBe("子任务已结束");
+    expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: { id: "w-blk", kind: "event", condition: { type: "blockers_done" } }, note: "ok" }), actor))
+      .toBe("当等待的任务结束时");
+
+    await i18n.changeLanguage("zh-Hant");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified" }), actor))
+      .toBe("等待的任務已結束，已通知 Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", stage: 2, total: 1, outcome: "none" }), actor))
+      .toBe("第 2 階段的子任務已結束");
+
+    await i18n.changeLanguage("en");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "agent", target_id: "a1", outcome: "woke" }), actor))
+      .toBe("Waiting tasks ended · woke Lambda");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified" }), actor))
+      .toBe("Waiting tasks ended · notified Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", outcome: "none" }), actor))
+      .toBe("Waiting tasks ended");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a1", outcome: "merged" }), actor))
+      .toBe("All 3 sub-issues finished · joined Lambda's waiting run");
+    expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: { id: "w-blk", kind: "event", condition: { type: "blockers_done" } }, note: "ok" }), actor))
+      .toBe("When waiting tasks end");
+  });
 });

@@ -2,7 +2,7 @@ import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegate
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { groupTimelineWithProcess } from "../utils/process-timeline";
 import { activityLabels } from "./activity-text";
-import { buildCommentRunView, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
+import { buildCommentRunView, commentRunOutput, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
 function wakeupRuleId(entry: TimelineEntry): string | undefined {
@@ -40,6 +40,10 @@ function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boo
 // A silent check-in already replaces the run's trigger announcement on the
 // timeline with a single quiet note carrying the rule chip. Keep merged or
 // acknowledged trigger records, and keep triggers whose run did not check in.
+function isQuietCompletedRun(run: CommentRun): boolean {
+  return run.task.status === "completed" && !run.hasReply && !commentRunOutput(run.task);
+}
+
 function isSupersededWakeupTrigger(
   entry: TimelineEntry,
   checkinRuleByTaskId: Map<string, string | undefined>,
@@ -178,15 +182,22 @@ function buildIndex(
     "task_rerun",
     "task_reassigned",
   ]);
-  // A wakeup check-in replaces its run's quiet-run row and preceding
-  // wakeup_triggered row ONLY once that run has actually completed silently
-  // (no comment/reply, not still running, not failed/cancelled). While running
-  // or if the run later fails or comments, wakeup_triggered stays visible.
-  // For manual "Wake now" triggers, carry the operator onto the check-in row
-  // so who triggered it stays visible on the same line (MUL-11181, MUL-11617).
-  const quietCompletedTaskIds = new Set(
-    standaloneRuns.filter(isQuietRun).map((run) => run.task.id),
-  );
+  // A wakeup check-in replaces its run's quiet-run row (whether standalone or
+  // anchored to a --parent thread) and preceding wakeup_triggered row ONLY once
+  // that run has actually completed silently (no comment/reply, not still
+  // running, not failed/cancelled). While running or if the run later fails or
+  // comments, wakeup_triggered stays visible. For manual "Wake now" triggers,
+  // carry the operator onto the check-in row so who triggered it stays visible
+  // on the same line (MUL-11181, MUL-11617).
+  const quietCompletedTaskIds = new Set<string>();
+  for (const run of standaloneRuns) {
+    if (isQuietRun(run)) quietCompletedTaskIds.add(run.task.id);
+  }
+  for (const runs of commentRuns.values()) {
+    for (const run of runs) {
+      if (isQuietCompletedRun(run)) quietCompletedTaskIds.add(run.task.id);
+    }
+  }
   const checkinRuleByTaskId = new Map<string, string | undefined>();
   for (const entry of topLevel) {
     if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
@@ -233,6 +244,21 @@ function buildIndex(
   const visibleStandaloneRuns = checkinRuleByTaskId.size > 0
     ? standaloneRuns.filter((run) => !(isQuietRun(run) && checkinRuleByTaskId.has(run.task.id)))
     : standaloneRuns;
+  let visibleCommentRuns = commentRuns;
+  if (checkinRuleByTaskId.size > 0 && commentRuns.size > 0) {
+    let changedCommentRuns = false;
+    const nextCommentRuns = new Map<string, CommentRun[]>();
+    for (const [anchorId, runs] of commentRuns) {
+      const filtered = runs.filter((run) => !(isQuietCompletedRun(run) && checkinRuleByTaskId.has(run.task.id)));
+      if (filtered.length !== runs.length) {
+        changedCommentRuns = true;
+        if (filtered.length > 0) nextCommentRuns.set(anchorId, filtered);
+      } else {
+        nextCommentRuns.set(anchorId, runs);
+      }
+    }
+    if (changedCommentRuns) visibleCommentRuns = nextCommentRuns;
+  }
 
   // Unanchored runs keep their enqueue-time slot while working, then use
   // the published reply's time or the run's end time.
@@ -277,5 +303,5 @@ function buildIndex(
   }
 
   const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
-  return { normalizedTimeline, commentRuns, earlierLogs, displayTimeline, timelineView };
+  return { normalizedTimeline, commentRuns: visibleCommentRuns, earlierLogs, displayTimeline, timelineView };
 }

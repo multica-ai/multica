@@ -374,4 +374,65 @@ describe("issueTimelineIndex", () => {
       expect(second.kind === "activity" && second.entry.coalesced_count).toBeUndefined();
     }
   });
+
+  it("deduplicates --parent thread-bound continuous wakeup runs once checked in quietly while keeping the parent comment", () => {
+    const timeline: TimelineEntry[] = [
+      {
+        id: "c-parent",
+        type: "comment",
+        actor_type: "member",
+        actor_id: "member-1",
+        content: "Track column changes in this thread",
+        created_at: "2026-09-07T00:00:00Z",
+      },
+      activity("trig-thread", "wakeup_triggered", "2026-09-07T00:01:00Z", {
+        task_id: "t-thread-quiet",
+        events: ["issue.status_changed"],
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-thread", "wakeup_checkin", "2026-09-07T00:01:10Z", {
+        task_id: "t-thread-quiet",
+        note: "No criteria on this column",
+        wakeup: { id: "rule-status" },
+      }),
+      // A second --parent run that is still running must stay visible in the thread and keep wakeup_triggered.
+      activity("trig-thread-active", "wakeup_triggered", "2026-09-07T00:05:00Z", {
+        task_id: "t-thread-running",
+        events: ["issue.status_changed"],
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-thread-active", "wakeup_checkin", "2026-09-07T00:05:05Z", {
+        task_id: "t-thread-running",
+        note: "Still finishing",
+        wakeup: { id: "rule-status" },
+      }),
+    ];
+    const tasks = [
+      completedTask("t-thread-quiet", "2026-09-07T00:01:15Z", {
+        trigger_comment_id: "c-parent",
+        delivered_comment_ids: ["c-parent"],
+      }),
+      completedTask("t-thread-running", "2026-09-07T00:05:05Z", {
+        status: "running",
+        completed_at: null,
+        trigger_comment_id: "c-parent",
+        delivered_comment_ids: ["c-parent"],
+      }),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    // Parent comment remains in the timeline; only the still-running thread run remains attached to it.
+    const parentRuns = index.commentRuns.get("c-parent") ?? [];
+    expect(parentRuns.map((r) => r.task.id)).toEqual(["t-thread-running"]);
+
+    const activityIds = index.timelineView.groups.flatMap((g) =>
+      g.type === "activities"
+        ? g.events.filter((e) => e.kind === "activity").map((e) => e.entry.id)
+        : [],
+    );
+    expect(activityIds).not.toContain("trig-thread");
+    expect(activityIds).toContain("chk-thread");
+    expect(activityIds).toContain("trig-thread-active");
+    expect(activityIds).toContain("chk-thread-active");
+  });
 });

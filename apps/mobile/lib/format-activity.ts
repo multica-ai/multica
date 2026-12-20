@@ -272,6 +272,36 @@ export function formatActivity(
     }
     case "wakeup_triggered": {
       const raw = (entry.details ?? {}) as WakeupActivityDetails;
+      if (raw.rule === "child_done" || raw.rule === "blockers_done") {
+        const count = raw.total ?? 1;
+        const closed =
+          raw.rule === "blockers_done"
+            ? t("issues:activity.wakeup_blockers_done")
+            : raw.stage
+              ? count === 1
+                ? t("issues:activity.wakeup_child_done_stage_single", { stage: raw.stage })
+                : t("issues:activity.wakeup_child_done_stage", { stage: raw.stage, count })
+              : count === 1
+                ? t("issues:activity.wakeup_child_done_all_single")
+                : t("issues:activity.wakeup_child_done_all", { count });
+        const name =
+          raw.target_type && raw.target_id
+            ? resolveActorName(raw.target_type, raw.target_id)
+            : t("issues:activity.wakeup_assignee");
+        const outcome = raw.outcome ?? (raw.target_type ? "woke" : "none");
+        switch (outcome) {
+          case "woke":
+            return `${closed}${String(t("issues:activity.wakeup_child_done_woke", { name }))}`;
+          case "notified":
+            return `${closed}${String(t("issues:activity.wakeup_child_done_notified", { name }))}`;
+          case "merged":
+            return `${closed}${String(t("issues:activity.wakeup_child_done_merged", { name }))}`;
+          case "acknowledged":
+            return `${closed}${String(t("issues:activity.wakeup_child_done_acknowledged", { name }))}`;
+          default:
+            return String(closed);
+        }
+      }
       const preview = wakeupPreviewOf(entry);
       const condition = preview
         ? formatWakeupTrigger(preview, resolveActorName, resolveStatusLabel)
@@ -360,6 +390,8 @@ interface StoredWakeupPreview {
 interface WakeupActivityDetails {
   wakeup?: StoredWakeupPreview;
   rule?: string;
+  stage?: number;
+  total?: number;
   target_type?: string;
   target_id?: string;
   outcome?: string;
@@ -436,8 +468,11 @@ function formatWakeupTrigger(
       if (c.field === "label") return t("issues:activity.wakeup_cond_label_value");
       if (c.field === "property") return t("issues:activity.wakeup_cond_property_value");
     }
-    if (c.type === "children_done" || c.type === "blockers_done") {
+    if (c.type === "children_done") {
       return t("issues:activity.wakeup_cond_children_done");
+    }
+    if (c.type === "blockers_done") {
+      return t("issues:activity.wakeup_cond_blockers_done");
     }
     if (c.type === "pull_request") return t("issues:activity.wakeup_cond_pr");
     if (c.type === "other_issue") {

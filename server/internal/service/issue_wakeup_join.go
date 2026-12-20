@@ -162,6 +162,11 @@ type joinedWakeup struct {
 	WakeupID string `json:"wakeup_id"`
 	Revision int64  `json:"wakeup_revision"`
 	Note     string `json:"note"`
+	// TaskID identifies the attempt that reserved this joined wakeup. On a
+	// reclaim of the same attempt, its reservation is re-validated against
+	// pending receipts; on a retry child (different task ID), the failed parent
+	// already consumed the joined rule's receipts, so the entry is preserved.
+	TaskID string `json:"task_id,omitempty"`
 }
 
 // JoinWaitingWakeups hands a run being claimed the inputs of the wakeup rules
@@ -184,9 +189,24 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if err != nil || (len(candidates) == 0 && len(stored.Joined) == 0) {
 		return task.Context, err
 	}
+	taskIDStr := util.UUIDToString(task.ID)
+	isRetryTask := task.RetryOfTaskID.Valid || task.ParentTaskID.Valid
+	isInherited := func(entry joinedWakeup) bool {
+		if entry.TaskID != "" {
+			return entry.TaskID != taskIDStr
+		}
+		return isRetryTask
+	}
+	inherited := make([]joinedWakeup, 0, len(stored.Joined))
 	previous := map[pgtype.UUID]joinedWakeup{}
 	var rules []pgtype.UUID
 	for _, entry := range stored.Joined {
+		if isInherited(entry) {
+			// Already consumed by a failed parent attempt: preserve unconditionally
+			// across retry claims even if the once rule is now disabled or deleted.
+			inherited = append(inherited, entry)
+			continue
+		}
 		if id, err := util.ParseUUID(entry.WakeupID); err == nil {
 			previous[id] = entry
 			rules = append(rules, id)
@@ -196,6 +216,9 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		if _, ok := previous[id]; !ok {
 			rules = append(rules, id)
 		}
+	}
+	if len(rules) == 0 {
+		return task.Context, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -216,8 +239,9 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	if err != nil {
 		return task.Context, err
 	}
-	changed := len(previous) != len(stored.Joined)
-	joined := make([]joinedWakeup, 0, len(rules))
+	changed := len(inherited)+len(previous) != len(stored.Joined)
+	joined := make([]joinedWakeup, 0, len(inherited)+len(rules))
+	joined = append(joined, inherited...)
 	chain := stored.Chain
 	for _, id := range rules {
 		prev, had := previous[id]
@@ -344,7 +368,7 @@ func (s *IssueWakeupService) reserveForRun(ctx context.Context, q *db.Queries, i
 			return nil, nil, err
 		}
 	}
-	return &joinedWakeup{WakeupID: util.UUIDToString(w.ID), Revision: w.Revision, Note: joinedWakeupNote(w, instruction, receipts)}, chain, nil
+	return &joinedWakeup{WakeupID: util.UUIDToString(w.ID), Revision: w.Revision, Note: joinedWakeupNote(w, instruction, receipts), TaskID: util.UUIDToString(task.ID)}, chain, nil
 }
 
 // mayJoin reports whether the run is one the rule's own run would be: the

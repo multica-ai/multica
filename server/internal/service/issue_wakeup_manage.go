@@ -200,10 +200,11 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 		return ErrWakeupForbidden
 	}
 	var taskCtx struct {
-		WakeupID       string         `json:"wakeup_id"`
-		WakeupRevision int64          `json:"wakeup_revision"`
-		Evidence       wakeupEvidence `json:"wakeup_evidence"`
-		Joined         []joinedWakeup `json:"wakeup_joined"`
+		WakeupID            string         `json:"wakeup_id"`
+		WakeupRevision      int64          `json:"wakeup_revision"`
+		Evidence            wakeupEvidence `json:"wakeup_evidence"`
+		Joined              []joinedWakeup `json:"wakeup_joined"`
+		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
 	}
 	_ = json.Unmarshal(rawContext, &taskCtx)
 	if taskIssue != issueID || taskCtx.WakeupID != util.UUIDToString(id) || util.UUIDToString(taskAgent) != agentID {
@@ -227,6 +228,9 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	}
 	if len(taskCtx.Joined) > 0 {
 		return fmt.Errorf("%w: another wakeup joined this run; post a comment instead", ErrWakeupInput)
+	}
+	if taskCtx.SupplementInherited {
+		return fmt.Errorf("%w: a comment was appended to an earlier attempt of this run; post a comment instead", ErrWakeupInput)
 	}
 	hasSupplement, err := q.TaskHasSupplement(ctx, taskID)
 	if err != nil {
@@ -292,13 +296,14 @@ func HasWakeupCheckin(task db.AgentTaskQueue) bool {
 			Note   string `json:"note"`
 			TaskID string `json:"task_id"`
 		} `json:"wakeup_checkin"`
-		Evidence wakeupEvidence `json:"wakeup_evidence"`
-		Joined   []joinedWakeup `json:"wakeup_joined"`
+		Evidence            wakeupEvidence `json:"wakeup_evidence"`
+		Joined              []joinedWakeup `json:"wakeup_joined"`
+		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
 	}
 	if json.Unmarshal(task.Context, &ctx) != nil || ctx.WakeupID == "" || ctx.Checkin == nil {
 		return false
 	}
-	if len(ctx.Joined) > 0 || wakeupEvidenceForbidsCheckin(ctx.Evidence) {
+	if len(ctx.Joined) > 0 || ctx.SupplementInherited || wakeupEvidenceForbidsCheckin(ctx.Evidence) {
 		return false
 	}
 	if ctx.Checkin.TaskID != "" && ctx.Checkin.TaskID != util.UUIDToString(task.ID) {

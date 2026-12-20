@@ -156,20 +156,37 @@ func wakeupNoteHeader(w db.IssueWakeup, allowCheckin bool) string {
 }
 
 // EffectiveWakeupHandoffNote removes the primary wakeup's check-in offer when
-// another wakeup joined this run at claim time, so the [WAKEUP] block and the
-// [WAKEUP — joined this run] block never contradict each other.
+// another wakeup joined this run at claim time or when a follow-up comment was
+// appended to an earlier attempt of this retry chain, so the [WAKEUP] block
+// never offers a check-in that the server will refuse.
 func EffectiveWakeupHandoffNote(handoffNote string, taskContext []byte) string {
 	if handoffNote == "" || len(taskContext) == 0 {
 		return handoffNote
 	}
 	var stored struct {
-		WakeupID string         `json:"wakeup_id"`
-		Joined   []joinedWakeup `json:"wakeup_joined"`
+		WakeupID            string         `json:"wakeup_id"`
+		Joined              []joinedWakeup `json:"wakeup_joined"`
+		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
 	}
-	if json.Unmarshal(taskContext, &stored) != nil || stored.WakeupID == "" || len(stored.Joined) == 0 {
+	if json.Unmarshal(taskContext, &stored) != nil || stored.WakeupID == "" {
 		return handoffNote
 	}
-	return stripWakeupCheckinOffer(handoffNote)
+	if len(stored.Joined) == 0 && !stored.SupplementInherited {
+		return handoffNote
+	}
+	out := stripWakeupCheckinOffer(handoffNote)
+	if stored.SupplementInherited {
+		const notice = "A follow-up comment was appended to an earlier attempt of this run. Read the latest comments and post a comment replying to it rather than ending with a check-in.\n"
+		if !strings.Contains(out, notice) {
+			const factsMarker = "Trigger facts (read current state before deciding what to do):\n"
+			if idx := strings.LastIndex(out, factsMarker); idx >= 0 {
+				out = out[:idx] + notice + out[idx:]
+			} else {
+				out += "\n" + notice
+			}
+		}
+	}
+	return out
 }
 
 func stripWakeupCheckinOffer(handoffNote string) string {
