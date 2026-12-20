@@ -357,5 +357,26 @@
     "toast_completed": "« {{name}} » est terminé",
     "notice": "Ce projet est archivé. Il n'apparaît plus dans les listes ni les sélecteurs de projets et n'accepte plus de nouvelles tâches ; ses tâches restent consultables et modifiables.",
     "prop_label": "Archivé"
+  },
+  "workbench": {
+    "issues_search_placeholder": "Rechercher un identifiant ou un titre...",
+    "clear_search": "Effacer la recherche",
+    "filter": "Filtrer",
+    "lead_switched": "Lead Agent changé",
+    "lead_switch_failed": "Impossible de changer le Lead Agent",
+    "tabs_aria": "Onglets de l'espace projet",
+    "open_full_page": "Ouvrir en pleine page",
+    "tab_overview": "Aperçu",
+    "tab_issues": "Tâches",
+    "new_issue": "Nouvelle tâche",
+    "issues_empty_filtered_title": "Aucune tâche correspondante",
+    "issues_empty_filtered_hint": "Essayez un autre mot-clé ou effacez les filtres actifs.",
+    "issues_empty_title": "Rien à suivre pour le moment",
+    "issues_empty_hint": "Indiquez au Lead Agent sur quoi travailler, ou cliquez sur Nouvelle tâche ci-dessus.",
+    "overview_conflict": "L'aperçu a été mis à jour ailleurs (v{{revision}}). Rechargez pour éviter d'écraser ces modifications.",
+    "overview_dismiss": "Ignorer",
+    "overview_reload": "Recharger",
+    "overview_placeholder": "Rédigez les objectifs, décisions et le contexte durable de ce projet...",
+    "overview_synced_footer": "v{{revision}} · Synchronisé automatiquement avec chaque tâche déléguée"
   }
 }

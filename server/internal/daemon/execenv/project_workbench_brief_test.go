@@ -19,7 +19,8 @@ func TestWriteWorkflowChatIncludesProjectLeadContractOnlyForProjectMainChat(t *t
 		"Project Lead Agent Contract",
 		"multica project edit-description",
 		"mention://issue/",
-		"multica chat wakeup checkin",
+		"multica chat wakeup create",
+		"multica project checkin-silent",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("project main chat brief missing %q:\n%s", want, got)

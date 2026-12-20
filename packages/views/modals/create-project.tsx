@@ -935,7 +935,7 @@ export function CreateProjectModal({
                 <ContentEditor
                   ref={descEditorRef}
                   defaultValue={draft.description}
-                  placeholder="Add goal or initial context (optional)..."
+                  placeholder={t(($) => $.create_project.goal_placeholder)}
                   onUpdate={(md) => setDraft({ description: md })}
                   debounceMs={500}
                   className="min-h-[56px] max-h-[120px] overflow-y-auto text-body"
@@ -948,9 +948,11 @@ export function CreateProjectModal({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="size-3.5 text-muted-foreground" />
-                  <span className="text-caption font-medium text-foreground">Lead Agent</span>
+                  <span className="text-caption font-medium text-foreground">
+                    {t(($) => $.create_project.lead_agent_label)}
+                  </span>
                   <span className="text-caption text-faint-foreground">
-                    · 1:1 project chat &amp; issue coordination
+                    {t(($) => $.create_project.lead_agent_hint)}
                   </span>
                 </div>
                 {leadAgentId && (
@@ -963,7 +965,7 @@ export function CreateProjectModal({
                     }}
                     className="text-caption text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
                   >
-                    Skip
+                    {t(($) => $.create_project.skip)}
                   </button>
                 )}
               </div>
@@ -975,7 +977,7 @@ export function CreateProjectModal({
                     type="text"
                     value={leadAgentSearch}
                     onChange={(e) => setLeadAgentSearch(e.target.value)}
-                    placeholder="Filter agents..."
+                    placeholder={t(($) => $.create_project.filter_agents_placeholder)}
                     className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-2.5 text-caption text-foreground placeholder:text-faint-foreground focus:border-foreground/25 focus:outline-none"
                   />
                 </div>
@@ -983,7 +985,7 @@ export function CreateProjectModal({
 
               {workbenchAgents.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border px-3 py-3 text-caption text-muted-foreground">
-                  No agents available yet. You can assign a Lead Agent later from the project header.
+                  {t(($) => $.create_project.no_agents_available)}
                 </div>
               ) : filteredWorkbenchAgents.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-caption text-muted-foreground">
@@ -993,6 +995,9 @@ export function CreateProjectModal({
                 <div className="grid max-h-[212px] grid-cols-2 gap-2 overflow-y-auto pr-0.5">
                   {filteredWorkbenchAgents.map(({ agent, isOnline, providerLabel }) => {
                     const selected = leadAgentId === agent.id;
+                    const statusLabel = isOnline
+                      ? t(($) => $.create_project.agent_online)
+                      : t(($) => $.create_project.agent_offline);
                     return (
                       <button
                         key={agent.id}
@@ -1023,11 +1028,7 @@ export function CreateProjectModal({
                               )}
                             />
                             <span className="truncate">
-                              {providerLabel
-                                ? `${providerLabel} · ${isOnline ? "Online" : "Offline"}`
-                                : isOnline
-                                  ? "Online"
-                                  : "Offline"}
+                              {providerLabel ? `${providerLabel} · ${statusLabel}` : statusLabel}
                             </span>
                           </div>
                         </div>
@@ -1157,11 +1158,12 @@ export function CreateProjectModal({
                 <>
                   <ActorAvatar actorType="agent" actorId={selectedLeadAgent.id} size="xs" showStatusDot />
                   <span className="truncate">
-                    Opens with <span className="font-medium text-foreground">{selectedLeadAgent.name}</span>
+                    {t(($) => $.create_project.opens_with_agent)}{" "}
+                    <span className="font-medium text-foreground">{selectedLeadAgent.name}</span>
                   </span>
                 </>
               ) : (
-                <span>Classic project (no Lead Agent)</span>
+                <span>{t(($) => $.create_project.classic_project_note)}</span>
               )}
             </div>
 

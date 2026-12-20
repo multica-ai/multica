@@ -357,5 +357,26 @@
     "toast_completed": "\"{{name}}\" foi concluído",
     "notice": "Este projeto está arquivado. Ele fica oculto nas listas e seletores de projetos e não aceita novas tarefas; suas tarefas continuam visíveis e editáveis.",
     "prop_label": "Arquivado"
+  },
+  "workbench": {
+    "issues_search_placeholder": "Buscar identificador ou título...",
+    "clear_search": "Limpar busca",
+    "filter": "Filtrar",
+    "lead_switched": "Lead Agent alterado",
+    "lead_switch_failed": "Falha ao alterar o Lead Agent",
+    "tabs_aria": "Abas do espaço do projeto",
+    "open_full_page": "Abrir página completa",
+    "tab_overview": "Visão geral",
+    "tab_issues": "Tarefas",
+    "new_issue": "Nova tarefa",
+    "issues_empty_filtered_title": "Nenhuma tarefa correspondente",
+    "issues_empty_filtered_hint": "Tente outra palavra-chave ou limpe os filtros ativos.",
+    "issues_empty_title": "Nada para acompanhar ainda",
+    "issues_empty_hint": "Diga ao Lead Agent no que quer trabalhar ou clique em Nova tarefa acima.",
+    "overview_conflict": "A visão geral foi atualizada em outro lugar (v{{revision}}). Recarregue para evitar sobrescrever essas alterações.",
+    "overview_dismiss": "Ignorar",
+    "overview_reload": "Recarregar",
+    "overview_placeholder": "Escreva objetivos, decisões e contexto duradouro para este projeto...",
+    "overview_synced_footer": "v{{revision}} · Sincronizado automaticamente com cada tarefa atribuída"
   }
 }

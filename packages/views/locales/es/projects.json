@@ -357,5 +357,26 @@
     "toast_completed": "«{{name}}» está completado",
     "notice": "Este proyecto está archivado. No aparece en las listas ni en los selectores de proyectos y no acepta tareas nuevas; sus tareas se pueden seguir viendo y editando.",
     "prop_label": "Archivado"
+  },
+  "workbench": {
+    "issues_search_placeholder": "Buscar identificador o título...",
+    "clear_search": "Limpiar búsqueda",
+    "filter": "Filtrar",
+    "lead_switched": "Lead Agent cambiado",
+    "lead_switch_failed": "No se pudo cambiar el Lead Agent",
+    "tabs_aria": "Pestañas del espacio de proyecto",
+    "open_full_page": "Abrir página completa",
+    "tab_overview": "Resumen",
+    "tab_issues": "Tareas",
+    "new_issue": "Nueva tarea",
+    "issues_empty_filtered_title": "No hay tareas coincidentes",
+    "issues_empty_filtered_hint": "Prueba con otra palabra clave o borra los filtros activos.",
+    "issues_empty_title": "Aún no hay nada que seguir",
+    "issues_empty_hint": "Dile al Lead Agent en qué quieres trabajar o haz clic en Nueva tarea arriba.",
+    "overview_conflict": "El resumen se actualizó en otro lugar (v{{revision}}). Recarga para evitar sobrescribir esos cambios.",
+    "overview_dismiss": "Descartar",
+    "overview_reload": "Recargar",
+    "overview_placeholder": "Escribe objetivos, decisiones y contexto duradero para este proyecto...",
+    "overview_synced_footer": "v{{revision}} · Sincronizado automáticamente con cada tarea asignada"
   }
 }

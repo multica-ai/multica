@@ -347,5 +347,26 @@
     "toast_completed": "“{{name}}” 프로젝트를 완료했습니다",
     "notice": "보관된 프로젝트입니다. 프로젝트 목록과 선택 메뉴에 표시되지 않고 새 태스크를 받지 않습니다. 기존 태스크는 계속 보고 편집할 수 있습니다.",
     "prop_label": "보관"
+  },
+  "workbench": {
+    "issues_search_placeholder": "ID 또는 제목 검색...",
+    "clear_search": "검색 지우기",
+    "filter": "필터",
+    "lead_switched": "Lead Agent가 변경되었습니다",
+    "lead_switch_failed": "Lead Agent를 변경하지 못했습니다",
+    "tabs_aria": "프로젝트 워크스페이스 탭",
+    "open_full_page": "전체 페이지로 열기",
+    "tab_overview": "개요",
+    "tab_issues": "이슈",
+    "new_issue": "새 이슈",
+    "issues_empty_filtered_title": "일치하는 이슈가 없습니다",
+    "issues_empty_filtered_hint": "다른 키워드를 입력하거나 활성 필터를 지워보세요.",
+    "issues_empty_title": "아직 추적할 항목이 없습니다",
+    "issues_empty_hint": "Lead Agent에게 진행할 작업을 말하거나 위에서 새 이슈를 클릭하세요.",
+    "overview_conflict": "개요가 다른 곳에서 업데이트되었습니다(v{{revision}}). 덮어쓰지 않도록 새로고침하세요.",
+    "overview_dismiss": "닫기",
+    "overview_reload": "새로고침",
+    "overview_placeholder": "이 프로젝트의 목표, 결정 사항 및 지속적인 맥락을 작성하세요...",
+    "overview_synced_footer": "v{{revision}} · 배정된 모든 이슈에 자동 동기화됨"
   }
 }

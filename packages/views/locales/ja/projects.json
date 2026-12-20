@@ -347,5 +347,26 @@
     "toast_completed": "「{{name}}」を完了にしました",
     "notice": "このプロジェクトはアーカイブ済みです。一覧や選択肢に表示されず、新しいタスクは作成できません。既存のタスクは閲覧・編集できます。",
     "prop_label": "アーカイブ"
+  },
+  "workbench": {
+    "issues_search_placeholder": "ID またはタイトルを検索...",
+    "clear_search": "検索をクリア",
+    "filter": "フィルター",
+    "lead_switched": "Lead Agent を切り替えました",
+    "lead_switch_failed": "Lead Agent の切り替えに失敗しました",
+    "tabs_aria": "プロジェクトワークスペースタブ",
+    "open_full_page": "フルページで開く",
+    "tab_overview": "概要",
+    "tab_issues": "課題",
+    "new_issue": "新しい課題",
+    "issues_empty_filtered_title": "一致する課題がありません",
+    "issues_empty_filtered_hint": "別のキーワードを試すか、フィルターをクリアしてください。",
+    "issues_empty_title": "まだ課題がありません",
+    "issues_empty_hint": "Lead Agent にやりたいことを伝えるか、上の「新しい課題」をクリックしてください。",
+    "overview_conflict": "概要が別の場所で更新されました（v{{revision}}）。上書きを防ぐため再読み込みしてください。",
+    "overview_dismiss": "閉じる",
+    "overview_reload": "再読み込み",
+    "overview_placeholder": "このプロジェクトの目標、決定事項、継続的なコンテキストを記入...",
+    "overview_synced_footer": "v{{revision}} · 割り当てられたすべての課題へ自動同期"
   }
 }

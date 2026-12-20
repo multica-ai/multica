@@ -377,5 +377,26 @@
     "toast_completed": "«{{name}}» завершён",
     "notice": "Проект в архиве: он скрыт из списков и выбора проектов и не принимает новые задачи; существующие задачи можно смотреть и редактировать.",
     "prop_label": "В архиве"
+  },
+  "workbench": {
+    "issues_search_placeholder": "Поиск по ID или названию...",
+    "clear_search": "Очистить поиск",
+    "filter": "Фильтр",
+    "lead_switched": "Lead Agent изменён",
+    "lead_switch_failed": "Не удалось сменить Lead Agent",
+    "tabs_aria": "Вкладки рабочего пространства проекта",
+    "open_full_page": "Открыть на всю страницу",
+    "tab_overview": "Обзор",
+    "tab_issues": "Задачи",
+    "new_issue": "Новая задача",
+    "issues_empty_filtered_title": "Подходящих задач нет",
+    "issues_empty_filtered_hint": "Попробуйте другое ключевое слово или сбросьте активные фильтры.",
+    "issues_empty_title": "Пока нет задач",
+    "issues_empty_hint": "Расскажите Lead Agent, над чем работать, или нажмите «Новая задача» выше.",
+    "overview_conflict": "Обзор обновлён в другом месте (v{{revision}}). Перезагрузите, чтобы не перезаписать изменения.",
+    "overview_dismiss": "Скрыть",
+    "overview_reload": "Перезагрузить",
+    "overview_placeholder": "Опишите цели, решения и постоянный контекст этого проекта...",
+    "overview_synced_footer": "v{{revision}} · Автоматически синхронизируется с каждой поставленной задачей"
   }
 }

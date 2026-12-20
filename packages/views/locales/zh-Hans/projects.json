@@ -347,5 +347,26 @@
     "toast_completed": "\"{{name}}\"已完成",
     "notice": "该项目已归档：不会出现在项目列表和选择器中，也不能新建任务；已有任务仍可查看和编辑。",
     "prop_label": "归档于"
+  },
+  "workbench": {
+    "issues_search_placeholder": "搜索编号或标题...",
+    "clear_search": "清除搜索",
+    "filter": "筛选",
+    "lead_switched": "已切换 Lead Agent",
+    "lead_switch_failed": "切换 Lead Agent 失败",
+    "tabs_aria": "项目工作台标签页",
+    "open_full_page": "在新页面打开完整详情",
+    "tab_overview": "Overview",
+    "tab_issues": "Issues",
+    "new_issue": "新建任务",
+    "issues_empty_filtered_title": "没有匹配的任务",
+    "issues_empty_filtered_hint": "换个关键词，或清除当前筛选条件。",
+    "issues_empty_title": "还没有任务",
+    "issues_empty_hint": "可以直接在左侧对话告诉 Lead Agent 要做什么，或点击右上角新建任务。",
+    "overview_conflict": "Overview 已在别处更新（v{{revision}}），请刷新以免覆盖最新修改。",
+    "overview_dismiss": "忽略",
+    "overview_reload": "刷新",
+    "overview_placeholder": "写下项目目标、关键决策与长期上下文...",
+    "overview_synced_footer": "v{{revision}} · 自动同步给每个派发的任务"
   }
 }

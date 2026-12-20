@@ -863,6 +863,18 @@ func (q *Queries) DeleteChatSession(ctx context.Context, arg DeleteChatSessionPa
 	return err
 }
 
+const deleteChatSessionAgentStatesBySession = `-- name: DeleteChatSessionAgentStatesBySession :exec
+DELETE FROM chat_session_agent_state
+WHERE chat_session_id = $1
+`
+
+// chat_session_agent_state carries no chat_session FK, so DeleteChatSessionRows
+// prunes it inside its transaction alongside chat_draft_restore and chat_wakeup.
+func (q *Queries) DeleteChatSessionAgentStatesBySession(ctx context.Context, chatSessionID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatSessionAgentStatesBySession, chatSessionID)
+	return err
+}
+
 const deleteChatSessionAttachments = `-- name: DeleteChatSessionAttachments :many
 DELETE FROM attachment
 WHERE chat_session_id = $1

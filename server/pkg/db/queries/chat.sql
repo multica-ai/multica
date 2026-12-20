@@ -45,6 +45,12 @@ DO UPDATE SET
 SELECT * FROM chat_session_agent_state
 WHERE chat_session_id = $1 AND agent_id = $2;
 
+-- name: DeleteChatSessionAgentStatesBySession :exec
+-- chat_session_agent_state carries no chat_session FK, so DeleteChatSessionRows
+-- prunes it inside its transaction alongside chat_draft_restore and chat_wakeup.
+DELETE FROM chat_session_agent_state
+WHERE chat_session_id = $1;
+
 -- name: HasActiveChatTaskInSession :one
 SELECT EXISTS (
     SELECT 1 FROM agent_task_queue

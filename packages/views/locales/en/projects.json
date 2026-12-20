@@ -357,5 +357,26 @@
     "toast_completed": "“{{name}}” is completed",
     "notice": "This project is archived. It's hidden from project lists and pickers and accepts no new issues; its issues stay readable and editable.",
     "prop_label": "Archived"
+  },
+  "workbench": {
+    "issues_search_placeholder": "Search identifier or title...",
+    "clear_search": "Clear search",
+    "filter": "Filter",
+    "lead_switched": "Lead Agent switched",
+    "lead_switch_failed": "Failed to switch Lead Agent",
+    "tabs_aria": "Project workspace tabs",
+    "open_full_page": "Open full page",
+    "tab_overview": "Overview",
+    "tab_issues": "Issues",
+    "new_issue": "New issue",
+    "issues_empty_filtered_title": "No matching issues",
+    "issues_empty_filtered_hint": "Try a different keyword or clear the active filters.",
+    "issues_empty_title": "Nothing to track yet",
+    "issues_empty_hint": "Tell the Lead Agent what you want to work on, or click New issue above.",
+    "overview_conflict": "Overview was updated elsewhere (v{{revision}}). Reload to avoid overwriting those changes.",
+    "overview_dismiss": "Dismiss",
+    "overview_reload": "Reload",
+    "overview_placeholder": "Write goals, decisions, and durable context for this project...",
+    "overview_synced_footer": "v{{revision}} · Synced automatically to every dispatched issue"
   }
 }

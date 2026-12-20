@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createStore } from "zustand/vanilla";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
   ArrowLeft,
@@ -31,8 +30,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
-  viewStoreSlice,
-  type IssueViewState,
+  createScopedIssueViewStore,
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/view-store";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
@@ -51,6 +49,7 @@ import {
   type IssuePeekActions,
 } from "../../issues/surface/peek-context";
 import { AppLink } from "../../navigation";
+import { useT } from "../../i18n";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 
@@ -83,8 +82,7 @@ function saveWorkbenchTab(projectId: string, tab: WorkbenchRightTab): void {
 }
 
 function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
-  return createStore<IssueViewState>()((set) => ({
-    ...viewStoreSlice(set),
+  return createScopedIssueViewStore({
     viewMode: "list",
     grouping: "status",
     statusFilters: [],
@@ -106,7 +104,7 @@ function createWorkbenchIssueStore(collapsedTerminalStatuses: string[]) {
     showSubIssues: true,
     hiddenStatuses: [],
     listCollapsedStatuses: collapsedTerminalStatuses,
-  }));
+  });
 }
 
 interface ProjectWorkbenchProps {
@@ -128,6 +126,7 @@ function WorkbenchIssuesToolbar({
   onSearchChange: (value: string) => void;
   context: IssueSurfaceRenderContext;
 }) {
+  const { t } = useT("projects");
   const activeFilterCount = useViewStore((s) => {
     let count = 0;
     if (s.statusFilters.length > 0) count++;
@@ -158,13 +157,13 @@ function WorkbenchIssuesToolbar({
           value={search}
           data-testid="project-workbench-issues-search"
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search identifier or title..."
+          placeholder={t(($) => $.workbench.issues_search_placeholder)}
           className="h-7 w-full rounded-md border border-border bg-surface pr-7 pl-8 text-caption text-foreground placeholder:text-faint-foreground focus:border-foreground/25 focus:outline-none"
         />
         {search && (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={t(($) => $.workbench.clear_search)}
             onClick={() => onSearchChange("")}
             className="absolute right-1.5 inline-flex size-4 items-center justify-center rounded-sm text-faint-foreground hover:text-foreground"
           >
@@ -189,7 +188,7 @@ function WorkbenchIssuesToolbar({
             )}
           >
             <Filter className="size-3.5" />
-            <span>Filter</span>
+            <span>{t(($) => $.workbench.filter)}</span>
             {activeFilterCount > 0 && (
               <span className="rounded-full bg-foreground/10 px-1.5 text-micro tabular-nums text-foreground">
                 {activeFilterCount}
@@ -210,6 +209,7 @@ function WorkbenchIssuesToolbar({
  *   in-place IssueDetail peek preserving list state on return.
  */
 export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchProps) {
+  const { t } = useT("projects");
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
   const qc = useQueryClient();
@@ -306,14 +306,14 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
         const updated = await api.updateProject(project.id, { lead_agent_id: agentId });
         qc.setQueryData(projectKeys.detail(wsId, project.id), updated);
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
-        toast.success("Lead Agent switched");
+        toast.success(t(($) => $.workbench.lead_switched));
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to switch Lead Agent");
+        toast.error(err instanceof Error ? err.message : t(($) => $.workbench.lead_switch_failed));
       } finally {
         setSwappingLead(false);
       }
     },
-    [project.id, project.lead_agent_id, qc, swappingLead, wsId],
+    [project.id, project.lead_agent_id, qc, swappingLead, t, wsId],
   );
 
   const handleOverviewSave = useCallback(
@@ -375,21 +375,23 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
           <Layers className="size-4" />
         </div>
         <div className="mt-3 text-label font-medium text-foreground">
-          {issueSearch.trim() ? "No matching issues" : "Nothing to track yet"}
+          {issueSearch.trim()
+            ? t(($) => $.workbench.issues_empty_filtered_title)
+            : t(($) => $.workbench.issues_empty_title)}
         </div>
         <p className="mt-1 max-w-sm text-caption text-muted-foreground">
           {issueSearch.trim()
-            ? "Try a different keyword or clear the active filters."
-            : "Tell the Lead Agent what you want to work on, or click New issue above."}
+            ? t(($) => $.workbench.issues_empty_filtered_hint)
+            : t(($) => $.workbench.issues_empty_hint)}
         </p>
       </div>
     ),
-    [issueSearch],
+    [issueSearch, t],
   );
 
   const rightPane = (
     <section
-      aria-label="Project workspace tabs"
+      aria-label={t(($) => $.workbench.tabs_aria)}
       data-testid="project-workbench-right"
       className="relative flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-page-canvas"
     >
@@ -414,7 +416,11 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                 className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
               >
                 <ArrowLeft className="size-3.5" />
-                <span>{rightTab === "overview" ? "Overview" : "Issues"}</span>
+                <span>
+                  {rightTab === "overview"
+                    ? t(($) => $.workbench.tab_overview)
+                    : t(($) => $.workbench.tab_issues)}
+                </span>
               </button>
             }
             trailingActions={
@@ -424,14 +430,14 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                     render={
                       <AppLink
                         href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                        aria-label="Open full page"
+                        aria-label={t(($) => $.workbench.open_full_page)}
                         className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                       >
                         <ArrowUpRight className="size-3.5" />
                       </AppLink>
                     }
                   />
-                  <TooltipContent side="bottom">Open full page</TooltipContent>
+                  <TooltipContent side="bottom">{t(($) => $.workbench.open_full_page)}</TooltipContent>
                 </Tooltip>
               ) : undefined
             }
@@ -450,10 +456,10 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
           <div className="flex items-center gap-1">
             {(
               [
-                { id: "overview", label: "Overview", icon: FileText },
+                { id: "overview", label: t(($) => $.workbench.tab_overview), icon: FileText },
                 {
                   id: "issues",
-                  label: "Issues",
+                  label: t(($) => $.workbench.tab_issues),
                   icon: CheckCircle2,
                   count: totalIssueCount > 0 ? totalIssueCount : undefined,
                 },
@@ -496,7 +502,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
             >
               <Plus className="size-3.5" />
-              <span>New issue</span>
+              <span>{t(($) => $.workbench.new_issue)}</span>
             </Button>
           )}
         </header>
@@ -520,8 +526,9 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                   className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5"
                 >
                   <div className="min-w-0 text-caption text-foreground">
-                    Overview was updated elsewhere (v{overviewConflict.currentRevision}). Reload to
-                    avoid overwriting those changes.
+                    {t(($) => $.workbench.overview_conflict, {
+                      revision: overviewConflict.currentRevision,
+                    })}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <Button
@@ -530,7 +537,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                       onClick={() => setOverviewConflict(null)}
                       className="h-7 px-2 text-caption text-muted-foreground"
                     >
-                      Dismiss
+                      {t(($) => $.workbench.overview_dismiss)}
                     </Button>
                     <Button
                       size="sm"
@@ -541,7 +548,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                       className="h-7 gap-1 px-2.5 text-caption"
                     >
                       <RefreshCw className="size-3" />
-                      Reload
+                      {t(($) => $.workbench.overview_reload)}
                     </Button>
                   </div>
                 </div>
@@ -555,7 +562,7 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
                   key={`${project.id}-rev-${project.description_revision ?? 0}`}
                   ref={overviewEditorRef}
                   defaultValue={project.description ?? ""}
-                  placeholder="Write goals, decisions, and durable context for this project..."
+                  placeholder={t(($) => $.workbench.overview_placeholder)}
                   enableSlashCommands
                   slashCommandMode="blocks"
                   showBlockHandles
@@ -566,7 +573,9 @@ export function ProjectWorkbench({ project, onUpdate, menu }: ProjectWorkbenchPr
               </div>
 
               <div className="border-t border-border/70 pt-3 text-micro text-faint-foreground">
-                v{project.description_revision ?? 0} · Synced automatically to every dispatched issue
+                {t(($) => $.workbench.overview_synced_footer, {
+                  revision: project.description_revision ?? 0,
+                })}
               </div>
             </div>
           </div>
