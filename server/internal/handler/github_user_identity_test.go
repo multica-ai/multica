@@ -205,6 +205,144 @@ func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
 	}
 }
 
+func TestGitHubBotIdentity_CalibratesCanonicalSlugFromGitHubApp(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
+	currentTime := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	prevNow := githubIdentityNow
+	githubIdentityNow = func() time.Time { return currentTime }
+	t.Cleanup(func() { githubIdentityNow = prevNow })
+
+	var appHits atomic.Int32
+	var userHits atomic.Int32
+	liveSlug := "multica-team"
+	failApp := false
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app":
+			appHits.Add(1)
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				http.Error(w, "missing app jwt", http.StatusUnauthorized)
+				return
+			}
+			if failApp {
+				http.Error(w, "upstream outage", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": liveSlug})
+		case "/users/multica-team[bot]":
+			userHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 280593070, "login": "multica-team[bot]", "type": "Bot"})
+		case "/users/multica-ai[bot]":
+			userHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 280593070, "login": "multica-ai[bot]", "type": "Bot"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	// Stale GITHUB_APP_SLUG ("multica-staging") must be overridden by live GET /app ("multica-team").
+	t.Setenv("GITHUB_APP_SLUG", "multica-staging")
+	t.Setenv("GITHUB_APP_ID", "3551741")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "")
+
+	login, email := githubBotIdentity(context.Background())
+	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
+		t.Fatalf("githubBotIdentity() = (%q, %q), want canonical multica-team[bot]", login, email)
+	}
+	if effective := effectiveGitHubAppSlug(context.Background()); effective != "multica-team" {
+		t.Fatalf("effectiveGitHubAppSlug() = %q, want multica-team", effective)
+	}
+	if appHits.Load() != 1 || userHits.Load() != 1 {
+		t.Fatalf("expected cached lookups (1/1), got app=%d user=%d", appHits.Load(), userHits.Load())
+	}
+
+	// Explicit GITHUB_APP_BOT_USER_ID also uses the canonical slug (zero extra /users lookups).
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
+		t.Fatalf("githubBotIdentity(with bot id) = (%q, %q), want multica-team[bot]", login, email)
+	}
+	if appHits.Load() != 1 || userHits.Load() != 1 {
+		t.Fatalf("expected zero extra calls within TTL, got app=%d user=%d", appHits.Load(), userHits.Load())
+	}
+
+	// Transient GitHub outage after TTL preserves last-known canonical slug (stale-while-error)
+	// and backs off retries instead of hammering /app or reverting to stale GITHUB_APP_SLUG.
+	failApp = true
+	currentTime = currentTime.Add(githubAppSlugCacheTTL + time.Minute)
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
+		t.Fatalf("stale-while-error githubBotIdentity() = (%q, %q), want multica-team[bot]", login, email)
+	}
+	if appHits.Load() != 2 {
+		t.Fatalf("expected 1 refresh attempt after TTL (total 2), got %d", appHits.Load())
+	}
+	// Within failure backoff window, no second hit is made.
+	_, _ = githubBotIdentity(context.Background())
+	if appHits.Load() != 2 {
+		t.Fatalf("expected failure backoff to skip immediate retry, got %d hits", appHits.Load())
+	}
+
+	// After GitHub recovers with a renamed App slug, calibration picks up the new slug automatically.
+	failApp = false
+	liveSlug = "multica-ai"
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "")
+	currentTime = currentTime.Add(githubBotLookupFailureBackoff + time.Second)
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-ai[bot]" || email != "280593070+multica-ai[bot]@users.noreply.github.com" {
+		t.Fatalf("post-rename githubBotIdentity() = (%q, %q), want multica-ai[bot]", login, email)
+	}
+}
+
+func TestGitHubBotIdentity_CalibratesLoginByUserIDWithoutAppJWT(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user/280593070":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 280593070, "login": "multica-team[bot]", "type": "Bot"})
+		case "/user/999999":
+			// Non-bot user account must not hijack the bot login.
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 999999, "login": "some-human", "type": "User"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	t.Setenv("GITHUB_APP_ID", "")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
+	t.Setenv("GITHUB_APP_SLUG", "multica-staging")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
+
+	login, email := githubBotIdentity(context.Background())
+	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
+		t.Fatalf("githubBotIdentity(by user id) = (%q, %q), want multica-team[bot]", login, email)
+	}
+
+	// Non-bot response falls back to configured slug.
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "999999")
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-staging[bot]" || email != "999999+multica-staging[bot]@users.noreply.github.com" {
+		t.Fatalf("githubBotIdentity(non-bot id) = (%q, %q), want fallback multica-staging[bot]", login, email)
+	}
+}
+
 func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {

@@ -40,11 +40,36 @@ const (
 
 	agentGitIdentityModeKey = "agent_git_identity_mode"
 	maxGitIdentityFieldLen  = 255
+
+	githubAppSlugCacheTTL         = 15 * time.Minute
+	githubBotUserCacheTTL         = 1 * time.Hour
+	githubBotLookupFailureBackoff = 30 * time.Second
 )
 
+type cachedGitHubAppSlug struct {
+	slug       string
+	expiresAt  time.Time
+	retryAfter time.Time
+}
+
+type cachedGitHubBotUser struct {
+	userID     int64
+	login      string
+	expiresAt  time.Time
+	retryAfter time.Time
+}
+
 var (
-	githubBotUserIDCacheMu sync.RWMutex
-	githubBotUserIDCache   = make(map[string]int64)
+	githubIdentityNow = time.Now
+
+	githubAppSlugCacheMu sync.RWMutex
+	githubAppSlugCache   = make(map[string]cachedGitHubAppSlug)
+
+	githubBotUserCacheMu sync.RWMutex
+	githubBotUserCache   = make(map[string]cachedGitHubBotUser)
+
+	githubBotUserByIDCacheMu sync.RWMutex
+	githubBotUserByIDCache   = make(map[string]cachedGitHubBotUser)
 )
 
 // workspaceAgentGitIdentityMode extracts the workspace's agent Git identity mode.
@@ -78,39 +103,194 @@ func validateAgentGitIdentityModeSetting(incoming map[string]any) error {
 	return nil
 }
 
-// githubBotIdentity returns the display login and noreply email for the
-// configured Multica GitHub App bot. GitHub requires the bot account's numeric
-// GitHub User ID (not the GitHub App ID) in `<user_id>+<slug>[bot]@users.noreply.github.com`.
+func isValidGitHubAppSlug(slug string) bool {
+	if slug == "" || len(slug) > maxGitIdentityFieldLen {
+		return false
+	}
+	return !strings.ContainsAny(slug, " \t\r\n\x00/<>@")
+}
+
+func isValidGitHubBotLogin(login string) bool {
+	if login == "" || len(login) > maxGitIdentityFieldLen {
+		return false
+	}
+	if strings.ContainsAny(login, " \t\r\n\x00/<>@") {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(login), "[bot]")
+}
+
+// effectiveGitHubAppSlug returns the authoritative live GitHub App slug from
+// GET /app when App JWT credentials are configured, falling back to
+// GITHUB_APP_SLUG when App auth is unavailable or the lookup fails.
+func effectiveGitHubAppSlug(ctx context.Context) string {
+	if canonical := resolveCanonicalGitHubAppSlug(ctx); canonical != "" {
+		return canonical
+	}
+	return githubAppSlug()
+}
+
+// resolveCanonicalGitHubAppSlug queries GET /app with an App JWT to obtain the
+// live App slug from GitHub. This prevents stale GITHUB_APP_SLUG values after
+// an App rename from minting mismatched commit author emails that GitHub's
+// squash-merge turns into ghost Co-authored-by trailers (MUL-11664).
+func resolveCanonicalGitHubAppSlug(ctx context.Context) string {
+	appID := strings.TrimSpace(os.Getenv("GITHUB_APP_ID"))
+	pemKey := strings.TrimSpace(os.Getenv("GITHUB_APP_PRIVATE_KEY"))
+	if appID == "" || pemKey == "" {
+		return ""
+	}
+	keySum := sha256.Sum256([]byte(pemKey))
+	base := strings.TrimRight(githubAPIBase, "/")
+	cacheKey := base + "|" + appID + "|" + hex.EncodeToString(keySum[:4])
+	now := githubIdentityNow()
+
+	githubAppSlugCacheMu.RLock()
+	cached, ok := githubAppSlugCache[cacheKey]
+	githubAppSlugCacheMu.RUnlock()
+	if ok {
+		if cached.slug != "" && now.Before(cached.expiresAt) {
+			return cached.slug
+		}
+		if now.Before(cached.retryAfter) {
+			return cached.slug
+		}
+	}
+
+	appJWT, err := signGitHubAppJWT(now)
+	if err != nil || appJWT == "" {
+		if err != nil {
+			slog.DebugContext(ctx, "github canonical app slug: sign App JWT failed", "error", err)
+		}
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/app", nil)
+	if err != nil {
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		slog.DebugContext(ctx, "github canonical app slug lookup failed", "error", err)
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+	var payload struct {
+		Slug string `json:"slug"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil {
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+	slug := strings.TrimSpace(payload.Slug)
+	if !isValidGitHubAppSlug(slug) {
+		recordAppSlugFailure(cacheKey, cached.slug, now)
+		return cached.slug
+	}
+
+	if envSlug := githubAppSlug(); envSlug != "" && envSlug != slug {
+		slog.WarnContext(ctx, "github: live App slug differs from GITHUB_APP_SLUG; using canonical slug",
+			"env_slug", envSlug,
+			"canonical_slug", slug,
+		)
+	}
+
+	githubAppSlugCacheMu.Lock()
+	githubAppSlugCache[cacheKey] = cachedGitHubAppSlug{
+		slug:      slug,
+		expiresAt: now.Add(githubAppSlugCacheTTL),
+	}
+	githubAppSlugCacheMu.Unlock()
+	return slug
+}
+
+func recordAppSlugFailure(cacheKey, staleSlug string, now time.Time) {
+	githubAppSlugCacheMu.Lock()
+	// Preserve any previously known good slug (stale-while-error).
+	if cur, ok := githubAppSlugCache[cacheKey]; ok && cur.slug != "" && staleSlug == "" {
+		staleSlug = cur.slug
+	}
+	githubAppSlugCache[cacheKey] = cachedGitHubAppSlug{
+		slug:       staleSlug,
+		retryAfter: now.Add(githubBotLookupFailureBackoff),
+	}
+	githubAppSlugCacheMu.Unlock()
+}
+
+// githubBotIdentity returns the canonical display login and noreply email for
+// the configured Multica GitHub App bot. GitHub requires the bot account's
+// numeric GitHub User ID (not the GitHub App ID) and current live App slug in
+// `<user_id>+<slug>[bot]@users.noreply.github.com`.
 // Resolution order:
-//  1. Explicit GITHUB_APP_BOT_USER_ID env override
-//  2. Cached lookup via GET /users/{slug}[bot]
-//  3. Safe fallback "github@multica.ai"
+//  1. Canonical App slug from GET /app (falls back to GITHUB_APP_SLUG)
+//  2. Explicit GITHUB_APP_BOT_USER_ID env override (calibrating login via GET /app or GET /user/{id})
+//  3. Cached lookup via GET /users/{slug}[bot] (returning canonical ID and login)
+//  4. Safe fallback "github@multica.ai"
 func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
-	slug := strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG"))
+	canonicalSlug := resolveCanonicalGitHubAppSlug(ctx)
+	slug := canonicalSlug
+	if slug == "" {
+		slug = githubAppSlug()
+	}
+	if rawID := strings.TrimSpace(os.Getenv("GITHUB_APP_BOT_USER_ID")); rawID != "" {
+		if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
+			switch {
+			case canonicalSlug != "":
+				botLogin = canonicalSlug + "[bot]"
+			default:
+				if liveLogin := resolveGitHubBotLoginByID(ctx, id); liveLogin != "" {
+					botLogin = liveLogin
+				} else if slug != "" {
+					botLogin = slug + "[bot]"
+				} else {
+					botLogin = "multica[bot]"
+				}
+			}
+			return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", id, botLogin)
+		}
+	}
 	if slug == "" {
 		return "multica[bot]", "github@multica.ai"
 	}
 	botLogin = slug + "[bot]"
-	if rawID := strings.TrimSpace(os.Getenv("GITHUB_APP_BOT_USER_ID")); rawID != "" {
-		if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
-			return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", id, botLogin)
+	if userID, canonicalLogin := resolveGitHubBotUser(ctx, botLogin); userID > 0 {
+		if canonicalLogin != "" {
+			botLogin = canonicalLogin
 		}
-	}
-	if userID := resolveGitHubBotUserID(ctx, botLogin); userID > 0 {
 		return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", userID, botLogin)
 	}
 	return botLogin, "github@multica.ai"
 }
 
-func resolveGitHubBotUserID(ctx context.Context, botLogin string) int64 {
+func resolveGitHubBotUser(ctx context.Context, botLogin string) (int64, string) {
 	base := strings.TrimRight(githubAPIBase, "/")
 	cacheKey := base + "|" + strings.ToLower(botLogin)
+	now := githubIdentityNow()
 
-	githubBotUserIDCacheMu.RLock()
-	cached, ok := githubBotUserIDCache[cacheKey]
-	githubBotUserIDCacheMu.RUnlock()
+	githubBotUserCacheMu.RLock()
+	cached, ok := githubBotUserCache[cacheKey]
+	githubBotUserCacheMu.RUnlock()
 	if ok {
-		return cached
+		if cached.userID > 0 && now.Before(cached.expiresAt) {
+			return cached.userID, cached.login
+		}
+		if now.Before(cached.retryAfter) {
+			return cached.userID, cached.login
+		}
 	}
 
 	if ctx == nil {
@@ -121,31 +301,136 @@ func resolveGitHubBotUserID(ctx context.Context, botLogin string) int64 {
 	endpoint := base + "/users/" + url.PathEscape(botLogin)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0
+		recordBotUserFailure(cacheKey, cached, now)
+		return cached.userID, cached.login
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "multica")
 	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		slog.DebugContext(ctx, "github bot user id lookup failed", "bot_login", botLogin, "error", err)
-		return 0
+		recordBotUserFailure(cacheKey, cached, now)
+		return cached.userID, cached.login
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
-		return 0
+		recordBotUserFailure(cacheKey, cached, now)
+		return cached.userID, cached.login
 	}
 	var payload struct {
-		ID int64 `json:"id"`
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil || payload.ID <= 0 {
-		return 0
+		recordBotUserFailure(cacheKey, cached, now)
+		return cached.userID, cached.login
+	}
+	resolvedLogin := botLogin
+	if trimmed := strings.TrimSpace(payload.Login); isValidGitHubBotLogin(trimmed) {
+		resolvedLogin = trimmed
 	}
 
-	githubBotUserIDCacheMu.Lock()
-	githubBotUserIDCache[cacheKey] = payload.ID
-	githubBotUserIDCacheMu.Unlock()
-	return payload.ID
+	githubBotUserCacheMu.Lock()
+	githubBotUserCache[cacheKey] = cachedGitHubBotUser{
+		userID:    payload.ID,
+		login:     resolvedLogin,
+		expiresAt: now.Add(githubBotUserCacheTTL),
+	}
+	githubBotUserCacheMu.Unlock()
+	return payload.ID, resolvedLogin
+}
+
+func recordBotUserFailure(cacheKey string, stale cachedGitHubBotUser, now time.Time) {
+	githubBotUserCacheMu.Lock()
+	if cur, ok := githubBotUserCache[cacheKey]; ok && cur.userID > 0 && stale.userID == 0 {
+		stale = cur
+	}
+	githubBotUserCache[cacheKey] = cachedGitHubBotUser{
+		userID:     stale.userID,
+		login:      stale.login,
+		retryAfter: now.Add(githubBotLookupFailureBackoff),
+	}
+	githubBotUserCacheMu.Unlock()
+}
+
+func resolveGitHubBotLoginByID(ctx context.Context, userID int64) string {
+	base := strings.TrimRight(githubAPIBase, "/")
+	cacheKey := fmt.Sprintf("%s|%d", base, userID)
+	now := githubIdentityNow()
+
+	githubBotUserByIDCacheMu.RLock()
+	cached, ok := githubBotUserByIDCache[cacheKey]
+	githubBotUserByIDCacheMu.RUnlock()
+	if ok {
+		if cached.login != "" && now.Before(cached.expiresAt) {
+			return cached.login
+		}
+		if now.Before(cached.retryAfter) {
+			return cached.login
+		}
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	endpoint := fmt.Sprintf("%s/user/%d", base, userID)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		recordBotUserByIDFailure(cacheKey, cached.login, now)
+		return cached.login
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "multica")
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		slog.DebugContext(ctx, "github bot login lookup by id failed", "user_id", userID, "error", err)
+		recordBotUserByIDFailure(cacheKey, cached.login, now)
+		return cached.login
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		recordBotUserByIDFailure(cacheKey, cached.login, now)
+		return cached.login
+	}
+	var payload struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil {
+		recordBotUserByIDFailure(cacheKey, cached.login, now)
+		return cached.login
+	}
+	login := strings.TrimSpace(payload.Login)
+	if payload.ID != userID || !strings.EqualFold(payload.Type, "Bot") || !isValidGitHubBotLogin(login) {
+		recordBotUserByIDFailure(cacheKey, cached.login, now)
+		return cached.login
+	}
+
+	githubBotUserByIDCacheMu.Lock()
+	githubBotUserByIDCache[cacheKey] = cachedGitHubBotUser{
+		userID:    userID,
+		login:     login,
+		expiresAt: now.Add(githubBotUserCacheTTL),
+	}
+	githubBotUserByIDCacheMu.Unlock()
+	return login
+}
+
+func recordBotUserByIDFailure(cacheKey, staleLogin string, now time.Time) {
+	githubBotUserByIDCacheMu.Lock()
+	if cur, ok := githubBotUserByIDCache[cacheKey]; ok && cur.login != "" && staleLogin == "" {
+		staleLogin = cur.login
+	}
+	githubBotUserByIDCache[cacheKey] = cachedGitHubBotUser{
+		login:      staleLogin,
+		retryAfter: now.Add(githubBotLookupFailureBackoff),
+	}
+	githubBotUserByIDCacheMu.Unlock()
 }
 
 func githubNoreplyEmail(userID pgtype.Int8, login pgtype.Text) *string {
