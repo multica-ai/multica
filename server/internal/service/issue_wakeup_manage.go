@@ -140,11 +140,47 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	return nil
 }
 
-// CheckIn lets a run of a scheduled check end without a comment when it found
-// nothing new. The note is kept on the run and shown with the rule; the run
-// completion then skips the synthesized fallback comment. This is the only
-// exception to "every run leaves a comment": it needs a run the rule itself
-// started, and only an every/cron rule.
+// wakeupRuleAllowsCheckin reports whether a rule's configuration allows its
+// runs to end silently with a check-in: scheduled checks (every/cron) and
+// user-created continuous raw-event subscriptions. Once rules, system rules
+// (child_done, blockers_done) and platform-evaluated condition rules
+// (--until-*) always report.
+func wakeupRuleAllowsCheckin(w db.IssueWakeup) bool {
+	if w.SystemRule.Valid || hasWakeupCondition(w.Condition) {
+		return false
+	}
+	return w.Kind == "every" || w.Kind == "cron" || (w.Kind == "event" && w.Mode == "continuous")
+}
+
+// wakeupEvidenceForbidsCheckin reports whether a run's trigger facts include
+// an event that always requires a comment: a deadline timeout wake
+// (--on-timeout wake) or a satisfied platform condition.
+func wakeupEvidenceForbidsCheckin(evidence wakeupEvidence) bool {
+	if strings.Contains(evidence.Legacy, wakeupTimeoutEventType) || strings.Contains(evidence.Legacy, wakeupConditionEventType) {
+		return true
+	}
+	for _, fact := range evidence.Facts {
+		if fact.EventType == wakeupTimeoutEventType || fact.EventType == wakeupConditionEventType {
+			return true
+		}
+	}
+	return false
+}
+
+// wakeupAllowsCheckin is the single source of truth shared between the
+// [WAKEUP] prompt header and CheckIn: a run may check in only when its rule
+// allows it and none of its trigger facts require a report.
+func wakeupAllowsCheckin(w db.IssueWakeup, evidence wakeupEvidence) bool {
+	return wakeupRuleAllowsCheckin(w) && !wakeupEvidenceForbidsCheckin(evidence)
+}
+
+// CheckIn lets a run of a scheduled check or a repeating raw-event rule end
+// without a comment when it found nothing that needs a reply. The note is kept
+// on the run and shown with the rule; the run completion then skips the
+// synthesized fallback comment. This is the only exception to "every run
+// leaves a comment": it needs a running task started by the rule at its
+// current revision, no timeout/condition trigger fact, and no other wakeup
+// joined into the run.
 func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pgtype.UUID, agentID string, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" || utf8.RuneCountInString(note) > maxWakeupCheckinRunes {
@@ -156,13 +192,21 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
-	var status, wakeupID string
+	var status string
 	var taskIssue, taskAgent pgtype.UUID
-	err = tx.QueryRow(ctx, "SELECT status,issue_id,agent_id,COALESCE(context->>'wakeup_id','') FROM agent_task_queue WHERE id=$1 FOR UPDATE", taskID).Scan(&status, &taskIssue, &taskAgent, &wakeupID)
+	var rawContext []byte
+	err = tx.QueryRow(ctx, "SELECT status,issue_id,agent_id,COALESCE(context,'{}'::jsonb) FROM agent_task_queue WHERE id=$1 FOR UPDATE", taskID).Scan(&status, &taskIssue, &taskAgent, &rawContext)
 	if err != nil {
 		return ErrWakeupForbidden
 	}
-	if taskIssue != issueID || wakeupID != util.UUIDToString(id) || util.UUIDToString(taskAgent) != agentID {
+	var taskCtx struct {
+		WakeupID       string         `json:"wakeup_id"`
+		WakeupRevision int64          `json:"wakeup_revision"`
+		Evidence       wakeupEvidence `json:"wakeup_evidence"`
+		Joined         []joinedWakeup `json:"wakeup_joined"`
+	}
+	_ = json.Unmarshal(rawContext, &taskCtx)
+	if taskIssue != issueID || taskCtx.WakeupID != util.UUIDToString(id) || util.UUIDToString(taskAgent) != agentID {
 		return ErrWakeupForbidden
 	}
 	if status != "running" {
@@ -172,8 +216,17 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	if err != nil {
 		return err
 	}
-	if w.Kind != "every" && w.Kind != "cron" {
-		return fmt.Errorf("%w: check-ins are for scheduled checks; post a comment instead", ErrWakeupInput)
+	if taskCtx.WakeupRevision != w.Revision {
+		return fmt.Errorf("%w: wakeup changed after this run started; post a comment instead", ErrWakeupInput)
+	}
+	if !wakeupRuleAllowsCheckin(w) {
+		return fmt.Errorf("%w: check-ins are for scheduled checks and repeating event rules; post a comment instead", ErrWakeupInput)
+	}
+	if wakeupEvidenceForbidsCheckin(taskCtx.Evidence) {
+		return fmt.Errorf("%w: this run must report its result; post a comment instead", ErrWakeupInput)
+	}
+	if len(taskCtx.Joined) > 0 {
+		return fmt.Errorf("%w: another wakeup joined this run; post a comment instead", ErrWakeupInput)
 	}
 	var now time.Time
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {

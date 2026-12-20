@@ -75,7 +75,7 @@ Quand l'assigné de la tâche est un agent, les commentaires des membres le déc
 ## Après le réveil [#after-wake]
 
 - L'agent démarre une exécution ordinaire sur la tâche, lit la tâche, les commentaires et l'instruction du réveil, puis publie un commentaire. Ce commentaire porte l'étiquette « Réveil » avec la condition, et le [journal d'exécution](/tasks) affiche le même déclencheur.
-- Quand une vérification régulière ne trouve rien qui demande une réponse, l'agent peut terminer par une **vérification silencieuse** : pas de commentaire, seulement une note dans l'historique de la tâche et dans l'historique de la règle. Les vérifications silencieuses successives sont regroupées en une seule entrée.
+- Quand une vérification régulière, ou une règle d'événement répétée, ne trouve rien qui demande une réponse, l'agent peut terminer par une **vérification silencieuse** : pas de commentaire, seulement une note dans l'historique de la tâche et dans l'historique de la règle. Les vérifications silencieuses successives sont regroupées en une seule entrée. Les règles ponctuelles, les conditions évaluées par la plateforme, les règles système, les réveils d'échéance et les exécutions rejointes par un autre réveil publient toujours un commentaire.
 - Les commentaires et les modifications d'un agent ne le réveillent jamais lui-même.
 - Si le même agent a déjà une exécution en attente de démarrage sur la tâche, le réveil rejoint cette exécution au lieu d'en lancer une autre.
 
@@ -173,7 +173,7 @@ Pour gérer les règles existantes :
 | `multica issue wakeup disable <tâche> <id-réveil>` | Désactiver et retirer les exécutions pas encore démarrées |
 | `multica issue wakeup trigger <tâche> <id-réveil>` | Réveiller l'agent une fois tout de suite |
 | `multica issue wakeup delete <tâche> <id-réveil>` | Supprimer la règle et retirer les exécutions pas encore démarrées |
-| `multica issue wakeup checkin <tâche> <id-réveil> --note "..."` | Terminer en silence une vérification régulière qui n'a rien trouvé ; seule une exécution lancée par cette règle peut l'appeler |
+| `multica issue wakeup checkin <tâche> <id-réveil> --note "..."` | Terminer en silence une vérification régulière ou une règle d'événement répétée qui n'a rien trouvé ; seule une exécution non rejointe et hors échéance lancée par cette règle peut l'appeler |
 
 `list`, `get` et `runs` affichent un tableau avec `--output table`. Pour les autres commandes, voir [Utiliser le CLI](/cli).
 
