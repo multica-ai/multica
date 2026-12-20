@@ -1945,4 +1945,102 @@ describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace 
       observers.forEach((unsubscribe) => unsubscribe());
     }
   });
+
+  it("lets a first load whose retry is paused on a hidden page finish after a reconnect", async () => {
+    // An export's first read of the member list fails and the user switches
+    // away, so its retry is paused. A reconnect while hidden must not queue a
+    // refresh that cancels that read once the page is shown again.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = workspaceKeys.members("ws-1");
+    const fn = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(["member-1"]);
+    const settled = qc
+      .fetchQuery({ queryKey, queryFn: fn, retry: 1, retryDelay: 50 })
+      .then((value) => value, (err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(qc.getQueryState(queryKey)?.fetchStatus).toBe("paused");
+
+    act(() => {
+      reconnect();
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+    await expect(settled).resolves.toEqual(["member-1"]);
+  });
+
+  it("refetches a runtime list whose first response straddles a reconnect", async () => {
+    // The first request read the list before a new runtime registered during
+    // the disconnect. The runtime list never goes stale and does not refetch
+    // on focus, so that old answer must be followed by a refetch (#12821).
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = runtimeKeys.list("ws-1");
+    let resolveOld!: (value: string[]) => void;
+    const fn = vi
+      .fn<() => Promise<string[]>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValue(["runtime-old", "runtime-new"]);
+    const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {});
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fn).toHaveBeenCalledTimes(1);
+      act(() => {
+        reconnect();
+      });
+      resolveOld(["runtime-old"]);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+      expect(qc.getQueryData(queryKey)).toEqual(["runtime-old", "runtime-new"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("recovers a cron preview whose first request failed once the socket reconnects", async () => {
+    // A server restart answers the first preview with a 503. Nothing else
+    // retries it, so the reconnect is what brings the next-run times back.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = autopilotKeys.cronPreview("ws-1", "0 9 * * *", "UTC");
+    const preview = { next_runs: ["2026-12-21T09:00:00Z"] };
+    const fn = vi
+      .fn<() => Promise<typeof preview>>()
+      .mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }))
+      .mockResolvedValue(preview);
+    const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {});
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(queryKey)?.status).toBe("error");
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(qc.getQueryData(queryKey)).toEqual(preview);
+    } finally {
+      unsubscribe();
+    }
+  });
 });

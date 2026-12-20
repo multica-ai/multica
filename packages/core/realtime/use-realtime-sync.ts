@@ -729,21 +729,26 @@ export function createChatReplyNotifier(
   };
 }
 
-/** No data yet and a request on the wire: a caller may be awaiting it. */
+/**
+ * No data yet and a request still open — fetching, or paused before a retry
+ * (a hidden page pauses retries): a caller may be awaiting it.
+ */
 function isFirstLoad(query: Query): boolean {
-  return query.state.data === undefined && query.state.fetchStatus === "fetching";
+  return query.state.data === undefined && query.state.fetchStatus !== "idle";
 }
 
 /**
- * The schedule editor's cron preview depends only on its expression and
- * timezone, so no event missed while disconnected can change it. It stays out
- * of the reconnect refresh: a save validates through it, and cancelling that
- * check would let an invalid schedule through.
+ * A cron preview that a reconnect has no reason to touch. Its answer depends
+ * only on its expression and timezone, so no event missed while disconnected
+ * can change a settled answer, and a save validates through a request in
+ * flight, which must not be cancelled. A preview whose last request failed
+ * (the server was restarting) is refreshed like any other query.
  */
-function isCronPreview(query: Query): boolean {
+function isSettledOrPendingCronPreview(query: Query): boolean {
   const [scope, , kind] = query.queryKey;
   const [previewScope, , previewKind] = autopilotKeys.cronPreview("", "", "");
-  return scope === previewScope && kind === previewKind;
+  if (scope !== previewScope || kind !== previewKind) return false;
+  return query.state.status === "success" || query.state.fetchStatus !== "idle";
 }
 
 /**
@@ -771,8 +776,6 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: workspaceKeys.skills(wsId) },
       { queryKey: workspaceKeys.invitations(wsId) },
       { queryKey: projectKeys.all(wsId) },
-      { queryKey: workspaceKeys.agents(wsId) },
-      { queryKey: runtimeKeys.all(wsId) },
       { queryKey: autopilotKeys.all(wsId) },
       { queryKey: agentActivityKeys.all(wsId) },
       { queryKey: agentRunCountsKeys.all(wsId) },
@@ -791,7 +794,8 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // query that is still on its first load, that request is what a caller
     // awaiting fetchQuery holds (a CSV export reading members and properties,
     // a save validating its schedule), and cancelling it rejects that caller.
-    // A plain invalidate joins the request instead, as before.
+    // A plain invalidate joins the request instead, as it did before these
+    // queries moved to the coalesced refresh.
     const firstLoads = new Set(
       catalogFilters.flatMap((filter) => qc.getQueryCache().findAll({ ...filter, predicate: isFirstLoad })),
     );
@@ -799,10 +803,17 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     markForCoalescedRefresh(
       qc,
       wsId,
-      catalogFilters.map((filter) => ({
-        ...filter,
-        predicate: (query: Query) => !isFirstLoad(query) && !isCronPreview(query),
-      })),
+      [
+        ...catalogFilters.map((filter) => ({
+          ...filter,
+          predicate: (query: Query) => !isFirstLoad(query) && !isSettledOrPendingCronPreview(query),
+        })),
+        // Always coalesced, first load included (#12821): these stay fresh
+        // forever and do not refetch on focus, so a first response read before
+        // the reconnect must be followed by a refetch, not joined.
+        { queryKey: workspaceKeys.agents(wsId) },
+        { queryKey: runtimeKeys.all(wsId) },
+      ],
     );
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
