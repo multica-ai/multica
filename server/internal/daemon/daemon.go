@@ -228,6 +228,7 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+		cli.ToolReadLogEnv:     filepath.Join(tempDir, toolReadLogFileName),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -9370,6 +9371,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var cursorMcpAuthStore string
 	var cursorUserDataDir string
 	var larkSidecar *larkSidecarBroker
+	var pluginHookServer *pluginHookMCPSet
 	if isQuickCreate {
 		// Pin an explicitly empty managed MCP set for runtimes with strict
 		// empty-set isolation so personal MCP servers (e.g. ~/.codex/config.toml,
@@ -9406,7 +9408,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Info("plugin hook tools skipped: runtime cannot load Multica-managed MCP", "provider", provider)
 			pluginHookTools = nil
 		}
-		pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCP(
+		var pluginHookConfig json.RawMessage
+		var pluginHookErr error
+		pluginHookConfig, pluginHookServer, pluginHookErr = startTaskPluginHookMCP(
 			ctx, task.ID, pluginHookTools,
 			func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
 				return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
@@ -10617,6 +10621,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
 	}
 	initialReceipt := buildContextReceipt(receiptInput)
+	currentReceipt := initialReceipt
+	// The CLI appends read metadata to the task's tool-read log while the run
+	// executes; fold it into a final receipt once the run settles (after the
+	// earlier receipt reports, so they cannot overwrite it).
+	defer func() {
+		preLaunchWG.Wait()
+		toolReadPath := filepath.Join(taskTempDir, toolReadLogFileName)
+		reads, mcpToolCount, mcpSchemaBytes := readTaskToolReadLog(toolReadPath)
+		reads = append(reads, pluginHookServer.readsSnapshot()...)
+		if len(reads) > maxToolReadLogRecords {
+			reads = reads[:maxToolReadLogRecords]
+		}
+		if len(reads) == 0 && mcpToolCount == 0 && mcpSchemaBytes == 0 {
+			return
+		}
+		receipt := applyTaskToolReads(currentReceipt, reads, mcpToolCount, mcpSchemaBytes)
+		reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		d.reportContextReceipt(reportCtx, task.ID, receipt, taskLog)
+	}()
 	preLaunchWG.Add(1)
 	go func(reqCtx context.Context) {
 		defer preLaunchWG.Done()
@@ -10758,6 +10782,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		receiptInput.Skills = env.SkillReceipts(provider, taskCtx.AgentSkills)
 		receiptInput.ExistingInstructions = execenv.ExistingRuntimeConfigContent(env.WorkDir, provider)
 		retryReceipt := buildContextReceipt(receiptInput)
+		currentReceipt = retryReceipt
 		preLaunchWG.Add(1)
 		go func(reqCtx context.Context) {
 			defer preLaunchWG.Done()

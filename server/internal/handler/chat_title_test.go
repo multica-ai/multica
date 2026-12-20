@@ -107,6 +107,7 @@ func newChatTitleTestSession(t *testing.T, title string) db.ChatSession {
 		t.Fatalf("create chat session: %v", err)
 	}
 	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM assist_llm_usage WHERE chat_session_id = $1`, uuidToString(session.ID))
 		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, uuidToString(session.ID))
 	})
 	return session

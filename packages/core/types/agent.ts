@@ -1285,6 +1285,70 @@ export interface DashboardUsageBySquad extends DashboardUsageByAgent {
   squad_id: string;
 }
 
+// Source-level context attribution for the workspace dashboard: fixed context
+// sources (brief, skills, prompt, MCP schema), per-command tool reads, and
+// auxiliary LLM calls joined against task_usage totals.
+export interface DashboardContextSource {
+  source: string;
+  bytes: number;
+  estimated_tokens: number;
+  tokens: number;
+}
+
+export interface DashboardContextCommand {
+  command: string;
+  calls: number;
+  result_bytes: number;
+  truncated_calls: number;
+  duration_ms: number;
+}
+
+export interface DashboardContextAlert {
+  type: string;
+  message: string;
+  current: number;
+  previous: number;
+}
+
+export interface DashboardAssistUsage {
+  purpose: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface DashboardContextAttribution {
+  days: number;
+  since: string;
+  task_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cache_read_ratio: number;
+  input_tokens_p99: number;
+  brief_bytes: number;
+  skill_bytes: number;
+  prompt_bytes: number;
+  mcp_schema_bytes: number;
+  tool_read_bytes: number;
+  tool_read_calls: number;
+  tool_read_truncated_calls: number;
+  tool_read_duration_ms: number;
+  total_reads: number;
+  repeat_reads: number;
+  repeat_read_rate: number;
+  assist_calls: number;
+  assist_input_tokens: number;
+  assist_output_tokens: number;
+  assist_cache_read_tokens: number;
+  assist_cache_write_tokens: number;
+  assist: DashboardAssistUsage[];
+  sources: DashboardContextSource[];
+  commands: DashboardContextCommand[];
+  alerts: DashboardContextAlert[];
+}
+
 // Per-(squad, agent) terminal-task run-time + counts for the workspace dashboard.
 // squad_id is "" for standalone (non-squad-triggered) agent runs.
 export interface DashboardSquadRunTime extends DashboardAgentRunTime {

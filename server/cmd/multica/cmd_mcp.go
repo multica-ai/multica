@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 const (
@@ -185,6 +189,7 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		req.Header.Set("X-Workspace-ID", cfg.WorkspaceHeader)
 	}
 
+	started := time.Now()
 	resp, err := cfg.HTTPClient.Do(req)
 	if err != nil {
 		if hasID {
@@ -227,11 +232,73 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return errors.New(msg)
 	}
 
+	// Record MCP traffic for the run's tool-read attribution log. tools/list
+	// reports the fixed schema cost; tools/call records each tool result's byte
+	// count, argument digest and latency (metadata only — no content).
+	method := mcpMethodOf(payload)
+	switch method {
+	case "tools/list":
+		var envelope struct {
+			Result struct {
+				Tools []json.RawMessage `json:"tools"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(body, &envelope) == nil {
+			schema, _ := json.Marshal(envelope.Result.Tools)
+			cli.RecordToolRead(cli.ToolReadRecord{
+				Command:        "mcp tools/list",
+				MCPToolCount:   len(envelope.Result.Tools),
+				MCPSchemaBytes: len(schema),
+				ResultBytes:    int64(len(body)),
+				DurationMS:     time.Since(started).Milliseconds(),
+			})
+		}
+	case "tools/call":
+		name := mcpToolCallName(payload)
+		if name == "" {
+			name = "unknown"
+		}
+		if len(name) > 96 {
+			name = name[:96]
+		}
+		sum := sha256.Sum256(payload)
+		cli.RecordToolRead(cli.ToolReadRecord{
+			Command:     "mcp " + name,
+			ArgsDigest:  hex.EncodeToString(sum[:6]),
+			ResultBytes: int64(len(body)),
+			DurationMS:  time.Since(started).Milliseconds(),
+		})
+	}
+
 	compact.WriteByte('\n')
 	if _, err := writer.Write(compact.Bytes()); err != nil {
 		return err
 	}
 	return writer.Flush()
+}
+
+// mcpMethodOf returns the JSON-RPC method of a request payload, or "".
+func mcpMethodOf(payload []byte) string {
+	var envelope struct {
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return ""
+	}
+	return envelope.Method
+}
+
+// mcpToolCallName returns params.name of a tools/call request, or "".
+func mcpToolCallName(payload []byte) string {
+	var envelope struct {
+		Params struct {
+			Name string `json:"name"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(envelope.Params.Name)
 }
 
 func extractJSONRPCID(payload []byte) (json.RawMessage, bool) {

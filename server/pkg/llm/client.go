@@ -242,6 +242,7 @@ type RetryBudget struct {
 type Client struct {
 	sdk             openai.Client
 	defaultModel    string
+	provider        string
 	enabled         bool
 	disableThinking bool
 	retry           RetryBudget
@@ -300,6 +301,7 @@ func New(cfg Config) *Client {
 	return &Client{
 		sdk:          openai.NewClient(opts...),
 		defaultModel: defaultModel,
+		provider:     assistProviderName(cfg.BaseURL),
 		// A deployment is "configured" if it gave us either a key or a base
 		// URL. A bare base URL (no key) is valid for keyless local gateways.
 		enabled:         strings.TrimSpace(cfg.APIKey) != "" || strings.TrimSpace(cfg.BaseURL) != "",
@@ -330,6 +332,70 @@ func (c *Client) DisableThinking() bool { return c != nil && c.disableThinking }
 
 // DefaultModel returns the effective default model (never empty).
 func (c *Client) DefaultModel() string { return c.defaultModel }
+
+// Provider returns a short, non-secret label for the configured upstream,
+// included in assist-LLM usage rows so spend can be grouped by provider
+// without storing (or deriving from) the full base URL.
+func (c *Client) Provider() string {
+	if c == nil || c.provider == "" {
+		return "openai"
+	}
+	return c.provider
+}
+
+// assistProviderName maps a base URL to a short provider label.
+func assistProviderName(baseURL string) string {
+	raw := strings.TrimSpace(baseURL)
+	if raw == "" {
+		return "openai"
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "openai-compatible"
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "api.openai.com":
+		return "openai"
+	case deepSeekAPIHost:
+		return "deepseek"
+	default:
+		return "openai-compatible"
+	}
+}
+
+// Usage reports the upstream token accounting for one assist call. The zero
+// value means the upstream returned none (for example a gateway that omits
+// usage); callers still record the call with zero tokens so request volume is
+// visible.
+type Usage struct {
+	Provider         string
+	Model            string
+	InputTokens      int64
+	OutputTokens     int64
+	TotalTokens      int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+}
+
+func (c *Client) usageFromCompletion(model string, completion *openai.ChatCompletion) Usage {
+	resolved := strings.TrimSpace(model)
+	if resolved == "" {
+		resolved = c.defaultModel
+	}
+	u := Usage{Provider: c.Provider(), Model: resolved}
+	if completion == nil {
+		return u
+	}
+	u.InputTokens = completion.Usage.PromptTokens
+	u.OutputTokens = completion.Usage.CompletionTokens
+	u.TotalTokens = completion.Usage.TotalTokens
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.InputTokens + u.OutputTokens
+	}
+	u.CacheReadTokens = completion.Usage.PromptTokensDetails.CachedTokens
+	u.CacheWriteTokens = completion.Usage.PromptTokensDetails.CacheWriteTokens
+	return u
+}
 
 // applyDefaultModel fills in the default model when the caller left it blank.
 func (c *Client) applyDefaultModel(params *openai.ChatCompletionNewParams) {
@@ -379,8 +445,16 @@ func (c *Client) ChatStream(ctx context.Context, params openai.ChatCompletionNew
 // single user prompt and returns the assistant's text content. Model empty ->
 // the configured default.
 func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userPrompt string) (string, error) {
+	out, _, err := c.GenerateTextWithUsage(ctx, model, systemPrompt, userPrompt)
+	return out, err
+}
+
+// GenerateTextWithUsage is GenerateText plus the upstream token accounting for
+// the call. Assist callers that meter spend use this form; existing callers
+// that only need the text keep GenerateText.
+func (c *Client) GenerateTextWithUsage(ctx context.Context, model, systemPrompt, userPrompt string) (string, Usage, error) {
 	if !c.Enabled() {
-		return "", ErrNotConfigured
+		return "", Usage{}, ErrNotConfigured
 	}
 
 	messages := make([]openai.ChatCompletionMessageParamUnion, 0, 2)
@@ -396,15 +470,15 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 
 	completion, err := c.Chat(ctx, params)
 	if err != nil {
-		return "", err
+		return "", Usage{}, err
 	}
 	if len(completion.Choices) == 0 {
-		return "", errors.New("llm: upstream returned no choices")
+		return "", Usage{}, errors.New("llm: upstream returned no choices")
 	}
 	if completion.Choices[0].FinishReason == "length" {
-		return "", errors.New("llm: upstream reached the token limit before completing the text")
+		return "", Usage{}, errors.New("llm: upstream reached the token limit before completing the text")
 	}
-	return completion.Choices[0].Message.Content, nil
+	return completion.Choices[0].Message.Content, c.usageFromCompletion(model, completion), nil
 }
 
 // GenerateJSON is GenerateText's structured sibling, for internal callers whose
@@ -426,8 +500,15 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 // maxCompletionTokens apply only when positive; zero leaves the corresponding
 // upstream default in place. Model empty -> the configured default.
 func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userPrompt string, temperature float64, maxCompletionTokens int64) (string, error) {
+	out, _, err := c.GenerateJSONWithUsage(ctx, model, systemPrompt, userPrompt, temperature, maxCompletionTokens)
+	return out, err
+}
+
+// GenerateJSONWithUsage is GenerateJSON plus the upstream token accounting for
+// the call (see GenerateTextWithUsage).
+func (c *Client) GenerateJSONWithUsage(ctx context.Context, model, systemPrompt, userPrompt string, temperature float64, maxCompletionTokens int64) (string, Usage, error) {
 	if !c.Enabled() {
-		return "", ErrNotConfigured
+		return "", Usage{}, ErrNotConfigured
 	}
 
 	messages := make([]openai.ChatCompletionMessageParamUnion, 0, 2)
@@ -487,7 +568,7 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 			break
 		}
 		if compatibilityRetries >= 2 {
-			return "", err
+			return "", Usage{}, err
 		}
 
 		switch {
@@ -497,20 +578,20 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 		case params.ReasoningEffort != "" && isUnsupportedParameter(err, "reasoning_effort"):
 			params.ReasoningEffort = ""
 		default:
-			return "", err
+			return "", Usage{}, err
 		}
 	}
 	if len(completion.Choices) == 0 {
-		return "", errors.New("llm: upstream returned no choices")
+		return "", Usage{}, errors.New("llm: upstream returned no choices")
 	}
 	choice := completion.Choices[0]
 	if choice.FinishReason == "length" {
-		return "", errors.New("llm: upstream reached the max completion token limit before producing complete JSON")
+		return "", Usage{}, errors.New("llm: upstream reached the max completion token limit before producing complete JSON")
 	}
 	if strings.TrimSpace(choice.Message.Content) == "" {
-		return "", errors.New("llm: upstream returned empty JSON content")
+		return "", Usage{}, errors.New("llm: upstream returned empty JSON content")
 	}
-	return choice.Message.Content, nil
+	return choice.Message.Content, c.usageFromCompletion(model, completion), nil
 }
 
 func isUnsupportedParameter(err error, parameter string) bool {

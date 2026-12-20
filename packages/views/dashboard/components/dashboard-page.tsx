@@ -19,7 +19,11 @@ import {
 } from "@multica/core/feature-flags";
 import { workspaceSubscriptionPricesOptions } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { Agent, Squad } from "@multica/core/types";
+import type {
+  Agent,
+  DashboardContextAttribution,
+  Squad,
+} from "@multica/core/types";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import {
@@ -33,6 +37,7 @@ import {
   dashboardFailuresDailyOptions,
   dashboardFailuresByAgentOptions,
   dashboardFailuresBySquadOptions,
+  dashboardContextOptions,
   useDashboardHistoryLimit,
 } from "@multica/core/dashboard";
 import { toast } from "sonner";
@@ -85,6 +90,7 @@ import { ProjectFilter, SquadFilter, TimeRangeFilter } from "./dashboard-filters
 import { UsageTrendCard } from "./usage-trend-card";
 import { Leaderboard, type LeaderboardGroupBy } from "./leaderboard";
 import { ErrorsTab } from "./errors-tab";
+import { ContextAttributionCard } from "./context-attribution-card";
 import {
   earliestReadableDay,
   effectiveRange,
@@ -107,10 +113,41 @@ const EMPTY_FAILURE_BY_AGENT: import("@multica/core/types").DashboardFailureByAg
   [];
 const EMPTY_FAILURE_BY_SQUAD: import("@multica/core/types").DashboardFailureBySquad[] =
   [];
+const EMPTY_CONTEXT: DashboardContextAttribution = {
+  days: 0,
+  since: "",
+  task_count: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  cache_read_ratio: 0,
+  input_tokens_p99: 0,
+  brief_bytes: 0,
+  skill_bytes: 0,
+  prompt_bytes: 0,
+  mcp_schema_bytes: 0,
+  tool_read_bytes: 0,
+  tool_read_calls: 0,
+  tool_read_truncated_calls: 0,
+  tool_read_duration_ms: 0,
+  total_reads: 0,
+  repeat_reads: 0,
+  repeat_read_rate: 0,
+  assist_calls: 0,
+  assist_input_tokens: 0,
+  assist_output_tokens: 0,
+  assist_cache_read_tokens: 0,
+  assist_cache_write_tokens: 0,
+  assist: [],
+  sources: [],
+  commands: [],
+  alerts: [],
+};
 const EMPTY_AGENTS: Agent[] = [];
 const EMPTY_SQUADS: Squad[] = [];
 
-type DashboardTab = "usage" | "errors";
+type DashboardTab = "usage" | "errors" | "context";
 const TAB_QUERY_KEY = "tab";
 const DEFAULT_TAB: DashboardTab = "usage";
 
@@ -238,7 +275,12 @@ export function DashboardPage() {
   // flipping tabs does not stack up history entries. An unknown ?tab= value
   // falls back to Usage rather than rendering nothing.
   const tabFromUrl = navigation.searchParams.get(TAB_QUERY_KEY);
-  const tab: DashboardTab = tabFromUrl === "errors" ? "errors" : DEFAULT_TAB;
+  const tab: DashboardTab =
+    tabFromUrl === "errors"
+      ? "errors"
+      : tabFromUrl === "context"
+        ? "context"
+        : DEFAULT_TAB;
   const handleTabChange = (next: string) => {
     const params = new URLSearchParams(navigation.searchParams);
     if (next === DEFAULT_TAB) params.delete(TAB_QUERY_KEY);
@@ -379,6 +421,9 @@ export function DashboardPage() {
       squadFilterParam === null,
   });
 
+  const contextQuery = useQuery(
+    dashboardContextOptions(wsId, days, viewTZ, historyLimit),
+  );
   const dailyUsage = dailyQuery.data ?? EMPTY_DAILY;
   const byAgentUsage = byAgentQuery.data ?? EMPTY_BY_AGENT;
   const bySquadUsage = bySquadQuery.data ?? EMPTY_BY_SQUAD;
@@ -399,7 +444,8 @@ export function DashboardPage() {
     runTimeDailyQuery.isFetching ||
     failuresDailyQuery.isFetching ||
     failuresByAgentQuery.isFetching ||
-    failuresBySquadQuery.isFetching;
+    failuresBySquadQuery.isFetching ||
+    contextQuery.isFetching;
   const handleRefresh = () => {
     void queryClient.invalidateQueries({ queryKey: dashboardKeys.all(wsId) });
   };
@@ -412,6 +458,7 @@ export function DashboardPage() {
       runTimeDailyQuery.dataUpdatedAt,
       failuresDailyQuery.dataUpdatedAt,
       failuresByAgentQuery.dataUpdatedAt,
+      contextQuery.dataUpdatedAt,
     ],
     viewTZ,
     locales,
@@ -451,6 +498,7 @@ export function DashboardPage() {
     runTimeDailyQuery.isLoading;
   const errorsLoading =
     !history.ready || failuresDailyQuery.isLoading || failuresByAgentQuery.isLoading;
+  const contextLoading = !history.ready || contextQuery.isLoading;
 
   const usageHasNoData =
     !usageLoading &&
@@ -663,6 +711,12 @@ export function DashboardPage() {
             >
               {t(($) => $.errors.title)}
             </TabsTrigger>
+            <TabsTrigger
+              value="context"
+              className="h-full rounded-none px-2.5"
+            >
+              {t(($) => $.context.tab)}
+            </TabsTrigger>
           </TabsList>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -842,6 +896,14 @@ export function DashboardPage() {
                 allowSquadGrouping={squadFilterParam === null && squads.length > 0}
                 locales={locales}
               />
+            )}
+          </TabsContent>
+
+          <TabsContent value="context">
+            {contextLoading ? (
+              <DashboardSkeleton />
+            ) : (
+              <ContextAttributionCard data={contextQuery.data ?? EMPTY_CONTEXT} />
             )}
           </TabsContent>
         </div>

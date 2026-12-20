@@ -126,6 +126,7 @@ import type {
   DashboardUsageDaily,
   DashboardUsageByAgent,
   DashboardUsageBySquad,
+  DashboardContextAttribution,
   DashboardAgentRunTime,
   DashboardSquadRunTime,
   DashboardRunTimeDaily,
@@ -387,6 +388,8 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageBySquadListSchema,
   DashboardUsageDailyListSchema,
+  DashboardContextAttributionSchema,
+  EMPTY_DASHBOARD_CONTEXT_ATTRIBUTION,
   EMPTY_APP_CONFIG,
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
@@ -3507,6 +3510,27 @@ export class ApiClient {
       params,
       DashboardUsageByAgentListSchema,
       "GET /api/dashboard/usage/by-agent",
+    );
+  }
+
+  async getDashboardContext(
+    params: DashboardRequestParams,
+  ): Promise<DashboardContextAttribution> {
+    const search = new URLSearchParams();
+    if (params.days) search.set("days", String(params.days));
+    if (params.tz) search.set("tz", params.tz);
+    const res = await this.fetchRaw(`/api/dashboard/usage/context?${search}`, {
+      extraHeaders: { "Content-Type": "application/json" },
+    });
+    params.onHistoryLimit?.(
+      parseDashboardHistoryLimit(res.headers.get(DASHBOARD_HISTORY_LIMIT_HEADER)),
+    );
+    const raw: unknown = await res.json();
+    return parseWithFallback<DashboardContextAttribution>(
+      raw,
+      DashboardContextAttributionSchema,
+      EMPTY_DASHBOARD_CONTEXT_ATTRIBUTION,
+      { endpoint: "GET /api/dashboard/usage/context" },
     );
   }
 

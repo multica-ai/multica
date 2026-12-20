@@ -4781,6 +4781,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		var qc service.QuickCreateContext
 		if json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType {
 			hasQuickCreate = true
+			// Task-type trim: quick-create runs only invoke `multica issue create`
+			// (see writeWorkflowQuickCreate), so MCP servers, plugin hook tools
+			// and connected-app tools would add fixed schema tokens for tools the
+			// run must not call.
+			resp.PluginHookTools = nil
+			resp.RemoteMCPConnections = nil
+			resp.ConnectedApps = nil
 			resp.QuickCreatePrompt = qc.Prompt
 			resp.QuickCreatePriority = qc.Priority
 			resp.QuickCreateDueDate = qc.DueDate

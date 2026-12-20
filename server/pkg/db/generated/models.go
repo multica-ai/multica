@@ -311,6 +311,21 @@ type AppToolClassOverride struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type AssistLlmUsage struct {
+	ID               int64              `json:"id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	Purpose          string             `json:"purpose"`
+	ChatSessionID    pgtype.UUID        `json:"chat_session_id"`
+	TaskID           pgtype.UUID        `json:"task_id"`
+	Provider         string             `json:"provider"`
+	Model            string             `json:"model"`
+	InputTokens      int64              `json:"input_tokens"`
+	OutputTokens     int64              `json:"output_tokens"`
+	CacheReadTokens  int64              `json:"cache_read_tokens"`
+	CacheWriteTokens int64              `json:"cache_write_tokens"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type Attachment struct {
 	ID              pgtype.UUID        `json:"id"`
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
@@ -2309,6 +2324,19 @@ type TaskToken struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	UserID      pgtype.UUID        `json:"user_id"`
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type TaskToolRead struct {
+	ID          int64              `json:"id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Command     string             `json:"command"`
+	ArgsDigest  string             `json:"args_digest"`
+	ResultBytes int64              `json:"result_bytes"`
+	Truncated   bool               `json:"truncated"`
+	DurationMs  int64              `json:"duration_ms"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 

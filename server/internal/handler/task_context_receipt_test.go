@@ -21,6 +21,7 @@ func contextReceiptFixture(t *testing.T, label ...string) (issueID, taskID strin
 	issueID = dbfx.Issue(t, name+" issue")
 	taskID = dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running"})
 	dbfx.Cleanup(t, `DELETE FROM task_context_receipt WHERE task_id = $1`, taskID)
+	dbfx.Cleanup(t, `DELETE FROM task_tool_read WHERE task_id = $1`, taskID)
 	return issueID, taskID
 }
 
@@ -159,8 +160,13 @@ func TestTaskContextReceipt_FollowsRunVisibility(t *testing.T) {
 }
 
 func TestTaskContextReceipt_RemovedWithIssueAndTaskBatch(t *testing.T) {
+	withReads := func() map[string]any {
+		r := sampleContextReceipt()
+		r["tool_reads"] = []map[string]any{{"command": "issue get", "result_bytes": 10}}
+		return r
+	}
 	issueID, taskID := contextReceiptFixture(t)
-	reportContextReceipt(t, taskID, sampleContextReceipt()).Want(http.StatusNoContent)
+	reportContextReceipt(t, taskID, withReads()).Want(http.StatusNoContent)
 	if err := testHandler.Queries.DeleteIssue(context.Background(), db.DeleteIssueParams{
 		ID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID),
 	}); err != nil {
@@ -169,14 +175,20 @@ func TestTaskContextReceipt_RemovedWithIssueAndTaskBatch(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_context_receipt WHERE task_id = $1`, taskID); n != 0 {
 		t.Fatalf("receipt survived issue deletion (%d rows)", n)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_tool_read WHERE task_id = $1`, taskID); n != 0 {
+		t.Fatalf("tool reads survived issue deletion (%d rows)", n)
+	}
 
 	_, batchTask := contextReceiptFixture(t, "batch")
-	reportContextReceipt(t, batchTask, sampleContextReceipt()).Want(http.StatusNoContent)
+	reportContextReceipt(t, batchTask, withReads()).Want(http.StatusNoContent)
 	if err := testHandler.Queries.DeleteTaskBatch(context.Background(), []pgtype.UUID{parseUUID(batchTask)}); err != nil {
 		t.Fatalf("delete task batch: %v", err)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_context_receipt WHERE task_id = $1`, batchTask); n != 0 {
 		t.Fatalf("receipt survived task batch deletion (%d rows)", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_tool_read WHERE task_id = $1`, batchTask); n != 0 {
+		t.Fatalf("tool reads survived task batch deletion (%d rows)", n)
 	}
 }
 
@@ -193,4 +205,66 @@ func TestTaskContextReceipt_NormalizesEmptyLists(t *testing.T) {
 	if string(raw.Receipt["mcp_servers"]) != "[]" || string(raw.Receipt["sources"]) != "[]" {
 		t.Fatalf("receipt lists = mcp %s sources %s", raw.Receipt["mcp_servers"], raw.Receipt["sources"])
 	}
+}
+
+func TestTaskContextReceipt_ReportsToolReads(t *testing.T) {
+	_, taskID := contextReceiptFixture(t, "tool reads")
+
+	receipt := sampleContextReceipt()
+	receipt["mcp_tool_count"] = 14
+	receipt["mcp_schema_bytes"] = 6592
+	receipt["tool_reads"] = []map[string]any{
+		{"command": "issue get", "args_digest": "abc123", "result_bytes": 120, "duration_ms": 15},
+		{"command": "issue comment list", "args_digest": "def456", "result_bytes": 900, "truncated": true, "duration_ms": 40},
+	}
+	reportContextReceipt(t, taskID, receipt).Want(http.StatusNoContent)
+
+	var stored string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT receipt::text FROM task_context_receipt WHERE task_id = $1`, taskID).Scan(&stored); err != nil {
+		t.Fatalf("load receipt: %v", err)
+	}
+	if strings.Contains(stored, "tool_reads") {
+		t.Fatalf("stored receipt kept tool_reads: %s", stored)
+	}
+	if !strings.Contains(stored, `"mcp_schema_bytes": 6592`) && !strings.Contains(stored, `"mcp_schema_bytes":6592`) {
+		t.Fatalf("stored receipt missing mcp_schema_bytes: %s", stored)
+	}
+
+	rows, err := testHandler.Queries.ListTaskToolReads(context.Background(), parseUUID(taskID))
+	if err != nil {
+		t.Fatalf("ListTaskToolReads: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("tool read rows = %d, want 2", len(rows))
+	}
+	if rows[0].Command != "issue get" || rows[0].ResultBytes != 120 || rows[0].Truncated {
+		t.Fatalf("first row = %+v", rows[0])
+	}
+	if rows[1].Command != "issue comment list" || !rows[1].Truncated || rows[1].DurationMs != 40 {
+		t.Fatalf("second row = %+v", rows[1])
+	}
+
+	// A re-report without tool_reads (an intermediate receipt) keeps the rows.
+	reportContextReceipt(t, taskID, sampleContextReceipt()).Want(http.StatusNoContent)
+	rows, err = testHandler.Queries.ListTaskToolReads(context.Background(), parseUUID(taskID))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("tool read rows after receipt-only re-report = %d (%v), want 2", len(rows), err)
+	}
+
+	// A re-report with a new set replaces the rows in one transaction.
+	receipt["tool_reads"] = []map[string]any{
+		{"command": "issue get", "args_digest": "abc123", "result_bytes": 50, "duration_ms": 3},
+	}
+	reportContextReceipt(t, taskID, receipt).Want(http.StatusNoContent)
+	rows, err = testHandler.Queries.ListTaskToolReads(context.Background(), parseUUID(taskID))
+	if err != nil || len(rows) != 1 || rows[0].ResultBytes != 50 {
+		t.Fatalf("tool read rows after replace = %+v (%v)", rows, err)
+	}
+
+	bad := sampleContextReceipt()
+	bad["tool_reads"] = []map[string]any{{"command": "", "result_bytes": 1}}
+	reportContextReceipt(t, taskID, bad).Want(http.StatusBadRequest)
+	bad["tool_reads"] = []map[string]any{{"command": "issue get", "result_bytes": -1}}
+	reportContextReceipt(t, taskID, bad).Want(http.StatusBadRequest)
 }
