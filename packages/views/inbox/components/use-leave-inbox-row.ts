@@ -13,7 +13,7 @@ import type { InboxItem } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { getInboxDisplayTitle, inboxRowHref } from "./inbox-display";
-import { toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
 
 /** Short label for the Inbox Zero undo line: issue identifier when present, else title. */
 export function clearedLabelForItem(item: InboxItem): string {
@@ -83,6 +83,7 @@ export function useArchiveInboxWithUndo() {
   const restore = useRestoreInbox();
   return useCallback(
     (id: string, key: string) => {
+      const turn = beginInboxUndoAction();
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
         store.returnRow(wsId, key);
@@ -92,6 +93,7 @@ export function useArchiveInboxWithUndo() {
         () =>
           toastInboxUndo(t(($) => $.toasts.archived), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
               returnRow();
               void restore(id, { quiet: true });
@@ -125,6 +127,7 @@ export function useArchiveInboxBatchWithUndo() {
       failed: string,
       openKey: string | null,
     ) => {
+      const turn = beginInboxUndoAction();
       const takenIds = collectBatchArchiveIds(qc, wsId, archives);
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
@@ -138,6 +141,7 @@ export function useArchiveInboxBatchWithUndo() {
           if (count === 0) return;
           toastInboxUndo(t(($) => $.toasts.archived_many, { count }), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
               returnRow();
               undoArchiveInboxBatch(qc, wsId, takenIds).catch((err: unknown) =>

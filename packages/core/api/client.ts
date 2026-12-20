@@ -92,6 +92,7 @@ import type {
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
+  AgentQuestionAnswerItem,
   Comment,
   CommentTriggerPreview,
   IssueTriggerPreview,
@@ -142,6 +143,7 @@ import type {
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
   ChatPinnedAgent,
@@ -442,8 +444,11 @@ import {
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
+  WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
+  RuntimeRestartSchema,
+  type RuntimeRestart,
   SearchIssuesResponseSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
@@ -603,7 +608,9 @@ import {
   ListQuickActionsResponseSchema,
   EMPTY_QUICK_ACTION,
   EMPTY_LIST_QUICK_ACTIONS_RESPONSE,
+  AnswerCommentQuestionResponseSchema,
   CommentSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_COMMENT,
   EMPTY_ISSUE_PROPERTY,
   EMPTY_LIST_PROPERTIES_RESPONSE,
@@ -672,6 +679,8 @@ import {
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
+  GithubStarCheckResponseSchema,
+  GithubStarActionResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -923,6 +932,16 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
     if (skill.id) return skill;
   }
   throw new Error(result.reason || "Import failed");
+}
+
+/**
+ * A single skill has no safe empty shape: an id-less skill would render as an
+ * editable page whose Save targets no skill. Fail the call instead.
+ */
+function requireSkill(raw: unknown, endpoint: string): Skill {
+  const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
+  if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
+  return skill;
 }
 
 /**
@@ -1682,6 +1701,41 @@ export class ApiClient {
     });
   }
 
+  async dismissStarPrompt(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/dismiss", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/star-prompt/dismiss",
+    });
+  }
+
+  async checkGithubStarViaDaemon(): Promise<{
+    status: "starred" | "not_starred" | "unavailable";
+    probe_token?: string;
+  }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/check", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarCheckResponseSchema,
+      { status: "unavailable" },
+      { endpoint: "POST /api/me/star-prompt/github-star/check" },
+    );
+  }
+
+  async starGithubRepoViaDaemon(probeToken: string): Promise<{ ok: boolean }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/star", {
+      method: "POST",
+      body: JSON.stringify({ probe_token: probeToken }),
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarActionResponseSchema,
+      { ok: false },
+      { endpoint: "POST /api/me/star-prompt/github-star/star" },
+    );
+  }
+
   // Account deletion (MUL-10578). Session-only on the server: a personal
   // access token or an agent task token is refused with 403.
 
@@ -2305,9 +2359,19 @@ export class ApiClient {
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    /**
+     * Optional Idempotency-Key (GH #12953 / #8221). Reused on retry so a
+     * timed-out POST that already committed cannot create a duplicate.
+     */
+    idempotencyKey?: string,
   ): Promise<Comment> {
     return this.fetch(`/api/issues/${issueId}/comments`, {
       method: "POST",
+      // Passed via headers (not extraHeaders): this.fetch overwrites
+      // extraHeaders with Content-Type only.
+      ...(idempotencyKey
+        ? { headers: { "Idempotency-Key": idempotencyKey } }
+        : {}),
       body: JSON.stringify({
         content,
         type: type ?? "comment",
@@ -2362,6 +2426,24 @@ export class ApiClient {
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
+    });
+  }
+
+  /**
+   * Answer an agent question card (MUL-7067). The server records the first
+   * valid answer and posts it as the member's reply under the question; a
+   * question that was already answered rejects with 409.
+   */
+  async answerCommentQuestion(
+    commentId: string,
+    answers: AgentQuestionAnswerItem[],
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
+      method: "POST",
+      body: JSON.stringify({ answers }),
+    });
+    return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
+      endpoint: "POST /api/comments/:id/question-answer",
     });
   }
 
@@ -3336,6 +3418,16 @@ export class ApiClient {
     );
   }
 
+  async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {
+    const raw = await this.fetch<unknown>("/api/runtimes/rate-limits");
+    return parseWithFallback<WorkspaceRuntimeRateLimitsResponse>(
+      raw,
+      WorkspaceRuntimeRateLimitsResponseSchema,
+      { rate_limits: {} },
+      { endpoint: "GET /api/runtimes/rate-limits" },
+    );
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },
@@ -3481,6 +3573,22 @@ export class ApiClient {
       DashboardFailureBySquadListSchema,
       "GET /api/dashboard/failures/by-squad",
     );
+  }
+
+  async runtimeRestart(
+    runtimeId: string,
+    action?: { instance_id: string; previous_id: string } | { cancel: string },
+  ): Promise<RuntimeRestart | null> {
+    const cancel = action && "cancel" in action
+      ? "/" + encodeURIComponent(action.cancel) + "/cancel"
+      : "";
+    const raw = await this.fetch<unknown>(
+      "/api/runtimes/" + encodeURIComponent(runtimeId) + "/restart" + cancel,
+      action ? { method: "POST", body: cancel ? undefined : JSON.stringify(action) } : undefined,
+    );
+    return parseWithFallback<RuntimeRestart | null>(raw, RuntimeRestartSchema, null, {
+      endpoint: "/api/runtimes/:id/restart",
+    });
   }
 
   // queue_when_busy: a busy daemon holds the update and installs it once
@@ -4550,7 +4658,8 @@ export class ApiClient {
   }
 
   async getSkill(id: string): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`);
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`);
+    return requireSkill(raw, "GET /api/skills/:id");
   }
 
   async createSkill(data: CreateSkillRequest): Promise<Skill> {
@@ -4561,10 +4670,11 @@ export class ApiClient {
   }
 
   async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`, {
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
+    return requireSkill(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
@@ -4758,6 +4868,7 @@ export class ApiClient {
     if (params?.client) query.set("client", params.client);
     if (params?.comment_id) query.set("comment_id", params.comment_id);
     if (params?.before) query.set("before", params.before);
+    if (params?.include_clients === false) query.set("include_clients", "false");
     if (params?.limit) query.set("limit", String(params.limit));
     const qs = query.toString();
     const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
@@ -5194,7 +5305,8 @@ export class ApiClient {
     });
   }
 
-  // Fetches the raw bytes of a text-previewable attachment.
+  // Fetches the text of a text-previewable attachment. The server converts
+  // UTF-16 files with a byte order mark to UTF-8 and sends other bytes as is.
   //
   // The endpoint sidesteps CloudFront CORS (not configured on the CDN) and
   // bypasses Content-Disposition: attachment for the `text/*` family, both

@@ -12,7 +12,9 @@ import {
   type RefObject,
 } from "react";
 import type { SuggestionOptions } from "@tiptap/suggestion";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
+import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
 import {
   ChevronRight,
   Code,
@@ -196,6 +198,23 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
   },
 );
 
+function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
+  const $pos = doc.resolve(from);
+  if ($pos.parent.type.spec.code) return false;
+  const hasCode = (marks: readonly { type: { name: string; spec: { code?: boolean } } }[]) =>
+    marks.some((m) => m.type.spec.code || m.type.name === "code");
+  if (
+    ($pos.nodeAfter && hasCode($pos.nodeAfter.marks)) ||
+    (from + 1 <= doc.content.size && hasCode(doc.resolve(from + 1).marks())) ||
+    hasCode($pos.marks())
+  ) {
+    return false;
+  }
+  const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
+  return isSlashTriggerBoundaryAfter(textBefore);
+}
+
 /**
  * The `/` menu for long-form documents: inserts blocks rather than skills or
  * commands. Image and file are offered only when the host can upload.
@@ -207,9 +226,13 @@ export function createBlockInsertSuggestion(
   return {
     char: "/",
     pluginKey,
+    allowedPrefixes: null,
     // Only open over a `/` the user typed (or asked for through the block
-    // handle), never over a pasted path (MUL-5429).
-    shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
+    // handle) at a valid command boundary, never over a pasted path or URL.
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
     items: () =>
       BLOCK_MENU_ITEMS.filter((item) => !item.needsUpload || !!uploadRef?.current),
     command: ({ editor, range, props }) => {

@@ -46,7 +46,14 @@
     "change_project_context": "更改專案上下文",
     "remove_project_context": "移除專案上下文",
     "no_projects": "還沒有專案",
-    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級"
+    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級",
+    "queue_send_tooltip": "加入佇列",
+    "run_mode_aria": "執行中傳送方式",
+    "run_mode_steer": "插話",
+    "run_mode_steer_desc": "目前步驟結束後讀到，繼續完成原任務。",
+    "run_mode_queue": "排隊",
+    "run_mode_queue_reason_skill": "包含明確 skill 的訊息會在本輪結束後單獨啟動新一輪。",
+    "run_mode_queue_reason_unsupported": "目前執行不支援插話，訊息會在本輪結束後開始。"
   },
   "queue": {
     "title_other": "{{count}} 條排隊訊息",

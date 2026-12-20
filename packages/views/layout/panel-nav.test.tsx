@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
-import { PanelBody, PanelDisclosure, PanelScrollFadeContext, usePanelDisclosureSettled } from "./panel-nav";
+import { PanelBody, PanelDisclosure, PanelHeader, PanelScrollFadeContext, usePanelDisclosureSettled } from "./panel-nav";
 
 // jsdom drops `mask-image`, so the fade stands in as a style it keeps.
 vi.mock("@multica/ui/hooks/use-scroll-fade", () => ({
@@ -31,6 +31,22 @@ describe("PanelBody scroll fade", () => {
       </PanelScrollFadeContext.Provider>,
     );
     expect(scroller()).not.toHaveAttribute("style");
+  });
+
+  it("reserves a stable vertical scrollbar gutter and aligns PanelHeader trailing padding", () => {
+    render(
+      <>
+        <PanelHeader title="Work">
+          <button type="button">Add</button>
+        </PanelHeader>
+        <PanelBody>
+          <span>rows</span>
+        </PanelBody>
+      </>,
+    );
+    expect(scroller()).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel");
+    const header = screen.getByRole("heading", { name: "Work" }).closest("div")!.parentElement!;
+    expect(header).toHaveClass("pe-panel-header");
   });
 });
 

@@ -25,25 +25,8 @@ func TestChatForkDeleteGuardDoesNotBlockAccountCleanup(t *testing.T) {
 	for _, sourceFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("source_first=%t", sourceFirst), func(t *testing.T) {
 			ctx := t.Context()
-			agentID, runtimeID, _ := createRuntimeGuardAgent(t, ctx)
-			dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex', metadata=$1 WHERE id=$2`,
-				[]byte(`{"capabilities":["codex-chat-fork-v1"]}`), runtimeID)
-			sourceID := dbfx.ChatSession(t, agentID, testutil.Cols{
-				"runtime_id": runtimeID, "session_id": "source-session",
-			})
-			source, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sourceID))
-			if err != nil {
-				t.Fatal(err)
-			}
-			child, task, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
-				dbfx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
-			})
-			req := chatPendingCtxAs(t, withURLParam(newRequest(http.MethodDelete, "/", nil), "sessionId", sourceID), testUserID)
+			source, child, task := queuedNativeFork(t)
+			req := chatPendingCtxAs(t, withURLParam(newRequest(http.MethodDelete, "/", nil), "sessionId", uuidToString(source.ID)), testUserID)
 			testutil.Call(t, testHandler.DeleteChatSession, req).Want(http.StatusConflict)
 
 			// Account cleanup must cancel initialization and remove the chats in
@@ -57,7 +40,7 @@ func TestChatForkDeleteGuardDoesNotBlockAccountCleanup(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), chat); err != nil {
+				if _, err := service.DeleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), chat); err != nil {
 					_ = tx.Rollback(ctx)
 					t.Fatal(err)
 				}
@@ -78,7 +61,8 @@ func TestChatForkDeleteGuardDoesNotBlockAccountCleanup(t *testing.T) {
 	}
 }
 
-func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
+func queuedNativeFork(t *testing.T) (db.ChatSession, db.ChatSession, db.AgentTaskQueue) {
+	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -101,12 +85,18 @@ func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
 		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
 		dbfx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
 	})
+	return source, child, task
+}
+
+func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
+	source, _, _ := queuedNativeFork(t)
+	ctx := t.Context()
 	holder, err := testPool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback(context.Background())
-	if _, err := testHandler.Queries.WithTx(holder).GetAgentForClaimUpdate(ctx, parseUUID(agentID)); err != nil {
+	if _, err := testHandler.Queries.WithTx(holder).GetAgentForClaimUpdate(ctx, source.AgentID); err != nil {
 		t.Fatal(err)
 	}
 	holderPID := holderBackendPID(t, ctx, holder)
@@ -115,29 +105,11 @@ func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
 		_, _, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
 		done <- err
 	}()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	blocked, returned := false, false
-	var rejected error
-	for !blocked && !returned {
-		select {
-		case rejected = <-done:
-			returned = true
-		case <-tick.C:
-			// Inspect only waiters on this fixture's transaction. The test
-			// timeout bounds a hang; correctness has no short wall-clock limit.
-			dbfx.QueryRow(t, `SELECT EXISTS (
-				SELECT 1 FROM pg_stat_activity
-				WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
-			)`, holderPID).Scan(&blocked)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
+	blocked, rejected := forkWaiter(t, holderPID, done)
 	if err := holder.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !returned {
+	if blocked {
 		rejected = <-done
 	}
 	if !errors.Is(rejected, errChatForkUnavailable) {
@@ -145,6 +117,70 @@ func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
 	}
 	if blocked {
 		t.Fatal("pending fork waited for the agent while holding its source chat row")
+	}
+}
+
+func forkWaiter(t *testing.T, holderPID int, done <-chan error) (bool, error) {
+	t.Helper()
+	ctx := t.Context()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return false, err
+		case <-tick.C:
+			// Inspect only waiters on this fixture's transaction. The test
+			// timeout bounds a hang; correctness has no short wall-clock limit.
+			var blocked bool
+			dbfx.QueryRow(t, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+			)`, holderPID).Scan(&blocked)
+			if blocked {
+				return true, nil
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
+func TestChatForkBulkCancelLocksSessionBeforeTask(t *testing.T) {
+	source, _, task := queuedNativeFork(t)
+	ctx := t.Context()
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	// Hold the first lock a daemon reporting completion takes.
+	if _, err := db.New(holder).LockChatSessionForTask(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	pid := holderBackendPID(t, ctx, holder)
+	done := make(chan error, 1)
+	go func() {
+		_, err := testHandler.TaskService.CancelTasksForAgent(ctx, source.AgentID)
+		done <- err
+	}()
+	if blocked, err := forkWaiter(t, pid, done); !blocked {
+		t.Fatalf("bulk cancellation did not wait for the destination: %v", err)
+	}
+	// A blocked canceller holding the task row would deadlock completion.
+	_, lockErr := holder.Exec(ctx, `SELECT id FROM agent_task_queue WHERE id=$1 FOR UPDATE NOWAIT`, task.ID)
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if lockErr != nil {
+		t.Fatalf("bulk cancellation locked the task before the destination: %v", lockErr)
+	}
+	stored, err := testHandler.Queries.GetAgentTask(ctx, task.ID)
+	if err != nil || stored.Status != "cancelled" || stored.ChatSessionID.Valid || !stored.TranscriptPurgedAt.Valid {
+		t.Fatalf("bulk cancellation did not settle the fork: status=%s err=%v", stored.Status, err)
 	}
 }
 
@@ -260,97 +296,126 @@ func TestQueueChatForkReservesSourceAndQueuesOriginalRuntime(t *testing.T) {
 }
 
 func TestNativeChatForkTerminalReportsSettleReservation(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
+	e := newFKFreeEnv(t)
 	ctx := t.Context()
-	agentID, runtimeID, _ := createRuntimeGuardAgent(t, ctx)
-	dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex', metadata=$1 WHERE id=$2`,
-		[]byte(`{"capabilities":["codex-chat-fork-v1"]}`), runtimeID)
-	for _, name := range []string{"completed", "failed", "cancelled"} {
+	h, fx := e.h, e.fx
+	fx.Exec(t, `UPDATE agent_runtime SET provider='codex', runtime_mode='local', metadata=$1 WHERE id=$2`,
+		[]byte(`{"capabilities":["codex-chat-fork-v1"]}`), e.runtimeID)
+	for _, name := range []string{"completed", "failed", "cancelled", "removed"} {
 		t.Run(name, func(t *testing.T) {
-			sourceID := parseUUID(dbfx.ChatSession(t, agentID, testutil.Cols{
-				"runtime_id": runtimeID, "session_id": "source-session",
+			sourceID := parseUUID(fx.ChatSession(t, e.agentID, testutil.Cols{
+				"runtime_id": e.runtimeID, "session_id": "source-session",
 			}))
-			source, err := testHandler.Queries.GetChatSession(ctx, sourceID)
+			source, err := h.Queries.GetChatSession(ctx, sourceID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES
+			fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES
                 ($1, 'user', 'original question', now() - interval '2 seconds'),
                 ($1, 'assistant', 'original reply', now() - interval '1 second')`, sourceID)
-			dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, message_kind) VALUES
+			fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, message_kind) VALUES
                 ($1, 'user', 'internal channel command', 'channel_command')`, sourceID)
-			attachmentID := dbfx.Insert(t, "attachment", testutil.Cols{
+			attachmentID := fx.Insert(t, "attachment", testutil.Cols{
 				"workspace_id": source.WorkspaceID, "chat_session_id": sourceID,
 				"uploader_type": "member", "uploader_id": source.CreatorID,
 				"filename": "context.txt", "url": "https://cdn.example/context.txt",
 				"content_type": "text/plain", "size_bytes": 12,
 			})
-			dbfx.Exec(t, `UPDATE attachment SET chat_message_id = (
+			fx.Exec(t, `UPDATE attachment SET chat_message_id = (
 				SELECT id FROM chat_message WHERE chat_session_id=$2 AND content='original question'
 			) WHERE id=$1`, attachmentID, sourceID)
-			child, task, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
+			child, task, err := h.queueChatFork(ctx, source, source.CreatorID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
-				dbfx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
+				fx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
+				fx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
 			})
-			dbfx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES
+			fx.Exec(t, `INSERT INTO chat_message (chat_session_id, role, content, created_at) VALUES
                 ($1, 'user', 'later source-only input', now() + interval '1 second')`, sourceID)
-			dbfx.Exec(t, `UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1`, task.ID)
+			if name != "removed" {
+				fx.Exec(t, `UPDATE agent_task_queue SET status='running', started_at=now(), work_dir='private-work' WHERE id=$1`, task.ID)
+				fx.Exec(t, `INSERT INTO task_message (task_id, seq, type, content) VALUES ($1,1,'assistant','private log')`, task.ID)
+			}
 			const childSession = "019fe3de-56a2-7792-8913-ee53664dfa0f"
 			switch name {
 			case "completed":
-				_, transitioned, err := testHandler.TaskService.CompleteTaskWithTransition(ctx, task.ID, nil, childSession, "", "", false, "", "")
+				_, transitioned, err := h.TaskService.CompleteTaskWithTransition(ctx, task.ID, nil, childSession, "", "", false, "", "")
 				if err != nil || !transitioned {
 					t.Fatalf("complete transitioned=%v error=%v", transitioned, err)
 				}
-				stored, err := testHandler.Queries.GetChatSession(ctx, child.ID)
+				stored, err := h.Queries.GetChatSession(ctx, child.ID)
 				if err != nil || stored.ForkInitializationTaskID.Valid || stored.SessionID.String != childSession {
 					t.Fatalf("published=%+v error=%v", stored, err)
 				}
-				messages, err := testHandler.Queries.ListChatMessages(ctx, child.ID)
+				messages, err := h.Queries.ListChatMessages(ctx, child.ID)
 				if err != nil || len(messages) != 2 || messages[0].Content != "original question" ||
 					messages[1].Content != "original reply" || messages[1].TaskID.Valid {
 					t.Fatalf("branch history=%+v error=%v", messages, err)
 				}
-				files := testHandler.groupChatMessageAttachments(ctx, uuidToString(source.WorkspaceID), messages)[uuidToString(messages[0].ID)]
+				files := h.groupChatMessageAttachments(ctx, uuidToString(source.WorkspaceID), messages)[uuidToString(messages[0].ID)]
 				if len(files) != 1 || files[0].ID != attachmentID || files[0].Filename != "context.txt" {
 					t.Fatalf("branch attachment references=%+v, want original attachment %s", files, attachmentID)
 				}
-				dbfx.Exec(t, `DELETE FROM attachment WHERE id=$1`, attachmentID)
-				if files := testHandler.groupChatMessageAttachments(ctx, uuidToString(source.WorkspaceID), messages); len(files) != 0 {
+				fx.Exec(t, `DELETE FROM attachment WHERE id=$1`, attachmentID)
+				if files := h.groupChatMessageAttachments(ctx, uuidToString(source.WorkspaceID), messages); len(files) != 0 {
 					t.Fatalf("branch retained deleted attachment: %+v", files)
 				}
-				if _, err := testHandler.Queries.GetChatMessageByTaskAssistant(ctx, task.ID); !errors.Is(err, pgx.ErrNoRows) {
+				if _, err := h.Queries.GetChatMessageByTaskAssistant(ctx, task.ID); !errors.Is(err, pgx.ErrNoRows) {
 					t.Fatalf("fork added an assistant outcome: %v", err)
 				}
 			case "failed":
-				_, transitioned, err := testHandler.TaskService.FailTaskWithTransition(ctx, task.ID, protocol.TaskFailRequest{Error: "fork failed"})
+				_, transitioned, err := h.TaskService.FailTaskWithTransition(ctx, task.ID, protocol.TaskFailRequest{Error: "fork failed"})
 				if err != nil || !transitioned {
 					t.Fatalf("fail transitioned=%v error=%v", transitioned, err)
 				}
-				if _, err := testHandler.Queries.GetChatSession(ctx, child.ID); !errors.Is(err, pgx.ErrNoRows) {
+				if _, err := h.Queries.GetChatSession(ctx, child.ID); !errors.Is(err, pgx.ErrNoRows) {
 					t.Fatalf("failed destination is still present: %v", err)
 				}
-			case "cancelled":
-				result, err := testHandler.TaskService.CancelTaskWithResult(ctx, task.ID, service.CancelTaskOptions{})
+			case "cancelled", "removed":
+				var opts service.CancelTaskOptions
+				if name == "removed" {
+					opts = service.CancelTaskOptions{QueuedOnly: true, QueueAction: "remove", ExpectedChatSession: child.ID}
+				}
+				result, err := h.TaskService.CancelTaskWithResult(ctx, task.ID, opts)
 				if err != nil || result.Task.Status != "cancelled" {
 					t.Fatalf("cancel result=%+v error=%v", result, err)
 				}
-				if _, err := testHandler.Queries.GetChatSession(ctx, child.ID); !errors.Is(err, pgx.ErrNoRows) {
+				if _, err := h.Queries.GetChatSession(ctx, child.ID); !errors.Is(err, pgx.ErrNoRows) {
 					t.Fatalf("cancelled destination is still present: %v", err)
 				}
-				_, transitioned, err := testHandler.TaskService.CompleteTaskWithTransition(ctx, task.ID, nil, childSession, "", "", false, "", "")
+				_, transitioned, err := h.TaskService.CompleteTaskWithTransition(ctx, task.ID, nil, childSession, "", "", false, "", "")
 				if err != nil || transitioned {
 					t.Fatalf("late completion transitioned=%v error=%v", transitioned, err)
 				}
 
 			}
-			original, err := testHandler.Queries.GetChatSession(ctx, sourceID)
+			// Re-read through the source's status lookup after the transaction commits.
+			stored, err := h.Queries.GetChatForkTask(ctx, db.GetChatForkTaskParams{
+				TaskID: task.ID, SourceChatID: sourceID, CreatorID: source.CreatorID,
+			})
+			want := name
+			if name == "removed" {
+				want = "cancelled"
+			}
+			if err != nil || stored.Status != want {
+				t.Fatalf("fork status=%q, want %q, error=%v", stored.Status, want, err)
+			}
+			if name == "completed" {
+				if stored.ChatSessionID != child.ID || stored.TranscriptPurgedAt.Valid {
+					t.Fatal("completed fork lost its destination or was purged")
+				}
+			} else {
+				if stored.ChatSessionID.Valid {
+					t.Error("task still references the discarded fork")
+				}
+				if !stored.TranscriptPurgedAt.Valid || stored.Error.Valid || stored.WorkDir.Valid ||
+					fx.Count(t, "SELECT count(*) FROM task_message WHERE task_id=$1", task.ID) != 0 {
+					t.Error("discarded fork retained private run data")
+				}
+			}
+			original, err := h.Queries.GetChatSession(ctx, sourceID)
 			if err != nil || original.ForkSnapshotTaskID.Valid || original.SessionID.String != "source-session" {
 				t.Fatalf("original=%+v error=%v", original, err)
 			}

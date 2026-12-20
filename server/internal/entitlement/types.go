@@ -168,6 +168,14 @@ const (
 	// app that has none, giving an agent a team-account app or a higher level
 	// on one, and custom team rules.
 	FeatureTeamAppAccounts FeatureName = "team_app_accounts"
+	// FeatureSkillAccessMembers covers limiting who may view a skill to
+	// specific members: creating a skill that way, switching a skill to it,
+	// and adding someone to the list.
+	FeatureSkillAccessMembers FeatureName = "skill_access_members"
+	// FeatureSecretScanning covers comment secret scanning (MUL-10283):
+	// scanning new/edited comments and enabling auto-redact mode. Existing
+	// findings stay readable and can always be redacted or dismissed.
+	FeatureSecretScanning FeatureName = "secret_scanning"
 )
 
 // Features lists every paid feature this consumer understands.
@@ -178,12 +186,15 @@ func Features() []FeatureName {
 		FeatureAgentInvocationMembers,
 		FeatureRuntimeMemberSharing,
 		FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers,
+		FeatureSecretScanning,
 	}
 }
 
 func (n FeatureName) Valid() bool {
 	switch n {
-	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts:
+	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers, FeatureSecretScanning:
 		return true
 	default:
 		return false

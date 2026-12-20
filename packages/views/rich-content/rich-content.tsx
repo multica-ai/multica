@@ -235,7 +235,8 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const desktopTabs = !!useOptionalNavigation()?.openInNewTab;
 
   if (href?.startsWith("slash://skill/")) {
-    return <span className="slash-command">{children}</span>;
+    const rawLabel = (childrenToLabel(children) ?? "").replace(/^[/$]/, "");
+    return <span className="slash-command">${rawLabel || "?"}</span>;
   }
 
   // A link to one of this deployment's attachments — the stable download URL
@@ -249,7 +250,7 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const isAttachmentLink = href ? !!attachmentLink.resolve(href) : false;
 
   if (isMentionHref(href)) {
-    const match = href.match(/^mention:\/\/(member|agent|issue|project|doc|all)\/(.+)$/);
+    const match = href.match(/^mention:\/\/(member|agent|squad|issue|project|doc|all)\/(.+)$/);
     if (match?.[1] === "issue" && match[2]) {
       // A bare identifier (from the autolink preprocessor) is carried as the id
       // segment; a real mention carries a UUID. Dispatch on the id shape.

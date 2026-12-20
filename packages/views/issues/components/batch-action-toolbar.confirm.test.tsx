@@ -200,6 +200,37 @@ describe("BatchActionToolbar status routing (MUL-4155)", () => {
     expect(batchUpdate).not.toHaveBeenCalled();
   });
 
+  it("uses assign-parked mode when a single parked issue is assigned to an agent", () => {
+    render(<BatchActionToolbar issues={[makeIssue({ status: "backlog" })]} />);
+    fireEvent.click(screen.getByTestId("assign-agent"));
+    expect(openModal).toHaveBeenCalledWith(
+      "issue-run-confirm",
+      expect.objectContaining({
+        issueIds: ["a"],
+        mode: "assign-parked",
+        status: "backlog",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      }),
+    );
+    expect(batchUpdate).not.toHaveBeenCalled();
+  });
+
+  it("applies agent assignment directly when every selected issue is terminal", () => {
+    selection.selectedIds = new Set(["a", "b"]);
+    render(
+      <BatchActionToolbar
+        issues={[makeIssue({ id: "a", status: "done" }), makeIssue({ id: "b", status: "cancelled" })]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assign-agent"));
+    expect(openModal).not.toHaveBeenCalled();
+    expect(batchUpdate).toHaveBeenCalledWith({
+      ids: ["a", "b"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1" },
+    });
+  });
+
   it("applies member assignment directly (never starts a run)", () => {
     render(<BatchActionToolbar issues={[makeIssue({ status: "todo" })]} />);
     fireEvent.click(screen.getByTestId("assign-member"));

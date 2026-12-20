@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -32,6 +33,11 @@ var (
 	// ErrRuntimeWorkspaceMismatch protects tenant isolation if legacy or
 	// corrupted data binds an agent to a runtime from another workspace.
 	ErrRuntimeWorkspaceMismatch = errors.New("runtime agent workspace mismatch")
+	// ErrRuntimeStillReferenced refuses to delete a runtime that an agent or a
+	// task still names. It stands in for agent.runtime_id's ON DELETE RESTRICT,
+	// and for agent_task_queue.runtime_id's cascade, which no delete path may
+	// rely on: task history is detached or moved, never deleted with a runtime.
+	ErrRuntimeStillReferenced = errors.New("runtime is still referenced")
 )
 
 // RuntimeTeardownOptions controls how destructive teardown differs from
@@ -57,6 +63,10 @@ type RuntimeTeardownResult struct {
 	// KeptBuilderConversations counts Builder carriers left unbound by
 	// KeepBuilderConversations.
 	KeptBuilderConversations int64
+	// DeletedChats is what deleting the runtime's system agents removed with
+	// their conversations, for the broadcasts and stored-file cleanup that
+	// follow the commit.
+	DeletedChats ChatSessionDeletion
 }
 
 // LockRuntimeDependenciesNoWait is the drain gate retirement and retention GC
@@ -68,9 +78,8 @@ type RuntimeTeardownResult struct {
 // lock_not_available (see IsLockNotAvailable) and the caller rolls back and
 // retries later instead of deadlocking. It also refuses with
 // ErrRuntimeNotDrained when one of this runtime's system agents still has an
-// unfinished run pinned to another runtime: teardown deletes that agent, and
-// the delete would cascade to the run, yet the runtime-or-user-agent drain
-// count cannot see it.
+// unfinished run pinned to another runtime: teardown deletes that agent with
+// its runs, yet the runtime-or-user-agent drain count cannot see it.
 func LockRuntimeDependenciesNoWait(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) error {
 	if err := qtx.LockRuntimeRetirementAgents(ctx, runtimeID); err != nil {
 		return err
@@ -112,11 +121,11 @@ func ValidateRuntimeAgentWorkspaces(runtime db.AgentRuntime, agents []db.Agent) 
 // safely acquire the same locks again in their transaction.
 //
 // User agents are persistent business objects and survive unbound. System
-// agents are runtime-local infrastructure and are deleted only after their
-// non-FK dependencies are pruned; their runtime-local builder drafts and chat
-// draft restores are deleted with them unless KeepBuilderConversations keeps a
-// Builder conversation by unbinding its carrier. Task history is detached before runtime
-// deletion so the legacy ON DELETE CASCADE cannot erase it.
+// agents are runtime-local infrastructure and are deleted with everything keyed
+// by them (deleteSystemAgents), their conversations included, unless
+// KeepBuilderConversations keeps a Builder conversation by unbinding its
+// carrier. Task history is detached before runtime deletion, so the runtime
+// delete (DeleteAgentRuntime) finds nothing left that names the runtime.
 func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID, opts RuntimeTeardownOptions) (RuntimeTeardownResult, error) {
 	var out RuntimeTeardownResult
 
@@ -208,8 +217,8 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 		out.KeptBuilderConversations = kept
 	}
 
-	// These tables intentionally lack agent foreign keys, so they must be
-	// pruned before the system-agent rows disappear.
+	// These tables have no agent foreign keys and are keyed by the system
+	// agents' runtime, so they are pruned while the agents still name it.
 	if err := qtx.DeleteAgentInvocationTargetsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
 		return out, fmt.Errorf("clean up agent invocation targets: %w", err)
 	}
@@ -225,14 +234,49 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	if err := pruneRuntimeSystemAgentChatDraftRestores(ctx, qtx, runtimeID); err != nil {
 		return out, fmt.Errorf("clean up chat draft restores: %w", err)
 	}
-	if err := qtx.DeleteSystemAgentsByRuntime(ctx, runtimeID); err != nil {
+	if err := deleteRuntimeSystemAgents(ctx, qtx, runtimeID, &out.DeletedChats); err != nil {
 		return out, fmt.Errorf("clean up system agents: %w", err)
 	}
 	return out, nil
 }
 
+// DeleteAgentRuntime deletes a runtime row in the caller's transaction, once
+// TeardownRuntime or the legacy merge has moved everything off it. The caller
+// holds the runtime FOR UPDATE, which every write naming a runtime conflicts
+// with: agent binds lock it first (LockAgentRuntimeForAccessChange,
+// LockRuntimesForMerge) and task writes take FOR KEY SHARE on it
+// (lock_task_owner_rows). So the checks below cannot go stale before commit.
+func DeleteAgentRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) error {
+	if err := PrepareAgentRuntimeDelete(ctx, qtx, runtimeID); err != nil {
+		return err
+	}
+	return qtx.DeleteAgentRuntime(ctx, runtimeID)
+}
+
+// PrepareAgentRuntimeDelete does what the runtime's legacy foreign keys did
+// when its row was deleted (MUL-11575): it refuses while an agent or a task
+// still names the runtime (ErrRuntimeStillReferenced), and clears the resume
+// pointer of the chat sessions that name it. Callers that delete the row
+// themselves (a profile delete removes its runtimes in one statement) run it
+// for each runtime first, under the same lock as DeleteAgentRuntime.
+func PrepareAgentRuntimeDelete(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) error {
+	refs, err := qtx.CountAgentRuntimeReferences(ctx, runtimeID)
+	if err != nil {
+		return fmt.Errorf("check runtime references: %w", err)
+	}
+	if refs.Agents > 0 || refs.Tasks > 0 {
+		return fmt.Errorf("%w: runtime %s has %d agent(s) and %d task(s)", ErrRuntimeStillReferenced, util.UUIDToString(runtimeID), refs.Agents, refs.Tasks)
+	}
+	if err := qtx.DetachChatSessionsFromRuntime(ctx, runtimeID); err != nil {
+		return fmt.Errorf("detach chat sessions from runtime: %w", err)
+	}
+	return nil
+}
+
 // pruneRuntimeSystemAgentChatDraftRestores removes rows without a database FK
-// before the system agents and their chat sessions cascade away.
+// before the system agents and their chat sessions are deleted. Locking the
+// sessions here, before deleteRuntimeSystemAgents locks the agents, is what
+// keeps teardown on the session-then-agent order.
 func pruneRuntimeSystemAgentChatDraftRestores(ctx context.Context, q *db.Queries, runtimeID pgtype.UUID) error {
 	if _, err := q.LockChatSessionsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
 		return err

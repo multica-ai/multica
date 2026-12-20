@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -23,9 +22,8 @@ func isNativeChatForkTask(task db.AgentTaskQueue) bool {
 	return json.Unmarshal(task.Context, &marker) == nil && marker.NativeChatFork
 }
 
-// settleNativeChatFork runs under the destination chat lock and in the same
-// transaction as its task's terminal transition.
-func settleNativeChatFork(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, childSessionID string) error {
+// settleNativeChatFork runs in the same transaction as the terminal task write.
+func settleNativeChatFork(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
 	child, err := q.GetChatSession(ctx, task.ChatSessionID)
 	if err != nil {
 		return fmt.Errorf("load pending chat fork: %w", err)
@@ -34,12 +32,12 @@ func settleNativeChatFork(ctx context.Context, q *db.Queries, task db.AgentTaskQ
 		return errors.New("terminal task does not own the pending chat fork")
 	}
 	if task.Status == "completed" {
-		if err := uuid.Validate(childSessionID); err != nil {
+		if !task.SessionID.Valid || uuid.Validate(task.SessionID.String) != nil {
 			return errors.New("native chat fork did not return a valid child session")
 		}
 		if _, err := q.CompletePendingChatFork(ctx, db.CompletePendingChatForkParams{
 			DestinationChatID: child.ID, TaskID: task.ID,
-			SessionID: pgtype.Text{String: childSessionID, Valid: true},
+			SessionID: task.SessionID,
 		}); err != nil {
 			return fmt.Errorf("complete pending chat fork: %w", err)
 		}
@@ -49,10 +47,22 @@ func settleNativeChatFork(ctx context.Context, q *db.Queries, task db.AgentTaskQ
 			return fmt.Errorf("copy visible chat fork history: %w", err)
 		}
 	} else {
-		if _, err := q.DeletePendingChatFork(ctx, db.DeletePendingChatForkParams{
+		// A pending child has no visible messages, but its run and logs may
+		// contain private data. Clear them before dropping the chat link.
+		if err := purgeChatSessionTaskContent(ctx, q, child); err != nil {
+			return err
+		}
+		if err := q.DetachTasksFromChatSession(ctx, child.ID); err != nil {
+			return fmt.Errorf("detach pending chat fork task: %w", err)
+		}
+		deleted, err := q.DeletePendingChatFork(ctx, db.DeletePendingChatForkParams{
 			DestinationChatID: child.ID, TaskID: task.ID,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("discard pending chat fork: %w", err)
+		}
+		if deleted != 1 {
+			return errors.New("pending chat fork changed during cleanup")
 		}
 	}
 	_, err = q.ReleaseChatForkSnapshot(ctx, db.ReleaseChatForkSnapshotParams{

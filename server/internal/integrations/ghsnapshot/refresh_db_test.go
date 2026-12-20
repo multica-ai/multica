@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -60,7 +61,7 @@ func seedWorkspace(t *testing.T, pool *pgxpool.Pool) pgtype.UUID {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id=$1`, wsID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	return wsID
 }

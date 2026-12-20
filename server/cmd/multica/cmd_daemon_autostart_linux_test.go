@@ -123,8 +123,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if !platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = false outside systemd")
 		}
-		if platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = true outside systemd")
+		if platformDaemonUnderOwnSupervisor("") {
+			t.Error("platformDaemonUnderOwnSupervisor = true outside systemd")
 		}
 	})
 
@@ -134,8 +134,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if !platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = false under our own unit")
 		}
-		if !platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = false under our own unit")
+		if !platformDaemonUnderOwnSupervisor("") {
+			t.Error("platformDaemonUnderOwnSupervisor = false under our own unit")
 		}
 	})
 
@@ -145,8 +145,8 @@ func TestSystemdSupervisorGates(t *testing.T) {
 		if platformAutostartRefreshAllowed("") {
 			t.Error("platformAutostartRefreshAllowed = true under a foreign unit")
 		}
-		if platformDaemonUnderOwnSystemdUnit("") {
-			t.Error("platformDaemonUnderOwnSystemdUnit = true under a foreign unit")
+		if platformDaemonUnderOwnSupervisor("") {
+			t.Error("platformDaemonUnderOwnSupervisor = true under a foreign unit")
 		}
 	})
 }
@@ -413,7 +413,7 @@ func TestDisableKeepsRunningServiceRecoverable(t *testing.T) {
 	// systemd restarts it — and the next daemon start must not re-enable.
 	t.Setenv("INVOCATION_ID", "fixture")
 	writeCgroupFixture(t, "0::/app.slice/multica-daemon.service\n")
-	if !platformDaemonUnderOwnSystemdUnit("") {
+	if !platformDaemonUnderOwnSupervisor("") {
 		t.Fatal("handoff detection lost its own unit after disable — the daemon would fall back to spawn+exit 0")
 	}
 	t.Setenv("MULTICA_LAUNCHED_BY", "")

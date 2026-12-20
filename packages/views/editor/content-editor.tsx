@@ -32,6 +32,7 @@
 
 import {
   forwardRef,
+  use,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -59,6 +60,7 @@ import {
 import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
+import { EditorEscapeContext } from "./extensions/blur-shortcut";
 import { createEditorExtensions, type EditorCollaboration } from "./extensions";
 import {
   uploadAndInsertFile,
@@ -160,6 +162,8 @@ interface ContentEditorBaseProps {
   className?: string;
   debounceMs?: number;
   onSubmit?: () => void;
+  /** Optional Alt/Option + Send chord (e.g. one-shot reverse steer/queue send in chat). */
+  onAlternateSubmit?: () => void;
   /** Fixed annotation keys: Enter saves, Shift+Enter breaks, Mod+Enter submits. */
   onEnter?: () => void;
   onBlur?: () => void;
@@ -242,7 +246,11 @@ interface ContentEditorBaseProps {
    * "blocks" inserts document blocks (Docs).
    */
   slashCommandMode?: "skill" | "command" | "blocks";
-  /** Skills the "skill" `/` picker lists; the caller resolves the agent. */
+  /** Disable the `$` skill picker (e.g. external feedback dialog). */
+  disableSkills?: boolean;
+  /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
+  skillPickerMode?: "execute" | "reference";
+  /** Target agent's enabled skills pinned first in the `$` picker. */
   slashSkills?: AgentSkillSummary[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
@@ -437,6 +445,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       className,
       debounceMs = 300,
       onSubmit,
+      onAlternateSubmit,
       onEnter,
       onBlur,
       onUploadFile,
@@ -454,6 +463,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionHideSquads = false,
       enableSlashCommands = false,
       slashCommandMode = "skill",
+      disableSkills = false,
+      skillPickerMode = "reference",
       slashSkills,
       showBlockHandles = false,
       quickActionMenu,
@@ -474,7 +485,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingFlushRef = useRef<{ editor: Editor; doc: PMNode } | null>(null);
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
+    const onEscapeRef = use(EditorEscapeContext);
     const onSubmitRef = useRef(onSubmit);
+    const onAlternateSubmitRef = useRef(onAlternateSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
     const onReadyRef = useRef(onReady);
@@ -600,6 +613,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // Keep refs in sync without recreating editor
     onUpdateRef.current = onUpdate;
     onSubmitRef.current = onSubmit;
+    onAlternateSubmitRef.current = onAlternateSubmit;
     onEnterRef.current = onEnter;
     onBlurRef.current = onBlur;
     onReadyRef.current = onReady;
@@ -684,6 +698,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
+        onAlternateSubmitRef,
+        onEscapeRef,
         onEnterRef,
         onUploadFileRef,
         pasteAsFileThresholdRef,
@@ -694,6 +710,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionHideSquads,
         enableSlashCommands,
         slashCommandMode,
+        disableSkills,
+        skillPickerMode,
         getSlashSkills: () => slashSkillsRef.current,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],

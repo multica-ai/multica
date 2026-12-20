@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -142,6 +142,23 @@ it("unfolds the selected discussion with its replies and a reply box that sends 
   expect((send as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(send);
   await waitFor(() => expect(createMock).toHaveBeenCalledWith({ content: "On it", parentId: "c1" }));
+});
+
+it.each(["Follow-up", "", "First"])("keeps the right draft after sending a reply (%j)", async (latest) => {
+  let finish!: () => void;
+  createMock.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  mount({ activeId: "c1" });
+  const editor = screen.getByRole("textbox", { name: "Reply, or @ someone..." });
+  const send = screen.getByRole("button", { name: "Reply" });
+  fireEvent.change(editor, { target: { value: "First" } });
+  fireEvent.click(send);
+  fireEvent.change(editor, { target: { value: latest } });
+  await act(async () => { finish(); });
+  expect(createMock).toHaveBeenCalledTimes(1);
+  expect(createMock).toHaveBeenCalledWith({ content: "First", parentId: "c1" });
+  const expected = latest === "First" ? "" : latest;
+  expect((editor as HTMLTextAreaElement).value).toBe(expected);
+  expect((send as HTMLButtonElement).disabled).toBe(!expected);
 });
 
 it("resolves the selected discussion from its header and lets go of it", async () => {

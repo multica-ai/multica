@@ -100,6 +100,10 @@ describe("wakeup timeline entries", () => {
     expect(chip(entry("wakeup_triggered", { rule: "child_done" }))).toBe("系统规则");
     expect(chip(entry("wakeup_triggered", { wakeup: reply }))).toBe("Jiayuan 创建");
     expect(chip(entry("wakeup_triggered", { wakeup: { ...reply, created_by_agent_id: "a" } }))).toBe("Emacs 创建");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化" }))).toBe("当此任务有新评论时（由 Jiayuan 触发）");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化", triggered_by_type: "member", triggered_by_id: "u" }))).toBe(
+      "Jiayuan 立即唤醒 · 当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(chip(entry("wakeup_created", { wakeup: reply }))).toBeNull();
   });
 

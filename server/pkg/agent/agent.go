@@ -166,6 +166,9 @@ type ExecOptions struct {
 	// through Claude Code's --settings flag. It currently carries restrictive
 	// runtime-skill overrides only; other providers ignore it.
 	ClaudeSettingsPath string
+	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
+	// otherwise unmanaged run. Claude should still load its native sources.
+	ClaudeMcpOverlayOnly bool
 	// SupplementHookCommand is the argv of the provider's multica hook relay
 	// (the daemon's own binary followed by CursorHookHelperArg or
 	// AntigravityHookHelperArg). The cursor and antigravity backends need it,
@@ -346,6 +349,10 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+	// ResidualProcesses accompanies Status "cleanup_unconfirmed" only when
+	// discovery was complete and the listed processes outlived forced cleanup.
+	// Their verified exit later proves the run left no process behind.
+	ResidualProcesses []ProcessIdentity
 
 	// QuotaRefusedModel identifies the model when the provider refused the
 	// first request before any model work. Empty leaves usage undetermined.
