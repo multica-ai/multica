@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func createChatProjectTestProject(t *testing.T, workspaceID, title, description string) string {
@@ -132,7 +134,7 @@ func TestCreateChatSession_ProjectContext(t *testing.T) {
 			t.Fatalf("create foreign workspace: %v", err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+			testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 		})
 		foreignProjectID := createChatProjectTestProject(t, foreignWorkspaceID, "Foreign project", "")
 
@@ -216,7 +218,7 @@ func TestUpdateChatSession_UpdatesProjectContext(t *testing.T) {
 		t.Fatalf("create foreign workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
 	foreignProjectID := createChatProjectTestProject(t, foreignWorkspaceID, "Foreign replacement", "")
 	foreignW := updateProject(foreignProjectID)

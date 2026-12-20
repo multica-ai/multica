@@ -213,7 +213,7 @@ func cleanupHandlerTestFixture(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, handlerTestWorkspaceSlug); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, handlerTestWorkspaceSlug); err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, handlerTestEmail); err != nil {
@@ -2297,7 +2297,7 @@ func TestCreateWorkspaceUsesRequestedSlug(t *testing.T) {
 	ctx := context.Background()
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2318,7 +2318,7 @@ func TestCreateWorkspaceSlugConflictReturnsConflict(t *testing.T) {
 	retriedSlug := handlerTestWorkspaceSlug + "-2"
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, retriedSlug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, retriedSlug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2440,7 +2440,7 @@ func TestVerifyCode(t *testing.T) {
 			workspaces, listErr := testHandler.Queries.ListWorkspaces(ctx, user.ID)
 			if listErr == nil {
 				for _, workspace := range workspaces {
-					_ = testHandler.Queries.DeleteWorkspace(ctx, workspace.ID)
+					testPool.Exec(ctx, testutil.DeleteWorkspaceByID, workspace.ID)
 				}
 			}
 		}

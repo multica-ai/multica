@@ -1250,7 +1250,11 @@ func TestAccountDeletionCleanupWaitsForAJoinBeforeDeleting(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := join.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, ws, joiner); err != nil {
+			// CreateMember is every join's way in; its key-share lock on the
+			// workspace row is what the cleanup has to wait for.
+			if _, err := testHandler.Queries.WithTx(join).CreateMember(ctx, db.CreateMemberParams{
+				WorkspaceID: parseUUID(ws), UserID: parseUUID(joiner), Role: "member",
+			}); err != nil {
 				t.Fatal(err)
 			}
 
