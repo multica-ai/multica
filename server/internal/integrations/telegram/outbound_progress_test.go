@@ -467,6 +467,53 @@ func TestOutboundCloseDuringFirstSendCleansUpOnce(t *testing.T) {
 	}
 }
 
+// Waiting for a slow first send must not use up the retries a failed
+// database read gets once the turn is free; the close is the only cleanup.
+func TestOutboundCloseKeepsReadRetriesAfterWaitingForFirstSend(t *testing.T) {
+	// The transcript is read only after the turn closes, so the first read
+	// fails once the wait for the send is over.
+	h := newProgressHarness(t, channel.ChatTypeP2P, func(o *Outbound) {
+		o.q = &retryReplyFragments{outboundQueries: o.q}
+	})
+	sending, hold := make(chan struct{}), make(chan struct{})
+	h.mu.Lock()
+	h.sending, h.hold = sending, hold
+	h.mu.Unlock()
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.launch()
+	}()
+	select {
+	case <-sending:
+	case <-done:
+		t.Fatal("the first send did not reach the Bot API")
+	}
+
+	e := events.Event{TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskCancelled}
+	reply := &terminalReply{event: e, kind: terminalKindClose, settleReason: "cancelled", remnant: h.o.takeStream(e)}
+	for i := 0; i < maxDeliveryClaimErrorAttempts-1; i++ {
+		if result := h.o.initializeTerminalReply(t.Context(), reply); result.done || result.retryAt.IsZero() {
+			t.Fatalf("close %d did not wait for the in-flight send: %+v", i+1, result)
+		}
+	}
+	release()
+	<-done
+
+	if result := h.o.initializeTerminalReply(t.Context(), reply); result.done || result.retryAt.IsZero() {
+		t.Fatalf("close gave up after one failed read: %+v", result)
+	}
+	if result := h.o.initializeTerminalReply(t.Context(), reply); !result.done || result.err != nil {
+		t.Fatalf("close after the read recovered failed: %+v", result)
+	}
+	got := h.sent()
+	if len(got) != 2 || got[0].method != "sendMessage" || got[1].method != "deleteMessage" || got[1].messageID != 99 {
+		t.Fatalf("requests = %+v, want one send followed by one delete of message 99", got)
+	}
+}
+
 // Who sees a step's argument is the mode's decision and the chat's.
 func TestStepForShowsArgumentsByModeAndChat(t *testing.T) {
 	call := toolCall("Bash", map[string]any{"command": "cat notes.txt"})

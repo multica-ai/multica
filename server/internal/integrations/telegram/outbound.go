@@ -200,10 +200,14 @@ type terminalReply struct {
 	turnResolved      bool
 	lease             *deliveryLease
 	// remnant is the steps a turn that ends without an answer left on screen.
-	remnant         *streamRemnant
-	acquireAttempts int
-	editAttempts    int
-	cleanupOnce     sync.Once
+	remnant *streamRemnant
+	// busyAttempts counts waits on a turn another delivery holds;
+	// errorAttempts counts failed database calls. They have separate budgets,
+	// so a long wait does not leave a later read a single try.
+	busyAttempts  int
+	errorAttempts int
+	editAttempts  int
+	cleanupOnce   sync.Once
 }
 
 // terminalKind is what a queued item delivers. All three take the turn's lease
@@ -1044,7 +1048,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if !reply.turnResolved {
 		turn, err := o.turnFor(ctx, target.taskID)
 		if err != nil {
-			if retryAt, ok := o.retryDeliveryAcquire(reply, maxDeliveryClaimErrorAttempts); ok {
+			if retryAt, ok := o.retryDeliveryAcquire(reply, false); ok {
 				return terminalRequestResult{retryAt: retryAt}
 			}
 			// Delivering under a guessed turn would answer beside the reply a
@@ -1061,11 +1065,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 		// afterwards from opening a placeholder nothing will ever finish.
 		outcome, err := o.closeTurn(ctx, target, reply.turn, reply.settleReason)
 		if err != nil || outcome == closeHeld {
-			budget := maxDeliveryAcquireAttempts
-			if err != nil {
-				budget = maxDeliveryClaimErrorAttempts
-			}
-			if retryAt, ok := o.retryDeliveryAcquire(reply, budget); ok {
+			if retryAt, ok := o.retryDeliveryAcquire(reply, err == nil); ok {
 				return terminalRequestResult{retryAt: retryAt}
 			}
 			o.logger.ErrorContext(ctx, "telegram outbound: could not close the turn; a late frame may reopen it",
@@ -1082,7 +1082,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 		}
 		remnant, err := o.recoverStreamRemnant(ctx, target, reply.turn, reply.settleReason, reply.remnant)
 		if err != nil {
-			if retryAt, ok := o.retryDeliveryAcquire(reply, maxDeliveryClaimErrorAttempts); ok {
+			if retryAt, ok := o.retryDeliveryAcquire(reply, false); ok {
 				return terminalRequestResult{retryAt: retryAt}
 			}
 			return terminalRequestResult{done: true, err: err}
@@ -1094,7 +1094,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	lease, status, err := o.acquireDelivery(ctx, target, reply.turn, deliveryPhaseTerminal)
 	switch {
 	case err != nil:
-		if retryAt, ok := o.retryDeliveryAcquire(reply, maxDeliveryClaimErrorAttempts); ok {
+		if retryAt, ok := o.retryDeliveryAcquire(reply, false); ok {
 			return terminalRequestResult{retryAt: retryAt}
 		}
 		// Never deliver a reply this process does not own: an unowned send is
@@ -1107,7 +1107,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 		o.clearStream(reply.event)
 		return terminalRequestResult{done: true}
 	case status == deliveryBusy:
-		if retryAt, ok := o.retryDeliveryAcquire(reply, maxDeliveryAcquireAttempts); ok {
+		if retryAt, ok := o.retryDeliveryAcquire(reply, true); ok {
 			return terminalRequestResult{retryAt: retryAt}
 		}
 		return terminalRequestResult{done: true, err: errors.New("telegram reply stayed owned by another delivery")}
@@ -1175,10 +1175,15 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 // retryDeliveryAcquire spaces attempts on a turn this process could not take,
 // and gives up rather than holding the session's queue forever. Waiting out a
 // live owner is worth a lease's length; a failing ownership write is not, so
-// the two have different budgets.
-func (o *Outbound) retryDeliveryAcquire(reply *terminalReply, budget int) (time.Time, bool) {
-	reply.acquireAttempts++
-	if reply.acquireAttempts >= budget {
+// the two have different budgets and separate counts. busy reports a turn
+// another delivery holds; otherwise a database call failed.
+func (o *Outbound) retryDeliveryAcquire(reply *terminalReply, busy bool) (time.Time, bool) {
+	attempts, budget := &reply.errorAttempts, maxDeliveryClaimErrorAttempts
+	if busy {
+		attempts, budget = &reply.busyAttempts, maxDeliveryAcquireAttempts
+	}
+	*attempts++
+	if *attempts >= budget {
 		return time.Time{}, false
 	}
 	return o.now().Add(deliveryBusyRetry), true
