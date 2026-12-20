@@ -63,7 +63,7 @@ export interface WakeupDraft {
   /** A `datetime-local` value, read in the browser's timezone. */
   atCustom: string;
   recurrence: WakeupRecurrence;
-  /** A `date` value; the rule ends at the end of that local day. */
+  /** A `date` value; the rule ends at the end of that day in `timezone`. */
   until: string;
   /** Null waits for anyone's reply. */
   replyActor: { type: "member" | "agent"; id: string } | null;
@@ -107,6 +107,41 @@ function pad(n: number) {
 
 export function localDate(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The instant `timeZone`'s wall clock reads 23:59:59 on `date` (YYYY-MM-DD).
+ *  A daily check runs on the schedule's clock, so its last day must end on that
+ *  clock too, not the browser's. A zone this runtime does not know falls back
+ *  to the browser's day. */
+function endOfDayIn(date: string, timeZone: string): Date {
+  const local = new Date(`${date}T23:59:59`);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return local;
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+  } catch {
+    return local;
+  }
+  // How far `timeZone`'s wall clock is ahead of UTC at instant `t`.
+  const offsetAt = (t: number) => {
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(format.formatToParts(t).find((p) => p.type === type)?.value);
+    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second")) - t;
+  };
+  const wall = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59, 59);
+  // Second pass settles days where the offset changes (DST) before midnight.
+  const guess = wall - offsetAt(wall);
+  return new Date(wall - offsetAt(guess));
 }
 
 export function emptyWakeupDraft(agentId: string, timezone: string, now = new Date()): WakeupDraft {
@@ -218,7 +253,7 @@ export function buildWakeupInput(
       return { input: { ...base, kind: "at", mode: "once", at: at.toISOString() } };
     }
     case "recurring": {
-      const end = new Date(`${d.until}T23:59:59`);
+      const end = endOfDayIn(d.until, d.timezone);
       if (!Number.isFinite(end.getTime()) || end.getTime() <= now.getTime()) return { error: "until_future" };
       const schedule: Pick<IssueWakeupInput, "kind" | "interval_seconds" | "cron_expression" | "timezone"> =
         d.recurrence === "hourly"

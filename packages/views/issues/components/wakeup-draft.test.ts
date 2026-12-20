@@ -32,7 +32,7 @@ describe("buildWakeupInput", () => {
     expect(daily).toEqual({
       input: {
         agent_id: "agent", instruction: "Check the result", kind: "cron", cron_expression: "0 9 * * *",
-        timezone: "Asia/Shanghai", mode: "continuous", expires_at: new Date(2026, 8, 30, 23, 59, 59).toISOString(),
+        timezone: "Asia/Shanghai", mode: "continuous", expires_at: "2026-09-30T15:59:59.000Z",
       },
     });
     expect(buildWakeupInput(draft({ condition: "recurring", recurrence: "hourly", until: "2026-09-30" }), now)).toMatchObject({
@@ -42,6 +42,37 @@ describe("buildWakeupInput", () => {
       input: { cron_expression: "0 9 * * 1-5" },
     });
     expect(buildWakeupInput(draft({ condition: "recurring", until: "2026-09-23" }), now)).toEqual({ error: "until_future" });
+  });
+
+  it("ends recurring checks at the end of the until day in the schedule's timezone, not the browser's", () => {
+    const deviceTZ = process.env.TZ;
+    const at = new Date("2026-12-21T00:00:00Z");
+    const cases = [
+      { device: "Asia/Shanghai", schedule: "America/Los_Angeles", end: "2026-12-24T07:59:59.000Z" },
+      { device: "America/Los_Angeles", schedule: "Asia/Shanghai", end: "2026-12-23T15:59:59.000Z" },
+      { device: "UTC", schedule: "Asia/Kolkata", end: "2026-12-23T18:29:59.000Z" },
+    ];
+    try {
+      for (const { device, schedule, end } of cases) {
+        process.env.TZ = device;
+        expect(
+          buildWakeupInput(draft({ condition: "recurring", recurrence: "daily", until: "2026-12-23", timezone: schedule }), at),
+        ).toMatchObject({ input: { timezone: schedule, expires_at: end } });
+      }
+      // Across a DST change the day still ends at 23:59:59 on the schedule's clock.
+      process.env.TZ = "Asia/Tokyo";
+      expect(
+        buildWakeupInput(draft({ condition: "recurring", until: "2027-03-14", timezone: "America/New_York" }), at),
+      ).toMatchObject({ input: { expires_at: "2027-03-15T03:59:59.000Z" } });
+      // A zone this runtime does not know falls back to the browser's day.
+      process.env.TZ = "UTC";
+      expect(
+        buildWakeupInput(draft({ condition: "recurring", until: "2026-12-23", timezone: "Not/AZone" }), at),
+      ).toMatchObject({ input: { expires_at: "2026-12-23T23:59:59.000Z" } });
+    } finally {
+      if (deviceTZ === undefined) delete process.env.TZ;
+      else process.env.TZ = deviceTZ;
+    }
   });
 
   it("waits for a reply with a deadline and a timeout action", () => {
