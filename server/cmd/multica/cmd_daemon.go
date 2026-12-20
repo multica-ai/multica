@@ -1032,6 +1032,15 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	return args
 }
 
+// A direct restart must inherit only the launcher settings. LoadConfig exports
+// OpenClaw profile values for this process, which would otherwise shadow edits
+// made before the next upgrade or manual restart.
+func loadForegroundDaemonConfig(overrides daemon.Overrides) (daemon.Config, []string, error) {
+	env := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+	cfg, err := daemon.LoadConfig(overrides)
+	return cfg, env, err
+}
+
 func runDaemonForeground(cmd *cobra.Command) error {
 	util.EnsureHiddenConsole()
 
@@ -1209,10 +1218,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		overrides.AutoUpdateCheckInterval = autoUpdateOverride
 	}
 
-	// Capture launch exports before LoadConfig adds profile values. The successor
-	// re-reads its profile and TLS preference rather than inheriting stale values.
-	handoffEnv := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
-	cfg, err := daemon.LoadConfig(overrides)
+	cfg, handoffEnv, err := loadForegroundDaemonConfig(overrides)
 	if err != nil {
 		return err
 	}
