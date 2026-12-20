@@ -185,4 +185,89 @@ describe("issueTimelineIndex", () => {
     const index = issueTimelineIndex(timeline, tasks, null);
     expect(index.timelineView.groups.map((g) => g.type)).toEqual(["activities", "run"]);
   });
+
+  it("omits wakeup_triggered for tasks that ended with wakeup_checkin so silent event wakeups leave one row and coalesce cleanly", () => {
+    const timeline = [
+      activity("trig-1", "wakeup_triggered", "2026-09-07T00:00:50Z", {
+        task_id: "t1",
+        events: ["issue.status_changed"],
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "t1",
+        note: "Moved to backlog; no criteria",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("trig-2", "wakeup_triggered", "2026-09-07T00:10:50Z", {
+        task_id: "t2",
+        events: ["issue.status_changed"],
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-2", "wakeup_checkin", "2026-09-07T00:11:00Z", {
+        task_id: "t2",
+        note: "Moved to todo; no criteria",
+        wakeup: { id: "rule-status" },
+      }),
+    ];
+    const tasks = [
+      completedTask("t1", "2026-09-07T00:01:05Z"),
+      completedTask("t2", "2026-09-07T00:11:05Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events).toHaveLength(1);
+      expect(group.events[0]!.kind).toBe("activity");
+      if (group.events[0]!.kind === "activity") {
+        expect(group.events[0]!.entry.id).toBe("chk-2");
+        expect(group.events[0]!.entry.action).toBe("wakeup_checkin");
+        expect(group.events[0]!.entry.coalesced_count).toBe(2);
+      }
+    }
+  });
+
+  it("keeps wakeup_triggered when the run has not checked in, merged another rule, or belongs to a different rule", () => {
+    const timeline = [
+      // Active/commented run without a check-in keeps its trigger row.
+      activity("trig-open", "wakeup_triggered", "2026-09-07T00:00:00Z", {
+        task_id: "t-open",
+        events: ["comment.created"],
+        wakeup: { id: "rule-comment" },
+      }),
+      // Merged trigger outcome is never suppressed even if task_id matches.
+      activity("trig-merged", "wakeup_triggered", "2026-09-07T00:01:00Z", {
+        task_id: "t-checked",
+        outcome: "merged",
+        wakeup: { id: "rule-other" },
+      }),
+      // Matching primary trigger is suppressed.
+      activity("trig-checked", "wakeup_triggered", "2026-09-07T00:01:05Z", {
+        task_id: "t-checked",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:20Z", {
+        task_id: "t-checked",
+        note: "Nothing to report",
+        wakeup: { id: "rule-status" },
+      }),
+    ];
+    const tasks = [
+      completedTask("t-checked", "2026-09-07T00:01:25Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events.map((e) => (e.kind === "activity" ? e.entry.id : e.run.task.id))).toEqual([
+        "trig-open",
+        "trig-merged",
+        "chk-1",
+      ]);
+    }
+  });
 });

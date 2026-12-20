@@ -27,9 +27,19 @@ import type { TimelineEntry } from "@multica/core/types";
 const COALESCE_MS = 2 * 60 * 1000;
 const HIDDEN_ACTIVITY_ACTIONS = new Set(["task_completed", "task_failed"]);
 const NO_TIME_LIMIT_ACTIONS = new Set(["wakeup_checkin"]);
-const NEVER_COALESCE_ACTIONS = new Set(["squad_leader_evaluated", "squad_handoff"]);
+const NEVER_COALESCE_ACTIONS = new Set([
+  "squad_leader_evaluated",
+  "squad_handoff",
+  "wakeup_created",
+  "wakeup_enabled",
+  "wakeup_disabled",
+  "wakeup_deleted",
+  "wakeup_triggered",
+  "wakeup_timed_out",
+  "wakeup_paused",
+]);
 
-function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
+function wakeupRuleId(entry: TimelineEntry): string | undefined {
   const wakeup = entry.details?.wakeup;
   if (!wakeup || typeof wakeup !== "object") return undefined;
   const id = (wakeup as { id?: unknown }).id;
@@ -37,18 +47,41 @@ function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
 }
 
 function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
-  const prevId = wakeupCheckinRuleId(prev);
-  const nextId = wakeupCheckinRuleId(next);
+  const prevId = wakeupRuleId(prev);
+  const nextId = wakeupRuleId(next);
   return Boolean(prevId && nextId && prevId === nextId);
+}
+
+function isSupersededWakeupTrigger(
+  entry: TimelineEntry,
+  checkinRuleByTaskId: Map<string, string | undefined>,
+): boolean {
+  if (entry.type !== "activity" || entry.action !== "wakeup_triggered") return false;
+  const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+  if (!taskId || !checkinRuleByTaskId.has(taskId)) return false;
+  const outcome = typeof entry.details?.outcome === "string" ? entry.details.outcome : "";
+  if (outcome && outcome !== "woke") return false;
+  const checkinRuleId = checkinRuleByTaskId.get(taskId);
+  const triggerRuleId = wakeupRuleId(entry);
+  if (checkinRuleId && triggerRuleId && checkinRuleId !== triggerRuleId) return false;
+  return true;
 }
 
 export function coalesceTimeline(
   entries: TimelineEntry[],
 ): TimelineEntry[] {
+  const checkinRuleByTaskId = new Map<string, string | undefined>();
+  for (const entry of entries) {
+    if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
+    const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+    if (taskId) checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+  }
+
   const out: TimelineEntry[] = [];
   for (const entry of entries) {
     if (entry.type === "activity") {
       if (HIDDEN_ACTIVITY_ACTIONS.has(entry.action ?? "")) continue;
+      if (checkinRuleByTaskId.size > 0 && isSupersededWakeupTrigger(entry, checkinRuleByTaskId)) continue;
       const prev = out[out.length - 1];
       if (
         !NEVER_COALESCE_ACTIONS.has(entry.action ?? "") &&
