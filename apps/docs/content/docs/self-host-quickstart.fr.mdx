@@ -135,13 +135,27 @@ Avec cette configuration, tout le trafic du navigateur reste sur le domaine de l
 
 Configurez ensuite le DNS et placez Caddy en proxy devant les ports locaux. Caddy obtient les certificats TLS et relaie les WebSockets.
 
+Dans les deux exemples, le navigateur se connecte sur le domaine de l'application. Pour limiter les tentatives de connexion par IP cliente, ajoutez ce bloc dans `app.example.com` ou `multica.example.com`, avant le `handle` qui traite les autres chemins. Les requêtes `POST /auth/*` vont directement au backend et `GET /auth/callback` reste sur le frontend.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Dans `.env`, indiquez aussi dans [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) l'adresse du proxy de confiance vue par le backend (`/32` pour une adresse IPv4 ou `/128` pour une IPv6). Sinon, les clients derrière ce proxy partagent la même limite, même sans Redis. Le chemin `/collab` sert à la coédition des documents.
+
 <Tabs items={["Deux domaines", "Origine unique"]}>
 <Tab value="Deux domaines">
 
 ```text
 app.example.com {
     # Transmettre directement les WebSockets du navigateur au backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +187,8 @@ multica.example.com {
     }
 
     # WebSocket temps réel du navigateur : l'image web ne peut pas relayer les upgrades WS
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }
