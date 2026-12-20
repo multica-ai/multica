@@ -112,6 +112,8 @@ SELECT $1, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title,
 FROM chat_session cs
 WHERE cs.id = $2
   AND cs.fork_snapshot_task_id = $3
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = cs.workspace_id FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = cs.agent_id FOR KEY SHARE)
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, forked_from_chat_id, fork_initialization_task_id, fork_snapshot_task_id
 `
 

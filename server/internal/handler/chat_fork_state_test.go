@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -143,6 +144,53 @@ func forkWaiter(t *testing.T, holderPID int, done <-chan error) (bool, error) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+func TestChatForkWaitsForWorkspaceBeforeLockingSource(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	ws := dbfx.Workspace(t, "Chat fork", "chat-fork-"+uuid.NewString())
+	fx := testutil.New(testPool, ws, testUserID)
+	fx.Member(t, ws, testUserID, "owner")
+	runtime := fx.Runtime(t, "Codex", testutil.Cols{
+		"provider": "codex", "runtime_mode": "local",
+		"metadata": []byte(`{"capabilities":["codex-chat-fork-v1"]}`),
+	})
+	agent := fx.Agent(t, "Fork", runtime)
+	id := fx.ChatSession(t, agent, testutil.Cols{"runtime_id": runtime, "session_id": "source-session"})
+	source, err := testHandler.Queries.GetChatSession(ctx, parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, pid := beginLockHolder(t)
+	if _, err := db.New(holder).LockWorkspaceForDelete(ctx, source.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
+		done <- err
+	}()
+	if blocked, err := forkWaiter(t, pid, done); !blocked {
+		t.Fatalf("fork did not wait for workspace teardown: %v", err)
+	}
+	// Teardown must still be able to lock the source while the fork waits.
+	if _, err := holder.Exec(ctx, `SELECT id FROM chat_session WHERE id=$1 FOR UPDATE NOWAIT`, source.ID); err != nil {
+		_ = holder.Rollback(ctx)
+		<-done
+		t.Fatalf("fork locked the source before the workspace: %v", err)
+	}
+	if _, err := holder.Exec(ctx, testutil.DeleteWorkspaceByID, source.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("fork after workspace teardown returned %v", err)
 	}
 }
 

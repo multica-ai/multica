@@ -24,6 +24,11 @@ func (h *Handler) queueChatFork(ctx context.Context, source db.ChatSession, crea
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
+	// Workspace teardown locks the workspace before enumerating its chats.
+	// Take the same creation lock as CreateChatSession before locking the source.
+	if _, err := q.LockWorkspaceForChatSessionCreate(ctx, source.WorkspaceID); err != nil {
+		return db.ChatSession{}, db.AgentTaskQueue{}, err
+	}
 	current, err := q.LockChatSessionForEnqueue(ctx, source.ID)
 	if err != nil {
 		return db.ChatSession{}, db.AgentTaskQueue{}, err

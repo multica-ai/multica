@@ -27,6 +27,8 @@ SELECT sqlc.arg(destination_chat_id), cs.workspace_id, cs.agent_id, cs.creator_i
 FROM chat_session cs
 WHERE cs.id = sqlc.arg(source_chat_id)
   AND cs.fork_snapshot_task_id = sqlc.arg(task_id)
+  AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = cs.workspace_id FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = cs.agent_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetPendingChatForkSource :one
