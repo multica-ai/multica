@@ -139,6 +139,16 @@ describe("ChatWakeupDivider", () => {
     expect(screen.getByText("Back to report · it happened · PR #42 merged")).toBeInTheDocument();
   });
 
+  it("does not claim a condition was met when someone woke the agent manually", () => {
+    renderWithI18n(
+      <ChatWakeupDivider
+        message={message}
+        wakeup={wakeup({ id: "w-1", status: "fired", last_task_id: "task-9", end_reason: "manual" })}
+      />,
+    );
+    expect(screen.getByText("Back to report · woken manually · PR #42 merged")).toBeInTheDocument();
+  });
+
   it("marks the turn the deadline started", () => {
     renderWithI18n(
       <ChatWakeupDivider

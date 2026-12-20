@@ -1,4 +1,45 @@
 {
+  "wakeup": {
+    "title": "喚醒規則",
+    "followups_other": "{{count}} 項追蹤",
+    "short_checkin": "巡檢",
+    "cadence": "每 {{interval}}巡檢",
+    "daily_checkin": "每天巡檢",
+    "conversation": "本次對話的追蹤事項",
+    "empty": "尚無追蹤事項。試著說「等三份研究報告交齊了告訴我」。",
+    "arrange": "在對話中安排",
+    "check_at": "{{time}} 再查",
+    "every": "每 {{interval}}",
+    "conditional": "條件追蹤",
+    "timed": "定時追蹤",
+    "next_check": "下次檢查",
+    "interval": "檢查間隔",
+    "deadline": "截止時間",
+    "cancel": "取消追蹤",
+    "adjust": "調整時間",
+    "project": "專案巡檢",
+    "description": "定期查看任務、留言和概覽，僅在需要你介入時回報。",
+    "frequency": "巡檢頻率",
+    "intervals": {
+      "1800": "30 分鐘",
+      "3600": "1 小時",
+      "14400": "4 小時",
+      "86400": "每天"
+    },
+    "last": "上次 {{time}}",
+    "next_checkin": "下次巡檢 {{time}}",
+    "scheduled": "已安排",
+    "outcomes": {
+      "skipped_no_change": "無變化",
+      "checked_in_silent": "無需回報",
+      "triggered": "已傳送摘要",
+      "skipped_offline": "負責人離線",
+      "paused_idle": "已暫停"
+    },
+    "paused": "巡檢已暫停",
+    "idle": "專案近期沒有活動，巡檢已暫停。傳送訊息後恢復。",
+    "update_failed": "無法更新專案巡檢設定"
+  },
   "page": {
     "title": "專案",
     "new_project": "新建專案",
@@ -49,6 +90,7 @@
     "none": "無優先順序"
   },
   "lead": {
+    "agent": "負責代理程式",
     "no_lead": "無負責人",
     "assign_placeholder": "指派負責人...",
     "members_group": "成員",

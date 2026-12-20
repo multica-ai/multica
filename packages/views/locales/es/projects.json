@@ -1,4 +1,46 @@
 {
+  "wakeup": {
+    "title": "Activaciones",
+    "followups_one": "{{count}} seguimiento",
+    "followups_other": "{{count}} seguimientos",
+    "short_checkin": "Revisión",
+    "cadence": "Revisión cada {{interval}}",
+    "daily_checkin": "Revisión diaria",
+    "conversation": "Seguimientos de este chat",
+    "empty": "Aún no hay seguimientos. Prueba a decir «Avísame cuando lleguen los tres informes».",
+    "arrange": "Pedir en el chat",
+    "check_at": "Revisar a las {{time}}",
+    "every": "Cada {{interval}}",
+    "conditional": "Seguimiento condicional",
+    "timed": "Seguimiento programado",
+    "next_check": "Próxima revisión",
+    "interval": "Intervalo",
+    "deadline": "Fecha límite",
+    "cancel": "Cancelar seguimiento",
+    "adjust": "Ajustar horario",
+    "project": "Revisión del proyecto",
+    "description": "Revisa las tareas, los comentarios y el resumen. Solo avisa si algo requiere tu atención.",
+    "frequency": "Frecuencia de revisión",
+    "intervals": {
+      "1800": "30 min",
+      "3600": "1 h",
+      "14400": "4 h",
+      "86400": "Diaria"
+    },
+    "last": "Última {{time}}",
+    "next_checkin": "Próxima revisión {{time}}",
+    "scheduled": "Programada",
+    "outcomes": {
+      "skipped_no_change": "Sin cambios",
+      "checked_in_silent": "Sin novedades",
+      "triggered": "Informe enviado",
+      "skipped_offline": "Responsable sin conexión",
+      "paused_idle": "En pausa"
+    },
+    "paused": "Revisión en pausa",
+    "idle": "En pausa por inactividad. Envía un mensaje para reanudar la revisión.",
+    "update_failed": "No se pudo actualizar la revisión del proyecto"
+  },
   "page": {
     "title": "Proyectos",
     "new_project": "Nuevo proyecto",
@@ -49,6 +91,7 @@
     "none": "Sin prioridad"
   },
   "lead": {
+    "agent": "Agente responsable",
     "no_lead": "Sin responsable",
     "assign_placeholder": "Asignar responsable...",
     "members_group": "Miembros",

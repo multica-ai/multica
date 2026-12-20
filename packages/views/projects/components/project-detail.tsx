@@ -498,6 +498,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </div>
   );
 
+  const showWorkbench =
+    workbenchEnabled &&
+    !guest &&
+    breakpointReady &&
+    !isMobile &&
+    Boolean(project.lead_agent_id) &&
+    Boolean(project.chat_session_id);
+
   const projectMenu = (
     <>
       {!guest && (
@@ -556,7 +564,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
-          {workbenchEnabled && (
+          {workbenchEnabled && !showWorkbench && (
             <ProjectCheckinMenuItem
               project={project}
               disabled={archived}
@@ -695,14 +703,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Until the breakpoint is known, skip the desktop group so it cannot flash
   // or rewrite the saved split at a narrow width. The first render must also
   // match SSR, so we do not read window here.
-  const showWorkbench =
-    workbenchEnabled &&
-    !guest &&
-    breakpointReady &&
-    !isMobile &&
-    Boolean(project.lead_agent_id) &&
-    Boolean(project.chat_session_id);
-
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench project={project} onUpdate={handleUpdateField} menu={projectMenu} />

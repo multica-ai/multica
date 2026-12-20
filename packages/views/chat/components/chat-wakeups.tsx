@@ -11,9 +11,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/
 import { cn } from "@multica/ui/lib/utils";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
-import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { ChatMessage, ChatWakeup } from "@multica/core/types";
+import { useStatusLabel } from "../../issues/utils/status-label";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useLocale, useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
@@ -84,7 +84,7 @@ export function wakeupReportState(w: ChatWakeup): WakeupReportState | null {
   }
 }
 
-function activeFirst(wakeups: ChatWakeup[]): ChatWakeup[] {
+export function activeWakeupsByDeadline(wakeups: ChatWakeup[]): ChatWakeup[] {
   return wakeups
     .filter((w) => w.status === "active")
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
@@ -148,6 +148,7 @@ function useCancel(
 }
 
 function useFireNow(sessionId: string, onFired?: () => void) {
+  const { t } = useT("chat");
   const fire = useFireChatWakeup();
   return {
     pending: fire.isPending,
@@ -156,13 +157,13 @@ function useFireNow(sessionId: string, onFired?: () => void) {
         { sessionId, wakeupId },
         {
           onSuccess: () => onFired?.(),
-          onError: () => toast.error("Failed to wake agent now"),
+          onError: () => toast.error(t(($) => $.wakeup.wake_failed)),
         },
       ),
   };
 }
 
-function formatDeadlineClock(iso: string | null | undefined): string {
+export function formatDeadlineClock(iso: string | null | undefined, locale?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
@@ -171,8 +172,8 @@ function formatDeadlineClock(iso: string | null | undefined): string {
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  return sameDay ? clock : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
+  const clock = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+  return sameDay ? clock : `${d.toLocaleDateString(locale, { month: "short", day: "numeric" })} ${clock}`;
 }
 
 function conditionSummaryLine(w: ChatWakeup): string | null {
@@ -224,6 +225,29 @@ function RetryButton({ wakeup, sessionId }: { wakeup: ChatWakeup; sessionId: str
   );
 }
 
+export function WakeupIssueList({ items }: { items: NonNullable<ChatWakeup["progress"]>["items"] }) {
+  const labelOf = useStatusLabel(useWorkspaceId());
+  return (
+    <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto">
+      {items.map((item) => (
+        <div key={item.issue_id} className="flex min-w-0 items-center gap-2 text-caption">
+          <StatusIcon status={item.status} className="size-3.5 shrink-0" />
+          <span className="shrink-0 font-mono text-muted-foreground">{item.identifier}</span>
+          <span className="min-w-0 flex-1 truncate text-foreground" title={item.title}>
+            {item.title || item.identifier}
+          </span>
+          <span className={cn(
+            "max-w-1/3 truncate text-micro",
+            item.blocked ? "font-medium text-warning" : item.satisfied ? "text-muted-foreground" : "text-faint-foreground",
+          )}>
+            {labelOf(item.status)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function WakeupRow({
   wakeup,
   sessionId,
@@ -242,8 +266,7 @@ function WakeupRow({
   onFired?: () => void;
 }) {
   const text = useWakeupText();
-  const wsId = useWorkspaceId();
-  const statusCatalog = useIssueStatuses(wsId);
+  const { t: common } = useT("common");
   const cancel = useCancel(sessionId, onCancelled);
   const fireNow = useFireNow(sessionId, onFired);
   const urgent = isWakeupRunningOut(wakeup, now);
@@ -269,7 +292,7 @@ function WakeupRow({
             <span className="truncate text-label font-medium text-foreground">{wakeup.title}</span>
           </div>
           <span className="shrink-0 text-caption font-medium text-muted-foreground tabular-nums">
-            {progress.ready}/{progress.total} ready
+            {text.t(($) => $.wakeup.ready, { ready: progress.ready, total: progress.total })}
           </span>
         </div>
 
@@ -279,42 +302,12 @@ function WakeupRow({
           </p>
         )}
 
-        <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto">
-          {progress.items.map((item) => {
-            const statusLabel = statusCatalog.entryOf(item.status)?.name ?? item.status.replace(/_/g, " ");
-            return (
-              <div
-                key={item.issue_id}
-                className="flex min-w-0 items-center gap-2 text-caption"
-              >
-                <StatusIcon status={item.status} className="size-3.5 shrink-0" />
-                <span className="shrink-0 font-mono text-muted-foreground">
-                  {item.identifier}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-foreground">
-                  {item.title || item.identifier}
-                </span>
-                <span
-                  className={cn(
-                    "shrink-0 text-micro",
-                    item.blocked
-                      ? "font-medium text-warning"
-                      : item.satisfied
-                        ? "text-muted-foreground"
-                        : "text-faint-foreground",
-                  )}
-                >
-                  {statusLabel}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        <WakeupIssueList items={progress.items} />
 
         <div className="mt-3 flex items-center justify-between gap-2 border-t border-surface-border pt-2.5">
           <span className={cn("inline-flex items-center gap-1 text-caption text-muted-foreground tabular-nums", urgent && "text-warning")}>
             <Clock aria-hidden className="size-3.5 shrink-0" />
-            <span>{deadlineClock ? `Due ${deadlineClock}` : text.timing(wakeup, now)}</span>
+            <span>{deadlineClock ? text.t(($) => $.wakeup.due, { time: deadlineClock }) : text.timing(wakeup, now)}</span>
           </span>
           <div className="flex items-center gap-1.5">
             <Button
@@ -323,7 +316,7 @@ function WakeupRow({
               data-testid="chat-wakeup-cancel-btn"
               onClick={() => cancel(wakeup)}
             >
-              Cancel
+              {common(($) => $.cancel)}
             </Button>
             <Button
               variant="outline"
@@ -332,7 +325,7 @@ function WakeupRow({
               disabled={fireNow.pending}
               onClick={() => fireNow.run(wakeup.id)}
             >
-              Wake now
+              {text.t(($) => $.wakeup.wake)}
             </Button>
           </div>
         </div>
@@ -406,6 +399,19 @@ function WakeupRow({
   );
 }
 
+/** Ended rows show their last report and retry action; only active waits use the clock. */
+export function EndedWakeups({ wakeups, sessionId }: { wakeups: ChatWakeup[]; sessionId: string }) {
+  const { t } = useT("chat");
+  const ended = wakeups.filter((w) => w.status !== "active");
+  if (!ended.length) return null;
+  return (
+    <div className="border-t border-surface-border pt-1">
+      <div className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.wakeup.panel_ended)}</div>
+      {ended.map((w) => <WakeupRow key={w.id} wakeup={w} sessionId={sessionId} now={0} />)}
+    </div>
+  );
+}
+
 /** Every wakeup of the conversation; an active one can change its timing in place. */
 function WakeupPanel({
   wakeups,
@@ -420,10 +426,9 @@ function WakeupPanel({
 }) {
   const { t } = useT("chat");
   const now = useNow();
-  const active = activeFirst(wakeups);
-  const ended = wakeups.filter((w) => w.status !== "active");
+  const active = activeWakeupsByDeadline(wakeups);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const showSingleDetail = active.length === 1 && Boolean(active[0]?.progress?.items.length) && ended.length === 0;
+  const showSingleDetail = active.length === 1 && Boolean(active[0]?.progress?.items.length) && wakeups.length === 1;
   return (
     <>
       {!showSingleDetail && (
@@ -447,12 +452,7 @@ function WakeupPanel({
             onFired={onFired}
           />
         ))}
-        {ended.length > 0 && (
-          <div className="border-t border-surface-border pt-1">
-            <div className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.wakeup.panel_ended)}</div>
-            {ended.map((w) => <WakeupRow key={w.id} wakeup={w} sessionId={sessionId} now={now} />)}
-          </div>
-        )}
+        <EndedWakeups wakeups={wakeups} sessionId={sessionId} />
       </div>
     </>
   );
@@ -496,7 +496,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
   };
 
   const cancel = useCancel(sessionId ?? "", handleCancelled, clearCancelNotice);
-  const active = activeFirst(wakeups);
+  const active = activeWakeupsByDeadline(wakeups);
   const head = active[0];
 
   if (!sessionId) return null;
@@ -511,7 +511,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
             "flex min-w-0 items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
           )}
         >
-          <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-emerald-500" />
+          <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-success" />
           <span className="min-w-0 truncate">{cancelNotice}</span>
         </div>
       </div>
@@ -561,11 +561,11 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
                   />
                 </span>
                 <span className="shrink-0 font-medium text-foreground tabular-nums">
-                  {progress.ready}/{progress.total} ready
+                  {text.t(($) => $.wakeup.ready, { ready: progress.ready, total: progress.total })}
                 </span>
                 {remainingHint && (
                   <span className="min-w-0 truncate text-muted-foreground">
-                    · waiting on {remainingHint}
+                    · {text.t(($) => $.wakeup.waiting, { name: remainingHint })}
                   </span>
                 )}
                 {open ? (
@@ -574,7 +574,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
                   <ChevronUp aria-hidden className="size-3 shrink-0 text-muted-foreground" />
                 )}
                 <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">
-                  {deadlineClock ? `Due ${deadlineClock}` : text.timing(head, now)}
+                  {deadlineClock ? text.t(($) => $.wakeup.due, { time: deadlineClock }) : text.timing(head, now)}
                 </span>
               </>
             ) : (
@@ -641,12 +641,14 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
  */
 export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; wakeup: ChatWakeup | undefined }) {
   const { t } = useT("chat");
+  const { t: projects } = useT("projects");
   const isProjectCheckin = !wakeup && message.content.startsWith("[PROJECT CHECK-IN]");
-  let reason = isProjectCheckin ? "Proactive check-in" : t(($) => $.wakeup.divider.generic);
+  let reason = isProjectCheckin ? projects(($) => $.wakeup.project) : t(($) => $.wakeup.divider.generic);
   let suffix = "";
   if (wakeup) {
     const isLastTurn = wakeup.last_task_id === message.task_id;
-    if (wakeup.status === "expired" && isLastTurn) reason = t(($) => $.wakeup.divider.expired);
+    if (isLastTurn && wakeup.end_reason === "manual") reason = t(($) => $.wakeup.divider.manual);
+    else if (isLastTurn && wakeup.status === "expired") reason = t(($) => $.wakeup.divider.expired);
     else reason = t(($) => $.wakeup.divider[wakeup.kind]);
     suffix = wakeup.title;
   } else if (isProjectCheckin) {
