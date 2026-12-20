@@ -216,6 +216,15 @@ WHERE chat_message_id IN (
 )
 RETURNING *;
 
+-- name: DetachAttachmentsFromChatMessage :many
+-- Detaches attachments bound to one specific user chat message before moving
+-- that message into chat_draft_restore without disturbing other messages on
+-- the same running turn (e.g., an undelivered mid-turn supplement).
+UPDATE attachment
+SET chat_message_id = NULL
+WHERE chat_message_id = $1
+RETURNING *;
+
 -- name: CountUnboundChatAttachmentsForTask :one
 -- How many attachments the agent produced for this chat task that are still
 -- unbound to any owner. Lets CompleteTask create an assistant message (and

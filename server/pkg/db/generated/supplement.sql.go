@@ -585,14 +585,28 @@ SELECT atq.status,
        atq.chat_session_id,
        atq.runtime_id,
        COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       COALESCE(cs.is_project_main, false)::bool AS chat_session_is_project_main,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id,
        (atq.status = 'running' AND CASE
-           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
-               SELECT 1 FROM chat_task_supplement s
-               WHERE s.task_id = atq.id AND s.status = 'pending'
-           )
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN
+               cs.status = 'active'
+               AND cs.agent_id = atq.agent_id
+               AND (
+                   NOT cs.is_project_main
+                   OR EXISTS (
+                       SELECT 1 FROM project p
+                       WHERE p.chat_session_id = cs.id
+                         AND p.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND p.lead_agent_id = atq.agent_id
+                   )
+               )
+               AND EXISTS (
+                   SELECT 1 FROM chat_task_supplement s
+                   WHERE s.task_id = atq.id AND s.status = 'pending'
+               )
            ELSE EXISTS (
                SELECT 1 FROM task_supplement s
                JOIN task_supplement_capability cap ON cap.task_id = s.task_id
@@ -617,15 +631,16 @@ type GetTaskSupplementClaimStateParams struct {
 }
 
 type GetTaskSupplementClaimStateRow struct {
-	Status             string      `json:"status"`
-	IssueID            pgtype.UUID `json:"issue_id"`
-	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
-	RuntimeID          pgtype.UUID `json:"runtime_id"`
-	ScopeWorkspaceID   pgtype.UUID `json:"scope_workspace_id"`
-	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
-	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
-	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
-	HasClaimable       bool        `json:"has_claimable"`
+	Status                   string      `json:"status"`
+	IssueID                  pgtype.UUID `json:"issue_id"`
+	ChatSessionID            pgtype.UUID `json:"chat_session_id"`
+	RuntimeID                pgtype.UUID `json:"runtime_id"`
+	ScopeWorkspaceID         pgtype.UUID `json:"scope_workspace_id"`
+	ChatSessionIsProjectMain bool        `json:"chat_session_is_project_main"`
+	RuntimeWorkspaceID       pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID          pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID           pgtype.UUID `json:"runtime_owner_id"`
+	HasClaimable             bool        `json:"has_claimable"`
 }
 
 // Every running task polls the claim route, and almost every poll finds
@@ -646,6 +661,7 @@ func (q *Queries) GetTaskSupplementClaimState(ctx context.Context, arg GetTaskSu
 		&i.ChatSessionID,
 		&i.RuntimeID,
 		&i.ScopeWorkspaceID,
+		&i.ChatSessionIsProjectMain,
 		&i.RuntimeWorkspaceID,
 		&i.RuntimeDaemonID,
 		&i.RuntimeOwnerID,

@@ -51,6 +51,7 @@ import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
 import { sameFilterMeaning } from "@multica/core/issue-views/definition";
+import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import type { Issue, Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
@@ -470,6 +471,13 @@ export function ProjectWorkbench({
         const updated = await api.updateProject(project.id, { lead_agent_id: agentId });
         qc.setQueryData(projectKeys.detail(wsId, project.id), updated);
         qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+        const targetSessionId = updated.chat_session_id ?? project.chat_session_id;
+        if (targetSessionId) {
+          void qc.invalidateQueries({ queryKey: chatKeys.pendingTask(targetSessionId) });
+          void qc.invalidateQueries({ queryKey: chatKeys.draftRestores(targetSessionId) });
+          void qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
+          void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
+        }
         toast.success(t(($) => $.workbench.lead_switched));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t(($) => $.workbench.lead_switch_failed));
@@ -477,7 +485,7 @@ export function ProjectWorkbench({
         setSwappingLead(false);
       }
     },
-    [project.id, project.lead_agent_id, qc, swappingLead, t, wsId],
+    [project.chat_session_id, project.id, project.lead_agent_id, qc, swappingLead, t, wsId],
   );
 
   const isArchived = Boolean(project.archived_at);

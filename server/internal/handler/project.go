@@ -1032,6 +1032,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	var bindingRes projectWorkbenchBindingResult
 	var clearedChatSessionID pgtype.UUID
 	var clearedCancelledTasks []db.AgentTaskQueue
+	var clearedSupplementSettlement service.ChatSupplementSettlement
 	var preparedSwap []service.PreparedChatTaskEnqueue
 	if newLeadAgent != nil && prevProject.ChatSessionID.Valid && newLeadAgent.RuntimeID.Valid && h.TaskService != nil {
 		if creatorUUID, ok := h.parseUserUUIDOrZero(userID); ok && creatorUUID.Valid {
@@ -1135,12 +1136,21 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				}
 				updated = bindingRes.Project
 			} else {
-				// Clearing the Lead Agent stops pending tasks, archives the bound
-				// main chat session (following project -> chat_session -> agent ->
-				// agent_task_queue lock order), and ends active wakeups post-commit.
+				// Clearing the Lead Agent archives the bound main chat session
+				// first (so terminal supplement settlement never re-queues onto
+				// the outgoing Lead), stops active tasks in `project ->
+				// chat_session -> agent -> agent_task_queue` lock order, and
+				// ends active wakeups post-commit.
 				if locked.ChatSessionID.Valid {
 					if _, lockErr := qtx.LockChatSessionForDelete(r.Context(), locked.ChatSessionID); lockErr == nil {
 						if sess, getErr := qtx.GetChatSession(r.Context(), locked.ChatSessionID); getErr == nil {
+							if _, archErr := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
+								ID:       sess.ID,
+								Archived: true,
+							}); archErr != nil && !errors.Is(archErr, pgx.ErrNoRows) {
+								writeError(w, http.StatusInternalServerError, "failed to archive project chat session")
+								return
+							}
 							if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
 								if cancelled, cancelErr := qtx.CancelAgentTasksByChatSession(r.Context(), sess.ID); cancelErr != nil {
 									writeError(w, http.StatusInternalServerError, "failed to cancel active project chat tasks")
@@ -1149,19 +1159,14 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 									for _, t := range cancelled {
 										_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
 									}
-									if settleErr := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); settleErr != nil {
+									settlement, settleErr := service.SettleTerminalTaskStateWithSupplements(r.Context(), qtx, cancelled...)
+									if settleErr != nil {
 										writeError(w, http.StatusInternalServerError, "failed to settle cancelled tasks")
 										return
 									}
 									clearedCancelledTasks = cancelled
+									clearedSupplementSettlement = settlement
 								}
-							}
-							if _, archErr := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
-								ID:       sess.ID,
-								Archived: true,
-							}); archErr != nil && !errors.Is(archErr, pgx.ErrNoRows) {
-								writeError(w, http.StatusInternalServerError, "failed to archive project chat session")
-								return
 							}
 							clearedChatSessionID = sess.ID
 						} else if !errors.Is(getErr, pgx.ErrNoRows) {
@@ -1262,12 +1267,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{"project": resp})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if clearedChatSessionID.Valid && h.TaskService != nil {
-		for _, t := range clearedCancelledTasks {
-			h.TaskService.ReconcileAgentStatus(r.Context(), t.AgentID)
-			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
-				"task_id": uuidToString(t.ID),
-			})
+		if len(clearedCancelledTasks) > 0 {
+			h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, clearedCancelledTasks)
 		}
+		h.TaskService.PublishChatSupplementSettlement(r.Context(), clearedSupplementSettlement)
 		(&service.ChatWakeupService{Tasks: h.TaskService}).EndForArchivedSession(r.Context(), clearedChatSessionID)
 	}
 	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
@@ -1341,6 +1344,16 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				cancelledMainTasks = cancelled
+				if len(cancelled) > 0 {
+					cancelledIDs := make([]pgtype.UUID, 0, len(cancelled))
+					for _, t := range cancelled {
+						cancelledIDs = append(cancelledIDs, t.ID)
+					}
+					if err := qtx.WithdrawChatTaskSupplementsByTasks(r.Context(), cancelledIDs); err != nil {
+						writeError(w, http.StatusInternalServerError, "failed to withdraw project chat supplements")
+						return
+					}
+				}
 				if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
 					writeError(w, http.StatusInternalServerError, "failed to settle project chat tasks")
 					return

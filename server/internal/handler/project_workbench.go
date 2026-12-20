@@ -166,6 +166,7 @@ type projectWorkbenchBindingResult struct {
 	NoticeMessage   *db.ChatMessage
 	ReassignedTasks []db.AgentTaskQueue
 	CancelledTasks  []db.AgentTaskQueue
+	RestoredDrafts  []service.RestoredChatDraft
 }
 
 // bindOrSwapProjectLeadAgentTx attaches or hot-swaps a Project's Lead Agent
@@ -247,6 +248,21 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		return out, errProjectChatNotOwner
 	}
 
+	// If the main chat was archived when Lead Agent was previously cleared,
+	// reactivate it on re-bind while preserving chat history and keeping
+	// previously disabled check-in / cancelled wakeups turned off.
+	if session.Status != "active" {
+		reactivated, reactErr := qtx.SetChatSessionArchived(ctx, db.SetChatSessionArchivedParams{
+			ID:       session.ID,
+			Archived: false,
+		})
+		if reactErr != nil {
+			return out, fmt.Errorf("restore archived project chat session: %w", reactErr)
+		}
+		session = reactivated
+		out.SessionUpdated = true
+	}
+
 	if session.AgentID != agent.ID {
 		oldAgentID := session.AgentID
 		// Lock old and new agent rows in canonical UUID order AFTER chat_session
@@ -305,6 +321,58 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		session = updatedSession
 		out.SessionUpdated = true
 
+		// Migrate any undelivered ('pending') mid-turn supplements on the
+		// outgoing Lead's active turn(s) so the old Lead can never claim them
+		// and user input is never stranded. Already-claimed ('delivering') and
+		// 'delivered' supplements stay on the finishing turn to avoid duplicate
+		// execution; if a 'delivering' supplement later rejects/ends unacked,
+		// terminal settlement re-authorizes it for B or restores it to draft.
+		hasPrepared := len(preparedSwap) > 0
+		runningOld, err := qtx.LockRunningChatTasksForSessionByAgent(ctx, db.LockRunningChatTasksForSessionByAgentParams{
+			ChatSessionID: session.ID,
+			AgentID:       oldAgentID,
+		})
+		if err != nil {
+			return out, fmt.Errorf("lock running tasks for outgoing lead: %w", err)
+		}
+		if len(runningOld) > 0 {
+			runningIDs := make([]pgtype.UUID, 0, len(runningOld))
+			for _, rt := range runningOld {
+				runningIDs = append(runningIDs, rt.ID)
+			}
+			pendingSups, err := qtx.LockPendingChatTaskSupplementsByTasks(ctx, runningIDs)
+			if err != nil {
+				return out, fmt.Errorf("lock pending chat supplements for outgoing lead: %w", err)
+			}
+			for _, sup := range pendingSups {
+				authorID := sup.AuthorID
+				if !authorID.Valid {
+					authorID = session.CreatorID
+				}
+				authorMatchesPrepared := !creatorUserID.Valid || !authorID.Valid || authorID == creatorUserID
+				if agent.RuntimeID.Valid && hasPrepared && authorMatchesPrepared && h.TaskService != nil {
+					next, err := service.CreateReauthorizedChatSupplementTaskTx(
+						ctx, qtx, session.ID, agent.ID, agent.RuntimeID,
+						authorID, sup.MessageID, preparedSwap[0],
+					)
+					if err != nil {
+						return out, fmt.Errorf("migrate pending chat supplement to new lead: %w", err)
+					}
+					out.ReassignedTasks = append(out.ReassignedTasks, next)
+					continue
+				}
+				dr, err := service.RestoreUndeliveredChatSupplementToDraftTx(
+					ctx, qtx, session.ID, sup.TaskID, sup.MessageID, authorID,
+				)
+				if err != nil {
+					return out, fmt.Errorf("restore pending chat supplement during lead swap: %w", err)
+				}
+				if dr != nil {
+					out.RestoredDrafts = append(out.RestoredDrafts, *dr)
+				}
+			}
+		}
+
 		// Handle queued tasks left on the outgoing Lead so it can never claim
 		// them after the swap: human follow-ups are re-authorized and migrated
 		// to the incoming Lead (or safely returned to chat_draft_restore if the
@@ -316,7 +384,6 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		if err != nil {
 			return out, fmt.Errorf("list queued tasks for outgoing lead: %w", err)
 		}
-		hasPrepared := len(preparedSwap) > 0
 		for _, qTask := range queuedOld {
 			isHumanFollowup := qTask.MessageKind == protocol.ChatMessageKindMessage && !qTask.AutopilotRunID.Valid
 			if isHumanFollowup && agent.RuntimeID.Valid && hasPrepared && h.TaskService != nil {
@@ -378,12 +445,23 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 						TaskID:        cancelled.ID,
 						Content:       strings.Join(parts, "\n\n"),
 						AttachmentIds: attIDs,
+						CreatedAt:     msgs[0].CreatedAt,
 					}); drErr != nil {
 						return out, fmt.Errorf("persist draft restore during lead swap: %w", drErr)
 					}
 					if delErr := qtx.DeleteChatMessagesByID(ctx, delIDs); delErr != nil {
 						return out, fmt.Errorf("remove restored queued input message: %w", delErr)
 					}
+					initiatorID := cancelled.InitiatorUserID
+					if !initiatorID.Valid {
+						initiatorID = session.CreatorID
+					}
+					out.RestoredDrafts = append(out.RestoredDrafts, service.RestoredChatDraft{
+						ChatSessionID:   session.ID,
+						TaskID:          cancelled.ID,
+						MessageID:       msgs[0].ID,
+						InitiatorUserID: initiatorID,
+					})
 				}
 			} else {
 				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, cancelled.ID)
@@ -425,16 +503,18 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 	if res.Session == nil {
 		return
 	}
+	sessResp := chatSessionToResponse(*res.Session)
+	ownerID := uuidToString(res.Session.CreatorID)
+	if ownerID == "" {
+		ownerID = userID
+	}
 	if res.SessionUpdated && h.TaskService != nil {
 		bgCtx := context.Background()
 		for _, t := range res.ReassignedTasks {
 			h.TaskService.FinalizeAutomatedChatTurnEnqueue(bgCtx, t)
 		}
-		for _, t := range res.CancelledTasks {
-			h.TaskService.ReconcileAgentStatus(bgCtx, t.AgentID)
-			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
-				"task_id": uuidToString(t.ID),
-			})
+		if len(res.CancelledTasks) > 0 {
+			h.TaskService.BroadcastCancelledTasks(bgCtx, workspaceID, res.CancelledTasks)
 		}
 		if err := (&service.ChatWakeupService{Tasks: h.TaskService}).ReauthorizeForAgentSwap(bgCtx, res.Session.ID); err != nil {
 			slog.Warn("reauthorize chat wakeups after lead agent swap failed",
@@ -442,11 +522,28 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 				"error", err,
 			)
 		}
+	} else if len(res.CancelledTasks) > 0 {
+		for _, t := range res.CancelledTasks {
+			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
+				"task_id":         uuidToString(t.ID),
+				"agent_id":        uuidToString(t.AgentID),
+				"chat_session_id": sessResp.ID,
+				"status":          t.Status,
+			})
+		}
 	}
-	sessResp := chatSessionToResponse(*res.Session)
-	ownerID := uuidToString(res.Session.CreatorID)
-	if ownerID == "" {
-		ownerID = userID
+	for _, dr := range res.RestoredDrafts {
+		initiator := uuidToString(dr.InitiatorUserID)
+		if initiator == "" {
+			initiator = ownerID
+		}
+		h.publishChat(protocol.EventChatCancelFinalized, workspaceID, "system", ownerID, sessResp.ID, protocol.ChatCancelFinalizedPayload{
+			Outcome:         protocol.ChatCancelOutcomeRestored,
+			ChatSessionID:   sessResp.ID,
+			TaskID:          uuidToString(dr.TaskID),
+			InitiatorUserID: initiator,
+			MessageID:       uuidToString(dr.MessageID),
+		})
 	}
 	// Project main chats are isolated from the regular Agent Chat list, so we
 	// deliberately do NOT broadcast EventChatSessionCreated / EventChatSessionUpdated

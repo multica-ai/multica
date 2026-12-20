@@ -1801,15 +1801,17 @@ SELECT EXISTS (
 -- Persists the deferred-cancellation draft restore (#5219) in the same tx
 -- that deletes the triggering user message: the chat:cancel_finalized
 -- broadcast is best-effort, so an offline client recovers the draft from
--- this row instead. id is the deleted message's id.
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids)
-VALUES ($1, $2, $3, $4, $5)
+-- this row instead. id is the deleted message's id. Passing created_at
+-- preserves original message send order when multiple queued follow-ups are
+-- restored in a single transaction.
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
+VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()))
 RETURNING *;
 
 -- name: ListChatDraftRestoresBySession :many
 SELECT * FROM chat_draft_restore
 WHERE chat_session_id = $1
-ORDER BY created_at ASC;
+ORDER BY created_at ASC, id ASC;
 
 -- name: DeleteChatDraftRestore :execrows
 -- Idempotent consume: deleting an already-consumed restore matches no row.

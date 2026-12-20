@@ -267,14 +267,28 @@ SELECT atq.status,
        atq.chat_session_id,
        atq.runtime_id,
        COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       COALESCE(cs.is_project_main, false)::bool AS chat_session_is_project_main,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id,
        (atq.status = 'running' AND CASE
-           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
-               SELECT 1 FROM chat_task_supplement s
-               WHERE s.task_id = atq.id AND s.status = 'pending'
-           )
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN
+               cs.status = 'active'
+               AND cs.agent_id = atq.agent_id
+               AND (
+                   NOT cs.is_project_main
+                   OR EXISTS (
+                       SELECT 1 FROM project p
+                       WHERE p.chat_session_id = cs.id
+                         AND p.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND p.lead_agent_id = atq.agent_id
+                   )
+               )
+               AND EXISTS (
+                   SELECT 1 FROM chat_task_supplement s
+                   WHERE s.task_id = atq.id AND s.status = 'pending'
+               )
            ELSE EXISTS (
                SELECT 1 FROM task_supplement s
                JOIN task_supplement_capability cap ON cap.task_id = s.task_id

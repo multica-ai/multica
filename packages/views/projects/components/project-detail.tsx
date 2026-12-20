@@ -609,7 +609,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const sidebarToggle = (
     <div className="flex items-center gap-1.5">
-      {workbenchEnabled && !guest && !archived && !hasProjectChat && (
+      {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
         <ProjectWorkbenchLeadPicker
           variant="activate"
           leadAgentId={project.lead_agent_id}

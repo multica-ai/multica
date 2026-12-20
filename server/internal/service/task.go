@@ -3441,7 +3441,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	var (
 		task                 db.AgentTaskQueue
 		cancelledChatMessage *CancelledChatMessageResult
-		queuedChat           []db.AgentTaskQueue
+		chatSupplements      ChatSupplementSettlement
 		err                  error
 	)
 	if opts.QueuedOnly {
@@ -3509,7 +3509,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			}
 			// CancelAgentTaskByUser appends the recovery receipt in the same
 			// statement, so the returned row already carries it.
-			queuedChat, err = settleTerminalTaskState(ctx, qtx, cancelled)
+			chatSupplements, err = s.settleTerminalTaskState(ctx, qtx, cancelled)
 			if err != nil {
 				return err
 			}
@@ -3538,7 +3538,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 
 	slog.Info("task cancelled", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCancelled(ctx, task)
-	s.publishRequeuedChatTasks(ctx, queuedChat)
+	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	if !opts.QueuedOnly {
 		cancelledChatMessage = s.finalizeCancelledChatMessage(ctx, task, opts)
 	}
@@ -3986,7 +3986,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		payload    protocol.ChatCancelFinalizedPayload
 		changed    bool
 		settled    bool
-		queuedChat []db.AgentTaskQueue
+		chatSupplements ChatSupplementSettlement
 	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Lock the task's chat_session first. chat_draft_restore has no FK
@@ -4029,7 +4029,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		if !claimed.ChatSessionID.Valid {
 			return nil
 		}
-		queuedChat, err = requeueChatTaskSupplements(ctx, qtx, claimed, pgtype.UUID{}, false)
+		chatSupplements, err = s.requeueChatTaskSupplements(ctx, qtx, claimed, pgtype.UUID{}, false)
 		if err != nil {
 			return err
 		}
@@ -4130,7 +4130,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		)
 		return false
 	}
-	s.publishRequeuedChatTasks(ctx, queuedChat)
+	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	if !settled || payload.Outcome == "" {
 		return changed
 	}
@@ -5431,7 +5431,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// task inside the completion transaction below. It is broadcast (chat:done)
 	// only after the transaction commits.
 	var chatAssistantMsg *db.ChatMessage
-	var queuedChat []db.AgentTaskQueue
+	var chatSupplements ChatSupplementSettlement
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -5457,7 +5457,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 
 		// Atomic with the status flip: a crash between the two would leave a
 		// finished obligation looking pending forever.
-		queuedChat, err = settleTerminalTaskState(ctx, qtx, t)
+		chatSupplements, err = s.settleTerminalTaskState(ctx, qtx, t)
 		if err != nil {
 			return err
 		}
@@ -5566,7 +5566,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	}
 
 	s.publishQoderIssueChange(ctx, change)
-	s.publishRequeuedChatTasks(ctx, queuedChat)
+	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	slog.Info("task completed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCompleted(ctx, task)
 
@@ -6008,7 +6008,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
-	var queuedChat []db.AgentTaskQueue
+	var chatSupplements ChatSupplementSettlement
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -6243,7 +6243,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// coordinator that already received the recovery comment has consumed
 		// the obligation: the pre-existing delivered_comment_ids coverage check
 		// never looked at the covering task's status either.
-		queuedChat, err = settleTerminalTaskState(ctx, qtx, t)
+		chatSupplements, err = s.settleTerminalTaskState(ctx, qtx, t)
 		if err != nil {
 			return err
 		}
@@ -6317,7 +6317,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
-	s.publishRequeuedChatTasks(ctx, queuedChat)
+	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 
 	// The auto-retry child (if any) was created inside the transaction above so
 	// no newer chat task could jump ahead of it. Surface it now: broadcast
@@ -7223,7 +7223,7 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 
 func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Queries) ([]db.AgentTaskQueue, error)) ([]db.AgentTaskQueue, error) {
 	var failed []db.AgentTaskQueue
-	var queuedChat []db.AgentTaskQueue
+	var chatSupplements ChatSupplementSettlement
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		failed, err = fail(qtx)
@@ -7260,12 +7260,12 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 				}
 			}
 		}
-		queuedChat, err = settleTerminalTaskState(ctx, qtx, failed...)
+		chatSupplements, err = s.settleTerminalTaskState(ctx, qtx, failed...)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	s.publishRequeuedChatTasks(ctx, queuedChat)
+	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	return failed, nil
 }
 
@@ -7402,15 +7402,27 @@ const (
 // task-row -> dependent-row lock order without making task status writes depend
 // on database trigger behavior.
 func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
-	_, err := settleTerminalTaskState(ctx, q, tasks...)
+	_, err := settleTerminalTaskStateWithService(ctx, nil, q, tasks...)
 	return err
 }
 
-// Callers that can requeue Chat guidance publish the returned tasks only after
-// their terminal transaction commits.
-func settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) ([]db.AgentTaskQueue, error) {
+// SettleTerminalTaskStateWithSupplements is the variant for callers outside
+// TaskService (such as Lead clear) that need to broadcast any restored chat
+// supplement drafts after committing.
+func SettleTerminalTaskStateWithSupplements(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
+	return settleTerminalTaskStateWithService(ctx, nil, q, tasks...)
+}
+
+// Callers that can requeue or restore Chat guidance publish the returned
+// settlement only after their terminal transaction commits.
+func (s *TaskService) settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
+	return settleTerminalTaskStateWithService(ctx, s, q, tasks...)
+}
+
+func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
+	var out ChatSupplementSettlement
 	if len(tasks) == 0 {
-		return nil, nil
+		return out, nil
 	}
 
 	taskIDs := make([]pgtype.UUID, 0, len(tasks))
@@ -7418,19 +7430,18 @@ func settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.Age
 		taskIDs = append(taskIDs, task.ID)
 	}
 	if _, err := q.SettleTerminalTaskSupplements(ctx, taskIDs); err != nil {
-		return nil, fmt.Errorf("settle terminal task supplements: %w", err)
+		return out, fmt.Errorf("settle terminal task supplements: %w", err)
 	}
-	var queued []db.AgentTaskQueue
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {
-			next, err := RequeueChatTaskSupplements(ctx, q, task, pgtype.UUID{})
+			next, err := requeueChatTaskSupplementsWithService(ctx, s, q, task, pgtype.UUID{}, task.Status == "cancelled")
 			if err != nil {
-				return nil, err
+				return out, err
 			}
-			queued = append(queued, next...)
+			out.append(next)
 		}
 	}
-	return queued, SettleDeliveredDelegatedFailureRecoveries(ctx, q, tasks...)
+	return out, SettleDeliveredDelegatedFailureRecoveries(ctx, q, tasks...)
 }
 
 // SettleDeliveredDelegatedFailureRecoveries retires every delegated-failure

@@ -277,23 +277,26 @@ func (q *Queries) ClearChatSessionSessionIfMatches(ctx context.Context, arg Clea
 }
 
 const createChatDraftRestore = `-- name: CreateChatDraftRestore :one
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
+VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now()))
 RETURNING id, chat_session_id, task_id, content, attachment_ids, created_at
 `
 
 type CreateChatDraftRestoreParams struct {
-	ID            pgtype.UUID   `json:"id"`
-	ChatSessionID pgtype.UUID   `json:"chat_session_id"`
-	TaskID        pgtype.UUID   `json:"task_id"`
-	Content       string        `json:"content"`
-	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	ID            pgtype.UUID        `json:"id"`
+	ChatSessionID pgtype.UUID        `json:"chat_session_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	Content       string             `json:"content"`
+	AttachmentIds []pgtype.UUID      `json:"attachment_ids"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 // Persists the deferred-cancellation draft restore (#5219) in the same tx
 // that deletes the triggering user message: the chat:cancel_finalized
 // broadcast is best-effort, so an offline client recovers the draft from
-// this row instead. id is the deleted message's id.
+// this row instead. id is the deleted message's id. Passing created_at
+// preserves original message send order when multiple queued follow-ups are
+// restored in a single transaction.
 func (q *Queries) CreateChatDraftRestore(ctx context.Context, arg CreateChatDraftRestoreParams) (ChatDraftRestore, error) {
 	row := q.db.QueryRow(ctx, createChatDraftRestore,
 		arg.ID,
@@ -301,6 +304,7 @@ func (q *Queries) CreateChatDraftRestore(ctx context.Context, arg CreateChatDraf
 		arg.TaskID,
 		arg.Content,
 		arg.AttachmentIds,
+		arg.CreatedAt,
 	)
 	var i ChatDraftRestore
 	err := row.Scan(
@@ -2172,7 +2176,7 @@ func (q *Queries) ListChannelOutboundMessageIDsForContext(ctx context.Context, a
 const listChatDraftRestoresBySession = `-- name: ListChatDraftRestoresBySession :many
 SELECT id, chat_session_id, task_id, content, attachment_ids, created_at FROM chat_draft_restore
 WHERE chat_session_id = $1
-ORDER BY created_at ASC
+ORDER BY created_at ASC, id ASC
 `
 
 func (q *Queries) ListChatDraftRestoresBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]ChatDraftRestore, error) {

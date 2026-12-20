@@ -253,6 +253,25 @@ export function ProjectWorkbenchChat({
   useQuickActionsPendingTimeout(sessionId || null, quickActionsPending);
   useQuickActionsFailureToast(sessionId || null);
 
+  const prevLeadAgentIdRef = useRef(project.lead_agent_id);
+  useEffect(() => {
+    if (prevLeadAgentIdRef.current === project.lead_agent_id) return;
+    prevLeadAgentIdRef.current = project.lead_agent_id;
+    if (!sessionId) return;
+    void qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.draftRestores(sessionId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+  }, [project.lead_agent_id, qc, sessionId]);
+
+  const workbenchRestoreDraftRequest = useMemo(
+    () =>
+      restoreDraftRequest?.sessionId === sessionId
+        ? { ...restoreDraftRequest, sessionId: draftKey }
+        : null,
+    [draftKey, restoreDraftRequest, sessionId],
+  );
+
   const wakeups = useChatWakeups(sessionId || null);
   const hasActiveWakeup = Boolean(sessionId) && wakeups.some((w) => w.status === "active");
   const prevStatusKeyRef = useRef(projectIssueStatusKey);
@@ -325,6 +344,7 @@ export function ProjectWorkbenchChat({
       attachmentIds?: string[],
       commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
       draftAttachments: Attachment[] = [],
+      options?: { queue?: boolean },
     ): Promise<boolean> => {
       if (!sessionId || !leadAgent) return false;
       if (isAgentArchived || !runtimeBound) return false;
@@ -333,6 +353,7 @@ export function ProjectWorkbenchChat({
       let result;
       try {
         result = await api.sendChatMessage(sessionId, content, attachmentIds, {
+          queue: options?.queue,
           workspace: { workspaceId: wsId },
         });
       } catch (err) {
@@ -570,9 +591,7 @@ export function ProjectWorkbenchChat({
         restoreDeferredMessage={restoringEdit && restoringEdit === restoreDraftRequest?.id
           ? t(($) => $.workbench.queued_edit_waiting)
           : undefined}
-        restoreDraftRequest={restoreDraftRequest?.sessionId === sessionId
-          ? { ...restoreDraftRequest, sessionId: draftKey }
-          : null}
+        restoreDraftRequest={workbenchRestoreDraftRequest}
         onRestoreDraftApplied={() => {
           handleRestoreDraftApplied();
           if (restoringEdit && restoreDraftRequest?.id === restoringEdit) {
