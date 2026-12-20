@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -313,5 +315,44 @@ func TestRegisterListeners_ReadableDuplicateMarkKeepsWorkspaceFanout(t *testing.
 	}})
 	if len(fb.workspaceCalls) != 1 || len(privateAudienceScopes(fb)) != 0 {
 		t.Fatalf("workspace=%d scoped=%v, want one workspace broadcast", len(fb.workspaceCalls), privateAudienceScopes(fb))
+	}
+}
+
+func TestIssueRefReaders_IssueResponseFastPathAvoidsJSONRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	a := newPrivateProjectAudience(fakeAudienceQuerier{})
+
+	// Ordinary issue:updated with no duplicate marks must skip JSON marshaling
+	// completely (verified via an unmarshalable prev_description value).
+	readers, err := a.IssueRefReaders(ctx, events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: ppWorkspace,
+		Payload: map[string]any{
+			"issue":            handler.IssueResponse{ID: ppPublicIssue},
+			"prev_description": func() {},
+		},
+	})
+	if err != nil || readers != nil {
+		t.Fatalf("no-duplicate fast path = (%v, %v), want (nil, nil)", readers, err)
+	}
+
+	// Duplicate mark referencing a private issue is still detected via fast path.
+	readers, err = a.IssueRefReaders(ctx, events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: ppWorkspace,
+		Payload: map[string]any{
+			"issue": handler.IssueResponse{
+				ID:          ppPublicIssue,
+				DuplicateOf: &handler.IssueRefResponse{ID: ppSecretIssue},
+			},
+			"duplicate_of_issue_id": ppSecretIssue,
+			"prev_description":      func() {},
+		},
+	})
+	if err != nil {
+		t.Fatalf("duplicate fast path err = %v", err)
+	}
+	if !readers[ppSecretIssue][ppMember] || !readers[ppSecretIssue][ppShared] || readers[ppSecretIssue][ppPlain] {
+		t.Fatalf("duplicate fast path readers = %v, want only ppMember and ppShared", readers)
 	}
 }

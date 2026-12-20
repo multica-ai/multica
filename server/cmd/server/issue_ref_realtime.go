@@ -151,20 +151,102 @@ func jsonString(raw json.RawMessage) string {
 // nobody, as in the HTTP reads, even in a workspace without private projects:
 // the original may have sat in one deleted since. nil means every recipient
 // may read every reference.
+func stringFieldFastPath(v any) (string, bool) {
+	switch val := v.(type) {
+	case nil:
+		return "", true
+	case string:
+		return val, true
+	case *string:
+		if val == nil {
+			return "", true
+		}
+		return *val, true
+	default:
+		return "", false
+	}
+}
+
+// issueEventRefsFastPath extracts duplicate-mark issue references directly from
+// standard issue:created / issue:updated map payloads without JSON-marshaling
+// the full issue (including description and prev_description).
+func issueEventRefsFastPath(payload map[string]any) ([]string, bool) {
+	var refs []string
+	for _, key := range duplicateMarkKeys {
+		raw, exists := payload[key]
+		if !exists {
+			continue
+		}
+		id, ok := stringFieldFastPath(raw)
+		if !ok {
+			return nil, false
+		}
+		if id != "" {
+			refs = append(refs, id)
+		}
+	}
+	rawIssue, exists := payload["issue"]
+	if !exists || rawIssue == nil {
+		return refs, true
+	}
+	switch issue := rawIssue.(type) {
+	case handler.IssueResponse:
+		if issue.DuplicateOf != nil && issue.DuplicateOf.ID != "" {
+			refs = append(refs, issue.DuplicateOf.ID)
+		}
+		return refs, true
+	case *handler.IssueResponse:
+		if issue != nil && issue.DuplicateOf != nil && issue.DuplicateOf.ID != "" {
+			refs = append(refs, issue.DuplicateOf.ID)
+		}
+		return refs, true
+	case map[string]any:
+		rawDup, hasDup := issue["duplicate_of"]
+		if !hasDup || rawDup == nil {
+			return refs, true
+		}
+		dupMap, ok := rawDup.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		id, ok := stringFieldFastPath(dupMap["id"])
+		if !ok {
+			return nil, false
+		}
+		if id != "" {
+			refs = append(refs, id)
+		}
+		return refs, true
+	default:
+		return nil, false
+	}
+}
+
 func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e events.Event) (map[string]map[string]bool, error) {
 	if !issueRefEvents[e.Type] || e.WorkspaceID == "" {
 		return nil, nil
 	}
 	var issueRefs []string
 	var projectRefs []string
-	visitIssueRefs(e.Type, jsonObject(e.Payload), false, func(id string) bool {
-		if strings.HasPrefix(id, projectRefPrefix) {
-			projectRefs = append(projectRefs, id)
-		} else {
-			issueRefs = append(issueRefs, id)
+	usedFastPath := false
+	if e.Type == protocol.EventIssueCreated || e.Type == protocol.EventIssueUpdated {
+		if m, ok := e.Payload.(map[string]any); ok {
+			if refs, handled := issueEventRefsFastPath(m); handled {
+				issueRefs = refs
+				usedFastPath = true
+			}
 		}
-		return false
-	})
+	}
+	if !usedFastPath {
+		visitIssueRefs(e.Type, jsonObject(projectOutbound(e.Type, e.Payload)), false, func(id string) bool {
+			if strings.HasPrefix(id, projectRefPrefix) {
+				projectRefs = append(projectRefs, id)
+			} else {
+				issueRefs = append(issueRefs, id)
+			}
+			return false
+		})
+	}
 	if len(issueRefs) == 0 && len(projectRefs) == 0 {
 		return nil, nil
 	}

@@ -501,6 +501,13 @@ func (h *Hub) HasLocalSubscribers(scopeType, scopeID string) bool {
 	return ok
 }
 
+// HasLocalClients reports whether at least one local client is connected.
+func (h *Hub) HasLocalClients() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients) > 0
+}
+
 // LocalScopes returns the set of scopes currently active on this node.
 // Snapshot only — callers must not assume thread-stability.
 func (h *Hub) LocalScopes() []scopeKey {
@@ -536,25 +543,21 @@ func (h *Hub) BroadcastToScopeDedup(scopeType, scopeID string, message []byte, e
 
 func (h *Hub) broadcastToScope(scopeType, scopeID string, message []byte, eventID, excludeUserID string) {
 	key := sk(scopeType, scopeID)
+	// Parse task:message outside h.mu.RLock() so large tool payloads never hold
+	// the global hub lock during JSON unmarshaling. Non-task:message frames exit
+	// immediately via the bytes.Contains marker check.
+	frameTask := issueTaskMessageTask(message)
 
 	h.mu.RLock()
 	clients := h.rooms[key]
 	var slow []*Client
 	var sent int64
-	// Read lazily: only a client that asked for subscription filtering needs
-	// to know which run the frame streams.
-	frameTask, frameTaskRead := "", false
 	for client := range clients {
 		if excludeUserID != "" && client.userID == excludeUserID {
 			continue
 		}
-		if client.subscribedTaskMessages {
-			if !frameTaskRead {
-				frameTask, frameTaskRead = issueTaskMessageTask(message), true
-			}
-			if frameTask != "" && !client.subscriptions[sk(ScopeTask, frameTask)] {
-				continue
-			}
+		if client.subscribedTaskMessages && frameTask != "" && !client.subscriptions[sk(ScopeTask, frameTask)] {
+			continue
 		}
 		if !client.markSeen(eventID) {
 			continue

@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/extension"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -452,6 +453,39 @@ func TestPrivateProjectRunIssueUsesPublishedProject(t *testing.T) {
 	}
 	if q.issueCalls != 0 {
 		t.Fatalf("messages that state their project read the issue %d times, want 0", q.issueCalls)
+	}
+
+	// IssueProjectKnown must short-circuit before extractEventRefs marshals the
+	// payload; a non-JSON-marshalable field proves no JSON round-trip occurred.
+	unmarshalable := events.Event{
+		Type:              protocol.EventTaskMessage,
+		WorkspaceID:       ppWorkspace,
+		TaskID:            ppSecretTask,
+		IssueProjectKnown: true,
+		IssueProjectID:    ppPrivate,
+		Payload:           map[string]any{"task_id": ppSecretTask, "issue_id": ppSecretIssue, "no_marshal": func() {}},
+	}
+	members, private, err := a.Audience(ctx, unmarshalable)
+	if err != nil || !private || len(members) != 2 {
+		t.Fatalf("IssueProjectKnown fast path = (%v, %v, %v), want private 2-member audience without marshaling payload", members, private, err)
+	}
+}
+
+func TestExtractEventRefs_IssueResponseFastPathAvoidsJSONRoundTrip(t *testing.T) {
+	pid := ppPrivate
+	refs := extractEventRefs(protocol.EventIssueUpdated, map[string]any{
+		"issue":            handler.IssueResponse{ID: ppSecretIssue, ProjectID: &pid},
+		"prev_description": func() {}, // would fail json.Marshal if serialized
+	})
+	if !refs.projectKnown || refs.projectID != ppPrivate {
+		t.Fatalf("extractEventRefs(IssueResponse) = %+v, want projectKnown=true projectID=%q", refs, ppPrivate)
+	}
+
+	refsNil := extractEventRefs(protocol.EventIssueCreated, map[string]any{
+		"issue": &handler.IssueResponse{ID: ppPublicIssue, ProjectID: nil},
+	})
+	if !refsNil.projectKnown || refsNil.projectID != "" {
+		t.Fatalf("extractEventRefs(*IssueResponse nil project) = %+v, want projectKnown=true projectID=\"\"", refsNil)
 	}
 }
 

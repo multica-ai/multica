@@ -14,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/extension"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -208,6 +209,12 @@ func (a *dbPrivateProjectAudience) workspace(ctx context.Context, workspaceID st
 // a bare issue, comment, autopilot or task id, or the issues a pull request is
 // linked to.
 func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events.Event) ([]string, error) {
+	// A transcript batch or owner-completed event states the project its own
+	// request read, so check it before extractEventRefs to avoid marshaling
+	// large task:message tool payloads just to extract issue_id (MUL-11337).
+	if e.IssueProjectKnown {
+		return []string{e.IssueProjectID}, nil
+	}
 	refs := extractEventRefs(e.Type, e.Payload)
 	if refs.projectKnown {
 		return []string{refs.projectID}, nil
@@ -227,13 +234,6 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 		return []string{util.UUIDToString(projectID)}, nil
 	}
 	if refs.issueID != "" {
-		// A transcript batch states the project its own request read, so its
-		// messages cost no read here. Otherwise read the issue: never answer
-		// from a cache, because a move into a private project made on another
-		// replica does not invalidate this one's (MUL-11337).
-		if e.IssueProjectKnown {
-			return []string{e.IssueProjectID}, nil
-		}
 		return lookup(refs.issueID, a.q.GetIssueProjectID)
 	}
 	if refs.commentID != "" {
@@ -347,8 +347,28 @@ type eventRefs struct {
 // payload. Payloads are maps of handler response structs, so this goes
 // through their JSON form, the shape clients receive.
 func extractEventRefs(eventType string, payload any) eventRefs {
+	if eventType == protocol.EventIssueCreated || eventType == protocol.EventIssueUpdated {
+		if m, ok := payload.(map[string]any); ok {
+			switch iss := m["issue"].(type) {
+			case handler.IssueResponse:
+				pid := ""
+				if iss.ProjectID != nil {
+					pid = *iss.ProjectID
+				}
+				return eventRefs{projectKnown: true, projectID: pid}
+			case *handler.IssueResponse:
+				if iss != nil {
+					pid := ""
+					if iss.ProjectID != nil {
+						pid = *iss.ProjectID
+					}
+					return eventRefs{projectKnown: true, projectID: pid}
+				}
+			}
+		}
+	}
 	var refs eventRefs
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(projectOutbound(eventType, payload))
 	if err != nil {
 		return refs
 	}

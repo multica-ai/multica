@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,25 +106,49 @@ func redisString(v any) string {
 	}
 }
 
+var (
+	eventIDKeyBytes     = []byte(`"event_id"`)
+	eventIDPrefixBytes  = []byte(`{"event_id":`)
+	accountDeletedBytes = []byte(EventAccountDeleted)
+)
+
 func deliverEnvelope(hub *Hub, daemonRuntime DaemonRuntimeDeliverer, wecomOutbound WecomOutboundDeliverer, ev envelope) {
 	if ev.PayloadJSON == "" {
 		return
 	}
-	frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
 	switch ev.Scope {
 	case ScopeDaemonRuntime:
-		if daemonRuntime != nil {
-			daemonRuntime.DeliverDaemonRuntime(ev.ScopeID, frame, ev.EventID)
+		if daemonRuntime == nil {
+			return
 		}
+		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
+		daemonRuntime.DeliverDaemonRuntime(ev.ScopeID, frame, ev.EventID)
 	case ScopeWecomOutbound:
-		if wecomOutbound != nil {
-			wecomOutbound.DeliverWecomOutbound(ev.ScopeID, frame, ev.EventID)
+		if wecomOutbound == nil {
+			return
 		}
+		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
+		wecomOutbound.DeliverWecomOutbound(ev.ScopeID, frame, ev.EventID)
 	case "global":
+		if hub == nil || !hub.HasLocalClients() {
+			return
+		}
+		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
 		hub.fanoutAllDedup(frame, "", ev.EventID)
 	case ScopeUser:
+		if hub == nil {
+			return
+		}
+		if !hub.HasLocalSubscribers(ScopeUser, ev.ScopeID) && !bytes.Contains([]byte(ev.PayloadJSON), accountDeletedBytes) {
+			return
+		}
+		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
 		hub.fanoutUser(ev.ScopeID, frame, ev.WorkspaceID, ev.EventID)
 	default:
+		if hub == nil || !hub.HasLocalSubscribers(ev.Scope, ev.ScopeID) {
+			return
+		}
+		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
 		hub.BroadcastToScopeDedup(ev.Scope, ev.ScopeID, frame, ev.EventID)
 	}
 }
@@ -630,9 +655,32 @@ func injectEventID(frame []byte, eventID string) []byte {
 	if eventID == "" || len(frame) == 0 || frame[0] != '{' {
 		return frame
 	}
-	// Decode-encode round-trip is simplest and avoids edge cases with
-	// trailing whitespace / nested escapes. A few extra allocations per
-	// message are fine relative to the network cost.
+	if bytes.HasPrefix(frame, eventIDPrefixBytes) {
+		return frame
+	}
+	// Fast path: when `"event_id"` does not appear anywhere in a valid JSON
+	// object frame, splice `"event_id":<id>` right after `{` without
+	// unmarshaling or re-marshaling the entire payload.
+	if !bytes.Contains(frame, eventIDKeyBytes) && json.Valid(frame) {
+		idJSON, err := json.Marshal(eventID)
+		if err != nil {
+			return frame
+		}
+		rest := bytes.TrimSpace(frame[1:])
+		if len(rest) == 1 && rest[0] == '}' {
+			out := make([]byte, 0, len(eventIDPrefixBytes)+len(idJSON)+1)
+			out = append(out, eventIDPrefixBytes...)
+			out = append(out, idJSON...)
+			out = append(out, '}')
+			return out
+		}
+		out := make([]byte, 0, len(eventIDPrefixBytes)+len(idJSON)+1+len(frame)-1)
+		out = append(out, eventIDPrefixBytes...)
+		out = append(out, idJSON...)
+		out = append(out, ',')
+		out = append(out, frame[1:]...)
+		return out
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(frame, &obj); err != nil {
 		return frame
@@ -674,10 +722,12 @@ func newDualWriteBroadcaster(local *Hub, relay RelayPublisher) *DualWriteBroadca
 
 func (d *DualWriteBroadcaster) BroadcastToScope(scopeType, scopeID string, message []byte) {
 	id := ulid.Make().String()
-	frame := injectEventID(message, id)
 	// Local fast path: BroadcastToScopeDedup marks each client as having
 	// seen `id`, so the Redis loopback for the same id will be ignored.
-	d.local.BroadcastToScopeDedup(scopeType, scopeID, frame, id)
+	if d.local.HasLocalSubscribers(scopeType, scopeID) {
+		frame := injectEventID(message, id)
+		d.local.BroadcastToScopeDedup(scopeType, scopeID, frame, id)
+	}
 	_ = d.relay.PublishWithID(scopeType, scopeID, "", message, id)
 }
 
@@ -691,15 +741,19 @@ func (d *DualWriteBroadcaster) SendToUser(userID string, message []byte, exclude
 		exclude = excludeWorkspace[0]
 	}
 	id := ulid.Make().String()
-	frame := injectEventID(message, id)
-	d.local.fanoutUser(userID, frame, exclude, id)
+	if d.local.HasLocalSubscribers(ScopeUser, userID) || bytes.Contains(message, accountDeletedBytes) {
+		frame := injectEventID(message, id)
+		d.local.fanoutUser(userID, frame, exclude, id)
+	}
 	_ = d.relay.PublishWithID(ScopeUser, userID, exclude, message, id)
 }
 
 func (d *DualWriteBroadcaster) Broadcast(message []byte) {
 	id := ulid.Make().String()
-	frame := injectEventID(message, id)
-	d.local.fanoutAllDedup(frame, "", id)
+	if d.local.HasLocalClients() {
+		frame := injectEventID(message, id)
+		d.local.fanoutAllDedup(frame, "", id)
+	}
 	_ = d.relay.PublishWithID("global", "all", "", message, id)
 }
 

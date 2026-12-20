@@ -282,3 +282,128 @@ func (p *localFirstPublisher) PublishWithID(scopeType, scopeID, exclude string, 
 	}
 	return nil
 }
+
+func TestInjectEventIDFastPathAndFallbacks(t *testing.T) {
+	cases := []struct {
+		name    string
+		frame   string
+		eventID string
+		wantID  string
+		rawSame bool
+	}{
+		{
+			name:    "normal object splices event_id without re-encoding",
+			frame:   `{"type":"issue:updated","payload":{"id":"1"}}`,
+			eventID: "01TESTID",
+			wantID:  "01TESTID",
+		},
+		{
+			name:    "empty object",
+			frame:   `{}`,
+			eventID: "01EMPTY",
+			wantID:  "01EMPTY",
+		},
+		{
+			name:    "empty object with whitespace",
+			frame:   `{ }`,
+			eventID: "01SPACE",
+			wantID:  "01SPACE",
+		},
+		{
+			name:    "already prefixed returns original slice",
+			frame:   `{"event_id":"existing","type":"issue:updated"}`,
+			eventID: "01NEW",
+			wantID:  "existing",
+			rawSame: true,
+		},
+		{
+			name:    "existing non-first event_id preserved via fallback",
+			frame:   `{"type":"issue:updated","event_id":"existing"}`,
+			eventID: "01NEW",
+			wantID:  "existing",
+			rawSame: true,
+		},
+		{
+			name:    "payload mentioning event_id still injects top-level event_id",
+			frame:   `{"type":"comment:created","payload":{"content":"literal \"event_id\" in body"}}`,
+			eventID: "01BODY",
+			wantID:  "01BODY",
+		},
+		{
+			name:    "invalid json returned unchanged",
+			frame:   `{broken`,
+			eventID: "01BAD",
+			rawSame: true,
+		},
+		{
+			name:    "empty event id returns unchanged",
+			frame:   `{"type":"issue:updated"}`,
+			eventID: "",
+			rawSame: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := []byte(tc.frame)
+			got := injectEventID(in, tc.eventID)
+			if tc.rawSame {
+				if string(got) != tc.frame {
+					t.Fatalf("got %q, want unchanged %q", string(got), tc.frame)
+				}
+				return
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(got, &decoded); err != nil {
+				t.Fatalf("injected frame is invalid JSON (%s): %v", string(got), err)
+			}
+			if decoded["event_id"] != tc.wantID {
+				t.Fatalf("event_id = %v, want %q (frame: %s)", decoded["event_id"], tc.wantID, string(got))
+			}
+		})
+	}
+}
+
+func TestDeliverEnvelopeSkipsUnsubscribedScopes(t *testing.T) {
+	hub := NewHub()
+	// Empty hub: workspace, user, and global envelopes should short-circuit cleanly.
+	deliverEnvelope(hub, nil, nil, envelope{
+		EventID:     "ev-1",
+		Scope:       ScopeWorkspace,
+		ScopeID:     "ws-empty",
+		PayloadJSON: `{"type":"issue:updated"}`,
+	})
+	deliverEnvelope(hub, nil, nil, envelope{
+		EventID:     "ev-2",
+		Scope:       ScopeUser,
+		ScopeID:     "user-empty",
+		PayloadJSON: `{"type":"inbox:new"}`,
+	})
+	deliverEnvelope(hub, nil, nil, envelope{
+		EventID:     "ev-3",
+		Scope:       "global",
+		ScopeID:     "all",
+		PayloadJSON: `{"type":"daemon:register"}`,
+	})
+
+	// Subscribed client still receives delivered envelope with injected event_id.
+	client := attachRealtimeTestClient(hub, ScopeWorkspace, "ws-active")
+	deliverEnvelope(hub, nil, nil, envelope{
+		EventID:     "ev-4",
+		Scope:       ScopeWorkspace,
+		ScopeID:     "ws-active",
+		PayloadJSON: `{"type":"issue:updated"}`,
+	})
+	select {
+	case msg := <-client.send:
+		var decoded map[string]any
+		if err := json.Unmarshal(msg, &decoded); err != nil {
+			t.Fatalf("delivered frame invalid JSON: %v", err)
+		}
+		if decoded["event_id"] != "ev-4" {
+			t.Fatalf("event_id = %v, want ev-4", decoded["event_id"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected subscribed client to receive delivered envelope")
+	}
+}
