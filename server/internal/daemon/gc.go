@@ -1147,15 +1147,17 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 		canReclaimMerged := d.cfg.GCTTL > 0 && idle > d.cfg.GCTTL
 		canReclaimUnchanged := d.cfg.GCUnchangedCheckoutTTL > 0 && idle > d.cfg.GCUnchangedCheckoutTTL
 		if canReclaimMerged || canReclaimUnchanged {
-			checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
+			// Only the merged rule removes the whole task directory.
+			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged)
+			checkouts := repos.checkouts
 			if len(checkouts) > 0 {
-				if canReclaimMerged && !hasNonCheckoutContent &&
+				if canReclaimMerged && !repos.hasNonCheckoutContent &&
 					allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
 						return s == checkoutStateMerged || s == checkoutStateUnchanged
 					}) &&
 					anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
 						return s == checkoutStateMerged
-					}) {
+					}) && repos.allCleanAndPushed() {
 					return gcActionClean, gcRemovalDetails{
 						reason:                  "merged branch retention expired",
 						status:                  result.Status,
@@ -2528,13 +2530,13 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
 		return false
 	}
-	checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
-	if hasNonCheckoutContent || len(checkouts) == 0 {
+	repos := inspectTaskWorkdir(ctx, taskDir)
+	if repos.hasNonCheckoutContent || len(repos.checkouts) == 0 || !repos.allCleanAndPushed() {
 		return false
 	}
-	return allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
+	return allCheckoutsMatch(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged || s == checkoutStateUnchanged
-	}) && anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
+	}) && anyCheckoutMatches(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged
 	})
 }

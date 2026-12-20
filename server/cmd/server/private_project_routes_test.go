@@ -88,6 +88,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"plugin-surfaces/{token}":        {why: "a signed plugin surface URL"},
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
 	"update/{updateId}":              {why: "a runtime update request"},
+	"restart/{restartId}":            {why: "a daemon restart request scoped to a workspace, runtime owner and machine"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
 	"local-skills/{requestId}":       {why: "a runtime local-skill request"},
 	"import/{requestId}":             {why: "a runtime local-skill import request"},

@@ -65,6 +65,9 @@ var typeGroups = map[string]string{
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested":  "",
+	// An agent asked this person a question on an issue (MUL-7067) and
+	// ended its turn waiting for the answer.
+	"agent_question":        "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }

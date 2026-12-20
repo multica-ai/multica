@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // allowlistFixture seeds an agent owned by a freshly-created user (not the
@@ -25,7 +27,7 @@ func allowlistFixture(t *testing.T) (agentID, agentOwnerID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'allowlist-owner@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'allowlist-owner@multica.test'"))
 	})
 
 	if _, err := testPool.Exec(ctx, `

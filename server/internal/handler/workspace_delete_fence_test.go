@@ -234,7 +234,7 @@ func TestTaskWriteFence_QueuedWriterCannotLandAfterTeardownCommits(t *testing.T)
 	// reaches the fence, and the test would then pass without exercising the race.
 	waitForBlockedWriter(t, ctx, pid)
 
-	if _, err := teardown.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, f.victimID); err != nil {
+	if _, err := teardown.Exec(ctx, testutil.DeleteWorkspaceByID, f.victimID); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 	if err := teardown.Commit(ctx); err != nil {

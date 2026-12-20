@@ -1,0 +1,214 @@
+package agentquestion
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/util"
+)
+
+func scopeQuestion() Question {
+	return Question{
+		ID:    "scope",
+		Title: "Which orders should the export include?",
+		Options: []Option{
+			{ID: "filtered", Label: "Current filter", Description: "Download right away", Recommended: true},
+			{ID: "all", Label: "All orders", Description: "Built in the background"},
+		},
+	}
+}
+
+func fieldsQuestion() Question {
+	return Question{
+		ID:    "fields",
+		Type:  TypeMultiple,
+		Title: "Which extra columns?",
+		Options: []Option{
+			{ID: "items", Label: "Items"},
+			{ID: "refund", Label: "Refund status"},
+		},
+	}
+}
+
+func TestNormalizeDefaultsAndTrims(t *testing.T) {
+	q := scopeQuestion()
+	q.ID = "  scope "
+	q.Title = "  " + q.Title + "\n"
+	got, err := Normalize(Payload{Questions: []Question{q}})
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	n := got.Questions[0]
+	if n.ID != "scope" || n.Type != TypeSingle || strings.TrimSpace(n.Title) != n.Title {
+		t.Fatalf("not normalized: %+v", n)
+	}
+	if n.AllowOther == nil || !*n.AllowOther {
+		t.Fatalf("allow_other should default to true, got %v", n.AllowOther)
+	}
+}
+
+func TestNormalizeRejects(t *testing.T) {
+	no := false
+	cases := map[string]func(p *Payload){
+		"no questions": func(p *Payload) { p.Questions = nil },
+		"too many questions": func(p *Payload) {
+			for i := 0; i < MaxQuestions; i++ {
+				q := scopeQuestion()
+				q.ID = q.ID + string(rune('a'+i))
+				p.Questions = append(p.Questions, q)
+			}
+		},
+		"duplicate question id": func(p *Payload) { p.Questions = append(p.Questions, scopeQuestion()) },
+		"bad id":                func(p *Payload) { p.Questions[0].ID = "has space" },
+		"bad type":              func(p *Payload) { p.Questions[0].Type = "ranking" },
+		"empty title":           func(p *Payload) { p.Questions[0].Title = " " },
+		"one option":            func(p *Payload) { p.Questions[0].Options = p.Questions[0].Options[:1] },
+		"duplicate option": func(p *Payload) {
+			p.Questions[0].Options[1].ID = p.Questions[0].Options[0].ID
+		},
+		"empty label": func(p *Payload) { p.Questions[0].Options[0].Label = "" },
+		"long label": func(p *Payload) {
+			p.Questions[0].Options[0].Label = strings.Repeat("x", MaxLabelRunes+1)
+		},
+		"two recommended single": func(p *Payload) { p.Questions[0].Options[1].Recommended = true },
+		"explicit allow_other false keeps validating": func(p *Payload) {
+			p.Questions[0].AllowOther = &no
+			p.Questions[0].Options = nil
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := Payload{Questions: []Question{scopeQuestion()}}
+			mutate(&p)
+			if _, err := Normalize(p); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func normalized(t *testing.T, qs ...Question) Payload {
+	t.Helper()
+	p, err := Normalize(Payload{Questions: qs})
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	return p
+}
+
+func TestNormalizeAnswers(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	got, err := NormalizeAnswers(p, []Answer{
+		{QuestionID: "fields", OptionIDs: []string{"items", "items", "refund"}, Other: " province "},
+		{QuestionID: "scope", OptionIDs: []string{"filtered"}},
+	})
+	if err != nil {
+		t.Fatalf("NormalizeAnswers: %v", err)
+	}
+	if got[0].QuestionID != "scope" || got[1].QuestionID != "fields" {
+		t.Fatalf("answers not in question order: %+v", got)
+	}
+	if len(got[1].OptionIDs) != 2 || got[1].Other != "province" {
+		t.Fatalf("answers not normalized: %+v", got[1])
+	}
+}
+
+func TestNormalizeAnswersRejects(t *testing.T) {
+	no := false
+	strict := scopeQuestion()
+	strict.AllowOther = &no
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	cases := map[string]struct {
+		p       Payload
+		answers []Answer
+	}{
+		"missing question": {p, []Answer{{QuestionID: "scope", OptionIDs: []string{"all"}}}},
+		"unknown question": {p, []Answer{
+			{QuestionID: "scope", OptionIDs: []string{"all"}},
+			{QuestionID: "fields", OptionIDs: []string{"items"}},
+			{QuestionID: "extra", OptionIDs: []string{"x"}},
+		}},
+		"unknown option": {p, []Answer{
+			{QuestionID: "scope", OptionIDs: []string{"nope"}},
+			{QuestionID: "fields", OptionIDs: []string{"items"}},
+		}},
+		"empty answer": {p, []Answer{
+			{QuestionID: "scope"},
+			{QuestionID: "fields", OptionIDs: []string{"items"}},
+		}},
+		"two answers to single": {p, []Answer{
+			{QuestionID: "scope", OptionIDs: []string{"all"}, Other: "both"},
+			{QuestionID: "fields", OptionIDs: []string{"items"}},
+		}},
+		"answered twice": {p, []Answer{
+			{QuestionID: "scope", OptionIDs: []string{"all"}},
+			{QuestionID: "scope", OptionIDs: []string{"filtered"}},
+			{QuestionID: "fields", OptionIDs: []string{"items"}},
+		}},
+		"other not allowed": {normalized(t, strict), []Answer{{QuestionID: "scope", Other: "mine"}}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NormalizeAnswers(tc.p, tc.answers); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestRenderQuestion(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	p.Text = "The filter matters for how this is built."
+	got := RenderQuestion(p)
+	for _, want := range []string{
+		"The filter matters for how this is built.\n\n**Which orders should the export include?**",
+		"- Current filter (recommended): Download right away",
+		"**Which extra columns?** (choose one or more)",
+		"- Other (write your own answer)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rendered question missing %q:\n%s", want, got)
+		}
+	}
+	p.Text = "  "
+	if strings.HasPrefix(RenderQuestion(p), "\n") {
+		t.Error("blank text must not leave a leading gap")
+	}
+}
+
+func TestRenderAnswerNamesChoices(t *testing.T) {
+	p := normalized(t, scopeQuestion(), fieldsQuestion())
+	got := RenderAnswer(p, []Answer{
+		{QuestionID: "scope", OptionIDs: []string{"filtered"}},
+		{QuestionID: "fields", OptionIDs: []string{"refund"}, Other: "province"},
+	})
+	for _, want := range []string{
+		"Answered the question:",
+		"\n\nWhich orders should the export include?\n- Current filter (`filtered`)",
+		"- Refund status (`refund`)\n- Other: province",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rendered answer missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// An answer is routed to the asking agent only. Text that looks like a
+// mention, typed into "other" or written into a label, must stay inert.
+func TestRenderAnswerNeutralizesMentions(t *testing.T) {
+	agentMention := "[@Other](mention://agent/00000000-0000-0000-0000-000000000001)"
+	q := scopeQuestion()
+	q.Options[1].Label = "ask " + agentMention
+	p := normalized(t, q)
+	got := RenderAnswer(p, []Answer{{QuestionID: "scope", Other: "ping " + agentMention + "\nplease"}})
+	if m := util.ParseMentions(got); len(m) != 0 {
+		t.Fatalf("answer body parsed mentions %+v:\n%s", m, got)
+	}
+	got = RenderAnswer(p, []Answer{{QuestionID: "scope", OptionIDs: []string{"all"}}})
+	if m := util.ParseMentions(got); len(m) != 0 {
+		t.Fatalf("label parsed as mention %+v:\n%s", m, got)
+	}
+	if strings.HasPrefix(strings.TrimSpace(got), "/note") {
+		t.Fatal("answer body must never read as a /note")
+	}
+}

@@ -22,8 +22,10 @@ SELECT * FROM issue_label
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: CreateLabel :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO issue_label (workspace_id, resource_type, name, description, color)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateLabel :one
@@ -38,6 +40,11 @@ RETURNING *;
 -- name: DeleteLabel :one
 -- :one RETURNING id so the handler distinguishes pgx.ErrNoRows (→ 404) from
 -- infrastructure errors (→ 500), and avoids a TOCTOU precheck.
+--
+-- Run it before the Delete*LabelAssignmentsByLabel cleanups below, in the same
+-- transaction. Every attach takes FOR KEY SHARE on the label, so once this
+-- statement holds the row no new assignment can name it, and one that locked
+-- it earlier has committed before the cleanups read.
 DELETE FROM issue_label
 WHERE id = $1 AND workspace_id = $2
 RETURNING id;
@@ -57,7 +64,7 @@ DELETE FROM skill_to_label WHERE label_id = $1;
 
 -- name: DeleteBuilderAgentLabelAssignments :exec
 -- The labels of a builder session's hidden carrier agent, deleted with it.
--- Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+-- Same guard as LockAgentBuilderCarrierForDelete, so a chat with a shared agent never
 -- strips that agent's labels.
 DELETE FROM agent_to_label
 WHERE agent_id = (
@@ -85,7 +92,9 @@ WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1 AND kind = 'system
 -- name: AttachLabelToIssueOnCreate :exec
 -- Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 -- and the label belong to the given workspace. A future caller that forgets
--- handler-level prechecks still cannot attach labels across workspaces.
+-- handler-level prechecks still cannot attach labels across workspaces. The
+-- label is locked FOR KEY SHARE, as by its foreign key, to fence the write
+-- against DeleteLabel; the issue is the create transaction's own new row.
 WITH touched_issue AS (
     UPDATE issue
     SET last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
@@ -101,6 +110,7 @@ WITH touched_issue AS (
           WHERE issue_label.id = sqlc.arg('label_id')::uuid
             AND issue_label.workspace_id = sqlc.arg('workspace_id')::uuid
             AND issue_label.resource_type = 'issue'
+          FOR KEY SHARE
       )
     RETURNING issue.id
 )
@@ -110,24 +120,25 @@ WHERE EXISTS (SELECT 1 FROM touched_issue)
 ON CONFLICT DO NOTHING;
 
 -- name: AttachLabelToIssue :one
--- Lock the owner before association writes so a conditional mutation cannot
--- insert a label while another writer consumes its expected issue revision.
-WITH locked_issue AS MATERIALIZED (
-    SELECT id, revision FROM issue
-    WHERE id = sqlc.arg('issue_id')::uuid
-      AND workspace_id = sqlc.arg('workspace_id')::uuid
-      AND (sqlc.narg('expected_revision')::bigint IS NULL OR revision = sqlc.narg('expected_revision')::bigint)
+-- Serialize revision checks and label changes on the issue. Lock the issue
+-- before the label so a writer waiting on workspace teardown holds no label
+-- lock that teardown needs. The label lock fences the insert against DeleteLabel.
+WITH target_issue AS MATERIALIZED (
+    SELECT i.id, i.revision FROM issue i
+    WHERE i.id = sqlc.arg('issue_id')::uuid
+      AND i.workspace_id = sqlc.arg('workspace_id')::uuid
+      AND (sqlc.narg('expected_revision')::bigint IS NULL OR i.revision = sqlc.narg('expected_revision')::bigint)
     FOR NO KEY UPDATE
+), target_label AS (
+    SELECT l.id FROM issue_label l
+    WHERE l.id = sqlc.arg('label_id')::uuid
+      AND l.workspace_id = sqlc.arg('workspace_id')::uuid
+      AND l.resource_type = 'issue'
+      AND EXISTS (SELECT 1 FROM target_issue)
+    FOR KEY SHARE
 ), inserted AS (
     INSERT INTO issue_to_label (issue_id, label_id)
-    SELECT sqlc.arg('issue_id')::uuid, sqlc.arg('label_id')::uuid
-    WHERE EXISTS (SELECT 1 FROM locked_issue)
-      AND EXISTS (
-        SELECT 1 FROM issue_label l
-        WHERE l.id = sqlc.arg('label_id')::uuid
-          AND l.workspace_id = sqlc.arg('workspace_id')::uuid
-          AND l.resource_type = 'issue'
-    )
+    SELECT sqlc.arg('issue_id')::uuid, target_label.id FROM target_label
     ON CONFLICT DO NOTHING
     RETURNING issue_id
 ), bumped AS (
@@ -139,8 +150,8 @@ WITH locked_issue AS MATERIALIZED (
     RETURNING revision
 )
 SELECT EXISTS(SELECT 1 FROM inserted) AS changed,
-       COALESCE((SELECT revision FROM bumped), CASE WHEN sqlc.narg('expected_revision')::bigint IS NOT NULL THEN (SELECT revision FROM locked_issue) ELSE 0 END)::bigint AS issue_revision
-WHERE sqlc.narg('expected_revision')::bigint IS NULL OR EXISTS (SELECT 1 FROM locked_issue);
+       COALESCE((SELECT revision FROM bumped), CASE WHEN sqlc.narg('expected_revision')::bigint IS NOT NULL THEN (SELECT revision FROM target_issue) ELSE 0 END)::bigint AS issue_revision
+WHERE sqlc.narg('expected_revision')::bigint IS NULL OR EXISTS (SELECT 1 FROM target_issue);
 
 -- name: DetachLabelFromIssue :one
 -- Workspace-guarded DELETE, serialized with every issue revision writer.
@@ -213,6 +224,7 @@ AND EXISTS (
     WHERE l.id = sqlc.arg('label_id')::uuid
       AND l.workspace_id = sqlc.arg('workspace_id')::uuid
       AND l.resource_type = 'agent'
+    FOR KEY SHARE
 )
 ON CONFLICT DO NOTHING;
 
@@ -257,6 +269,7 @@ AND EXISTS (
     WHERE l.id = sqlc.arg('label_id')::uuid
       AND l.workspace_id = sqlc.arg('workspace_id')::uuid
       AND l.resource_type = 'skill'
+    FOR KEY SHARE
 )
 ON CONFLICT DO NOTHING;
 

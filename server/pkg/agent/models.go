@@ -2352,13 +2352,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 					Data    json.RawMessage `json:"data"`
 				}
 				_ = json.Unmarshal(env.Error, &rpcErr)
-				detail := ""
-				if len(rpcErr.Data) > 0 && string(rpcErr.Data) != "null" {
-					if err := json.Unmarshal(rpcErr.Data, &detail); err != nil {
-						detail = strings.TrimSpace(string(rpcErr.Data))
-					}
-				}
-				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: detail}
+				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}
 			}
 			if len(env.Result) == 0 {
 				return nil, fmt.Errorf("response contained neither result nor error")

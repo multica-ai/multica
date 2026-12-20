@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -157,14 +158,13 @@ func TestMaybeEnqueueOnViewRespectsTTL(t *testing.T) {
 	now := time.Unix(10000, 0)
 	m.now = func() time.Time { return now }
 
-	m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) // fresh (<60s)
-	if len(m.queue) != 0 {
+	if m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) || len(m.queue) != 0 { // fresh (<60s)
 		t.Fatal("fresh snapshot should not refresh on view")
 	}
-	m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
-	m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)            // never fetched
-	if len(m.queue) != 2 {
-		t.Fatalf("stale/missing snapshots enqueued %d, want 2", len(m.queue))
+	stale := m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
+	missing := m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)          // never fetched
+	if !stale || !missing || len(m.queue) != 2 {
+		t.Fatalf("stale/missing snapshots enqueued %d (reported %v, %v), want 2", len(m.queue), stale, missing)
 	}
 }
 
@@ -307,5 +307,18 @@ func TestScheduleChaseBounded(t *testing.T) {
 	m.scheduleChase(addr)
 	if _, ok := m.attempts[addr]; ok {
 		t.Fatal("chase past the cap must stop and clear attempts")
+	}
+}
+
+// TestRefreshResultsAreRecorded keeps the results reported here in step with
+// the label values the metrics package accepts; an unknown one is dropped.
+func TestRefreshResultsAreRecorded(t *testing.T) {
+	m := metrics.NewBusinessMetrics()
+	results := []string{RefreshChanged, RefreshUnchanged, RefreshHeadMismatch, RefreshFailed}
+	for _, r := range results {
+		m.RecordGitHubPRSnapshotRefresh(r)
+	}
+	if got := metrics.SumAllCounters(m); got != float64(len(results)) {
+		t.Fatalf("recorded %v refresh results, want %d", got, len(results))
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -682,7 +683,7 @@ func TestSourceContextCaptureIntentCannotOutliveWorkspaceDelete(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context_object_intent WHERE workspace_id = $1`, workspaceID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID)
 	})
 
 	tx, err := pool.Begin(ctx)
@@ -708,7 +709,7 @@ func TestSourceContextCaptureIntentCannotOutliveWorkspaceDelete(t *testing.T) {
 		t.Fatalf("capture intent crossed workspace delete lock: %v", insertErr)
 	case <-time.After(100 * time.Millisecond):
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, workspaceID); err != nil {
+	if _, err := tx.Exec(ctx, testutil.DeleteWorkspaceByID, workspaceID); err != nil {
 		t.Fatalf("delete locked workspace: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

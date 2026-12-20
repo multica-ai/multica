@@ -24,6 +24,7 @@ AND EXISTS (
     WHERE l.id = $2::uuid
       AND l.workspace_id = $3::uuid
       AND l.resource_type = 'agent'
+    FOR KEY SHARE
 )
 ON CONFLICT DO NOTHING
 `
@@ -40,22 +41,22 @@ func (q *Queries) AttachLabelToAgent(ctx context.Context, arg AttachLabelToAgent
 }
 
 const attachLabelToIssue = `-- name: AttachLabelToIssue :one
-WITH locked_issue AS MATERIALIZED (
-    SELECT id, revision FROM issue
-    WHERE id = $2::uuid
-      AND workspace_id = $3::uuid
-      AND ($1::bigint IS NULL OR revision = $1::bigint)
+WITH target_issue AS MATERIALIZED (
+    SELECT i.id, i.revision FROM issue i
+    WHERE i.id = $2::uuid
+      AND i.workspace_id = $3::uuid
+      AND ($1::bigint IS NULL OR i.revision = $1::bigint)
     FOR NO KEY UPDATE
+), target_label AS (
+    SELECT l.id FROM issue_label l
+    WHERE l.id = $4::uuid
+      AND l.workspace_id = $3::uuid
+      AND l.resource_type = 'issue'
+      AND EXISTS (SELECT 1 FROM target_issue)
+    FOR KEY SHARE
 ), inserted AS (
     INSERT INTO issue_to_label (issue_id, label_id)
-    SELECT $2::uuid, $4::uuid
-    WHERE EXISTS (SELECT 1 FROM locked_issue)
-      AND EXISTS (
-        SELECT 1 FROM issue_label l
-        WHERE l.id = $4::uuid
-          AND l.workspace_id = $3::uuid
-          AND l.resource_type = 'issue'
-    )
+    SELECT $2::uuid, target_label.id FROM target_label
     ON CONFLICT DO NOTHING
     RETURNING issue_id
 ), bumped AS (
@@ -67,8 +68,8 @@ WITH locked_issue AS MATERIALIZED (
     RETURNING revision
 )
 SELECT EXISTS(SELECT 1 FROM inserted) AS changed,
-       COALESCE((SELECT revision FROM bumped), CASE WHEN $1::bigint IS NOT NULL THEN (SELECT revision FROM locked_issue) ELSE 0 END)::bigint AS issue_revision
-WHERE $1::bigint IS NULL OR EXISTS (SELECT 1 FROM locked_issue)
+       COALESCE((SELECT revision FROM bumped), CASE WHEN $1::bigint IS NOT NULL THEN (SELECT revision FROM target_issue) ELSE 0 END)::bigint AS issue_revision
+WHERE $1::bigint IS NULL OR EXISTS (SELECT 1 FROM target_issue)
 `
 
 type AttachLabelToIssueParams struct {
@@ -84,8 +85,9 @@ type AttachLabelToIssueRow struct {
 	IssueRevision int64 `json:"issue_revision"`
 }
 
-// Lock the owner before association writes so a conditional mutation cannot
-// insert a label while another writer consumes its expected issue revision.
+// Serialize revision checks and label changes on the issue. Lock the issue
+// before the label so a writer waiting on workspace teardown holds no label
+// lock that teardown needs. The label lock fences the insert against DeleteLabel.
 func (q *Queries) AttachLabelToIssue(ctx context.Context, arg AttachLabelToIssueParams) (AttachLabelToIssueRow, error) {
 	row := q.db.QueryRow(ctx, attachLabelToIssue,
 		arg.ExpectedRevision,
@@ -115,6 +117,7 @@ WITH touched_issue AS (
           WHERE issue_label.id = $2::uuid
             AND issue_label.workspace_id = $3::uuid
             AND issue_label.resource_type = 'issue'
+          FOR KEY SHARE
       )
     RETURNING issue.id
 )
@@ -132,7 +135,9 @@ type AttachLabelToIssueOnCreateParams struct {
 
 // Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 // and the label belong to the given workspace. A future caller that forgets
-// handler-level prechecks still cannot attach labels across workspaces.
+// handler-level prechecks still cannot attach labels across workspaces. The
+// label is locked FOR KEY SHARE, as by its foreign key, to fence the write
+// against DeleteLabel; the issue is the create transaction's own new row.
 func (q *Queries) AttachLabelToIssueOnCreate(ctx context.Context, arg AttachLabelToIssueOnCreateParams) error {
 	_, err := q.db.Exec(ctx, attachLabelToIssueOnCreate, arg.IssueID, arg.LabelID, arg.WorkspaceID)
 	return err
@@ -151,6 +156,7 @@ AND EXISTS (
     WHERE l.id = $2::uuid
       AND l.workspace_id = $3::uuid
       AND l.resource_type = 'skill'
+    FOR KEY SHARE
 )
 ON CONFLICT DO NOTHING
 `
@@ -168,7 +174,8 @@ func (q *Queries) AttachLabelToSkill(ctx context.Context, arg AttachLabelToSkill
 
 const createLabel = `-- name: CreateLabel :one
 INSERT INTO issue_label (workspace_id, resource_type, name, description, color)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, color, created_at, updated_at, resource_type, description
 `
 
@@ -180,6 +187,7 @@ type CreateLabelParams struct {
 	Color        string      `json:"color"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (IssueLabel, error) {
 	row := q.db.QueryRow(ctx, createLabel,
 		arg.WorkspaceID,
@@ -240,7 +248,7 @@ WHERE agent_id = (
 `
 
 // The labels of a builder session's hidden carrier agent, deleted with it.
-// Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+// Same guard as LockAgentBuilderCarrierForDelete, so a chat with a shared agent never
 // strips that agent's labels.
 func (q *Queries) DeleteBuilderAgentLabelAssignments(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteBuilderAgentLabelAssignments, id)
@@ -273,6 +281,11 @@ type DeleteLabelParams struct {
 
 // :one RETURNING id so the handler distinguishes pgx.ErrNoRows (→ 404) from
 // infrastructure errors (→ 500), and avoids a TOCTOU precheck.
+//
+// Run it before the Delete*LabelAssignmentsByLabel cleanups below, in the same
+// transaction. Every attach takes FOR KEY SHARE on the label, so once this
+// statement holds the row no new assignment can name it, and one that locked
+// it earlier has committed before the cleanups read.
 func (q *Queries) DeleteLabel(ctx context.Context, arg DeleteLabelParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, deleteLabel, arg.ID, arg.WorkspaceID)
 	var id pgtype.UUID

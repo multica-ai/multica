@@ -12,15 +12,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 const (
-	// The daemon re-reports a live environment at least once a minute, so one
-	// that has not been seen for a few minutes is on a machine that went away.
-	issueEnvironmentUnreachableAfter = 3 * time.Minute
 	// Ended environments stay listed this long so the sidebar can show what ran.
 	issueEnvironmentHistoryWindow   = 7 * 24 * time.Hour
 	maxIssueEnvironmentsPerSnapshot = 50
@@ -61,6 +59,15 @@ type ReportTaskEnvironmentsRequest struct {
 	Environments []IssueEnvironmentReport `json:"environments"`
 	// Controllable is set by daemons that claim environment commands.
 	Controllable bool `json:"controllable,omitempty"`
+}
+
+type ReportTaskEnvironmentsResponse struct {
+	Accepted int `json:"accepted"`
+	// ChangesOnly tells the daemon that a live environment is shown as
+	// unreachable from its runtime's heartbeat, so an unchanged snapshot need
+	// not be sent again. Servers before it omit the field, and the daemon
+	// keeps re-sending every snapshot as a heartbeat for them.
+	ChangesOnly bool `json:"changes_only"`
 }
 
 type IssueEnvironmentResponse struct {
@@ -195,11 +202,30 @@ func (h *Handler) ReportTaskEnvironments(w http.ResponseWriter, r *http.Request)
 	// Environments are an issue-sidebar surface; other task kinds have nowhere
 	// to show them.
 	if !task.IssueID.Valid {
-		writeJSON(w, http.StatusOK, map[string]int{"accepted": 0})
+		writeJSON(w, http.StatusOK, ReportTaskEnvironmentsResponse{ChangesOnly: true})
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
+		return
+	}
+
+	before, err := h.Queries.ListOpenIssueEnvironmentsByTask(r.Context(), task.ID)
+	if err != nil {
+		slog.Warn("list task environments failed", "task_id", uuidToString(task.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to report environments")
+		return
+	}
+	open := make(map[string]db.IssueEnvironment, len(before))
+	for _, row := range before {
+		open[row.LocalKey] = row
+	}
+	accepted := ReportTaskEnvironmentsResponse{Accepted: len(req.Environments), ChangesOnly: true}
+	// Daemons that predate changes_only re-send an unchanged snapshot every
+	// minute as a heartbeat. Liveness comes from the runtime, so storing it
+	// again would change nothing anyone reads.
+	if issueEnvironmentSnapshotStored(open, req.Environments, req.Controllable) {
+		writeJSON(w, http.StatusOK, accepted)
 		return
 	}
 
@@ -211,17 +237,7 @@ func (h *Handler) ReportTaskEnvironments(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	before, err := qtx.ListOpenIssueEnvironmentsByTask(r.Context(), task.ID)
-	if err != nil {
-		slog.Warn("list task environments failed", "task_id", uuidToString(task.ID), "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to report environments")
-		return
-	}
 	changed := false
-	open := make(map[string]db.IssueEnvironment, len(before))
-	for _, row := range before {
-		open[row.LocalKey] = row
-	}
 	keep := make([]string, 0, len(req.Environments))
 	for _, env := range req.Environments {
 		keep = append(keep, env.Key)
@@ -285,7 +301,44 @@ func (h *Handler) ReportTaskEnvironments(w http.ResponseWriter, r *http.Request)
 			"issue_id": uuidToString(task.IssueID),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"accepted": len(req.Environments)})
+	writeJSON(w, http.StatusOK, accepted)
+}
+
+// issueEnvironmentSnapshotStored reports whether storing the snapshot would
+// leave the task's rows as they are: the same environments are open, and each
+// already holds what the report says.
+func issueEnvironmentSnapshotStored(open map[string]db.IssueEnvironment, envs []IssueEnvironmentReport, controllable bool) bool {
+	// Report keys are unique, so equal counts plus every key found means the
+	// same set: nothing to insert, and nothing left to end.
+	if len(open) != len(envs) {
+		return false
+	}
+	for _, env := range envs {
+		row, ok := open[env.Key]
+		if !ok || row.Source != env.Source || row.Kind != env.Kind || row.Repo != env.Repo || row.Name != env.Name ||
+			row.Label != env.Label || row.Url != env.URL || row.State != env.State || row.Detail != env.Detail ||
+			row.Excerpt != env.Excerpt || row.Controllable != controllable {
+			return false
+		}
+		if row.Port.Valid != (env.Port > 0) || (env.Port > 0 && row.Port.Int32 != int32(env.Port)) {
+			return false
+		}
+		if !row.StartedAt.Valid || !sameStoredInstant(row.StartedAt.Time, env.StartedAt) {
+			return false
+		}
+		if row.ExpiresAt.Valid != (env.ExpiresAt != nil) || (env.ExpiresAt != nil && !sameStoredInstant(row.ExpiresAt.Time, *env.ExpiresAt)) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameStoredInstant compares a stored timestamp with a reported one. Postgres
+// keeps microseconds, so a reported time with nanoseconds reads back within
+// one microsecond of itself.
+func sameStoredInstant(stored, reported time.Time) bool {
+	d := stored.Sub(reported)
+	return d > -time.Microsecond && d < time.Microsecond
 }
 
 // ListIssueEnvironments returns the issue's live environments and those that
@@ -322,7 +375,17 @@ func (h *Handler) ListIssueEnvironments(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to list environments")
 		return
 	}
-	canControl := h.environmentControlChecker(r, issue)
+	// A live environment is reachable while the machine that reported it is
+	// online, which its runtime heartbeat already tracks.
+	var runtimes map[string]db.AgentRuntime
+	if ids := liveIssueEnvironmentRuntimeIDs(rows); len(ids) > 0 {
+		runtimes, err = h.getAgentRuntimes(r.Context(), obsmetrics.RuntimeLookupSourceIssue, ids)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list environments")
+			return
+		}
+	}
+	canControl := h.environmentControlChecker(r, issue, runtimes)
 
 	// controls is newest first, so the first match per key wins.
 	pending := make(map[string]*IssueEnvironmentActionResponse)
@@ -369,7 +432,7 @@ func (h *Handler) ListIssueEnvironments(w http.ResponseWriter, r *http.Request) 
 
 	out := make([]IssueEnvironmentResponse, 0, len(rows))
 	for _, row := range rows {
-		resp := issueEnvironmentToResponse(row, now)
+		resp := issueEnvironmentToResponse(row, runtimes)
 		resp.CanControl = row.Controllable && canControl(row.RuntimeID)
 		resp.PendingAction = pending[resp.ID]
 		resp.LastAction = last[resp.ID]
@@ -407,10 +470,38 @@ func startEndedAt(c db.ListIssueEnvironmentControlsRow) time.Time {
 	return c.CreatedAt.Time.Add(environmentCommandPendingWindow)
 }
 
-func issueEnvironmentToResponse(row db.IssueEnvironment, now time.Time) IssueEnvironmentResponse {
+// liveIssueEnvironmentRuntimeIDs lists the machines that reported the rows
+// still open, once each.
+func liveIssueEnvironmentRuntimeIDs(rows []db.IssueEnvironment) []pgtype.UUID {
+	seen := make(map[string]bool)
+	var ids []pgtype.UUID
+	for _, row := range rows {
+		key := uuidToString(row.RuntimeID)
+		if row.EndedAt.Valid || !row.RuntimeID.Valid || seen[key] {
+			continue
+		}
+		seen[key] = true
+		ids = append(ids, row.RuntimeID)
+	}
+	return ids
+}
+
+// issueEnvironmentToResponse shows a live environment as unreachable while
+// the runtime that reported it is offline or gone. runtimes holds the
+// runtimes of the open rows, keyed by id.
+func issueEnvironmentToResponse(row db.IssueEnvironment, runtimes map[string]db.AgentRuntime) IssueEnvironmentResponse {
 	state := row.State
-	if !row.EndedAt.Valid && row.LastSeenAt.Valid && now.Sub(row.LastSeenAt.Time) > issueEnvironmentUnreachableAfter {
-		state = "unreachable"
+	lastSeen := row.LastSeenAt
+	if !row.EndedAt.Valid {
+		rt, ok := runtimes[uuidToString(row.RuntimeID)]
+		if !ok || rt.Status != "online" {
+			state = "unreachable"
+		}
+		// A daemon only reports an environment when it changes, so its
+		// runtime's heartbeat is the later sign of life.
+		if ok && rt.LastSeenAt.Valid && rt.LastSeenAt.Time.After(lastSeen.Time) {
+			lastSeen = rt.LastSeenAt
+		}
 	}
 	resp := IssueEnvironmentResponse{
 		ID:           uuidToString(row.ID),
@@ -430,7 +521,7 @@ func issueEnvironmentToResponse(row db.IssueEnvironment, now time.Time) IssueEnv
 		Excerpt:      row.Excerpt,
 		StartedAt:    timestampToString(row.StartedAt),
 		ExpiresAt:    timestampToPtr(row.ExpiresAt),
-		LastSeenAt:   timestampToString(row.LastSeenAt),
+		LastSeenAt:   timestampToString(lastSeen),
 		EndedAt:      timestampToPtr(row.EndedAt),
 		Controllable: row.Controllable,
 	}

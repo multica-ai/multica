@@ -150,6 +150,17 @@ func TestGenerateText(t *testing.T) {
 	}
 }
 
+func TestGenerateTextRejectsTruncatedContent(t *testing.T) {
+	srv := stubUpstream(t, func(w http.ResponseWriter, body map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}]}`)
+	})
+	c := New(Config{APIKey: "k", BaseURL: srv.URL})
+	if got, err := c.GenerateText(t.Context(), "", "", "Title"); err == nil || got != "" {
+		t.Fatalf("got %q, err=%v", got, err)
+	}
+}
+
 func TestGenerateJSONModelParameters(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -278,6 +289,86 @@ func TestDisableThinkingInjectsChatTemplateKwargs(t *testing.T) {
 	}
 	if _, ok := bodies[1]["reasoning_effort"]; ok {
 		t.Fatalf("non-GPT-5.6 models must not get reasoning_effort, got %#v", bodies[1])
+	}
+}
+
+// bodyCapturingHTTPClient answers every request with a canned completion and
+// records the decoded request bodies, so a test can pin the request shape for
+// a BaseURL (such as DeepSeek's real host) that no test server can claim.
+type bodyCapturingHTTPClient struct {
+	bodies []map[string]any
+}
+
+func (c *bodyCapturingHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	c.bodies = append(c.bodies, body)
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"cmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"actions\":[]}"},"finish_reason":"stop"}]}`)),
+		Request:    req,
+	}, nil
+}
+
+// TestDeepSeekAPIDisablesThinkingByDefault pins MUL-11335: DeepSeek models
+// think by default, so requests to DeepSeek's official API carry
+// thinking={"type":"disabled"} without any extra configuration, while every
+// other upstream — OpenAI included, and gateways serving deepseek-* models —
+// keeps the request shape it had before.
+func TestDeepSeekAPIDisablesThinkingByDefault(t *testing.T) {
+	cases := []struct {
+		name         string
+		baseURL      string
+		model        string
+		wantThinking bool
+	}{
+		{name: "deepseek official", baseURL: "https://api.deepseek.com", model: "deepseek-flash", wantThinking: true},
+		{name: "deepseek official v1 path", baseURL: "https://api.deepseek.com/v1", model: "deepseek-v4-pro", wantThinking: true},
+		{name: "deepseek official host case", baseURL: "https://API.DeepSeek.com/", model: "deepseek-flash", wantThinking: true},
+		{name: "openai default", baseURL: "", model: "", wantThinking: false},
+		{name: "openai explicit", baseURL: "https://api.openai.com/v1", model: "gpt-6-luna", wantThinking: false},
+		{name: "gateway serving deepseek model", baseURL: "https://gateway.example/v1", model: "deepseek-flash", wantThinking: false},
+		{name: "lookalike host", baseURL: "https://api.deepseek.com.gateway.example/v1", model: "deepseek-flash", wantThinking: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := &bodyCapturingHTTPClient{}
+			c := New(Config{APIKey: "k", BaseURL: tc.baseURL, DefaultModel: tc.model, HTTPClient: transport, MaxRetries: retries(0)})
+			// Both consumers: chat titles (GenerateText) and follow-up
+			// questions (GenerateJSON).
+			if _, err := c.GenerateText(context.Background(), "", "system", "make a title"); err != nil {
+				t.Fatalf("GenerateText failed: %v", err)
+			}
+			if _, err := c.GenerateJSON(context.Background(), "", "Return JSON.", "Generate actions.", 0.3, 800); err != nil {
+				t.Fatalf("GenerateJSON failed: %v", err)
+			}
+			if len(transport.bodies) != 2 {
+				t.Fatalf("expected two requests, got %d", len(transport.bodies))
+			}
+			for i, body := range transport.bodies {
+				thinking, ok := body["thinking"]
+				if !tc.wantThinking {
+					if ok {
+						t.Fatalf("request %d must not carry thinking, got body %#v", i+1, body)
+					}
+					continue
+				}
+				got, _ := thinking.(map[string]any)
+				if got["type"] != "disabled" {
+					t.Fatalf("request %d must carry thinking={type:disabled}, got body %#v", i+1, body)
+				}
+				if _, ok := body["chat_template_kwargs"]; ok {
+					t.Fatalf("request %d must not add chat_template_kwargs unless configured, got body %#v", i+1, body)
+				}
+			}
+		})
 	}
 }
 

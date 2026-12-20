@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -71,6 +73,56 @@ func TestConditionalBatchRejectsManyIssues(t *testing.T) {
 	testHandler.BatchUpdateIssues(response, req)
 	if response.Code != 400 {
 		t.Fatalf("scalar revision must reject many issues: status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+func TestConditionalBatchProjectDeletedWhileUpdateWaits(t *testing.T) {
+	requireDB(t)
+	ctx := t.Context()
+	id := dbfx.Issue(t, "conditional project move", testutil.Cols{"revision": 7})
+	projectID := dbfx.Project(t, "deleted during conditional move")
+
+	// The target has no references. The initial lookup still sees it, but
+	// UpdateIssue's FOR KEY SHARE must wait for the delete to commit.
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "DELETE FROM project WHERE id=$1 AND workspace_id=$2", projectID, testWorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	req := newRequest(http.MethodPost, "/api/issues/conditional-batch-update", map[string]any{
+		"issue_ids": []string{id},
+		"updates":   map[string]any{"project_id": projectID, "priority": "high"},
+	})
+	req.URL.RawQuery = "expected_revision=7"
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.BatchUpdateIssues(w, req)
+	}()
+	for !waitForWaiterBlockedBy(t, int(tx.Conn().PgConn().PID()), 50*time.Millisecond) {
+		select {
+		case <-done:
+			t.Fatalf("batch finished before project deletion committed: %d %s", w.Code, w.Body.String())
+		default:
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "project not found in this workspace") {
+		t.Errorf("batch returned %d %s, want 400 project not found", w.Code, w.Body.String())
+	}
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.ProjectID.Valid || issue.Priority != "none" || issue.Revision != 7 {
+		t.Errorf("rejected move changed issue: project=%v priority=%s revision=%d", issue.ProjectID, issue.Priority, issue.Revision)
 	}
 }
 

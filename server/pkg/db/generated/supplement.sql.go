@@ -119,6 +119,12 @@ WITH locked_task AS MATERIALIZED (
                  AND s.author_id = $8) < $9::int
       ))
     FOR UPDATE OF t
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -127,6 +133,7 @@ WITH locked_task AS MATERIALIZED (
     SELECT t.id, $4, t.issue_id, $10, $8,
            $11, 'pending'
     FROM locked_task t
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
 )
 SELECT inserted.task_id, inserted.workspace_id, inserted.issue_id, inserted.comment_id, inserted.author_id, inserted.client_request_id, inserted.status, inserted.failure_reason, inserted.attempt_count, inserted.created_at, inserted.updated_at, inserted.delivered_at, locked_task.runtime_id
@@ -316,7 +323,13 @@ WITH locked_task AS MATERIALIZED (
     SELECT i.id, i.workspace_id, 'member', $4, $5, 'comment', t.trigger_comment_id
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
-    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
+    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted_supplement AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -328,9 +341,10 @@ WITH locked_task AS MATERIALIZED (
     FROM locked_task t
     JOIN touched_issue i ON i.id = t.issue_id
     JOIN inserted_comment c ON c.issue_id = i.id
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, i.revision AS issue_revision,
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, i.revision AS issue_revision,
        i.updated_at AS issue_updated_at, i.last_activity_at AS issue_last_activity_at,
        s.task_id AS supplement_task_id, s.status AS supplement_status,
        s.failure_reason AS supplement_failure_reason,
@@ -375,6 +389,10 @@ type CreateTaskSupplementRow struct {
 	PinnedByID              pgtype.UUID        `json:"pinned_by_id"`
 	ActorSource             pgtype.Text        `json:"actor_source"`
 	ActorSourceLabel        pgtype.Text        `json:"actor_source_label"`
+	Question                []byte             `json:"question"`
+	QuestionAnswer          []byte             `json:"question_answer"`
+	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
+	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
 	IssueRevision           int64              `json:"issue_revision"`
 	IssueUpdatedAt          pgtype.Timestamptz `json:"issue_updated_at"`
 	IssueLastActivityAt     pgtype.Timestamptz `json:"issue_last_activity_at"`
@@ -387,6 +405,7 @@ type CreateTaskSupplementRow struct {
 // Locking the exact task serializes against terminal transitions.
 // Comment creation, explicit task binding and run coverage then
 // commit as one statement: a terminal-race loser creates nothing.
+// The comment is fenced through its issue row, as in CreateComment.
 func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupplementParams) (CreateTaskSupplementRow, error) {
 	row := q.db.QueryRow(ctx, createTaskSupplement,
 		arg.TaskID,
@@ -423,6 +442,10 @@ func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupple
 		&i.PinnedByID,
 		&i.ActorSource,
 		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
 		&i.IssueRevision,
 		&i.IssueUpdatedAt,
 		&i.IssueLastActivityAt,
@@ -1062,4 +1085,18 @@ func (q *Queries) StartAgentTaskWithSupplement(ctx context.Context, arg StartAge
 		&i.FirstDispatchedAt,
 	)
 	return i, err
+}
+
+const taskHasSupplement = `-- name: TaskHasSupplement :one
+SELECT EXISTS (
+    SELECT 1 FROM task_supplement
+    WHERE task_id = $1
+) AS has_supplement
+`
+
+func (q *Queries) TaskHasSupplement(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHasSupplement, taskID)
+	var has_supplement bool
+	err := row.Scan(&has_supplement)
+	return has_supplement, err
 }

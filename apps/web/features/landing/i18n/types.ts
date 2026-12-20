@@ -251,7 +251,8 @@ export type HomeDict = {
   };
 };
 
-export type PricingPlanId = "free" | "pro" | "business" | "enterprise";
+export type PaidPricingPlanId = "pro" | "business" | "enterprise";
+export type PricingPlanId = "free" | PaidPricingPlanId;
 
 /** A comparison-table cell: included, not included, or a value. */
 export type PricingCell = boolean | string;
@@ -263,7 +264,6 @@ export type PricingCell = boolean | string;
 export type PricingDict = {
   eyebrow: string;
   title: string;
-  lead: string;
   launchOffer: { badge: string; text: string };
   billing: { label: string; yearly: string; monthly: string; save: string };
   recommended: string;
@@ -272,8 +272,9 @@ export type PricingDict = {
   yearlyNote: string;
   monthlyNote: string;
   firstYear: string;
+  free: { name: string; title: string; badge: string; body: string; cta: string };
   plans: Record<
-    PricingPlanId,
+    PaidPricingPlanId,
     {
       name: string;
       audience: string;

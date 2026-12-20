@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
+import { hasUnclosedRichFence } from "../../rich-content/streaming-fence";
 import { stripChatQuickActionsProtocol } from "./quick-actions";
 
 /**
@@ -74,10 +75,59 @@ export function canonicalAnswerText(
   return transformContent ? transformContent(content) : content;
 }
 
+export interface SettledAnswerResolution {
+  /** Authoritative answer markdown for both display and Copy. */
+  answer: string;
+  /**
+   * Optional `"Stopped."` caption rendered beneath a recovered trailing draft
+   * when a turn was cancelled mid-answer. Never set when the agent itself
+   * completed with the literal text `"Stopped."` or when there is no trailing
+   * post-tool output to recover.
+   */
+  stoppedNotice?: string;
+}
+
 /**
- * Markdown source for Copy. Completed messages use canonical content instead
- * of inferring an answer from transcript position. Legacy rows with empty
- * content retain the previous visible-timeline fallback.
+ * Resolve the display and copy answer for a settled assistant turn.
+ *
+ * When a user clicks Stop mid-stream while a Dynamic block (`html` / `mermaid`)
+ * is still open, the server persists a synthetic `"Stopped."` assistant row
+ * while the streamed partial block remains in `task_message` (`final`). Display
+ * and Copy share this exact rule:
+ *   - Recover ONLY `final` (never folded `preface` narration).
+ *   - Require `final` to actually contain an unclosed `html` / `mermaid` fence
+ *     (and no `quick_actions`), so a normal completed turn whose transcript
+ *     holds progress narration followed by a literal `"Stopped."` reply never
+ *     duplicates `"Stopped."` or leaks the progress line into Copy (MUL-11654).
+ *   - When `final` has no unclosed Dynamic block, keep `canonical` for both
+ *     display and Copy.
+ */
+export function resolveSettledAnswer(
+  canonical: string,
+  timeline: ChatTimelineItem[],
+  opts?: { hasQuickActions?: boolean },
+): SettledAnswerResolution {
+  const { final } = splitTimeline(timeline);
+  const finalText = final.map((item) => item.content ?? "").join("");
+
+  if (
+    !opts?.hasQuickActions &&
+    canonical.trim() === "Stopped." &&
+    hasUnclosedRichFence(finalText)
+  ) {
+    return {
+      answer: finalText,
+      stoppedNotice: canonical,
+    };
+  }
+
+  return { answer: canonical };
+}
+
+/**
+ * Markdown source for Copy. Completed messages use the same settled-answer
+ * resolution as `TimelineView` so Copy always matches what the answer displays.
+ * Legacy rows with empty content retain the previous visible-timeline fallback.
  */
 export function extractCopyText(
   message: ChatMessage,
@@ -85,7 +135,11 @@ export function extractCopyText(
   transformContent?: (content: string) => string,
 ): string {
   const canonical = canonicalAnswerText(message, transformContent);
-  if (canonical.trim()) return canonical;
+  if (canonical.trim()) {
+    return resolveSettledAnswer(canonical, timeline, {
+      hasQuickActions: (message.quick_actions?.length ?? 0) > 0,
+    }).answer;
+  }
 
   const { preface, final } = splitTimeline(timeline);
   return [...preface, ...final]

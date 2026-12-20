@@ -330,6 +330,23 @@ func (h *Handler) DeleteLabel(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// DeleteLabel is :one RETURNING id — ErrNoRows means the label wasn't in
+	// this workspace (404). Any other error is a real 500.
+	//
+	// The label goes first: every attach locks it FOR KEY SHARE, so holding it
+	// makes the cleanups below complete (see DeleteLabel).
+	if _, err := qtx.DeleteLabel(r.Context(), db.DeleteLabelParams{
+		ID: idUUID, WorkspaceID: wsUUID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "label not found")
+			return
+		}
+		slog.Warn("DeleteLabel failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete label")
+		return
+	}
+
 	// Keep every relationship cleanup and the catalog deletion atomic. The
 	// resource-label junctions intentionally use application-level cleanup
 	// rather than database cascades.
@@ -342,20 +359,6 @@ func (h *Handler) DeleteLabel(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to remove label assignments")
 			return
 		}
-	}
-
-	// DeleteLabel is :one RETURNING id — ErrNoRows means the label wasn't in
-	// this workspace (404). Any other error is a real 500.
-	if _, err := qtx.DeleteLabel(r.Context(), db.DeleteLabelParams{
-		ID: idUUID, WorkspaceID: wsUUID,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "label not found")
-			return
-		}
-		slog.Warn("DeleteLabel failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to delete label")
-		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit label deletion")

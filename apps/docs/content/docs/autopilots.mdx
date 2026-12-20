@@ -47,6 +47,8 @@ The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), trig
 
 The schedule editor lets you pick the run time, repeat days, time window, and timezone, and previews the upcoming run times. One autopilot can have multiple schedules. To change, enable, or disable one trigger, click the edit button on its row under **Triggers**, or use the CLI's `autopilot trigger-update` — see [Using the CLI](/cli) for the parameters.
 
+Changing the cron expression or the effective time zone applies the new schedule only to future times. If you move a daily run from 11:00 to 09:00 at 10:00, its next scheduled run is tomorrow at 09:00. Renaming the trigger leaves catch-up unchanged. The scheduler can still retry a dispatch it already claimed.
+
 For more complex rules, edit the standard 5-field cron directly:
 
 ```text
@@ -62,6 +64,8 @@ For example:
 | `0 3 * * *` | `UTC` | Every day at 3:00 |
 
 Cron has no seconds field, and timezones use IANA names like `Asia/Shanghai`. Before saving, check the result against the "next runs" times shown on the page.
+
+The preview shows the scheduled times. If the server sets [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables) to a positive duration, each trigger whose minute field includes `0` or `30` gets a fixed delay. For example, with `4m`, each occurrence of `*/15 * * * *` gets the same delay of less than four minutes, including those at :15 and :45. The default is `0` (off).
 
 <Callout type="info">
 **Multica Cloud**: runs started by schedules and webhooks count toward the workspace's monthly autopilot runs, which reset at the start of each UTC month. **Run now** clicked by a member doesn't count. Over the limit, scheduled runs are skipped until runs are available again; the autopilot is not paused. See [Plans and billing](/billing#autopilot-runs).
