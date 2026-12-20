@@ -120,6 +120,16 @@ func TestClientIPForRateLimit_MultiHopXFFRightmostUntrustedWins(t *testing.T) {
 			want: "10.1.2.3",
 		},
 		{
+			name: "zoned ipv4-mapped entry rejected",
+			xff:  []string{"::ffff:203.0.113.5%eth0"},
+			want: "10.1.2.3",
+		},
+		{
+			name: "zoned ipv4-mapped entry is not treated as trusted proxy",
+			xff:  []string{"1.2.3.4, ::ffff:10.0.0.7%eth0"},
+			want: "10.1.2.3",
+		},
+		{
 			name: "all trusted proxies falls back to RemoteAddr",
 			xff:  []string{"10.0.0.8, 10.0.0.7"},
 			want: "10.1.2.3",
@@ -155,7 +165,7 @@ func TestClientIPForRateLimit_FallsBackToXRealIPWhenXFFEmpty(t *testing.T) {
 func TestClientIPForRateLimit_RejectsInvalidXRealIP(t *testing.T) {
 	h := newClientIPHandler(t, "10.0.0.0/8")
 
-	for _, val := range []string{"not-an-ip", "2001:db8::1%eth0"} {
+	for _, val := range []string{"not-an-ip", "2001:db8::1%eth0", "::ffff:203.0.113.5%eth0"} {
 		req := httptest.NewRequest("POST", "/", nil)
 		req.RemoteAddr = "10.1.2.3:9999"
 		req.Header.Set("X-Real-IP", val)
@@ -163,6 +173,19 @@ func TestClientIPForRateLimit_RejectsInvalidXRealIP(t *testing.T) {
 		if got := h.clientIPForRateLimit(req); got != "10.1.2.3" {
 			t.Fatalf("X-Real-IP=%q: got %q, want 10.1.2.3", val, got)
 		}
+	}
+}
+
+func TestClientIPForRateLimit_MalformedXFFDoesNotFallBackToXRealIP(t *testing.T) {
+	h := newClientIPHandler(t, "10.0.0.0/8")
+
+	req := httptest.NewRequest("POST", "/", nil)
+	req.RemoteAddr = "10.1.2.3:9999"
+	req.Header.Set("X-Forwarded-For", "not-an-ip")
+	req.Header.Set("X-Real-IP", "203.0.113.5")
+
+	if got := h.clientIPForRateLimit(req); got != "10.1.2.3" {
+		t.Fatalf("malformed XFF with valid X-Real-IP: got %q, want 10.1.2.3", got)
 	}
 }
 

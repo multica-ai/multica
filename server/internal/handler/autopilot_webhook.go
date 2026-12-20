@@ -1183,8 +1183,9 @@ func writeWebhookRateLimit(w http.ResponseWriter, r *http.Request, limiter Webho
 //
 // When X-Forwarded-For is honored, entries are walked right-to-left
 // across all header lines and the rightmost valid non-trusted IP wins
-// (matching middleware.extractIP), so a caller cannot spoof a leftmost
-// entry to bypass per-IP rate limits.
+// (matching middleware.extractIP). A malformed entry ends the walk and
+// RemoteAddr is used; X-Real-IP is consulted only when no non-empty
+// X-Forwarded-For value is present.
 func (h *Handler) clientIPForRateLimit(r *http.Request) string {
 	remoteIP := remoteAddrHost(r.RemoteAddr)
 	if len(h.cfg.TrustedProxies) == 0 {
@@ -1235,12 +1236,15 @@ func extractRightmostUntrustedXFF(headerValues []string, trusted []netip.Prefix)
 	return "", false
 }
 
+// parseHeaderIP parses a forwarded-header value as a bare IP address.
+// Zoned addresses are rejected before Unmap, because Unmap drops the
+// zone from IPv4-mapped IPv6 addresses.
 func parseHeaderIP(s string) (netip.Addr, bool) {
-	addr, ok := parseNetIPAddr(s)
-	if !ok || addr.Zone() != "" {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
 		return netip.Addr{}, false
 	}
-	return addr, true
+	return addr.Unmap(), true
 }
 
 func remoteAddrHost(remote string) string {
