@@ -9,9 +9,9 @@ import type {
   RuntimeDevice,
 } from "../types";
 import {
-  AGENT_DESCRIPTION_MAX_LENGTH,
   AGENT_MAX_CONCURRENT_TASKS_MAX,
   AGENT_MAX_CONCURRENT_TASKS_MIN,
+  isAgentDescriptionWithinLimit,
 } from "./constants";
 
 // Declared with the other agent wire types so `StoredAgentDraft` can name it
@@ -31,6 +31,8 @@ export interface AgentDraft {
   instructions: string;
   conversationStarters: AgentConversationStarter[];
   avatarUrl: string | null;
+  /** Stable across edits, even while an explicit avatar overrides it. */
+  defaultAvatarUrl?: string;
   runtimeId: string;
   qoderAgentId: string;
   model: string;
@@ -95,13 +97,12 @@ export function applyDraftModelChange(
 }
 
 /**
- * Mirrors the server's `utf8.RuneCountInString` check (agent.go:1013). The
- * textarea's `maxLength` covers typing and pasting, but a duplicated agent or
- * an AI-builder draft can seed a longer value programmatically — without this
- * the create button would submit into a guaranteed 400.
+ * Mirrors the server's `utf8.RuneCountInString` check. The textarea has no
+ * hard cap (a UTF-16 `maxLength` would disagree with the counter on emoji),
+ * so this gate is what keeps the create button from submitting into a 400.
  */
 export function isDraftDescriptionWithinLimit(description: string): boolean {
-  return [...description].length <= AGENT_DESCRIPTION_MAX_LENGTH;
+  return isAgentDescriptionWithinLimit(description);
 }
 
 export function buildInvocationTargets(
@@ -211,7 +212,9 @@ export function buildDuplicateDraft(
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
-    skillIds: new Set(source.skills.map((skill) => skill.id)),
+    // A restricted skill can't be added to a new agent by someone who can't
+    // open it, so the copy leaves it out (see restrictedSkillsLeftOut).
+    skillIds: new Set(source.skills.filter((skill) => !skill.restricted).map((skill) => skill.id)),
     ...deriveDuplicateAccess(source, options.canAddInvocationMembers ?? true),
   };
 }
@@ -258,7 +261,7 @@ export function buildCreateAgentRequest(options: {
           })),
         }
       : {}),
-    avatar_url: draft.avatarUrl ?? undefined,
+    avatar_url: draft.avatarUrl ?? draft.defaultAvatarUrl,
     runtime_id: runtimeId,
     ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
     model: draft.model.trim() || undefined,
@@ -284,4 +287,9 @@ export function buildCreateAgentRequest(options: {
     }
   }
   return request;
+}
+
+/** How many of an agent's skills a duplicate leaves out as restricted. */
+export function restrictedSkillsLeftOut(source: Pick<Agent, "skills">): number {
+  return source.skills.filter((skill) => skill.restricted).length;
 }

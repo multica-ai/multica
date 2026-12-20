@@ -187,6 +187,12 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 	if !silent {
 		return false, nil
 	}
+	// A wakeup input is written by the platform and never has files bound to
+	// it, so nothing locks it first; this only keeps the cleanup the foreign
+	// key cascade did (MUL-11572), and there are no stored objects to delete.
+	if _, err := qtx.DeleteChatMessageAttachments(ctx, []pgtype.UUID{row.ID}); err != nil {
+		return false, fmt.Errorf("delete silent chat wakeup input attachments: %w", err)
+	}
 	if err := qtx.DeleteChatWakeupInput(ctx, row.ID); err != nil {
 		return false, fmt.Errorf("delete silent chat wakeup input: %w", err)
 	}

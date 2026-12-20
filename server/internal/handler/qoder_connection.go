@@ -103,8 +103,10 @@ func (h *Handler) GetQoderConnection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "cannot read Qoder Cloud Agents configuration")
 		return
 	}
+	// agent_runtime.status is the liveness authority; last_seen_at is not a
+	// heartbeat clock for online rows (MUL-10946).
 	var online bool
-	_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM agent_runtime WHERE workspace_id=$1 AND provider='qoder_cloud' AND last_seen_at>now()-interval '45 seconds' AND status='online')`, ws).Scan(&online)
+	_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM agent_runtime WHERE workspace_id=$1 AND provider='qoder_cloud' AND status='online')`, ws).Scan(&online)
 	if status == "online" && enabled && !online {
 		status = "offline"
 	}
@@ -513,7 +515,10 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 				},
 				GitHubAppToken: func(tokenCtx context.Context, owner, repo string) (string, int64, error) {
 					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
-				}}, nil)
+				},
+				ClientPlatform: "server",
+				TaskSignals:    h.qoderTaskSignals(),
+			}, nil)
 			if err != nil {
 				_, _ = conn.Exec(ctx, `UPDATE cloud_agent_connection SET status='error',last_error='invalid execution configuration' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)
 				continue
@@ -530,6 +535,16 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// qoderTaskSignals feeds a managed bridge the task_available hints that wake a
+// daemon over its WebSocket. The daemon hub hears enqueues on every API node
+// through the realtime relay, so the bridge need not poll claim while idle.
+func (h *Handler) qoderTaskSignals() func(string) (<-chan struct{}, func()) {
+	if h.DaemonHub == nil {
+		return nil
+	}
+	return h.DaemonHub.WatchTaskAvailable
 }
 
 // StopQoderConnection pauses an idle connection without discarding its secrets.

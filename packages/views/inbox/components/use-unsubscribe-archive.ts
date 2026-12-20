@@ -14,6 +14,7 @@ import {
   type InboxUnsubscribeScope,
 } from "@multica/core/inbox/mutations";
 import { useT } from "../../i18n";
+import { beginInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
 
 /**
  * Whether a list row offers "unsubscribe & archive": it is about an issue
@@ -64,37 +65,38 @@ export function useUnsubscribeArchive() {
   const wsId = useWorkspaceId();
   const failed = (fallback: string) => (err: unknown) =>
     toast.error(err instanceof Error && err.message ? err.message : fallback);
-  const returnRow = (issueId: string) => useInboxSelectionStore.getState().returnRow(wsId, issueId);
+  const returnRow = (issueId: string) => {
+    const store = useInboxSelectionStore.getState();
+    store.returnRow(wsId, issueId);
+    store.clearLastCleared(wsId, issueId);
+  };
   const { mutate } = useUnsubscribeArchiveInbox({
-    onSuccess: ({ id, issueId, scope }) =>
-      toast.success(
-        scope === "subtree"
-          ? t(($) => $.toasts.unsubscribed_archived_subtree)
-          : t(($) => $.toasts.unsubscribed_archived),
-        {
-          description: t(($) => $.toasts.unsubscribed_hint),
-          action:
-            scope === "issue"
-              ? {
-                  label: t(($) => $.toasts.undo),
-                  onClick: () => {
-                    returnRow(issueId);
-                    undoUnsubscribeArchiveInbox(qc, wsId, { id, issueId }).catch(
-                      failed(t(($) => $.errors.undo_unsubscribe_failed)),
-                    );
-                  },
-                }
-              : undefined,
+    onSuccess: ({ id, issueId, scope, undoTurn }) => {
+      if (scope === "subtree") {
+        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree));
+        return;
+      }
+      toastInboxUndo(t(($) => $.toasts.unsubscribed_archived), {
+        label: t(($) => $.toasts.undo),
+        turn: undoTurn ?? beginInboxUndoAction(),
+        undo: () => {
+          returnRow(issueId);
+          undoUnsubscribeArchiveInbox(qc, wsId, { id, issueId }).catch(
+            failed(t(($) => $.errors.undo_unsubscribe_failed)),
+          );
         },
-      ),
+      });
+    },
     onError: (err, { issueId }) => {
       returnRow(issueId);
       failed(t(($) => $.errors.unsubscribe_archive_failed))(err);
     },
   });
   return useCallback(
-    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") =>
-      mutate({ ...target, scope }),
+    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") => {
+      const undoTurn = beginInboxUndoAction();
+      mutate({ ...target, scope, undoTurn });
+    },
     [mutate],
   );
 }

@@ -1,0 +1,136 @@
+---
+title: Multica MCP
+description: OAuth 2.1、厳選ツール、読み取り専用 Resources、呼び出し履歴を使って、外部の AI コーディングツールや任意の MCP クライアントを Multica ワークスペースに接続します。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica は公開 **Streamable HTTP MCP サーバー** を提供しており、OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline、カスタム MCP クライアントなどの外部ツールからワークスペースの Issue、ドキュメント、プロジェクト、エージェント、スクワッドにアクセスできます。
+
+## エンドポイント URL
+
+ワークスペースの **設定 → Multica MCP** を開き、ワークスペース固定のエンドポイント URL をコピーします。
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` は接続を単一のワークスペースに固定します（推奨）。
+- `/mcp` はブラウザの認可画面でワークスペースを選択できます。
+- セルフホスト環境では `https://api.multica.ai` を公開 URL（`MULTICA_PUBLIC_URL` または単一ドメインの Web オリジン）に置き換えてください。
+
+## OAuth 2.1 で接続する（推奨）
+
+Multica は標準の MCP **OAuth 2.1**（RFC 9728 Protected Resource Metadata、RFC 8414 Authorization Server Metadata、RFC 7591 Dynamic Client Registration、PKCE `S256`、リフレッシュトークンローテーションおよび再利用検出）を実装しています。DCR では HTTPS、ループバック `http://127.0.0.1` / `localhost`、および RFC 8252 に準拠したカスタムネイティブスキームを受け付けます。初回接続時にブラウザで認可するだけで、静的キーを管理せずに接続できます。
+
+### 汎用 MCP JSON（OpenCode、Windsurf、Cline、Cursor、カスタムクライアント）
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+追加後に Claude Code 内で `/mcp` を実行すると、ブラウザの認可画面が開きます。
+
+### Codex
+
+`~/.codex/config.toml` に追記します。
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor と Claude.ai
+
+- **Cursor**：**設定 → Multica MCP** の **Cursor に追加** をクリックするか、汎用 JSON を `mcp.json` に追加します。
+- **Claude.ai**：**Settings → Connectors → Add custom connector** にエンドポイント URL を貼り付けます。
+
+### ローカル CLI（stdio）
+
+すでに `multica login` 済みの環境では、stdio 対応クライアントから追加キーなしで接続できます。
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+slug を指定すると、接続先が 1 つのワークスペースに固定されます。UUID は既定のワークスペースを設定するだけです。トークンの権限の範囲内で、ツールの `workspace` 引数に別のワークスペースを指定できます。特定のワークスペースに限定されたトークンは、その範囲でのみ使えます。
+
+## 静的トークンのフォールバック（ヘッドレス・スクリプト向け）
+
+CI やスクリプトなどブラウザ認可が使えない環境では、**設定 → Multica MCP** の静的トークンセクションを展開し、ワークスペース限定の `mcp:read`（読み取り専用）または `mcp:read` + `mcp:write`（読み書き）の `mul_` トークンを発行できます。このトークンは一般の REST API や他ワークスペースにはアクセスできません。
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+静的 MCP トークンは発行時に一度だけ表示されます。リポジトリやログに含めないでください。漏洩の恐れがある場合は、すぐに **設定 → Multica MCP** から切断してください。
+</Callout>
+
+## ツールと読み取り専用 MCP Resources
+
+### 14 個の厳選ツール
+
+読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`。
+
+`list_members` は名前またはメールアドレス（`query`）で表示可能なメンバーを検索し、`current_user_id` も返します。タスクの作成・更新時はメンバーの `user_id` を `assignee_id` とし、`assignee_type: member` を指定します。タスクの絞り込みにも同じ `user_id` を使います。メンバーシップ行の ID は担当者 ID ではありません。
+
+`list_docs` が `next_offset` を返す間は、`scope` を変えずにその値を次の `offset` に指定します。ここでの単位はドキュメント数です。フォルダー一覧は毎回返されます。途中でドキュメントを追加、削除すると、項目が抜けたり重複したりする場合があります。
+
+書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+
+`create_issue` と `update_issue` では、`start_date` と `due_date` を `YYYY-MM-DD` 形式で指定できます。`update_issue` で日付を消すには `null` または `""` を渡します。省略すると元の値が残ります。ほかのフィールドと一緒に `description_edits` を送ると、説明の編集が先に適用されます。2 回目の書き込みに失敗した場合は、タスクを読み直してから再試行してください。
+
+すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
+
+`content[0].text` に入る JSON の上限は 60,000 バイトです。結果がこの上限を超えると、サーバーは長いテキストやリストを短縮し、`truncated` を `true` に設定します。このとき、`truncated_fields` に該当する最上位フィールドが列挙され、`continuation` には Multica でタスクを開くなど、続きを読む方法が示されます。一部のツールは自身で結果を上限内に収めます。`list_docs`、`get_doc`、`get_issue` は続きを読むための `next_offset` または `next_cursor` を返し、`list_members` は `truncated` のみを設定します。読み取り時に上限内で有用なデータを返せない場合、ツールは `isError` を `true` に設定し、エラーコード `result_too_large` を返します。成功した書き込みがエラーとして報告されることはありません。短いプレビューさえ収まらない場合、結果には書き込んだオブジェクトの ID とリビジョンだけが残ります。結果が短縮されたことを理由に書き込みを繰り返さないでください。
+
+### 長いドキュメントや議論を読む
+
+`resources/read` は 60,000 バイトを超える Markdown を切り詰めます。全文を読むには、対応するツールを使い、毎回同じドキュメント ID またはタスク ID を指定します。
+
+- **ドキュメント**を読むには、`doc_id` を指定して `get_doc` を呼び出します。`next_offset` が返る間は、その値を次の `offset` に指定します。
+- **議論**の概要を確認するには、`get_issue` に `issue` を渡すとスレッドの要約が返ります。スレッドを展開するには、親コメントの ID を `thread_id` に指定します。古いスレッドや返信を読むには、`thread_id` を変えずに `next_cursor` を `cursor` に渡します。古いピン留めコメントは別の呼び出しで `pinned_next_cursor` を `cursor` に渡して取得します。
+- **タスクの説明やコメント**の続きを読むには、`get_issue` の `content_of` に `"description"` またはコメント ID を指定し、それぞれ `description_next_offset` または `content_next_offset` を `offset` に渡します。`omitted_issue_fields` にあるフィールドは、その名前を `content_of` に指定してオフセット 0 から読み、以後は最初に返った `digest` を毎回渡します。`next_offset` が返る限り読み進めます。
+
+`get_doc` と `get_issue` のテキストのオフセットはバイト単位です。リビジョンが変わった場合やダイジェストが一致しない場合は、取得済みの内容を破棄してオフセット 0 から読み直してください。
+
+### 読み取り専用 MCP Resources
+
+`@` メンションやリソース参照に対応したクライアントは、`resources/templates/list`、`resources/list`（タスク最大 10 件、ドキュメント最大 5 件、プロジェクト最大 5 件）、`resources/read` 経由で Markdown として参照できます。
+
+- `multica://w/{slug}/issues/{identifier}` — Issue のメタデータ、本文、ピン留めコメント、最近の議論要約
+- `multica://w/{slug}/docs/{id}` — ドキュメントのメタデータと Markdown 本文
+- `multica://w/{slug}/projects/{id}` — プロジェクト概要、関連ドキュメント、アクティブな Issue
+
+## 接続済みクライアントとログ
+
+- **接続済みクライアント**：**設定 → Multica MCP → 接続** で OAuth 2.1 の認可と静的トークンを一元管理できます。**接続解除** を押すと即座にすべてのアクセストークン・リフレッシュトークンが無効化されます。
+- **ログ**：**設定 → Multica MCP → ログ** で直近 30 日間の外部 MCP ツール呼び出しとリソース読み取りを確認できます。すべてのメンバーが自分の呼び出しを **すべて**・**書き込み**・**失敗**（拒否とエラーを含む）やクライアントで絞り込めます。**Owner** と **Admin** はさらに **自分** と **ワークスペース全体** の範囲を切り替えられます。行をクリックすると診断メタデータと短い要約（タイトルやコメント抜粋など）を確認できますが、リクエスト・レスポンスの完全な本文や認証情報は保存されません。`add_comment` で投稿されたコメントにはタイムライン上に `via MCP`（または `via MCP · <client>`）バッジが表示され、投稿者本人（ゲストを除く）はクリックして該当ログへ直接移動できます。
+
+## 次のステップ
+
+- [認証とトークン](/auth-tokens) — セッション、PAT、マシン認証の仕組み。
+- [CLI の使い方](/cli) — ローカルログインと `multica mcp` の使い方。
+- [セキュリティモデル](/security-model) — ワークスペース境界と権限制御。

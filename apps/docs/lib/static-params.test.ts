@@ -23,6 +23,7 @@ describe("docsSlugStaticParams", () => {
       { lang: "ja", slug: ["agents"] },
       { lang: "ja", slug: ["cli", "reference"] },
       { lang: "fr", slug: ["agents"] },
+      { lang: "pt-BR", slug: ["agents"] },
     ];
 
     expect(docsSlugStaticParams(params)).toEqual([
@@ -35,6 +36,7 @@ describe("docsSlugStaticParams", () => {
       { lang: "ja", slug: ["agents"] },
       { lang: "ja", slug: ["cli", "reference"] },
       { lang: "fr", slug: ["agents"] },
+      { lang: "pt-BR", slug: ["agents"] },
     ]);
   });
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -1330,7 +1331,7 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 		{"claude", "CLAUDE.md"},
 		{"codex", "AGENTS.md"},
 		{"codebuddy", "CODEBUDDY.md"},
-		{"antigravity", "AGENTS.md"},
+		{"antigravity", ""}, // split rule files
 		{"opencode", "AGENTS.md"},
 		{"codearts", "AGENTS.md"},
 		{"hermes", "AGENTS.md"},
@@ -1344,15 +1345,35 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 			if _, err := InjectRuntimeConfig(dir, tc.name, TaskContextForEnv{IssueID: "issue-1"}); err != nil {
 				t.Fatalf("InjectRuntimeConfig failed: %v", err)
 			}
-			data, err := os.ReadFile(filepath.Join(dir, tc.file))
-			if err != nil {
-				t.Fatalf("read %s: %v", tc.file, err)
+			var s string
+			if tc.file == "" {
+				s = readAntigravityRuleFiles(t, dir)
+			} else {
+				data, err := os.ReadFile(filepath.Join(dir, tc.file))
+				if err != nil {
+					t.Fatalf("read %s: %v", tc.file, err)
+				}
+				s = string(data)
 			}
-			s := string(data)
 			providerPins := []string{
 				"no background-completion wakeup",
 				"whatever a tool response promises",
 				"Never background-and-yield",
+			}
+			if tc.name == "claude" {
+				// Tasks Claude Code tracks hold the run open only when it
+				// reports session state; without it a live non-ambient task
+				// fails the run. Work detached outside that tracking keeps the generic
+				// restriction.
+				providerPins = append(providerPins,
+					"When Claude Code reports session state",
+					"keeps the run open until it ends and its report is handled",
+					"a non-ambient background task it tracks itself",
+					"Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then",
+					"If unsure which applies, collect required results inside foreground tool calls",
+					"Anything you start outside that tracking",
+					"Never background-and-yield untracked work",
+				)
 			}
 			if tc.name == "antigravity" {
 				// Its model subturn can end while the same agy process waits.
@@ -1449,7 +1470,7 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 		"## Available Commands",
 		"core agent loop and common issue create/update tasks",
 		"`multica <command> --help`",
-		"multica issue get <id> --output json",
+		"multica issue get <id> --compact --output json",
 		"multica issue comment list <issue-id>",
 		"multica issue create --title",
 		"multica issue update <id>",
@@ -2146,6 +2167,8 @@ func TestInjectRuntimeConfigQoderCN(t *testing.T) {
 // TestInjectRuntimeConfigAntigravity pins that AGENTS.md for Antigravity
 // advertises native skill discovery (rather than the .agent_context fallback)
 // — the CLI inherits Gemini CLI's workspace skill layout at .agents/skills/.
+// Antigravity caps each rule file at 24,000 bytes, so the brief goes to split
+// always-on rule files instead of AGENTS.md (GitHub #11480).
 func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2155,29 +2178,80 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 		AgentSkills: []SkillContextForEnv{{Name: "Coding", Content: "Write good code."}},
 	}
 
-	if _, err := InjectRuntimeConfig(dir, "antigravity", ctx); err != nil {
+	brief, err := InjectRuntimeConfig(dir, "antigravity", ctx)
+	if err != nil {
 		t.Fatalf("InjectRuntimeConfig failed: %v", err)
 	}
-
-	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
-	if err != nil {
-		t.Fatalf("failed to read AGENTS.md: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("antigravity must not get an AGENTS.md brief, stat err = %v", err)
 	}
 
-	s := string(content)
+	s := readAntigravityRuleFiles(t, dir)
+	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief, "\n")) {
+		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief), s)
+	}
 	if !strings.Contains(s, "Multica Agent Runtime") {
-		t.Error("AGENTS.md missing meta skill header")
+		t.Error("rule files missing meta skill header")
 	}
 	// Listed by on-disk slug rather than the display name (MUL-5529).
 	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
+		t.Error("rule files missing skill name")
 	}
 	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md for Antigravity should advertise native skill discovery")
+		t.Error("Antigravity brief should advertise native skill discovery")
 	}
 	if strings.Contains(s, ".agent_context/skills/") {
-		t.Error("AGENTS.md for Antigravity must not reference the .agent_context/skills/ fallback")
+		t.Error("Antigravity brief must not reference the .agent_context/skills/ fallback")
 	}
+}
+
+// readAntigravityRuleFiles returns the bodies of the daemon's rule files in
+// file order, without their frontmatter and marker.
+func readAntigravityRuleFiles(t *testing.T, workDir string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, file := range readAntigravityRuleFileList(t, workDir) {
+		b.WriteString(file.body)
+	}
+	return b.String()
+}
+
+type writtenRuleFile struct {
+	name, trigger, header, body string
+	size                        int
+}
+
+func readAntigravityRuleFileList(t *testing.T, workDir string) []writtenRuleFile {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(antigravityRulesDir(workDir), antigravityRuleFilePrefix+"*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	var files []writtenRuleFile
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		if !isAntigravityRuleFile(content) {
+			continue // a repository rule sharing the prefix
+		}
+		header, body, _ := strings.Cut(content, antigravityRuleFileMarker+"\n")
+		trigger := ""
+		for _, line := range strings.Split(content, "\n") {
+			if v, ok := strings.CutPrefix(line, "trigger: "); ok {
+				trigger = v
+				break
+			}
+		}
+		files = append(files, writtenRuleFile{name: filepath.Base(path), trigger: trigger, header: header, body: body, size: len(data)})
+	}
+	if len(files) == 0 {
+		t.Fatalf("no antigravity rule files in %s", workDir)
+	}
+	return files
 }
 
 // TestInjectRuntimeConfigDim verifies that the runtime brief is delivered to
@@ -5423,19 +5497,29 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// Notifying FOLLOWERS is a false need: delivery already happens.
 			// Scoped to followers on purpose — for a non-follower, a mention
 			// IS how they find out (Elon's review catch on #7245).
-			"followers of the issue already see your comment",
+			"followers already see your comment",
 			"completion notifications are platform-owned",
 			// The one real function, with its scope.
 			"pulls someone into work they are not doing yet",
 			// The reference fact (MUL-6528): @-as-attribution ("per @X's
 			// decision") read as a way to write a name and dispatched the
 			// agent being credited.
+			"citing someone's earlier point",
 			"prose about them, not work for them",
+			"link form dispatches whoever it names",
 			"so a reference stays plain text",
 			// The courtesy-loop fact (the incident class behind #1581/#6453).
 			"whose only possible reply is another courtesy",
-			// The asymmetry that breaks ambiguous cases toward not mentioning.
-			"a missed mention costs one follow-up ask, a stray one costs a run",
+			// A missed handoff may stall indefinitely. Keep the courtesy
+			// guard above and pin the decision and delivery checks instead.
+			"who needs to act next",
+			"thread reply alone does not restart the delegating agent",
+			// A workflow handoff or assignment already starts the next
+			// agent; a mention on top queues a second run (MUL-11229).
+			"no workflow handoff, assignment, squad rule, or wakeup already covers the next step",
+			"use the mention link",
+			"Check the dispatch result for intended handoffs",
+			"result itself finishes the work",
 			"Silence ends conversations",
 		} {
 			if !strings.Contains(s, want) {
@@ -5445,7 +5529,7 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 		// Neither the bare prescription (MUL-6417) nor the overreach that
 		// replaced it may come back: "never how someone finds out" was false
 		// for non-followers and suppressed legitimate human escalation.
-		for _, banned := range []string{"Default: NO mention", "never how someone finds out"} {
+		for _, banned := range []string{"Default: NO mention", "never how someone finds out", "a missed mention costs one follow-up ask"} {
 			if strings.Contains(s, banned) {
 				t.Errorf("Mentions section carries retired wording %q\n---\n%s", banned, s)
 			}
@@ -5949,8 +6033,9 @@ func TestInjectRuntimeConfigBriefOmitsResumedThreadAnchor(t *testing.T) {
 	hint := BuildResumedCommentsHint(issueID, triggerID, "thread-root-1")
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {

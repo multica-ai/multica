@@ -29,19 +29,23 @@ func startStopLockHolder(t *testing.T, profile string, daemonName bool) (*exec.C
 			name += ".exe"
 		}
 		executable = filepath.Join(t.TempDir(), name)
-		in, err := os.Open(os.Args[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer in.Close()
-		out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = io.Copy(out, in)
-		out.Close()
-		if err != nil {
-			t.Fatal(err)
+		// A hard link renames the large test binary without copying it; fall
+		// back to a copy when the temp dir is on another filesystem.
+		if err := os.Link(os.Args[0], executable); err != nil {
+			in, err := os.Open(os.Args[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(out, in)
+			out.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	release := filepath.Join(t.TempDir(), "release")
@@ -290,6 +294,40 @@ func TestDaemonStopForceReportsFailureIfProfileRemainsLocked(t *testing.T) {
 	}
 }
 
+// With KeepAlive, launchd retries a job that keeps failing every 10 seconds,
+// so between attempts no daemon answers and nothing holds the profile. Stop
+// and restart must still release the job then, or launchd starts it again
+// after a stop, or next to the daemon restart starts.
+func TestDaemonStopAndRestartReleaseSupervisorWhenNothingRuns(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-idle-supervisor-test"
+	mkProfiles(t, profile)
+	var released []string
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) { released = append(released, p) }
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"stop", func() error { return runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil) }},
+		{"stop --force", func() error {
+			cmd := daemonStatusCmdFor(t, profile, "")
+			cmd.Flags().Bool("force", true, "")
+			return runDaemonStop(cmd, nil)
+		}},
+		// The start phase fails without a login; only the release matters.
+		{"restart", func() error { return runDaemonRestart(newRestartTestCmd(t, profile), nil) }},
+	} {
+		released = nil
+		_ = tc.run()
+		if len(released) != 1 || released[0] != profile {
+			t.Errorf("%s with no daemon running released %q, want exactly [%q]", tc.name, released, profile)
+		}
+	}
+}
+
 func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	clearDaemonTaskEnv(t)
 	const profile = "stop-no-health-test"
@@ -298,7 +336,7 @@ func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	serveHealthAs(t, profile, map[string]any{"status": "stopped"})
 
 	err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil)
-	if err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force") {
+	if err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force --profile "+profile) {
 		t.Fatalf("stop returned %v, want an unresponsive daemon diagnostic", err)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
@@ -398,5 +436,13 @@ func TestDaemonStatusReportsHeldLockWithoutHealth(t *testing.T) {
 	}
 	if idle["status"] != "stopped" || idle["profile_lock_held"] != nil {
 		t.Errorf("status JSON after lock release = %v, want stopped without the held-lock diagnostic", idle)
+	}
+}
+
+func TestCheckDaemonHealthOnPortRejectsNull(t *testing.T) {
+	_, port := stopTestServer(t, nil, nil)
+	health := checkDaemonHealthOnPort(t.Context(), port)
+	if health["status"] != "stopped" {
+		t.Fatalf("null health response = %#v, want stopped", health)
 	}
 }

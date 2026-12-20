@@ -328,6 +328,12 @@ func (r *RedisRelay) publishWithID(scopeType, scopeID, exclude string, frame []b
 // startConsumer kicks off a single per-scope XREADGROUP loop if not already
 // running.
 func (r *RedisRelay) startConsumer(parent context.Context, scopeType, scopeID string) {
+	// Nothing is published to a task scope: a task subscription only narrows
+	// what the workspace stream delivers (MUL-11279), so a consumer would hold
+	// a blocking read connection on a stream that never receives an entry.
+	if scopeType == ScopeTask {
+		return
+	}
 	key := sk(scopeType, scopeID)
 	r.mu.Lock()
 	if r.stopping || parent.Err() != nil {

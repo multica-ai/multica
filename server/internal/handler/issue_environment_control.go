@@ -149,7 +149,9 @@ func issueEnvironmentCommandToResponse(c db.IssueEnvironmentCommand, now time.Ti
 // environmentControlChecker reports, per runtime, whether the caller may stop,
 // restart or start environments on it: a human member who may use the
 // machine. Private machines stay their owner's, as for running agents on them.
-func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) func(pgtype.UUID) bool {
+// known holds runtimes the caller already read, keyed by id; others are read
+// on first use.
+func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue, known map[string]db.AgentRuntime) func(pgtype.UUID) bool {
 	if isMachineCredentialActor(r) {
 		return func(pgtype.UUID) bool { return false }
 	}
@@ -166,8 +168,12 @@ func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) fun
 		if allowed, ok := memo[key]; ok {
 			return allowed
 		}
-		rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
-		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && canUseRuntimeForAgent(member, rt)
+		rt, ok := known[key]
+		var err error
+		if !ok {
+			rt, err = h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
+		}
+		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && h.canUseRuntimeForAgent(r, member, rt)
 		memo[key] = allowed
 		return allowed
 	}
@@ -191,7 +197,7 @@ func (h *Handler) environmentRuntime(w http.ResponseWriter, r *http.Request, iss
 		if !ok {
 			return db.AgentRuntime{}, false
 		}
-		if !canUseRuntimeForAgent(member, rt) {
+		if !h.canUseRuntimeForAgent(r, member, rt) {
 			writeError(w, http.StatusForbidden, "you cannot use this machine")
 			return db.AgentRuntime{}, false
 		}
@@ -218,7 +224,7 @@ func (h *Handler) ReadIssueEnvironmentLogs(w http.ResponseWriter, r *http.Reques
 func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request, action string) {
 	control := action != "logs"
 	if control && isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
@@ -288,7 +294,7 @@ func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request
 // declared, in that run's directory.
 func (h *Handler) StartIssueEnvironment(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, "this endpoint is only available to human actors")
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))

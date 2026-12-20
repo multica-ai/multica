@@ -14,7 +14,7 @@ import (
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspace (name, slug, description, context, issue_prefix)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed
+RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
 `
 
 type CreateWorkspaceParams struct {
@@ -48,6 +48,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.IssueCounter,
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
+		&i.DeletionPendingAt,
 	)
 	return i, err
 }
@@ -98,6 +99,9 @@ cleared_outbound_cards AS (
 ),
 cleared_chat_submission_receipts AS (
     DELETE FROM chat_submission_receipt WHERE chat_submission_receipt.workspace_id = $1
+),
+cleared_comment_idempotency_receipts AS (
+    DELETE FROM comment_idempotency_receipt WHERE comment_idempotency_receipt.workspace_id = $1
 ),
 cleared_draft_restores AS (
     -- chat_draft_restore is keyed by chat_session_id with no FK (MUL-3515) and has
@@ -213,27 +217,40 @@ func (q *Queries) DeleteWorkspace(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getDaemonWorkspace = `-- name: GetDaemonWorkspace :one
-SELECT id, name
-FROM workspace
-WHERE id = $1
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
+FROM workspace w
+WHERE w.id = $1
 `
 
 type GetDaemonWorkspaceRow struct {
-	ID   pgtype.UUID `json:"id"`
-	Name string      `json:"name"`
+	ID                     pgtype.UUID        `json:"id"`
+	Name                   string             `json:"name"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	RuntimeProfilesVersion string             `json:"runtime_profiles_version"`
 }
 
 // Workspace-scoped daemon tokens do not carry a user ID. This narrow lookup
-// lets them use the same endpoint without widening their token scope.
+// lets them use the same endpoint without widening their token scope. Returns
+// the same versions as ListDaemonWorkspaces.
 func (q *Queries) GetDaemonWorkspace(ctx context.Context, id pgtype.UUID) (GetDaemonWorkspaceRow, error) {
 	row := q.db.QueryRow(ctx, getDaemonWorkspace, id)
 	var i GetDaemonWorkspaceRow
-	err := row.Scan(&i.ID, &i.Name)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.UpdatedAt,
+		&i.RuntimeProfilesVersion,
+	)
 	return i, err
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed FROM workspace
+SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at FROM workspace
 WHERE id = $1
 `
 
@@ -254,6 +271,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id pgtype.UUID) (Workspace, 
 		&i.IssueCounter,
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
+		&i.DeletionPendingAt,
 	)
 	return i, err
 }
@@ -273,7 +291,7 @@ func (q *Queries) GetWorkspaceAttributionFailClosed(ctx context.Context, id pgty
 }
 
 const getWorkspaceBySlug = `-- name: GetWorkspaceBySlug :one
-SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed FROM workspace
+SELECT id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at FROM workspace
 WHERE slug = $1
 `
 
@@ -294,6 +312,7 @@ func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspac
 		&i.IssueCounter,
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
+		&i.DeletionPendingAt,
 	)
 	return i, err
 }
@@ -352,22 +371,37 @@ func (q *Queries) IncrementIssueCounter(ctx context.Context, id pgtype.UUID) (in
 }
 
 const listDaemonWorkspaces = `-- name: ListDaemonWorkspaces :many
-SELECT w.id, w.name
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
+  AND m.role IN ('owner', 'admin', 'member', 'guest')
 ORDER BY w.id ASC
 `
 
 type ListDaemonWorkspacesRow struct {
-	ID   pgtype.UUID `json:"id"`
-	Name string      `json:"name"`
+	ID                     pgtype.UUID        `json:"id"`
+	Name                   string             `json:"name"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	RuntimeProfilesVersion string             `json:"runtime_profiles_version"`
 }
 
 // Daemons only need the membership set and display name to discover which
 // workspaces should have local runtimes. Keep this projection intentionally
 // narrow so the periodic consistency check never reads UI-only JSON/text
-// columns such as settings, repos, or context.
+// columns such as settings, repos, or context. A role this build does not
+// know is no membership (see GetMemberByUserAndWorkspace).
+//
+// updated_at and runtime_profiles_version let a reconnecting daemon skip
+// re-reading repos/settings and runtime profiles that have not changed
+// (MUL-11124). Every write to settings or repos bumps updated_at, and every
+// runtime profile write bumps its own updated_at. An empty profile set still
+// has a version (the md5 of ”).
 func (q *Queries) ListDaemonWorkspaces(ctx context.Context, userID pgtype.UUID) ([]ListDaemonWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, listDaemonWorkspaces, userID)
 	if err != nil {
@@ -377,7 +411,12 @@ func (q *Queries) ListDaemonWorkspaces(ctx context.Context, userID pgtype.UUID) 
 	items := []ListDaemonWorkspacesRow{}
 	for rows.Next() {
 		var i ListDaemonWorkspacesRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.UpdatedAt,
+			&i.RuntimeProfilesVersion,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -391,10 +430,12 @@ func (q *Queries) ListDaemonWorkspaces(ctx context.Context, userID pgtype.UUID) 
 const listWorkspaces = `-- name: ListWorkspaces :many
 SELECT w.id, w.name, w.slug, w.description, w.settings,
        w.created_at, w.updated_at, w.context, w.repos,
-       w.issue_prefix, w.issue_counter, w.avatar_url, w.attribution_fail_closed, m.pinned_at
+       w.issue_prefix, w.issue_counter, w.avatar_url, w.attribution_fail_closed, m.pinned_at,
+       m.role
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
+  AND m.role IN ('owner', 'admin', 'member', 'guest')
 ORDER BY m.pinned_at DESC NULLS LAST, w.created_at ASC
 `
 
@@ -413,8 +454,11 @@ type ListWorkspacesRow struct {
 	AvatarUrl             pgtype.Text        `json:"avatar_url"`
 	AttributionFailClosed bool               `json:"attribution_fail_closed"`
 	PinnedAt              pgtype.Timestamptz `json:"pinned_at"`
+	Role                  string             `json:"role"`
 }
 
+// The role narrows what a guest is shown (workspaceResponseFor). A role this
+// build does not know is no membership (see GetMemberByUserAndWorkspace).
 func (q *Queries) ListWorkspaces(ctx context.Context, userID pgtype.UUID) ([]ListWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, listWorkspaces, userID)
 	if err != nil {
@@ -439,6 +483,7 @@ func (q *Queries) ListWorkspaces(ctx context.Context, userID pgtype.UUID) ([]Lis
 			&i.AvatarUrl,
 			&i.AttributionFailClosed,
 			&i.PinnedAt,
+			&i.Role,
 		); err != nil {
 			return nil, err
 		}
@@ -487,6 +532,20 @@ SELECT id FROM workspace WHERE id = $1 FOR UPDATE
 // relationships into the application layer, MUL-3515). Lock order is
 // workspace -> chat_session -> agent_task_queue; the finalizer never touches
 // workspace, so this cannot deadlock against it.
+//
+// The same lock is the workspace write fence for every table whose rows carry
+// a workspace_id the legacy foreign keys used to check (MUL-11574). Each
+// statement that inserts into one of them takes FOR KEY SHARE on the workspace
+// row itself:
+//
+//	INSERT INTO t (...) SELECT ...
+//	WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+//
+// so a write racing a teardown either commits first and is deleted by it, or
+// waits and then writes nothing (pgx.ErrNoRows for a :one query). That is the
+// lock the foreign key took implicitly, so it costs nothing the key did not,
+// and it lives in the writing statement, so it holds once the key is dropped.
+// TestWorkspaceScopedInsertsTakeTheWorkspaceFence keeps every insert on it.
 func (q *Queries) LockWorkspaceForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockWorkspaceForDelete, id)
 	var id_2 pgtype.UUID
@@ -525,7 +584,7 @@ UPDATE workspace SET
     avatar_url = COALESCE($8, avatar_url),
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed
+RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
 `
 
 type UpdateWorkspaceParams struct {
@@ -565,6 +624,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.IssueCounter,
 		&i.AvatarUrl,
 		&i.AttributionFailClosed,
+		&i.DeletionPendingAt,
 	)
 	return i, err
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ func TestHealthHandlerReportsCLICommitAndSameIdentitySnapshot(t *testing.T) {
 		t.Run("commit="+commit, func(t *testing.T) {
 			d := New(Config{
 				WorkspacesRoot: t.TempDir(), CLICommit: commit, CLIVersion: "v9.9.9",
+				CodexInheritUserHooks: true, CodexHooksEnvOverride: true,
 				Profile: "profile-test", DaemonID: "daemon-test", DeviceName: "device-test",
 				ServerBaseURL: "https://api.example.test",
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -62,6 +64,7 @@ func TestHealthHandlerReportsCLICommitAndSameIdentitySnapshot(t *testing.T) {
 				t.Fatalf("decode raw health response: %v", err)
 			}
 			for key, want := range map[string]any{
+				"codex_inherit_user_hooks": true, "codex_hooks_env_override": true,
 				"cli_commit": commit, "cli_version": "v9.9.9", "profile": "profile-test",
 				"daemon_id": "daemon-test", "server_url": "https://api.example.test",
 				"device_name": "device-test", "status": "running", "os": runtime.GOOS,
@@ -219,6 +222,53 @@ func TestHealthHandlerReportsTerminalReportQueueCountsAndBytes(t *testing.T) {
 		t.Fatalf("terminal report health = pending:%d/%d failed:%d/%d",
 			resp.PendingTerminalReportCount, resp.PendingTerminalReportBytes,
 			resp.FailedTerminalReportCount, resp.FailedTerminalReportBytes)
+	}
+}
+
+func TestHealthHandlerRespondsWhileTerminalReportWriteHoldsQueue(t *testing.T) {
+	d := New(Config{
+		WorkspacesRoot: t.TempDir(),
+		ServerBaseURL:  "https://api.example.test",
+		DaemonID:       "health-terminal-report-lock",
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d.ready.Store(true)
+	if err := d.terminalReports.enqueue(terminalTaskReport{
+		kind: terminalTaskReportComplete, taskID: "pending",
+	}); err != nil {
+		t.Fatalf("enqueue pending report: %v", err)
+	}
+
+	handler := d.healthHandler(time.Now())
+	probe := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		return rec
+	}
+	want := probe()
+
+	// Queue writes hold this lock across file and directory syncs.
+	d.terminalReports.mu.Lock()
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() { result <- probe() }()
+	select {
+	case rec := <-result:
+		d.terminalReports.mu.Unlock()
+		var resp, previous HealthResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode health response: %v", err)
+		}
+		if err := json.Unmarshal(want.Body.Bytes(), &previous); err != nil {
+			t.Fatalf("decode previous health response: %v", err)
+		}
+		if rec.Code != http.StatusOK || resp.Status != "running" ||
+			resp.PendingTerminalReportCount != 1 || resp.PendingTerminalReportBytes != previous.PendingTerminalReportBytes {
+			t.Fatalf("health during queue write = HTTP %d %s, pending %d/%d",
+				rec.Code, resp.Status, resp.PendingTerminalReportCount, resp.PendingTerminalReportBytes)
+		}
+	case <-time.After(time.Second):
+		d.terminalReports.mu.Unlock()
+		<-result
+		t.Fatal("health waited for the terminal report queue write")
 	}
 }
 
@@ -488,7 +538,7 @@ func TestRepoCheckoutRejectsMissingTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	for _, want := range []string{
@@ -540,7 +590,7 @@ func TestRepoCheckoutRejectsUnknownTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "not bound to a task running in this daemon") {
@@ -626,7 +676,7 @@ func TestRepoCheckoutRejectsAnotherTaskWorkdir(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("cross-task workdir checkout reached repo cache: %+v", got)
 	}
 	// #8946: a bare "not owned" with nothing in daemon.log hid that the real
@@ -661,7 +711,7 @@ func TestRepoCheckoutRejectsUnresolvableWorkdirWithTheReason(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unresolvable workdir checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "resolve requested workdir") {
@@ -862,6 +912,69 @@ func TestRepoCheckoutOfSameNamedRepoInsideCheckoutLeavesItAlone(t *testing.T) {
 	}
 }
 
+func TestRepoCheckoutOccupiedPathReportsConflict(t *testing.T) {
+	t.Parallel()
+	for _, mode := range repoCheckoutModes {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			sourceRepo := createNamedDaemonTestRepo(t, "source")
+			h := newRepoCheckoutHarness(t, mode.isolated, sourceRepo)
+			occupied := filepath.Join(h.root, "repo")
+			if err := os.Mkdir(occupied, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			note := filepath.Join(occupied, "local-work.txt")
+			if err := os.WriteFile(note, []byte("keep local work"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			status, _, body := h.checkout(t, sourceRepo, h.root, true)
+			if status != http.StatusConflict || !strings.Contains(body, "run the checkout from a different directory") {
+				t.Fatalf("occupied checkout: got %d %s, want 409 with recovery instructions", status, body)
+			}
+			if data, err := os.ReadFile(note); err != nil || string(data) != "keep local work" {
+				t.Fatalf("checkout changed the existing files: %q, %v", data, err)
+			}
+
+			alternate := filepath.Join(h.root, "another-checkout")
+			if err := os.Mkdir(alternate, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			h.mustCheckout(t, sourceRepo, alternate)
+		})
+	}
+}
+
+func TestRepoCheckoutDanglingSymlinkReportsConflict(t *testing.T) {
+	t.Parallel()
+	for _, mode := range repoCheckoutModes {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			sourceRepo := createNamedDaemonTestRepo(t, "source")
+			h := newRepoCheckoutHarness(t, mode.isolated, sourceRepo)
+			destination := filepath.Join(h.root, "repo")
+			missingTarget := filepath.Join(h.root, "missing")
+			if err := os.Symlink(missingTarget, destination); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+
+			status, _, body := h.checkout(t, sourceRepo, h.root, true)
+			if status != http.StatusConflict || !strings.Contains(body, "run the checkout from a different directory") {
+				t.Errorf("dangling checkout link: got %d %s, want 409 with recovery instructions", status, body)
+			}
+			if got, err := os.Readlink(destination); err != nil || got != missingTarget {
+				t.Fatalf("checkout changed the destination link: got %q (%v), want %q", got, err, missingTarget)
+			}
+			if _, err := os.Stat(missingTarget); !os.IsNotExist(err) {
+				t.Fatalf("checkout should leave the target absent, got %v", err)
+			}
+		})
+	}
+}
+
 func TestRepoCheckoutExplicitRefOverridesProjectDefault(t *testing.T) {
 	t.Parallel()
 
@@ -948,7 +1061,7 @@ func TestRepoCheckoutRejectsUnknownMode(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("invalid checkout mode reached repo cache: %+v", got)
 	}
 }
@@ -1203,4 +1316,100 @@ func TestHealthHandlerReportsProfileIdentity(t *testing.T) {
 			t.Errorf("launched_by should be omitted for a standalone daemon, got %v", raw["launched_by"])
 		}
 	})
+}
+
+func TestHealthHandlerTaskSummaries(t *testing.T) {
+	t.Parallel()
+
+	d := &Daemon{
+		cfg:        Config{DaemonID: "d-1", DeviceName: "MacBook"},
+		workspaces: map[string]*workspaceState{},
+		logger:     slog.Default(),
+	}
+	d.ready.Store(true)
+
+	// Issue task with identifier + title.
+	d.beginActiveTaskSummary(Task{
+		ID:              "task-issue",
+		IssueID:         "issue-1",
+		IssueIdentifier: "MUL-10894",
+		ThreadName:      "Optimize   menu bar   app",
+		WorkspaceSlug:   "multica-ai",
+		Agent:           &AgentData{Name: "Lambda"},
+	}, "claude")
+
+	// Untitled chat task where ThreadName fell back to ChatMessage: raw message
+	// text must NOT leak on /health.
+	d.beginActiveTaskSummary(Task{
+		ID:            "task-chat-untitled",
+		ChatSessionID: "chat-1",
+		ThreadName:    "secret prompt body",
+		ChatMessage:   "secret prompt body",
+		WorkspaceSlug: "multica-ai",
+		Agent:         &AgentData{Name: "Xeon"},
+	}, "codex")
+
+	// Quick-create task: raw prompt must NOT leak on /health.
+	d.beginActiveTaskSummary(Task{
+		ID:                "task-qc",
+		QuickCreatePrompt: "private quick create prompt",
+		WorkspaceSlug:     "multica-ai",
+		Agent:             &AgentData{Name: "Emacs"},
+	}, "claude")
+
+	d.setActiveTaskPhase("task-issue", healthTaskPhaseWaitingDir)
+
+	rec := httptest.NewRecorder()
+	d.healthHandler(time.Now()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp HealthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.ActiveTasks) != 3 {
+		t.Fatalf("active_tasks len = %d, want 3", len(resp.ActiveTasks))
+	}
+	byID := map[string]HealthTaskSummary{}
+	for _, item := range resp.ActiveTasks {
+		byID[item.TaskID] = item
+	}
+	issueTask := byID["task-issue"]
+	if issueTask.Kind != "issue" || issueTask.IssueIdentifier != "MUL-10894" || issueTask.Title != "Optimize menu bar app" || issueTask.Phase != healthTaskPhaseWaitingDir || issueTask.Provider != "claude" {
+		t.Errorf("unexpected issue summary: %+v", issueTask)
+	}
+	if got := byID["task-chat-untitled"].Title; got != "" {
+		t.Errorf("untitled chat task leaked raw message as title: %q", got)
+	}
+	if got := byID["task-qc"].Title; got != "" {
+		t.Errorf("quick_create task leaked raw prompt as title: %q", got)
+	}
+
+	// Finish more than maxRecentHealthTasks to verify ring cap & newest-first order.
+	d.finishActiveTaskSummary("task-issue", "completed")
+	d.finishActiveTaskSummary("task-chat-untitled", "failed")
+	d.finishActiveTaskSummary("task-qc", "") // rejected claim should not enter recent list
+
+	for i := 0; i < maxRecentHealthTasks+2; i++ {
+		id := fmt.Sprintf("task-extra-%d", i)
+		d.beginActiveTaskSummary(Task{
+			ID:         id,
+			IssueID:    "i",
+			ThreadName: id,
+			Agent:      &AgentData{Name: "Lambda"},
+		}, "claude")
+		d.finishActiveTaskSummary(id, "completed")
+	}
+
+	active, recent := d.snapshotTaskSummaries()
+	if len(active) != 0 {
+		t.Errorf("expected 0 active after finish, got %d", len(active))
+	}
+	if len(recent) != maxRecentHealthTasks {
+		t.Fatalf("expected %d recent tasks, got %d", maxRecentHealthTasks, len(recent))
+	}
+	if recent[0].TaskID != fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1) {
+		t.Errorf("newest recent task = %q, want %q", recent[0].TaskID, fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1))
+	}
 }

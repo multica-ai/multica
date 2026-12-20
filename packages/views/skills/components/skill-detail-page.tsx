@@ -8,6 +8,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   AlertCircle,
   AlertTriangle,
@@ -37,7 +40,7 @@ import type {
 } from "@multica/core/types";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -168,6 +171,37 @@ function hasLocalEdits(draft: SkillDraft, baseline: SkillDraft | null): boolean 
     draft.content !== baseline.content ||
     fileSignature(draft.files) !== fileSignature(baseline.files)
   );
+}
+
+/**
+ * The draft to show once a save returns: the saved version, except the fields
+ * the user changed after `sent` left the page. Saving recreates every file row,
+ * so kept files take their new id from the path they were sent under.
+ */
+function draftAfterSave(
+  draft: SkillDraft,
+  sent: SkillDraft,
+  saved: SkillDraft,
+): SkillDraft {
+  const sentPathById = new Map(sent.files.map((f) => [f.id, f.path]));
+  const savedIdByPath = new Map(saved.files.map((f) => [f.path, f.id]));
+  return {
+    name: draft.name === sent.name ? saved.name : draft.name,
+    description:
+      draft.description === sent.description
+        ? saved.description
+        : draft.description,
+    content: draft.content === sent.content ? saved.content : draft.content,
+    files:
+      draft.files === sent.files
+        ? saved.files
+        : draft.files.map((f) => ({
+            ...f,
+            id: savedIdByPath.get(
+              (f.id ? sentPathById.get(f.id) : undefined) ?? f.path,
+            ),
+          })),
+  };
 }
 
 /**
@@ -351,6 +385,7 @@ function UsedByList({ agents }: { agents: Agent[] }) {
 export function SkillDetailPage({ skillId }: { skillId: string }) {
   const { t } = useT("skills");
   const { t: tCommon } = useT("common");
+  const prefersReducedMotion = useReducedMotion();
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const paths = useWorkspacePaths();
@@ -358,10 +393,15 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
 
   const {
-    data: skill,
+    data: cachedSkill,
     isLoading,
     error,
   } = useQuery(skillDetailOptions(wsId, skillId));
+  // A 403 means the skill is limited to members this user is not among. A
+  // failed refetch keeps the old data, so a revoked view must not keep
+  // rendering it.
+  const isForbidden = error instanceof ApiError && error.status === 403;
+  const skill = isForbidden ? undefined : cachedSkill;
   const { data: agents = [], error: agentsError } = useQuery(
     agentListOptions(wsId),
   );
@@ -441,34 +481,38 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
    * The draft this page last handed the user, normalized by `toDraft`. Dirty
    * state is measured against THIS, never against the latest server skill.
    *
-   * INVARIANT: `seedFromSkill` is the only writer, and it always writes the
-   * same snapshot it pushes into state. `dirtySummary` is a `useMemo` keyed on
-   * those state values, so every baseline write is paired with the state
-   * change that recomputes it. Assigning this ref anywhere else breaks that
+   * INVARIANT: `seedFromSkill` is the only writer, and it always pushes a new
+   * `files` array into state with it. `dirtySummary` is a `useMemo` keyed on
+   * that state, so every baseline write is paired with the state change that
+   * recomputes it. Assigning this ref anywhere else breaks that
    * pairing and silently re-opens MUL-5645.
    */
   const baselineRef = useRef<SkillDraft | null>(null);
 
-  const seedFromSkill = useCallback((s: Skill) => {
-    const seeded = toDraft(s);
+  const seedFromSkill = useCallback((s: Skill, sent?: SkillDraft) => {
+    const baseline = toDraft(s);
+    const seeded = sent
+      ? draftAfterSave(draftRef.current, sent, baseline)
+      : baseline;
     setName(seeded.name);
     setDescription(seeded.description);
     setContent(seeded.content);
     setFiles(seeded.files);
-    baselineRef.current = seeded;
+    baselineRef.current = baseline;
   }, []);
 
   /**
    * Adopt a server version wholesale: draft, baseline, seeded key and conflict
    * flag all move together. Every path that accepts a server version goes
    * through here — first load, silent refresh, Save, Discard — so the four
-   * pieces can never drift apart.
+   * pieces can never drift apart. Save passes the draft it `sent`, so edits
+   * made while the request was in flight stay in the draft.
    */
   const adoptServerVersion = useCallback(
-    (s: Skill, resetSelection = false) => {
+    (s: Skill, resetSelection = false, sent?: SkillDraft) => {
       seededKeyRef.current = `${wsId}:${s.id}@${s.updated_at}`;
       setConflictPending(false);
-      seedFromSkill(s);
+      seedFromSkill(s, sent);
       if (resetSelection) setSelectedPath(SKILL_MD);
     },
     [wsId, seedFromSkill],
@@ -494,6 +538,13 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     // save bar is dirty-gated, so holding the conflict past that point would
     // leave the banner above stale text with no Discard left to press.
     if (sameSkill && hasLocalEdits(draftRef.current, baselineRef.current)) {
+      // A version that leaves the editable fields as the user found them
+      // (an access change, say) conflicts with nothing: move past it and
+      // keep the draft.
+      if (!hasLocalEdits(toDraft(skill), baselineRef.current)) {
+        seededKeyRef.current = `${wsId}:${skill.id}@${skill.updated_at}`;
+        return;
+      }
       setConflictPending(true);
       return;
     }
@@ -608,6 +659,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     if (!skill || !canEdit) return;
     const trimmedName = name.trim();
     const trimmedDesc = description.trim();
+    const sent = { name, description, content, files };
     setSaving(true);
     try {
       const payload: UpdateSkillRequest = {
@@ -618,7 +670,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
       };
       const updated = await api.updateSkill(skill.id, payload);
       qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
-      adoptServerVersion(updated);
+      adoptServerVersion(updated, false, sent);
       qc.invalidateQueries({
         queryKey: workspaceKeys.skills(wsId),
         exact: true,
@@ -753,7 +805,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         segments={[listSegment]}
         leaf={<Skeleton className="h-4 w-40" />}
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="flex items-center gap-3">
             <Skeleton className="size-12 rounded-xl" />
             <div className="flex-1 space-y-2">
@@ -767,6 +819,35 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
             <Skeleton className="h-4 w-3/4" />
           </div>
         </div>
+      </ObjectPage>
+    );
+  }
+
+  if (isForbidden) {
+    return (
+      <ObjectPage
+        type="skill"
+        layoutId={SKILL_DETAIL_LAYOUT_ID}
+        segments={[listSegment]}
+        leaf={
+          <span className="truncate text-muted-foreground">
+            {t(($) => $.detail.no_access.title)}
+          </span>
+        }
+      >
+        <CollectionPageState
+          icon={Lock}
+          title={t(($) => $.detail.no_access.title)}
+          description={t(($) => $.detail.no_access.hint)}
+          actions={
+            <AppLink
+              href={paths.skills()}
+              className={buttonVariants({ variant: "outline", size: "xs" })}
+            >
+              {t(($) => $.detail.not_found.back)}
+            </AppLink>
+          }
+        />
       </ObjectPage>
     );
   }
@@ -912,7 +993,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   );
 
   const overview = (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8 pb-24")}>
+    <div className={cn(OBJECT_PAGE_BODY, "pb-24")}>
       <div className="space-y-4">
         <ObjectIdentity
           media={<ObjectIconMark icon={SkillIcon} />}
@@ -1103,48 +1184,60 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
 
       {/* Dirty-only and floating, matching the skills list batch toolbar;
           anchored to the page root (relative), NOT the viewport. */}
-      {canEdit && isDirty && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-6 left-1/2 z-50 flex -translate-x-1/2 animate-in items-center gap-1 rounded-lg border bg-background px-2 py-1.5 fade-in slide-in-from-bottom-2 shadow-lg max-md:above-chat-launcher"
-        >
-          <div className="mr-1 flex items-center border-r pl-1 pr-2">
-            <span className="whitespace-nowrap text-caption text-muted-foreground">
-              {t(($) => $.detail.save_bar.changed_summary, {
-                parts: changedParts.join(" · "),
-              })}
-            </span>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={handleDiscard}
-            disabled={saving}
-          >
-            {t(($) => $.detail.save_bar.discard)}
-          </Button>
-          <Button
-            type="button"
-            size="xs"
-            onClick={handleSave}
-            disabled={saving || !name.trim()}
-          >
-            {saving ? (
-              <>
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {t(($) => $.detail.save_bar.saving)}
-              </>
-            ) : (
-              <>
-                <Save className="h-3 w-3" />
-                {t(($) => $.detail.save_bar.save)}
-              </>
-            )}
-          </Button>
-        </div>
-      )}
+      <div className="pointer-events-none absolute bottom-6 left-1/2 z-50 -translate-x-1/2 max-md:above-chat-launcher">
+        <AnimatePresence>
+          {canEdit && isDirty && (
+            <motion.div
+              key="skill-save-bar"
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
+              transition={{
+                duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast,
+                ease: UI_EASE_OUT,
+              }}
+              className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-background px-2 py-1.5 shadow-floating"
+            >
+              <div className="mr-1 flex items-center border-r pl-1 pr-2">
+                <span className="whitespace-nowrap text-caption text-muted-foreground">
+                  {t(($) => $.detail.save_bar.changed_summary, {
+                    parts: changedParts.join(" · "),
+                  })}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={handleDiscard}
+                disabled={saving}
+              >
+                {t(($) => $.detail.save_bar.discard)}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                onClick={handleSave}
+                disabled={saving || !name.trim()}
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+                    {t(($) => $.detail.save_bar.saving)}
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3 w-3" />
+                    {t(($) => $.detail.save_bar.save)}
+                  </>
+                )}
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       {/* Delete confirmation */}
       <Dialog
@@ -1187,7 +1280,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
             >
               {deleting ? (
                 <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                   {t(($) => $.detail.delete_dialog.deleting)}
                 </>
               ) : (

@@ -262,6 +262,16 @@ func (r *LarkOutcomeReplier) sendBindingPrompt(ctx context.Context, inst Install
 		}
 		return err
 	}
+	// The binding card lands in the member's private chat with the bot, so
+	// a group trigger would otherwise get no visible reply at all and the
+	// bot looks unresponsive. Point the member at their private chat
+	// without stating their binding status in front of the group; the
+	// bind link itself stays private.
+	if msg.ChatType == ChatTypeGroup {
+		if ackErr := r.sendChatNotice(ctx, inst, msg, bindingPromptSentCopy); ackErr != nil {
+			return fmt.Errorf("binding prompt sent but group notice failed: %w", ackErr)
+		}
+	}
 	return nil
 }
 
@@ -451,5 +461,6 @@ const (
 	chatStartedCopy              = "✅ 已新建 Multica 对话。你的下一条消息会进入该对话。"
 	issueUsageCopy               = "请填写任务标题，格式如下：\n\n`/issue <标题>`\n`[描述]`（可选）"
 	issueUsageWithMediaCopy      = "请添加标题，并与图片或视频一起重新发送（*图片或视频可以位于命令之前或之后*）：\n\n`/issue <标题>`\n`[描述]`（可选）"
+	bindingPromptSentCopy        = "请查看你与机器人的私聊，并按提示操作。\n完成后回到群里重新 @ 我。"
 	bindingPromptUnavailableCopy = "你还未绑定 Multica 账户，绑定卡片未能发送到你的私聊。\n请先打开机器人对话并发送一条消息，再回到群里重试；仍失败请联系管理员检查应用可用范围。"
 )

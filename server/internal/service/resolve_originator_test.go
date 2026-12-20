@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -72,9 +73,12 @@ func TestBuildRuntimeMCPOverlaySkipsBuilderWhenComposioFlagDisabled(t *testing.T
 	userBytes[15] = 1
 	var agentBytes [16]byte
 	agentBytes[15] = 2
-	got := svc.buildRuntimeMCPOverlay(context.Background(), pgtype.UUID{Bytes: userBytes, Valid: true}, db.Agent{
+	got, err := svc.buildRuntimeMCPOverlay(context.Background(), pgtype.UUID{Bytes: userBytes, Valid: true}, db.Agent{
 		ID: pgtype.UUID{Bytes: agentBytes, Valid: true},
 	})
+	if err != nil {
+		t.Fatalf("buildRuntimeMCPOverlay: %v", err)
+	}
 	if builder.calls != 0 {
 		t.Fatalf("BuildTaskOverlay calls = %d, want 0", builder.calls)
 	}
@@ -110,7 +114,7 @@ func seedOriginatorFanout(t *testing.T, pool *pgxpool.Pool) (memberCommentID, ag
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'resolve-originator-fanout@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'resolve-originator-fanout@multica.test'"))
 	})
 
 	if err := pool.QueryRow(ctx, `
@@ -122,7 +126,7 @@ func seedOriginatorFanout(t *testing.T, pool *pgxpool.Pool) (memberCommentID, ag
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(),
-			`DELETE FROM workspace WHERE id = $1`, workspaceID)
+			testutil.DeleteWorkspaceByID, workspaceID)
 	})
 
 	if _, err := pool.Exec(ctx, `
@@ -403,7 +407,7 @@ func TestEnqueueTaskForIssueStoresRuntimeMCPOverlayInQueuedRow(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userIDStr)
+		pool.Exec(context.Background(), testutil.DeleteUserByID, userIDStr)
 	})
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug)
@@ -413,7 +417,7 @@ func TestEnqueueTaskForIssueStoresRuntimeMCPOverlayInQueuedRow(t *testing.T) {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceIDStr)
+		pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceIDStr)
 	})
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role)

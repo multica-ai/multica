@@ -189,15 +189,15 @@ Les trois acceptent `--output json`. `multica environment` est la forme longue d
 Ces commandes utilisent l'identifiant de la tâche en cours : elles **ne fonctionnent que pendant l'exécution d'un agent**. Lancées dans votre propre terminal, elles échouent avec `MULTICA_DAEMON_PORT not set`. Pour démarrer ou arrêter un environnement vous-même, utilisez la barre latérale.
 </Callout>
 
-Si la commande de démarrage se termine avant d'être prête, `multica env start` échoue et affiche les dernières lignes de son journal. Si elle ne répond toujours pas après 10 minutes, la commande rend la main, l'environnement reste en **Démarrage** et la raison (par exemple « not answering at http://localhost:41000 ») est affichée avec lui.
+Si la commande de démarrage se termine avant d'être prête, `multica env start` échoue et affiche les dernières lignes de son journal. Si elle ne répond toujours pas après 10 minutes, la commande rend la main, l'environnement reste en **Démarrage** et la raison (par exemple `not answering at http://localhost:41000`) est affichée avec lui.
 
 Les environnements appartiennent à la tâche, pas à une exécution : une exécution ultérieure sur la même tâche peut lister et arrêter ce qu'une précédente a démarré. Démarrer de nouveau un nom ne réutilise l'environnement en cours que s'il tourne depuis le même checkout sur cet appareil. Une exécution avec un autre checkout démarre une seconde instance sous le même nom, sur ses propres ports : vérifiez `multica env list` avant d'en démarrer une.
 
 ## Gérer les environnements dans la barre latérale [#sidebar]
 
-Chaque environnement affiche son état, quand il a démarré ou s'est terminé, quand il expire et qui l'a démarré. **Ouvrir** ouvre son URL et **Copier l'URL** la copie. Les environnements terminés sont regroupés sous « N terminés ».
+Chaque environnement affiche son état, quand il a démarré ou s'est terminé, et qui l'a démarré. Son expiration apparaît sur la ligne à moins d'une heure, et avant cela dans l'infobulle de la ligne. **Ouvrir** ouvre son URL et **Copier l'URL** la copie. Les environnements terminés sont regroupés sous « N terminés ».
 
-- **Démarrer** : cliquez sur **+** à côté de **Environnements**. Le menu liste les environnements déclarés par la dernière exécution sur chaque appareil, et démarre celui que vous choisissez avec le code de cette exécution. Si la tâche n'a pas encore été exécutée ou si ce code a été nettoyé, il propose plutôt de le demander à un agent : l'agent prépare le code et lance `multica env start`, ou détermine comment démarrer le projet s'il ne déclare rien.
+- **Démarrer** : cliquez sur **+** à côté de **Environnements**. Le menu liste les environnements déclarés par la dernière exécution sur chaque appareil, et démarre celui que vous choisissez avec le code de cette exécution. Il propose aussi de le demander à un agent, par exemple quand ce code a été nettoyé : l'agent prépare le code et lance `multica env start`, ou détermine comment démarrer le projet s'il ne déclare rien. Tant que la tâche n'a aucun environnement, la section est masquée ; dès qu'une exécution en a déclaré un, utilisez plutôt la ligne **Ajouter …** en bas de la barre latérale, par exemple **Ajouter un environnement** ou **Ajouter un réveil ou un environnement**. Pour qu'un agent en démarre un sur une tâche dont les exécutions n'en ont déclaré aucun, mentionnez-le dans un commentaire.
 - **Arrêter, redémarrer, voir les journaux** : ouvrez le menu **Plus d'actions** de l'environnement. **Redémarrer** relit la déclaration dans le checkout ; le checkout et son `.multica/environments.toml` doivent donc encore exister. Un serveur détecté ne propose que **Arrêter**, après confirmation.
 
 Démarrer, arrêter et redémarrer demandent d'être un membre de l'espace de travail qui a accès à la tâche et peut utiliser le runtime de cet appareil (voir [Daemon et runtimes](/daemon-runtimes)). L'appareil doit être en ligne, avec une version de Multica qui prend en charge le contrôle des environnements ; sinon, les boutons indiquent ce qui manque. Lire les journaux demande seulement l'accès à la tâche.
@@ -222,7 +222,7 @@ Toute personne ayant accès à la tâche peut lire les journaux d'un environneme
 | En cours | Prêt, ou à l'écoute (pour un serveur détecté). |
 | Terminé | Ses processus se sont arrêtés d'eux-mêmes, par exemple après un plantage. Le code de sortie et les dernières lignes de sortie sont affichés. |
 | Arrêté | Arrêté par un agent, un membre ou son TTL (« Arrêté à l'expiration »). |
-| Sans réponse | L'appareil qui le fait tourner ne l'a pas signalé depuis trois minutes : le daemon s'est arrêté, ou l'appareil est en veille ou hors ligne. Il retrouve son état réel dès que le daemon se manifeste. |
+| Sans réponse | L'appareil qui le fait tourner est hors ligne, comme son runtime l'indique : le daemon s'est arrêté, ou l'appareil est en veille ou a perdu sa connexion. Il retrouve son état réel dès que le runtime est de nouveau en ligne. |
 
 Pendant que le daemon est arrêté, rien n'est supervisé ; au redémarrage, il reprend les environnements dont les processus tournent encore. Un répertoire d'exécution où tourne un environnement n'est pas supprimé par le nettoyage des espaces de travail du daemon tant que l'environnement n'est pas arrêté.
 

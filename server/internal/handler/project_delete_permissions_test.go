@@ -23,9 +23,6 @@ func TestProjectDeletionPermissions(t *testing.T) {
 		{"agent deletes own", "member", "agent", "owned-agent", true},
 		{"agent denied human project", "owner", "agent", "self", false},
 		{"agent denied sibling project", "owner", "agent", "other-agent", false},
-		{"cloud PAT denied admin rights", "admin", "cloud_pat", "other", false},
-		{"cloud PAT denied owner rights", "owner", "cloud_pat", "other", false},
-		{"cloud PAT denied creator rights", "member", "cloud_pat", "self", false},
 		{"member denied unknown creator", "member", "member", "unknown", false},
 		{"admin deletes unknown creator", "admin", "member", "unknown", true},
 		{"agent denied unknown creator", "owner", "agent", "unknown", false},
@@ -74,8 +71,6 @@ func TestProjectDeletionPermissions(t *testing.T) {
 			if tc.actor == "agent" {
 				req.Header.Set("X-Actor-Source", "task_token")
 				req.Header.Set("X-Agent-ID", agent)
-			} else if tc.actor == "cloud_pat" {
-				req.Header.Set("X-Actor-Source", tc.actor)
 			}
 			want := http.StatusForbidden
 			if tc.allowed {

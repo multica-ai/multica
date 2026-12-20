@@ -83,11 +83,13 @@ func (tx *prConditionTx) Exec(_ context.Context, sql string, args ...any) (pgcon
 }
 
 func TestWakeupConditionPREvaluation(t *testing.T) {
-	row := func(state, head, checks string) []any { return []any{int32(1), state, head, checks, head, "", "p1"} }
+	row := func(state, head, checks string) []any {
+		return []any{int32(1), state, head, checks, head, "", "p1", int64(1)}
+	}
 	// conflictRow describes a PR whose snapshot was fetched for snapshotHead
 	// while the PR's current head is "head".
 	conflictRow := func(state, snapshotHead, mergeable string) []any {
-		return []any{int32(1), state, snapshotHead, "", "head", mergeable, "p1"}
+		return []any{int32(1), state, snapshotHead, "", "head", mergeable, "p1", int64(1)}
 	}
 	for _, tc := range []struct {
 		name, event string
@@ -100,6 +102,8 @@ func TestWakeupConditionPREvaluation(t *testing.T) {
 		{"unlinked", "checks_finished", true, nil, errPRNotLinked, false},
 		{"unlinked merged", "merged", false, nil, errPRNotLinked, false},
 		{"no snapshot", "checks_finished", true, [][]any{row("open", "", "SUCCESS")}, errPRSnapshotPending, false},
+		{"checks verdict for an older head", "checks_finished", true, [][]any{{int32(1), "open", "old", "FAILURE", "head", "MERGEABLE", "p1", int64(1)}}, errPRSnapshotPending, false},
+		{"checks legacy row with empty head_sha", "checks_finished", true, [][]any{{int32(1), "open", "old", "SUCCESS", "", "MERGEABLE", "p1", int64(1)}}, nil, true},
 		{"pending", "checks_finished", true, [][]any{row("open", "head", "PENDING")}, nil, false},
 		{"no checks", "checks_finished", true, [][]any{row("open", "head", "")}, nil, false},
 		{"success", "checks_finished", true, [][]any{row("open", "head", "SUCCESS")}, nil, true},
@@ -212,7 +216,7 @@ func TestWakeupConditionPRConflictsAcrossRecompute(t *testing.T) {
 	tx := &prConditionTx{issue: w.IssueID}
 	q := db.New(tx)
 	snapshot := func(head, mergeable string) [][]any {
-		return [][]any{{int32(1), "open", head, "", head, mergeable, "p1"}}
+		return [][]any{{int32(1), "open", head, "", head, mergeable, "p1", int64(1)}}
 	}
 	for _, step := range []struct {
 		name, previous string
@@ -259,8 +263,8 @@ func TestWakeupConditionPRDiagnosticPolling(t *testing.T) {
 		want error
 	}{
 		{nil, errPRNotLinked},
-		{[][]any{{int32(1), "open", "", "", "head", "", "p1"}}, errPRSnapshotPending},
-		{[][]any{{int32(1), "open", "head", "PENDING", "head", "MERGEABLE", "p1"}}, nil},
+		{[][]any{{int32(1), "open", "", "", "head", "", "p1", int64(1)}}, errPRSnapshotPending},
+		{[][]any{{int32(1), "open", "head", "PENDING", "head", "MERGEABLE", "p1", int64(1)}}, nil},
 	} {
 		tx.prs = step.prs
 		w.LastError = tx.lastError

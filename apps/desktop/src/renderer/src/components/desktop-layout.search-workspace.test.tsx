@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { CoreProvider } from "@multica/core/platform";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useAuthStore } from "@multica/core/auth";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import { workspaceListOptions } from "@multica/core/workspace";
 import { RESOURCES } from "@multica/views/locales";
 import { useTabStore } from "@/stores/tab-store";
@@ -49,7 +48,11 @@ const issue = (key: string) => ({
 const requests: { path: string; workspace: string }[] = [];
 const inboxListeners = new Set<(payload: { slug: string; issueKey: string }) => void>();
 const held: { response: ServerResponse; payload: unknown }[] = [];
-let holdA = false;
+// Searches in synthetic-a for this exact query are held. Keyed by query, not
+// just by workspace: a search an earlier test aborted (its palette remounted on
+// a workspace switch) can still reach this in-process server seconds later,
+// once the shared event loop gets to its socket, and must not be counted here.
+let holdQuery: string | null = null;
 let baseUrl = "";
 let queryClient: QueryClient;
 const originalDesktopAPI = window.desktopAPI;
@@ -63,7 +66,7 @@ const TEST_TIMEOUT = 60_000;
 
 function payloadFor(path: string, workspace: string): unknown {
   if (path === "/api/config") {
-    return { feature_flags: { [DOCS_V1_FLAG]: true }, allow_signup: false };
+    return { feature_flags: {}, allow_signup: false };
   }
   if (path === "/api/me") return {
     id: "synthetic-user", name: "Synthetic user", email: "synthetic@example.test",
@@ -91,12 +94,14 @@ function payloadFor(path: string, workspace: string): unknown {
 }
 
 const server = createServer((request, response) => {
-  const path = new URL(request.url ?? "/", "http://fixture").pathname;
+  const url = new URL(request.url ?? "/", "http://fixture");
+  const path = url.pathname;
   const workspace = String(request.headers["x-workspace-slug"] ?? "");
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
   response.setHeader("Content-Type", "application/json");
-  if (holdA && workspace === "synthetic-a" && path.endsWith("/search")) {
+  if (holdQuery !== null && workspace === "synthetic-a" && path.endsWith("/search")
+    && url.searchParams.get("q") === holdQuery) {
     held.push({ response, payload });
     return;
   }
@@ -178,7 +183,7 @@ afterEach(() => {
   cleanup();
   useSearchStore.getState().setOpen(false);
   queryClient?.clear();
-  holdA = false;
+  holdQuery = null;
   for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));
 });
 
@@ -210,8 +215,8 @@ it("resets completed search rows through a native notification workspace switch"
 it("cancels an in-flight search when the production router switches workspace", async () => {
   await mountShell();
   await openSearch();
-  holdA = true;
-  fireEvent.change(input(), { target: { value: "alpha" } });
+  holdQuery = "alpha held";
+  fireEvent.change(input(), { target: { value: holdQuery } });
   // Issues, projects and docs: one held search request each. Docs search runs
   // on its own debounce, so waiting for only the first two raced its arrival.
   await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);

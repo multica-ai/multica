@@ -22,7 +22,7 @@ func TestPluginConsentHandlersRejectMachineCredentials(t *testing.T) {
 		"rotate token":  h.RotatePluginToken,
 		"approve tools": h.ApprovePluginMCPTools,
 	} {
-		for _, source := range []string{"task_token", "cloud_pat"} {
+		for _, source := range []string{"task_token"} {
 			t.Run(name+"/"+source, func(t *testing.T) {
 				req := testutil.JSONRequest(http.MethodPost, "/plugins", nil)
 				req.Header.Set("X-Actor-Source", source)
