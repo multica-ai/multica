@@ -496,6 +496,12 @@ deleted_draft_restores AS (
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
+deleted_wakeup_callbacks AS (
+    DELETE FROM wakeup_callback WHERE workspace_id = $1
+),
+deleted_report_backs AS (
+    DELETE FROM report_back WHERE workspace_id = $1
+),
 deleted_agent_builder_drafts AS (
     DELETE FROM agent_builder_draft WHERE workspace_id = $1
 ),
@@ -735,6 +741,9 @@ WHERE channel_media_pending_object.workspace_id = $1
 // here is still removed by this teardown rather than by the FK cascade. The
 // former single statement combined all three with OR, which cost a full scan of
 // task_token (MUL-5999); split, each path is an index scan.
+// Callback credentials of the workspace's issue and chat wakeups; no FK, so
+// matched on workspace_id like the wakeups themselves.
+// Report-backs of the workspace's issue and chat wakeups; no FK either.
 // Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 // than the session set because that column exists precisely so this statement
 // does not have to join through chat_session, which it deletes in this same CTE.

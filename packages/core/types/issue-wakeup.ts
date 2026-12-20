@@ -54,7 +54,18 @@ export type WakeupCondition =
   | { type: "issue_field"; field: "property"; property_id: string; value: unknown }
   | { type: "children_done"; stage?: number | null }
   | { type: "pull_request"; event: "checks_finished" | "merged" | "conflicts" }
-  | { type: "other_issue"; issue_id: string; state: "done" | "ended" | "in_review" | "blocked"; identifier?: string };
+  | { type: "other_issue"; issue_id: string; state: "done" | "ended" | "in_review" | "blocked"; identifier?: string }
+  /** Something outside the run (a command the daemon runs, a CI step, a hook) reports back with the rule's single-use token. */
+  | { type: "callback"; callback_id?: string; label?: string }
+  /** The agent working on another issue reports back on it (`multica report-back`). A watchdog checks on a quiet delegate every `watchdog_seconds` (-1 = off). */
+  | {
+      type: "report";
+      issue_id: string;
+      identifier?: string;
+      report_id?: string;
+      watchdog_seconds?: number;
+      activity_seconds?: number;
+    };
 
 /** One run a rule started, for its trigger history. */
 export interface WakeupRun {

@@ -2066,6 +2066,31 @@ type RemoteAppOauthClient struct {
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
 }
 
+type ReportBack struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	WaiterKind         string             `json:"waiter_kind"`
+	WakeupID           pgtype.UUID        `json:"wakeup_id"`
+	DelegateAgentID    pgtype.UUID        `json:"delegate_agent_id"`
+	Progress           []byte             `json:"progress"`
+	FinalStatus        pgtype.Text        `json:"final_status"`
+	FinalSummary       pgtype.Text        `json:"final_summary"`
+	FinalAgentID       pgtype.UUID        `json:"final_agent_id"`
+	FinalTaskID        pgtype.UUID        `json:"final_task_id"`
+	FinalAt            pgtype.Timestamptz `json:"final_at"`
+	WatchdogSeconds    pgtype.Int4        `json:"watchdog_seconds"`
+	ActivitySeconds    pgtype.Int4        `json:"activity_seconds"`
+	WatchdogAt         pgtype.Timestamptz `json:"watchdog_at"`
+	WatchdogStartedAt  pgtype.Timestamptz `json:"watchdog_started_at"`
+	WatchdogExtensions int32              `json:"watchdog_extensions"`
+	WatchdogWakes      int32              `json:"watchdog_wakes"`
+	WatchdogLog        []byte             `json:"watchdog_log"`
+	WatchdogNotice     []byte             `json:"watchdog_notice"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
 type RuntimeProfile struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -2489,6 +2514,17 @@ type VerificationCodeLockout struct {
 	ConsecutiveFailures int32              `json:"consecutive_failures"`
 	LockedUntil         pgtype.Timestamptz `json:"locked_until"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WakeupCallback struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	WakeupKind  string             `json:"wakeup_kind"`
+	WakeupID    pgtype.UUID        `json:"wakeup_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+	Outcome     []byte             `json:"outcome"`
 }
 
 type WebhookDelivery struct {

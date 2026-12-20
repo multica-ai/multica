@@ -54,6 +54,17 @@ type WakeupCondition struct {
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// callback: something outside the run reports back with the rule's
+	// single-use token. The server sets CallbackID; Label is an optional
+	// display line such as the command waited for.
+	CallbackID string `json:"callback_id,omitempty"`
+	Label      string `json:"label,omitempty"`
+	// report: the delegate of IssueID reports back by ReportID (set by the
+	// server). WatchdogSeconds and ActivitySeconds tune the stall watchdog:
+	// 0 takes the default, and a watchdog of -1 turns it off.
+	ReportID        string `json:"report_id,omitempty"`
+	WatchdogSeconds int64  `json:"watchdog_seconds,omitempty"`
+	ActivitySeconds int64  `json:"activity_seconds,omitempty"`
 }
 
 var errBadCondition = errors.New("invalid condition")
@@ -211,8 +222,23 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case callbackConditionType:
+		if c.CallbackID != "" {
+			return nil, nil, badCondition("callback_id is set by the server")
+		}
+		label, ok := normalizeCallbackLabel(c.Label)
+		if !ok {
+			return nil, nil, badCondition(fmt.Sprintf("label is limited to %d characters", callbackLabelMax))
+		}
+		out = WakeupCondition{Type: c.Type, Label: label}
+	case reportConditionType:
+		rc, err := normalizeReportCondition(ctx, tx, ws, issue.ID, reportCondition{ReportID: c.ReportID, IssueID: c.IssueID, WatchdogSeconds: c.WatchdogSeconds, ActivitySeconds: c.ActivitySeconds})
+		if err != nil {
+			return nil, nil, badCondition(strings.TrimPrefix(err.Error(), ErrReportBackInput.Error()+": "))
+		}
+		out = WakeupCondition{Type: c.Type, IssueID: rc.IssueID, Identifier: rc.Identifier, WatchdogSeconds: rc.WatchdogSeconds, ActivitySeconds: rc.ActivitySeconds}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request or other_issue")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue, callback or report")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -441,6 +467,15 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			met = status == "blocked"
 		}
 		return met, "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
+	case callbackConditionType:
+		return evaluateCallback(ctx, tx, w.WorkspaceID, w.Condition)
+	case reportConditionType:
+		var now time.Time
+		if err := tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
+			return false, "", nil, err
+		}
+		st, err := evaluateReport(ctx, tx, q, w.WorkspaceID, w.Condition, now)
+		return st.met, st.fingerprint, st.observed, err
 	}
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
 }
@@ -526,6 +561,9 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	if !hinted && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
 		return w.NextFireAt, nil
 	}
+	if isReportCondition(w.Condition) {
+		return pollReport(ctx, tx, q, w, causes, now)
+	}
 	met, fingerprint, observed, err := s.evaluateCondition(ctx, tx, q, w)
 	if err != nil && !conditionDiagnostic(err) {
 		return w.NextFireAt, err
@@ -547,6 +585,10 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 		state = ""
 	}
 	next := pgtype.Timestamptz{Time: now.Add(conditionPollInterval), Valid: true}
+	if isCallbackCondition(w.Condition) {
+		// Delivery hints the rule; there is nothing to look up in between.
+		next.Time = now.Add(callbackSafetyPoll)
+	}
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }
 
@@ -789,4 +831,42 @@ func stageNeedsPromotion(children []subIssue, stage int32) bool {
 		}
 	}
 	return false
+}
+
+// pollReport is pollCondition for a report rule. The report's own evaluation
+// says when to look next (its watchdog check, or the safety check), and
+// explains a wait in the rule's diagnostic, such as quiet watchdog
+// extensions.
+func pollReport(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, causes []string, now time.Time) (pgtype.Timestamptz, error) {
+	st, err := evaluateReport(ctx, tx, q, w.WorkspaceID, w.Condition, now)
+	if err != nil {
+		return w.NextFireAt, err
+	}
+	var lastError pgtype.Text
+	if st.note != "" {
+		lastError = pgtype.Text{String: conditionDiagnosticPrefix + st.note, Valid: true}
+	}
+	if w.LastError != lastError {
+		if err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: lastError}); err != nil {
+			return w.NextFireAt, err
+		}
+	}
+	state := ""
+	if st.met {
+		if conditionNewlyMet(w.ConditionState, st.fingerprint) {
+			if err = recordConditionMet(ctx, q, w, st.observed, causes, now); err != nil {
+				return w.NextFireAt, err
+			}
+		}
+		state = st.fingerprint
+		if st.noticeID.Valid {
+			// The input recorded in this transaction carries the watchdog
+			// notice durably until dispatch enqueues the run.
+			if err = clearReportNotice(ctx, tx, st.noticeID, st.fingerprint); err != nil {
+				return w.NextFireAt, err
+			}
+		}
+	}
+	next := pgtype.Timestamptz{Time: st.next, Valid: true}
+	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }

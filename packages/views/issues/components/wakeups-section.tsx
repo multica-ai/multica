@@ -57,6 +57,7 @@ export function conditionIcon(condition?: WakeupCondition | null) {
     case "pull_request":
       return GitPullRequest;
     case "other_issue":
+    case "report":
       return Link2;
     case "issue_field":
       return CircleDot;

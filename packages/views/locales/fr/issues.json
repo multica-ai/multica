@@ -1682,7 +1682,10 @@
       "unknown_label": "un libellé supprimé",
       "unknown_property": "une propriété supprimée",
       "checked": "cochée",
-      "unchecked": "décochée"
+      "unchecked": "décochée",
+      "callback": "Quand {{what}} rend compte",
+      "callback_default": "le travail externe",
+      "report": "Quand l'agent de {{issue}} rend compte"
     },
     "wait": {
       "reply_from": "Attend la réponse de {{name}}",
@@ -1705,7 +1708,9 @@
       "time": "{{time}} · réveille {{agent}}",
       "header": "{{agent}} : {{what}}",
       "paused": "Réveil en pause",
-      "open": "Voir les réveils"
+      "open": "Voir les réveils",
+      "callback": "En attente du retour de {{what}}",
+      "report": "En attente du retour de l'agent de {{issue}}"
     },
     "paused": {
       "max_fires": "Arrêté après {{count}} exécutions",
