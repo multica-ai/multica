@@ -1699,23 +1699,7 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := tasks[0]
-	queued := make([]QueuedChatTaskResponse, 0, len(tasks)-1)
-	for _, task := range tasks[1:] {
-		if task.Status != "queued" {
-			continue
-		}
-		item := QueuedChatTaskResponse{
-			TaskID:    uuidToString(task.ID),
-			Status:    task.Status,
-			CreatedAt: timestampToString(task.CreatedAt),
-			MessageID: uuidToString(task.MessageID),
-			Content:   task.Content,
-		}
-		if task.MessageKind == protocol.ChatMessageKindWakeup {
-			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
-		}
-		queued = append(queued, item)
-	}
+	queued := queuedChatPreviews(tasks[1:])
 
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
 		TaskID:        uuidToString(head.ID),
@@ -1746,6 +1730,29 @@ func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession,
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
 	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
+}
+
+// System kickoff prompts are never user-editable queue entries, including
+// sessions created before kickoff and regular sends shared FIFO priority.
+func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedChatTaskResponse {
+	queued := make([]QueuedChatTaskResponse, 0, len(tasks))
+	for _, task := range tasks {
+		if task.Status != "queued" || task.MessageKind == protocol.ChatMessageKindProjectKickoff {
+			continue
+		}
+		item := QueuedChatTaskResponse{
+			TaskID:    uuidToString(task.ID),
+			Status:    task.Status,
+			CreatedAt: timestampToString(task.CreatedAt),
+			MessageID: uuidToString(task.MessageID),
+			Content:   task.Content,
+		}
+		if task.MessageKind == protocol.ChatMessageKindWakeup {
+			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
+		}
+		queued = append(queued, item)
+	}
+	return queued
 }
 
 // PrioritizeQueuedChatTask moves one queued follow-up ahead of its FIFO peers.
@@ -2209,11 +2216,11 @@ type ChatMessageResponse struct {
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 	return ChatSessionResponse{
-		ID:          uuidToString(s.ID),
-		WorkspaceID: uuidToString(s.WorkspaceID),
-		AgentID:     uuidToString(s.AgentID),
-		CreatorID:   uuidToString(s.CreatorID),
-		ProjectID:   uuidToPtr(s.ProjectID),
+		ID:            uuidToString(s.ID),
+		WorkspaceID:   uuidToString(s.WorkspaceID),
+		AgentID:       uuidToString(s.AgentID),
+		CreatorID:     uuidToString(s.CreatorID),
+		ProjectID:     uuidToPtr(s.ProjectID),
 		Title:         s.Title,
 		Status:        s.Status,
 		Pinned:        s.PinnedAt.Valid,

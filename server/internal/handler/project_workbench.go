@@ -30,11 +30,11 @@ type EditProjectDescriptionRequest struct {
 
 func writeProjectDescriptionConflict(w http.ResponseWriter, expected, current int64, description string) {
 	writeJSON(w, http.StatusConflict, map[string]any{
-		"error":                        "project description revision conflict",
-		"code":                         "revision_conflict",
+		"error":                         "project description revision conflict",
+		"code":                          "revision_conflict",
 		"expected_description_revision": expected,
-		"current_description_revision": current,
-		"current_description":          description,
+		"current_description_revision":  current,
+		"current_description":           description,
 	})
 }
 
@@ -527,7 +527,9 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 		Content:       prompt,
 		MessageKind:   protocol.ChatMessageKindProjectKickoff,
 		TaskContext:   ctxJSON,
-		Priority:      1,
+		// Match direct chat priority. A message sent before claim must stay
+		// behind the opening turn just as it does after claim.
+		Priority: 2,
 	})
 	if err != nil {
 		slog.Warn("project lead kickoff skipped", "project_id", uuidToString(project.ID), "error", err)

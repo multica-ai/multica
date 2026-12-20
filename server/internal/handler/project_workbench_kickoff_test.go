@@ -40,6 +40,18 @@ func TestBuildChatLastMessageSkipsProjectKickoff(t *testing.T) {
 	}
 }
 
+func TestQueuedChatPreviewsHidesProjectKickoff(t *testing.T) {
+	rows := queuedChatPreviews([]db.ListPendingChatTasksForSessionRow{
+		{Status: "queued", MessageKind: protocol.ChatMessageKindProjectKickoff, Content: "internal opening turn"},
+		{Status: "running", Content: "claimed"},
+		{Status: "queued", MessageKind: protocol.ChatMessageKindMessage, Content: "member follow-up"},
+		{Status: "queued", MessageKind: protocol.ChatMessageKindWakeup, Content: "wakeup instruction"},
+	})
+	if len(rows) != 2 || rows[0].Content != "member follow-up" || rows[1].Content != "" {
+		t.Fatalf("unexpected queue previews: %+v", rows)
+	}
+}
+
 func TestIsProjectKickoffTask(t *testing.T) {
 	ctxJSON, _ := json.Marshal(projectKickoffTaskContext{
 		ProjectKickoff: true,
