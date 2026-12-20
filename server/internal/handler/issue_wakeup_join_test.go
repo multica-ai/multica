@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1175,6 +1176,263 @@ func TestWakeupSameTaskReclaimRestoresCheckInOfferWhenJoinedRuleDisabled(t *test
 	startRun(t, taskID)
 	if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(statusRuleID), parseUUID(taskID), agent, "checked cleanly"); err != nil {
 		t.Fatalf("check-in should succeed after reclaim dropped disabled rule: %v", err)
+	}
+}
+
+// Rolling-upgrade regression: when attempt 1 was claimed by an older server
+// binary (context has no wakeup_base_chain and wakeup_joined entries have no
+// task_id or chain), and attempt 1 fails before starting with
+// skill_bundle_unavailable under the new binary, attempt 2 must count the
+// re-reserved continuous rule B only once in wakeup_chain (under both
+// scheduler/claim orderings) so completing attempt 2 does not falsely pause B
+// as a loop, while a genuine subsequent loop is still caught.
+func TestWakeupJoinedLegacyUpgradeContinuousChainNotDuplicated(t *testing.T) {
+	ctx := context.Background()
+	claimWithJoined := func(t *testing.T, taskID string) AgentTaskResponse {
+		t.Helper()
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = clock_timestamp() WHERE id = $1`, taskID)
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := testHandler.Queries.GetAgentRuntime(ctx, task.RuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := newOwnerDaemonRequest("POST", "/claim", nil)
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityJoinedWakeupsV1)
+		resp, _, _, _, _, failure := testHandler.buildClaimedTaskResponse(req, &task, rt, uuidToString(task.RuntimeID), testWorkspaceID)
+		if failure != nil {
+			t.Fatalf("claim %s failed: %+v", taskID, failure)
+		}
+		return resp
+	}
+	stripNewJoinFieldsToSimulateMain := func(t *testing.T, taskID string) {
+		t.Helper()
+		dbfx.Exec(t, `
+			UPDATE agent_task_queue
+			SET context = jsonb_set(
+				context - 'wakeup_base_chain',
+				'{wakeup_joined}',
+				COALESCE((SELECT jsonb_agg(e - 'task_id' - 'chain') FROM jsonb_array_elements(context->'wakeup_joined') AS e), '[]'::jsonb)
+			)
+			WHERE id = $1
+		`, taskID)
+	}
+
+	for _, tickFirst := range []bool{false, true} {
+		name := "retry_claims_before_scheduler"
+		if tickFirst {
+			name = "scheduler_runs_before_retry_claims"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt := dbfx.Runtime(t, "upgrade-chain-rt-"+name, testutil.Cols{"provider": "claude"})
+			agent := dbfx.Agent(t, "upgrade-chain-agent-"+name, rt)
+			issueID := dbfx.Issue(t, "upgrade chain "+name)
+			t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
+
+			statusRuleID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+				Kind: "event", Mode: "continuous",
+				EventTypes:  []string{"issue.status_changed"},
+				Instruction: "Watch status changes",
+			})
+			contRuleID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+				Kind: "event", Mode: "continuous",
+				EventTypes:  []string{"comment.created", "task.completed"},
+				Instruction: "Upgrade continuous rule B",
+			})
+			setStatusAsRun(t, issueID, "in_progress", "", "")
+			runWakeupTick(t)
+			var attempt1 string
+			dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE context->>'wakeup_id' = $1 AND status = 'queued'`, statusRuleID).Scan(&attempt1)
+			commentOn(t, issueID, "Trigger B before upgrade", "", "")
+			runWakeupTick(t)
+
+			resp1 := claimWithJoined(t, attempt1)
+			if strings.Count(resp1.WakeupJoined, "Upgrade continuous rule B") != 1 {
+				t.Fatalf("attempt 1 missing B:\n%s", resp1.WakeupJoined)
+			}
+			// Simulate main's claim payload: no wakeup_base_chain, no entry task_id, no entry chain.
+			stripNewJoinFieldsToSimulateMain(t, attempt1)
+
+			// New binary handles pre-start failure and auto-retry.
+			_, transitioned, err := testHandler.TaskService.FailTaskWithTransition(ctx, parseUUID(attempt1), protocol.TaskFailRequest{
+				Error:         "skill bundle unavailable",
+				FailureReason: string(taskfailure.ReasonSkillBundleUnavailable),
+			})
+			if err != nil || !transitioned {
+				t.Fatalf("FailTaskWithTransition: transitioned=%t err=%v", transitioned, err)
+			}
+			var attempt2 string
+			dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE retry_of_task_id = $1`, attempt1).Scan(&attempt2)
+			if attempt2 == "" {
+				t.Fatal("expected retry attempt 2")
+			}
+
+			if tickFirst {
+				runWakeupTick(t)
+			}
+			resp2 := claimWithJoined(t, attempt2)
+			if got := strings.Count(resp2.WakeupJoined, "Upgrade continuous rule B"); got != 1 {
+				t.Fatalf("attempt 2 joined B count = %d, want 1:\n%s", got, resp2.WakeupJoined)
+			}
+
+			var ctxPayload struct {
+				Chain []string `json:"wakeup_chain"`
+			}
+			var rawCtx []byte
+			dbfx.QueryRow(t, `SELECT context FROM agent_task_queue WHERE id = $1`, attempt2).Scan(&rawCtx)
+			_ = json.Unmarshal(rawCtx, &ctxPayload)
+			bCount := 0
+			for _, id := range ctxPayload.Chain {
+				if id == contRuleID {
+					bCount++
+				}
+			}
+			if bCount != 1 {
+				t.Fatalf("attempt 2 wakeup_chain = %v (B appears %d times, want 1)", ctxPayload.Chain, bCount)
+			}
+
+			startRun(t, attempt2)
+			runWakeupTick(t)
+			out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Done on upgrade retry."})
+			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt2), out, "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			runWakeupTick(t)
+
+			var bEnabled bool
+			var bPaused pgtype.Text
+			dbfx.QueryRow(t, `SELECT enabled, paused_reason FROM issue_wakeup WHERE id = $1`, contRuleID).Scan(&bEnabled, &bPaused)
+			if !bEnabled || bPaused.String != "" {
+				t.Fatalf("B was falsely paused after upgrade retry: enabled=%t paused=%q", bEnabled, bPaused.String)
+			}
+			var followUpID string
+			dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE context->>'wakeup_id' = $1 AND status = 'queued'`, contRuleID).Scan(&followUpID)
+			if followUpID == "" {
+				t.Fatal("expected B to enqueue a normal follow-up run")
+			}
+
+			// Verify genuine cross-rule loop is still caught.
+			otherAgent := dbfx.Agent(t, "upgrade-chain-other-"+name, rt)
+			otherRuleID := createRule(t, issueID, otherAgent, pgtype.UUID{}, service.WakeupInput{
+				Kind: "event", Mode: "continuous",
+				EventTypes:  []string{"comment.created"},
+				Instruction: "Other agent watches comments",
+			})
+			_ = claimWithJoined(t, followUpID)
+			startRun(t, followUpID)
+			commentOn(t, issueID, "B follow-up comment", agent, followUpID)
+			out2, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Follow-up done."})
+			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(followUpID), out2, "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			runWakeupTick(t)
+			var otherTaskID string
+			dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE context->>'wakeup_id' = $1 AND status = 'queued'`, otherRuleID).Scan(&otherTaskID)
+			if otherTaskID == "" {
+				t.Fatal("expected otherRule to wake on B's comment")
+			}
+			_ = claimWithJoined(t, otherTaskID)
+			startRun(t, otherTaskID)
+			out3, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Other done."})
+			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(otherTaskID), out3, "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			runWakeupTick(t)
+			dbfx.QueryRow(t, `SELECT enabled, paused_reason FROM issue_wakeup WHERE id = $1`, contRuleID).Scan(&bEnabled, &bPaused)
+			if bEnabled || bPaused.String != "loop" {
+				t.Fatalf("genuine loop on B was not paused: enabled=%t paused=%q", bEnabled, bPaused.String)
+			}
+		})
+	}
+}
+
+// Nit regression: rebuilding wakeup_chain in CreateRetryTask on a pre-start
+// failure must cap the rebuilt array to the trailing 32 entries (matching
+// wakeupChainLimit), even when inherited joined entries plus base_chain exceed 32.
+func TestWakeupJoinedRetryChainRebuiltCappedAtLimit(t *testing.T) {
+	ctx := context.Background()
+	rt := dbfx.Runtime(t, "chain-cap-rt", testutil.Cols{"provider": "claude"})
+	agent := dbfx.Agent(t, "chain-cap-agent", rt)
+	issueID := dbfx.Issue(t, "chain cap retry")
+	t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
+
+	baseRuleID := createRule(t, issueID, agent, pgtype.UUID{}, service.WakeupInput{
+		Kind: "event", Mode: "continuous",
+		EventTypes:  []string{"issue.status_changed"},
+		Instruction: "Base rule",
+	})
+	attempt1 := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id":            issueID,
+		"runtime_id":          rt,
+		"status":              "running",
+		"started_at":          testutil.Raw("clock_timestamp()"),
+		"max_attempts":        4,
+		"originator_user_id":  testUserID,
+		"accountable_user_id": testUserID,
+	})
+	joined := make([]map[string]any, 0, 16)
+	fullChain := []string{baseRuleID}
+	for i := range 16 {
+		up := fmt.Sprintf("upstream-%02d", i)
+		wid := fmt.Sprintf("rule-%02d", i)
+		joined = append(joined, map[string]any{
+			"wakeup_id":       wid,
+			"wakeup_revision": 1,
+			"note":            "note",
+			"task_id":         attempt1,
+			"chain":           []string{up, wid},
+		})
+		fullChain = append(fullChain, up, wid)
+	}
+	// Total base (1) + 16*2 (32) = 33 entries; attempt 1 keeps trailing 32.
+	ctxJSON, _ := json.Marshal(map[string]any{
+		"wakeup_id":         baseRuleID,
+		"wakeup_base_chain": []string{baseRuleID},
+		"wakeup_joined":     joined,
+		"wakeup_chain":      fullChain[len(fullChain)-32:],
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET context = $2 WHERE id = $1`, attempt1, ctxJSON)
+
+	// Attempt 1 (started) fails with provider_network -> attempt 2 inherits 32.
+	_, transitioned, err := testHandler.TaskService.FailTaskWithTransition(ctx, parseUUID(attempt1), protocol.TaskFailRequest{
+		Error:         "provider network blip",
+		FailureReason: string(taskfailure.ReasonAgentProviderNetwork),
+	})
+	if err != nil || !transitioned {
+		t.Fatalf("fail attempt 1: transitioned=%t err=%v", transitioned, err)
+	}
+	var attempt2 string
+	dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE retry_of_task_id = $1`, attempt1).Scan(&attempt2)
+	chainLen := func(taskID string) int {
+		var raw []byte
+		dbfx.QueryRow(t, `SELECT context FROM agent_task_queue WHERE id = $1`, taskID).Scan(&raw)
+		var p struct {
+			Chain []string `json:"wakeup_chain"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		return len(p.Chain)
+	}
+	if n := chainLen(attempt2); n != 32 {
+		t.Fatalf("attempt 2 wakeup_chain len = %d, want 32", n)
+	}
+
+	// Attempt 2 fails BEFORE starting (skill_bundle_unavailable) -> CreateRetryTask
+	// rebuilds wakeup_chain from base_chain (1) + 16 inherited entries (32) = 33,
+	// and must cap to the trailing 32.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = clock_timestamp() WHERE id = $1`, attempt2)
+	_, transitioned, err = testHandler.TaskService.FailTaskWithTransition(ctx, parseUUID(attempt2), protocol.TaskFailRequest{
+		Error:         "skill bundle unavailable",
+		FailureReason: string(taskfailure.ReasonSkillBundleUnavailable),
+	})
+	if err != nil || !transitioned {
+		t.Fatalf("fail attempt 2: transitioned=%t err=%v", transitioned, err)
+	}
+	var attempt3 string
+	dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE retry_of_task_id = $1`, attempt2).Scan(&attempt3)
+	if n := chainLen(attempt3); n != 32 {
+		t.Fatalf("attempt 3 rebuilt wakeup_chain len = %d, want 32", n)
 	}
 }
 

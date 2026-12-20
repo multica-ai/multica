@@ -319,6 +319,25 @@ func classifyReceiptHolder(ctx context.Context, q *db.Queries, taskID pgtype.UUI
 	return state, nil
 }
 
+// removeRightmostSubsequence removes the rightmost contiguous occurrence of
+// sub from chain, returning the updated slice. Used during rolling upgrades to
+// clean up upstream IDs left behind in a legacy wakeup_chain when an unstarted
+// legacy joined entry (which had no saved chain/base_chain) is re-reserved.
+func removeRightmostSubsequence(chain, sub []string) []string {
+	if len(sub) == 0 || len(sub) > len(chain) {
+		return chain
+	}
+	for i := len(chain) - len(sub); i >= 0; i-- {
+		if slices.Equal(chain[i:i+len(sub)], sub) {
+			out := make([]string, 0, len(chain)-len(sub))
+			out = append(out, chain[:i]...)
+			out = append(out, chain[i+len(sub):]...)
+			return out
+		}
+	}
+	return chain
+}
+
 // JoinWaitingWakeups hands a run being claimed the inputs of the wakeup rules
 // that waited for it and returns the run's context as the claim should render
 // it. Call it only for a daemon that renders wakeup_joined. The inputs are
@@ -332,9 +351,10 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		return task.Context, nil
 	}
 	var stored struct {
-		Joined    []joinedWakeup `json:"wakeup_joined"`
-		Chain     []string       `json:"wakeup_chain"`
-		BaseChain *[]string      `json:"wakeup_base_chain"`
+		Joined              []joinedWakeup `json:"wakeup_joined"`
+		Chain               []string       `json:"wakeup_chain"`
+		BaseChain           *[]string      `json:"wakeup_base_chain"`
+		LegacyStrippedJoins []string       `json:"wakeup_legacy_stripped_joins"`
 	}
 	_ = json.Unmarshal(task.Context, &stored)
 	candidates, err := s.Tasks.Queries.ListWaitingWakeups(ctx, db.ListWaitingWakeupsParams{IssueID: task.IssueID, AgentID: task.AgentID})
@@ -402,6 +422,10 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	} else if len(stored.Joined) == 0 {
 		baseChain = append([]string{}, stored.Chain...)
 	}
+	legacyStripped := map[string]int{}
+	for _, id := range stored.LegacyStrippedJoins {
+		legacyStripped[id]++
+	}
 	changed := len(inherited)+len(previous) != len(stored.Joined)
 	joined := make([]joinedWakeup, 0, len(inherited)+len(rules))
 	joined = append(joined, inherited...)
@@ -434,9 +458,15 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 					joined = append(joined, prev)
 				} else {
 					changed = true
+					if !hasBaseChain {
+						legacyChain = removeRightmostSubsequence(legacyChain, []string{prev.WakeupID})
+					}
 				}
 			} else if had {
 				changed = true
+				if !hasBaseChain {
+					legacyChain = removeRightmostSubsequence(legacyChain, []string{prev.WakeupID})
+				}
 			}
 			continue
 		}
@@ -448,8 +478,23 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 			return task.Context, err
 		}
 		if entry == nil {
-			changed = changed || had
+			if had {
+				changed = true
+				if !hasBaseChain {
+					legacyChain = removeRightmostSubsequence(legacyChain, []string{prev.WakeupID})
+				}
+			}
 			continue
+		}
+		if hasBaseChain && legacyStripped[entry.WakeupID] > 0 {
+			legacyStripped[entry.WakeupID]--
+			if len(ruleChain) > 1 {
+				// CreateRetryTask already removed the rightmost rule ID itself
+				// from the legacy wakeup_chain; also remove any matching
+				// upstream prefix left behind by the old claim before re-adding
+				// the full ruleChain.
+				baseChain = removeRightmostSubsequence(baseChain, ruleChain[:len(ruleChain)-1])
+			}
 		}
 		joined = append(joined, *entry)
 		if !had || !joinedWakeupEqual(prev, *entry) {
@@ -477,6 +522,7 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 	values := map[string]json.RawMessage{}
 	_ = json.Unmarshal(task.Context, &values)
 	values["wakeup_joined"], _ = json.Marshal(joined)
+	delete(values, "wakeup_legacy_stripped_joins")
 	if hasBaseChain {
 		if baseChain == nil {
 			baseChain = []string{}
