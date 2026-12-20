@@ -744,9 +744,9 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 
 // DeleteChatSession hard-deletes a chat session owned by the caller. The
 // row lock + cancel + delete run inside a single tx so a concurrent
-// SendChatMessage cannot enqueue a task that would later be orphaned by
-// the FK ON DELETE SET NULL on agent_task_queue.chat_session_id. Cancel
-// failure aborts the delete; events fire only after commit.
+// SendChatMessage cannot enqueue a task that outlives the session as a run
+// with nowhere to deliver. Cancel failure aborts the delete; events and the
+// removal of the session's stored files follow the commit.
 func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -767,15 +767,15 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	deleted, err := deleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
-	if errors.Is(err, errChatSessionGone) {
+	deleted, err := service.DeleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		// Already gone — treat as idempotent success.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	var stepErr chatDeleteStepError
+	var stepErr service.ChatDeleteStepError
 	if errors.As(err, &stepErr) {
-		writeError(w, http.StatusInternalServerError, stepErr.msg)
+		writeError(w, http.StatusInternalServerError, stepErr.Msg)
 		return
 	}
 	if err != nil {
@@ -800,6 +800,7 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(r.Context(), deleted.CancelledAppRequests...)
 	}
+	h.deleteS3Objects(r.Context(), deleted.AttachmentURLs)
 
 	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
@@ -807,148 +808,6 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// errChatSessionGone reports that the session was already deleted.
-var errChatSessionGone = errors.New("chat session already deleted")
-
-// chatDeleteStepError names the step of deleteChatSessionRows that failed,
-// as the message DeleteChatSession answers with.
-type chatDeleteStepError struct {
-	msg string
-	err error
-}
-
-func (e chatDeleteStepError) Error() string { return e.msg + ": " + e.err.Error() }
-func (e chatDeleteStepError) Unwrap() error { return e.err }
-
-// chatSessionDeletion is what deleteChatSessionRows cancelled, for the
-// broadcasts that follow the commit.
-type chatSessionDeletion struct {
-	Cancelled            []db.AgentTaskQueue
-	ReactionTargets      map[string]*events.ChannelReactionTarget
-	CancelledAppRequests []db.AppActionRequest
-}
-
-// deleteChatSessionRows deletes a chat session and everything keyed by it in
-// the caller's transaction. It is shared by DeleteChatSession and account
-// deletion (MUL-10578), which removes the departed account's own chats.
-func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.ChatSession) (chatSessionDeletion, error) {
-	var out chatSessionDeletion
-	// FOR UPDATE on the chat_session row blocks any concurrent INSERT into
-	// agent_task_queue that references it (the FK validation needs a
-	// KEY SHARE lock). After we commit the delete, the blocked INSERT
-	// fails its FK check, so it can't land an orphaned task.
-	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return out, errChatSessionGone
-		}
-		return out, chatDeleteStepError{"failed to lock chat session", err}
-	}
-
-	// Claim, clear, prioritize, and direct send all lock the agent before task
-	// rows. Keep delete on the same agent -> task suffix after its session lock,
-	// otherwise a builder-agent delete can deadlock with a concurrent claim.
-	if _, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID); err != nil {
-		return out, chatDeleteStepError{"failed to lock chat agent", err}
-	}
-
-	if err := qtx.DeleteChatTaskSupplementsBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat supplements", err}
-	}
-	if err := qtx.DeleteChatSupplementCapabilitiesBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat supplement capabilities", err}
-	}
-	cancelled, err := qtx.CancelAgentTasksByChatSession(ctx, session.ID)
-	out.Cancelled = cancelled
-	if err != nil {
-		return out, chatDeleteStepError{"failed to cancel chat session tasks", err}
-	}
-	if err := service.SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
-		return out, chatDeleteStepError{"failed to settle terminal task state", err}
-	}
-
-	out.ReactionTargets, err = service.CaptureChannelReactionTargets(ctx, qtx, cancelled)
-	if err != nil {
-		return out, chatDeleteStepError{"failed to capture channel reaction targets", err}
-	}
-
-	// The session's runs outlive it with chat_session_id cleared, and that
-	// column is what keeps a private chat's result and error out of everyone
-	// else's task lists. Clear their content and logs while it still links;
-	// the logs in a second statement, after the run rows are locked.
-	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
-		ChatSessionID: session.ID,
-		PurgedBy:      session.CreatorID,
-	})
-	if err != nil {
-		return out, chatDeleteStepError{"failed to clear chat run content", err}
-	}
-	if len(purgedRuns) > 0 {
-		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
-			return out, chatDeleteStepError{"failed to clear chat run content", err}
-		}
-	}
-
-	// channel_chat_session_binding used to carry a chat_session FK with
-	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
-	// prune the binding here in the same tx that deletes its chat_session.
-	if err := qtx.DeleteChannelChatSessionBindingBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat session binding", err}
-	}
-	// channel_outbound_card_message is also keyed by chat_session_id with no FK
-	// and no reaper, so prune it in the same tx or a deleted chat session leaves
-	// permanent orphan card rows (#4810 follow-up).
-	if err := qtx.DeleteChannelOutboundCardMessagesBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat session outbound cards", err}
-	}
-	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
-	// pending restores are pruned here rather than by a DB cascade (#5219). The
-	// LockChatSessionForDelete above doubles as the deleter half of the
-	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
-	// chat_session lock before inserting a restore, so it cannot slip one past
-	// this sweep (see LockChatSessionForTask in chat.sql).
-	if err := qtx.DeleteChatSubmissionReceiptsBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat submission receipts", err}
-	}
-	if err := qtx.DeleteChatDraftRestoresBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat session draft restores", err}
-	}
-	if err := qtx.DeleteChatWakeupsBySession(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat session wakeups", err}
-	}
-
-	// Same no-FK chore, for the agent configuration a builder conversation was
-	// editing. A no-op for ordinary chats, which never have one.
-	if err := qtx.DeleteAgentBuilderDraft(ctx, session.ID); err != nil {
-		return out, chatDeleteStepError{"failed to delete agent builder draft", err}
-	}
-	// An app request outlives the run that made it, but not its chat:
-	// approving it later would run the call for a conversation that is gone.
-	cancelledAppRequests, err := qtx.CancelPendingAppActionRequestsForChatSession(ctx, db.CancelPendingAppActionRequestsForChatSessionParams{
-		WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
-	})
-	if err != nil {
-		return out, chatDeleteStepError{"failed to cancel chat session app requests", err}
-	}
-	out.CancelledAppRequests = cancelledAppRequests
-
-	if err := qtx.DeleteChatSession(ctx, db.DeleteChatSessionParams{
-		ID:          session.ID,
-		WorkspaceID: session.WorkspaceID,
-	}); err != nil {
-		return out, chatDeleteStepError{"failed to delete chat session", err}
-	}
-	// Only a builder session's own carrier agent goes with the session; a
-	// shared agent keeps its labels.
-	if err := qtx.DeleteBuilderAgentLabelAssignments(ctx, session.AgentID); err != nil {
-		return out, chatDeleteStepError{"failed to remove chat session agent label assignments", err}
-	}
-	if err := qtx.DeleteSystemAgentByID(ctx, session.AgentID); err != nil {
-		return out, chatDeleteStepError{"failed to clean up chat session agent", err}
-	}
-
-	return out, nil
 }
 
 // Chat Messages
@@ -1967,10 +1826,12 @@ func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID); err != nil {
+	deletedURLs, err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear queued tasks")
 		return
 	}
+	h.deleteS3Objects(r.Context(), deletedURLs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2138,6 +1999,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
+		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)
 		attachments := make([]AttachmentResponse, 0, len(cancelled.CancelledChatMessage.Attachments))
 		attachmentMode := attachmentURLModeFromRequest(r)
 		for _, a := range cancelled.CancelledChatMessage.Attachments {

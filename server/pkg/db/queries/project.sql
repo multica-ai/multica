@@ -38,20 +38,25 @@ WHERE id = $1 AND workspace_id = $2
 FOR KEY SHARE;
 
 -- name: LockProjectForDelete :one
--- Serializes project deletion with chat-session creation. The handler locks,
--- clears every soft chat reference, and deletes the project in one transaction.
+-- Serializes project deletion with every write that names the project: chat
+-- session creation, CreateIssue / UpdateIssue / CreateProjectResource (FOR KEY
+-- SHARE) and autopilot saves (LockAutopilotProject). The handler locks, clears
+-- every reference (DetachProjectReferences), and deletes the project in one
+-- transaction.
 SELECT id FROM project
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: CreateProject :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO project (
     workspace_id, title, description, icon, status,
     lead_type, lead_id, priority, start_date, due_date, workflow_id,
     creator_type, creator_id
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
-) RETURNING *;
+)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: UpdateProject :one
 UPDATE project SET
@@ -71,6 +76,21 @@ RETURNING *;
 -- name: DeleteProject :exec
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 DELETE FROM project WHERE id = $1 AND workspace_id = $2;
+
+-- name: DetachProjectReferences :exec
+-- Replaces the delete actions of the legacy foreign keys to project
+-- (MUL-11572): issues and autopilots stay, without a project; resources go.
+-- Runs after LockProjectForDelete, so no write that names the project is in
+-- flight. Each statement uses the index that leads with project_id.
+WITH detached_issues AS (
+    UPDATE issue SET project_id = NULL
+    WHERE issue.project_id = @project_id AND issue.workspace_id = @workspace_id
+), detached_autopilots AS (
+    UPDATE autopilot SET project_id = NULL
+    WHERE autopilot.project_id = @project_id AND autopilot.workspace_id = @workspace_id
+)
+DELETE FROM project_resource
+WHERE project_resource.project_id = @project_id AND project_resource.workspace_id = @workspace_id;
 
 -- name: GetProjectIssueStats :many
 -- done_count counts every terminal issue (done and closed categories) and

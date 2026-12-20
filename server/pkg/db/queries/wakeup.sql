@@ -180,6 +180,11 @@ SELECT * FROM agent_task_queue WHERE context->>'wakeup_id'= @wakeup_id::text AND
 -- COALESCE keeps the column's gen_random_uuid() default reachable, so a caller
 -- that passes no id still inserts — it just gets a random v4, exactly as before.
 -- The same pattern is used by every INSERT listed in pkg/dbid's write table.
+-- trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+-- takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+-- the comment is gone. The check reads enqueue_agent, so it runs after
+-- lock_task_owner_rows has locked the issue: a comment delete holds the issue
+-- and then the comment, and locking the comment first would deadlock with it.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
     FROM agent a
@@ -228,6 +233,14 @@ SELECT
     ),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = sqlc.narg(trigger_comment_id)
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING *;
 
 -- name: LocklessWakeup :one
@@ -327,6 +340,23 @@ UPDATE issue_wakeup_receipt SET task_id= @task_id WHERE id=ANY(@ids::uuid[]) AND
 
 -- name: ReleaseWakeupReceipts :exec
 UPDATE issue_wakeup_receipt SET task_id=NULL WHERE id=ANY(@ids::uuid[]) AND processed_at IS NULL;
+
+-- name: TaskHoldsPendingWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = @wakeup_id
+      AND revision = @revision
+      AND processed_at IS NULL
+      AND task_id = @task_id
+);
+
+-- name: TaskHasWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = @wakeup_id
+      AND revision = @revision
+      AND task_id = @task_id
+);
 
 -- name: SetClaimedTaskContext :one
 -- Only the claim being answered may change its task's context.

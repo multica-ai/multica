@@ -10,6 +10,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
+import { useHandoffExpandStore } from "@multica/core/issues/stores/handoff-expand-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
 import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import {
@@ -403,6 +404,9 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/resolved-expand-store")
   >("@multica/core/issues/stores/resolved-expand-store")),
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/handoff-expand-store")
+  >("@multica/core/issues/stores/handoff-expand-store")),
   // Real store: sub-issue display tests drive it with setState, and the
   // component reads it through the barrel — both must hit the same instance.
   ...(await vi.importActual<
@@ -498,10 +502,12 @@ vi.mock("@multica/core/issues/stores", async () => ({
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
       autoFoldLongComments: false,
+      autoFoldAgentHandoffs: true,
       toggleSticky: () => {},
       setRunningAgentReply: () => {},
       setImageLayout: () => {},
       setAutoFoldLongComments: (value: boolean) => { state.autoFoldLongComments = value; },
+      setAutoFoldAgentHandoffs: (value: boolean) => { state.autoFoldAgentHandoffs = value; },
     };
     return Object.assign(
       (selector?: any) => (selector ? selector(state) : state),
@@ -651,9 +657,10 @@ beforeEach(() => {
   // The resolved-expand store is module-global (not per-mount like the old
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
+  useHandoffExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
-  useCommentComposerStore.setState({ autoFoldLongComments: false });
+  useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });
 });
 
 // Mock modals
@@ -2260,9 +2267,13 @@ describe("IssueDetail (shared)", () => {
     mockApiObj.listTimeline.mockResolvedValue([root, answer]);
     mockApiObj.listTasksByIssue.mockResolvedValue([first, second]);
     const { container } = renderIssueDetail();
-    await screen.findByText(answer.content);
     await waitFor(() => expect(container.querySelectorAll(`[data-run-id="${second.id}"]`)).toHaveLength(1));
     expect(container.querySelector(`#comment-${root.id}`)?.querySelector(`[data-run-id="${second.id}"]`)).not.toBeNull();
+    // Intermediate agent reply triggering a downstream agent run is auto-folded by default; clicking the fold bar reveals it.
+    const foldBar = container.querySelector<HTMLButtonElement>("[data-handoff-fold-bar] button");
+    expect(foldBar).not.toBeNull();
+    fireEvent.click(foldBar!);
+    await screen.findByText(answer.content);
   });
 
   // MUL-7628: Elon was asked first but replied last; his review used to render
@@ -6074,6 +6085,379 @@ describe("IssueDetail (shared)", () => {
     });
     expect(subIssues.querySelector("number-flow-react")).toBeNull();
     expect(within(subIssues).getByText("1/2")).toBeInTheDocument();
+  });
+
+  it("auto-folds middle agent handoffs while keeping root, human mentions, and settled tail visible, and supports bar/header toggles", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const HUMAN_1 = "33333333-3333-4333-8333-333333333333";
+    const root: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "root-dispatch",
+      actor_type: "agent",
+      actor_id: AGENT_A,
+      parent_id: null,
+      content: `[@Agent 2](mention://agent/${AGENT_B}) Start Phase 1 proposal.`,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const handoff1: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "handoff-1",
+      actor_type: "agent",
+      actor_id: AGENT_B,
+      parent_id: root.id,
+      content: `PR #101 ready. [@Agent 1](mention://agent/${AGENT_A}) please review.`,
+      created_at: "2026-01-16T00:02:00Z",
+      updated_at: "2026-01-16T00:02:00Z",
+    };
+    const handoff2: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "handoff-2",
+      actor_type: "agent",
+      actor_id: AGENT_A,
+      parent_id: root.id,
+      content: `Request changes on PR #101. [@Agent 2](mention://agent/${AGENT_B}) fix edge case.`,
+      created_at: "2026-01-16T00:05:00Z",
+      updated_at: "2026-01-16T00:05:00Z",
+    };
+    const midHumanMention: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "mid-human-mention",
+      actor_type: "agent",
+      actor_id: AGENT_B,
+      parent_id: root.id,
+      content: `Need product sign-off from [@User](mention://member/${HUMAN_1}) before continuing.`,
+      created_at: "2026-01-16T00:08:00Z",
+      updated_at: "2026-01-16T00:08:00Z",
+    };
+    const handoff3: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "handoff-3",
+      actor_type: "agent",
+      actor_id: AGENT_B,
+      parent_id: root.id,
+      content: `Updated fix pushed. [@Agent 1](mention://agent/${AGENT_A}) re-review.`,
+      created_at: "2026-01-16T00:11:00Z",
+      updated_at: "2026-01-16T00:11:00Z",
+    };
+    const settledTail: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "settled-tail",
+      actor_type: "agent",
+      actor_id: AGENT_A,
+      parent_id: root.id,
+      content: `LGTM — ready for merge [@User](mention://member/${HUMAN_1}).`,
+      created_at: "2026-01-16T00:14:00Z",
+      updated_at: "2026-01-16T00:14:00Z",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([root, handoff1, handoff2, midHumanMention, handoff3, settledTail]);
+
+    const { container } = renderIssueDetail();
+    // Root, mid-turn @human anchor, and settled tail are visible by default.
+    await screen.findByText(/Start Phase 1 proposal/);
+    expect(screen.getByText(/Need product sign-off/)).toBeInTheDocument();
+    expect(screen.getByText(/LGTM — ready for merge/)).toBeInTheDocument();
+    // Intermediate agent handoffs are folded into 2 bars (split by midHumanMention).
+    expect(screen.queryByText(/PR #101 ready/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Request changes on PR #101/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Updated fix pushed/)).not.toBeInTheDocument();
+    const foldBars = container.querySelectorAll<HTMLButtonElement>("[data-handoff-fold-bar] button");
+    expect(foldBars).toHaveLength(2);
+
+    // Header toggle shows total folded handoff count (3) and expands all in one click.
+    const headerToggle = container.querySelector<HTMLButtonElement>("[data-handoff-toggle-all]");
+    expect(headerToggle).not.toBeNull();
+    expect(headerToggle!.textContent).toContain("3");
+    fireEvent.click(headerToggle!);
+
+    await screen.findByText(/PR #101 ready/);
+    expect(screen.getByText(/Request changes on PR #101/)).toBeInTheDocument();
+    expect(screen.getByText(/Updated fix pushed/)).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-handoff-collapse-bar]")).toHaveLength(2);
+
+    // Clicking header toggle again re-folds all handoffs.
+    fireEvent.click(container.querySelector<HTMLButtonElement>("[data-handoff-toggle-all]")!);
+    await waitFor(() => {
+      expect(screen.queryByText(/PR #101 ready/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Updated fix pushed/)).not.toBeInTheDocument();
+    });
+  });
+
+  it("auto-expands a folded handoff group when deep-linked via highlightCommentId", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const root: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "root-dl",
+      actor_type: "agent",
+      actor_id: AGENT_A,
+      parent_id: null,
+      content: `[@Agent 2](mention://agent/${AGENT_B}) Start work.`,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const foldedTarget: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "folded-target",
+      actor_type: "agent",
+      actor_id: AGENT_B,
+      parent_id: root.id,
+      content: `Deep linked handoff payload [@Agent 1](mention://agent/${AGENT_A}).`,
+      created_at: "2026-01-16T00:03:00Z",
+      updated_at: "2026-01-16T00:03:00Z",
+    };
+    const tail: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "tail-dl",
+      actor_type: "agent",
+      actor_id: AGENT_A,
+      parent_id: root.id,
+      content: "Final wrap-up.",
+      created_at: "2026-01-16T00:06:00Z",
+      updated_at: "2026-01-16T00:06:00Z",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([root, foldedTarget, tail]);
+
+    renderIssueDetailWithHighlight(foldedTarget.id);
+    await screen.findByText(/Deep linked handoff payload/);
+  });
+
+  it("deep-linking to the 2nd of 3 consecutive handoffs keeps one collapse bar instead of splitting the group", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const root: TimelineEntry = {
+      ...mockTimeline[0]!,
+      id: "root-three",
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const h1: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "h-1",
+      parent_id: root.id,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: "First handoff step",
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+    };
+    const h2: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "h-2",
+      parent_id: root.id,
+      actor_id: AGENT_B,
+      handoff_foldable: true,
+      content: "Second handoff target",
+      created_at: "2026-01-16T00:02:00Z",
+      updated_at: "2026-01-16T00:02:00Z",
+    };
+    const h3: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "h-3",
+      parent_id: root.id,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: "Third handoff step",
+      created_at: "2026-01-16T00:03:00Z",
+      updated_at: "2026-01-16T00:03:00Z",
+    };
+    const tail: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "h-tail",
+      parent_id: root.id,
+      actor_id: AGENT_B,
+      handoff_foldable: false,
+      content: "Final summary",
+      created_at: "2026-01-16T00:04:00Z",
+      updated_at: "2026-01-16T00:04:00Z",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([root, h1, h2, h3, tail]);
+
+    const { container } = renderIssueDetailWithHighlight(h2.id);
+    await screen.findByText(/Second handoff target/);
+    expect(screen.getByText(/First handoff step/)).toBeInTheDocument();
+    expect(screen.getByText(/Third handoff step/)).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-handoff-collapse-bar]")).toHaveLength(1);
+  });
+
+  it("keeps top-level dispatch visible when its downstream agent run is active or failed without a text reply", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const AGENT_C = "33333333-3333-4333-8333-333333333333";
+    const humanRoot: TimelineEntry = {
+      ...mockTimeline[0]!,
+      id: "top-human",
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const dispatchTop: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "top-dispatch",
+      parent_id: null,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: `[@Agent C](mention://agent/${AGENT_C}) run integration checks`,
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+    };
+    const laterReport: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "top-later-report",
+      parent_id: null,
+      actor_id: AGENT_B,
+      handoff_foldable: false,
+      content: "Independent top-level report",
+      created_at: "2026-01-16T00:02:00Z",
+      updated_at: "2026-01-16T00:02:00Z",
+    };
+    const activeRunC: AgentTask = {
+      id: "ba2e8d1c-7f9b-4e2a-9c1d-123456789ac1",
+      agent_id: AGENT_C,
+      runtime_id: "runtime-1",
+      issue_id: "issue-1",
+      status: "running",
+      priority: 0,
+      created_at: "2026-01-16T00:01:05Z",
+      started_at: "2026-01-16T00:01:06Z",
+      dispatched_at: "2026-01-16T00:01:05Z",
+      completed_at: null,
+      result: null,
+      error: null,
+      trigger_comment_id: dispatchTop.id,
+    };
+    mockApiObj.listTimeline.mockResolvedValue([humanRoot, dispatchTop, laterReport]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([activeRunC]);
+
+    const { container } = renderIssueDetail();
+    await screen.findByText(/run integration checks/);
+    await waitFor(() => {
+      expect(container.querySelector(`[data-run-id="${activeRunC.id}"]`)).not.toBeNull();
+    });
+    expect(container.querySelector("[data-top-level-handoff-fold]")).toBeNull();
+  });
+
+  it("keeps neighboring expanded handoffs open and matches exact hidden count after unpinning a middle comment", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const root: TimelineEntry = {
+      ...mockTimeline[0]!,
+      id: "root-unpin",
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const h1: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "u-1",
+      parent_id: root.id,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: "Left handoff visible",
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+    };
+    const h2Pinned: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "u-2",
+      parent_id: root.id,
+      actor_id: AGENT_B,
+      handoff_foldable: true,
+      pinned_at: "2026-01-16T00:02:00Z",
+      content: "Middle pinned handoff",
+      created_at: "2026-01-16T00:02:00Z",
+      updated_at: "2026-01-16T00:02:00Z",
+    };
+    const h3: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "u-3",
+      parent_id: root.id,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: "Right handoff visible",
+      created_at: "2026-01-16T00:03:00Z",
+      updated_at: "2026-01-16T00:03:00Z",
+    };
+    const tail: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "u-tail",
+      parent_id: root.id,
+      actor_id: AGENT_B,
+      handoff_foldable: false,
+      content: "Done",
+      created_at: "2026-01-16T00:04:00Z",
+      updated_at: "2026-01-16T00:04:00Z",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([root, h1, h2Pinned, h3, tail]);
+
+    const { container, queryClient } = renderIssueDetail();
+    await screen.findAllByText(/Middle pinned handoff/);
+    const foldBars = container.querySelectorAll<HTMLButtonElement>("[data-handoff-fold-bar] button");
+    expect(foldBars).toHaveLength(2);
+    fireEvent.click(foldBars[0]!);
+    fireEvent.click(foldBars[1]!);
+    await screen.findByText(/Left handoff visible/);
+    expect(screen.getByText(/Right handoff visible/)).toBeInTheDocument();
+
+    // Unpin middle comment: left & right must STAY expanded, only middle folds (header count === 1).
+    const updatedTimeline = [root, h1, { ...h2Pinned, pinned_at: null }, h3, tail];
+    mockApiObj.listTimeline.mockResolvedValue(updatedTimeline);
+    act(() => {
+      queryClient.setQueryData(issueKeys.timeline("issue-1"), updatedTimeline);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Middle pinned handoff/)).not.toBeInTheDocument();
+    });
+    expect(screen.getByText(/Left handoff visible/)).toBeInTheDocument();
+    expect(screen.getByText(/Right handoff visible/)).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-handoff-fold-bar]")).toHaveLength(1);
+    expect(container.querySelector("[data-handoff-toggle-all]")?.textContent).toContain("1");
+  });
+
+  it("shows top-level handoff collapse bar when expanded and expands folded handoffs inside a resolved thread from Activity", async () => {
+    const AGENT_A = "11111111-1111-4111-8111-111111111111";
+    const AGENT_B = "22222222-2222-4222-8222-222222222222";
+    const firstHuman: TimelineEntry = {
+      ...mockTimeline[0]!,
+      id: "top-first",
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+    };
+    const topHandoff: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "top-h1",
+      parent_id: null,
+      actor_id: AGENT_A,
+      handoff_foldable: true,
+      content: "Standalone top-level handoff body",
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+    };
+    const finalTop: TimelineEntry = {
+      ...mockTimeline[1]!,
+      id: "top-final",
+      parent_id: null,
+      actor_id: AGENT_B,
+      handoff_foldable: false,
+      content: "Top-level final report",
+      created_at: "2026-01-16T00:02:00Z",
+      updated_at: "2026-01-16T00:02:00Z",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([firstHuman, topHandoff, finalTop]);
+
+    const { container } = renderIssueDetail();
+    await screen.findByText(/Top-level final report/);
+    const topFold = container.querySelector<HTMLButtonElement>("[data-top-level-handoff-fold] button");
+    expect(topFold).not.toBeNull();
+    fireEvent.click(topFold!);
+
+    await screen.findByText(/Standalone top-level handoff body/);
+    const topCollapse = container.querySelector<HTMLButtonElement>("[data-top-level-handoff-collapse] button");
+    expect(topCollapse).not.toBeNull();
+    fireEvent.click(topCollapse!);
+    await waitFor(() => {
+      expect(screen.queryByText(/Standalone top-level handoff body/)).not.toBeInTheDocument();
+    });
   });
 
 });

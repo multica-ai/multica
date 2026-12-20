@@ -198,6 +198,10 @@
       "quick": "AI 代理建立",
       "manual": "手動建立",
       "unsupported": "AI 代理建立時不支援此欄位"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "預設折疊小隊內部過程評論",
+      "hint": "預設折疊任務評論區中智能體之間的內部交接評論；討論首則、提及成員、決策提問、執行中或失敗紀錄以及最終結論保持展開。"
     }
   },
   "appearance": {
@@ -215,7 +219,6 @@
       "title": "主題",
       "description": "全域的顏色、邊框、陰影和圓角。",
       "default": "預設",
-      "pop": "普普",
       "built_in": "內建",
       "installed": "已安裝",
       "remove": "移除 {{name}}",
@@ -247,8 +250,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主題商店",
+      "browse": "瀏覽主題商店...",
       "title": "主題",
-      "description": "你安裝的主題，以及社群製作的主題。",
+      "description": "你安裝的主題，以及官方與社群製作的主題。",
       "description_local": "你安裝的主題。",
       "search": "搜尋主題",
       "installed_only": "只看已安裝",
@@ -274,7 +279,7 @@
       "installed_toast": "已安裝「{{name}}」。",
       "updated": "已將「{{name}}」更新至 {{version}}。",
       "install_failed": "無法安裝「{{name}}」",
-      "warning": "主題可以改變每個頁面的樣式，包括對話框與警告。商店主題會經過自動檢查，但皆由社群製作。"
+      "warning": "主題可以改變每個頁面的樣式，包括對話框和警告。商店主題上架前都會經過自動檢查。"
     },
     "updates": {
       "title": "商店主題",

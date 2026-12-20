@@ -10,7 +10,7 @@
 -- The pair stays an ordinary pair of event rules, so capture, dispatch, runaway
 -- protection and the timeline all apply unchanged. review_watch marks the rows
 -- as platform-owned and bounds an issue to one rule of each kind. The two
--- bounding indexes are built concurrently in 871 and 872, one statement each,
+-- bounding indexes are built concurrently in 952 and 953, one statement each,
 -- because issue_wakeup is written on every card the platform watches.
 ALTER TABLE issue_wakeup
  ADD COLUMN IF NOT EXISTS review_watch text CHECK (review_watch IN ('forward','mirror'));

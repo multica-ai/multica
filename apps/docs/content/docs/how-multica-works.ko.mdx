@@ -28,10 +28,10 @@ import { RunPathDemo } from "@/components/demos/run-path-demo";
 | 에이전트 설정과 스킬 | 코드 디렉터리와 로컬 파일 |
 | 실행 상태, 기록, 결과 | 실제 파일 변경과 명령 실행 |
 
-이 경계는 Multica Cloud와 자체 호스팅 환경에서 동일합니다.
+이 경계는 Multica Cloud와 자체 호스팅 환경에서 동일합니다. 두 환경 모두 도구 입력, 출력 미리보기, 에이전트 답변에 포함된 코드가 서버의 [실행 로그](/daemon-runtimes)에 남을 수 있습니다.
 
 <Callout type="warning">
-한 가지 예외가 있습니다. 에이전트의 `custom_env`에 저장한 내용은 Multica 서버에 보관되며 실행할 때 런타임으로 전달됩니다. 컴퓨터 밖으로 나가면 안 되는 secret은 `custom_env`에 넣지 마세요.
+에이전트의 `custom_env`에 저장한 내용은 Multica 서버에 보관되며 실행할 때 런타임으로 전달됩니다. 컴퓨터 밖으로 나가면 안 되는 secret은 `custom_env`에 넣지 마세요.
 </Callout>
 
 ## 에이전트를 트리거하는 방법

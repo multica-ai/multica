@@ -14,6 +14,8 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
 
+**Se aparecer um alerta de segredo**, escolha **Ocultar** para esconder o trecho detectado ou **Não é um segredo** em caso de falso positivo. Nos espaços de trabalho com detecção de segredos, o padrão é avisar o autor e os administradores e manter o comentário visível na íntegra. Os administradores podem escolher **Ocultar automaticamente** em **Configurações → Segurança** para ocultar os trechos detectados antes de salvar. Uma chave oculta continua válida. Revogue ou substitua as chaves expostas no serviço que as emitiu.
+
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
 Em telas largas, arquivos Markdown e PDF abrem ao lado da discussão. Pressione `Esc` para voltar da tela cheia à visualização dividida. Clique em uma imagem para ampliá-la. **Responder** mostra o rascunho do comentário abaixo da imagem sem anexá-la. Pressione `Esc` para voltar à tarefa sem perder o rascunho.
@@ -26,7 +28,15 @@ Clique no ícone **Abrir log completo** no cabeçalho de um comentário do agent
 
 Comentários publicados por um cliente externo via [Multica MCP](/multica-mcp) exibem um selo `via MCP` (ou `via MCP · <client>`) na linha do tempo. Todos os leitores veem o selo e a dica de origem; o próprio autor do comentário (exceto convidados) também pode clicar nele para abrir a entrada correspondente em **Configurações → Multica MCP → Logs**.
 
-Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
+Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta visível (repasses internos de squad recolhidos omitem traços extras e aparecem como uma linha resumida expansível no índice). Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
+
+## Recolher repasses internos de squad
+
+Os repasses intermediários entre agentes ficam recolhidos em barras de resumo por padrão. A primeira discussão da tarefa e o primeiro comentário dos tópicos com respostas continuam visíveis. Isso também vale para comentários de pessoas, menções a pessoas, perguntas, comentários fixados ou resolvidos, execuções em andamento, com falha ou canceladas e respostas finais.
+
+Clique em uma barra para expandir o grupo. Na web e no Desktop, use **Mostrar processo** acima da linha do tempo para ver todos os repasses e **Recolher processo** para recolhê-los. Links diretos, citações de respostas, links de execuções e a busca na página expandem o grupo correspondente.
+
+Para mudar o padrão, abra **Configurações → Preferências → Comentários e chat → Recolher repasses internos da equipe** na web ou no Desktop. No celular, abra **More**, toque no seu perfil no topo do menu e procure **Fold internal squad handoffs** em **Preferences**. Recolher comentários não altera as [notificações da caixa de entrada](/inbox).
 
 ## Ler comentários longos
 

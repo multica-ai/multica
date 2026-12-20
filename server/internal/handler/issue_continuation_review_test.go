@@ -205,6 +205,31 @@ func (r reviewPairWorkspace) reassign(t *testing.T, issueID, assignee string) *h
 	return rec
 }
 
+func TestClosingAndReassigningKeepsContinuationWakeupsDisabled(t *testing.T) {
+	for _, status := range []string{"done", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			r := newReviewPairWorkspace(t, reviewerSetting)
+			issueID := r.createCard(t, "card about to close", r.coder)
+			if n := dbfx.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND enabled", issueID); n != 2 {
+				t.Fatalf("enabled wakeups before close = %d, want 2", n)
+			}
+
+			rec := httptest.NewRecorder()
+			req := newRequest("PATCH", "/api/issues/"+issueID, map[string]any{
+				"status": status, "assignee_type": "agent", "assignee_id": r.other,
+			})
+			req.Header.Set("X-Workspace-ID", r.workspace)
+			testHandler.UpdateIssue(rec, withURLParams(req, "id", issueID))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("close and reassign answered %d: %s", rec.Code, rec.Body.String())
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND enabled", issueID); n != 0 {
+				t.Fatalf("enabled wakeups after close = %d, want 0", n)
+			}
+		})
+	}
+}
+
 // mirrorFaultSeq keeps every fault trigger's name unique: the handler suite shares one
 // database, and a globally named trigger would leak into whichever test runs next.
 var mirrorFaultSeq atomic.Int64

@@ -47,6 +47,8 @@ The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), trig
 
 The schedule editor lets you pick the run time, repeat days, time window, and timezone, and previews the upcoming run times. One autopilot can have multiple schedules. To change, enable, or disable one trigger, click the edit button on its row under **Triggers**, or use the CLI's `autopilot trigger-update` — see [Using the CLI](/cli) for the parameters.
 
+Changing the cron expression or the effective time zone applies the new schedule only to future times. If you move a daily run from 11:00 to 09:00 at 10:00, its next scheduled run is tomorrow at 09:00. Renaming the trigger leaves catch-up unchanged. The scheduler can still retry a dispatch it already claimed.
+
 For more complex rules, edit the standard 5-field cron directly:
 
 ```text

@@ -2286,6 +2286,28 @@ func (q *Queries) CountRunsTakingComment(ctx context.Context, arg CountRunsTakin
 	return count, err
 }
 
+const countSquadsLedByAgents = `-- name: CountSquadsLedByAgents :one
+SELECT COALESCE(sum((
+    SELECT count(*) FROM squad s
+    WHERE s.workspace_id = a.workspace_id AND s.leader_id = a.id
+)), 0)::bigint AS led
+FROM agent a
+WHERE a.id = ANY($1::uuid[])
+`
+
+// Stands in for squad.leader_id's ON DELETE RESTRICT (MUL-11575): an agent a
+// squad still names as its leader is not deleted. A leader is always an agent
+// of the squad's own workspace (CreateSquad and UpdateSquad resolve it there),
+// so each agent is looked up through the squad workspace index. The lookup is
+// a subquery per agent on purpose: as a join, an array of unknown size makes
+// the generic plan hash the whole squad table.
+func (q *Queries) CountSquadsLedByAgents(ctx context.Context, agentIds []pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSquadsLedByAgents, agentIds)
+	var led int64
+	err := row.Scan(&led)
+	return led, err
+}
+
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
@@ -2294,15 +2316,16 @@ INSERT INTO agent (
     service_tier, conversation_starters,
     composio_toolkit_allowlist, permission_mode,
     custom_env_sealed, custom_args_sealed, mcp_config_sealed
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16,
     $17, COALESCE($18::jsonb, '[]'::jsonb),
     $19::text[],
-    COALESCE($20, 'private'),
+    COALESCE($20::text, 'private'),
     $21::bytea, $22::bytea, $23::bytea
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -2326,12 +2349,13 @@ type CreateAgentParams struct {
 	ServiceTier              pgtype.Text `json:"service_tier"`
 	ConversationStarters     []byte      `json:"conversation_starters"`
 	ComposioToolkitAllowlist []string    `json:"composio_toolkit_allowlist"`
-	PermissionMode           interface{} `json:"permission_mode"`
+	PermissionMode           pgtype.Text `json:"permission_mode"`
 	CustomEnvSealed          []byte      `json:"custom_env_sealed"`
 	CustomArgsSealed         []byte      `json:"custom_args_sealed"`
 	McpConfigSealed          []byte      `json:"mcp_config_sealed"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, createAgent,
 		arg.WorkspaceID,
@@ -2402,11 +2426,12 @@ INSERT INTO agent (
     workspace_id, name, description, runtime_mode, runtime_config, runtime_id,
     visibility, permission_mode, max_concurrent_tasks, owner_id, instructions,
     custom_env, custom_args, model, kind, system_key
-) VALUES (
+)
+SELECT
     $1, $2, '', $3, '{}'::jsonb, $4,
     'private', 'private', 1, $5, $6,
     '{}'::jsonb, '[]'::jsonb, $7, 'system', $8
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -2425,6 +2450,8 @@ type CreateAgentBuilderParams struct {
 // session-scoped freezes its model/runtime configuration when multiple builder
 // flows are open concurrently, while `kind = 'system'` keeps it out of normal
 // agent lists and assignment surfaces.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilderParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, createAgentBuilder,
 		arg.WorkspaceID,
@@ -2529,6 +2556,14 @@ SELECT
     $3,
     COALESCE($27::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE $5::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = $5
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -2587,6 +2622,11 @@ type CreateAgentTaskParams struct {
 // existing callers omit it and continue to insert queued tasks.
 // Lock the selected agent tuple so a rebind that commits during the owner-fence
 // wait refreshes the runtime used by INSERT. Materialize that locked route once.
+// trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+// takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+// the comment is gone. The check reads enqueue_agent, so it runs after
+// lock_task_owner_rows has locked the issue: a comment delete holds the issue
+// and then the comment, and locking the comment first would deadlock with it.
 func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createAgentTask,
 		arg.AgentID,
@@ -2735,6 +2775,14 @@ SELECT
     (SELECT i.status FROM issue i WHERE i.id = $2),
     COALESCE($24::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE $4::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = $4
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -2773,6 +2821,11 @@ type CreateDeferredChannelIssueTaskParams struct {
 // Channel /issue media resolves after issue creation. Persist the assigned
 // issue task up front for crash safety, but keep it inert until attachment
 // binding settles or the fire_at fallback is promoted by the normal sweeper.
+// trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+// takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+// the comment is gone. The check reads enqueue_agent, so it runs after
+// lock_task_owner_rows has locked the issue: a comment delete holds the issue
+// and then the comment, and locking the comment first would deadlock with it.
 func (q *Queries) CreateDeferredChannelIssueTask(ctx context.Context, arg CreateDeferredChannelIssueTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createDeferredChannelIssueTask,
 		arg.AgentID,
@@ -3160,7 +3213,194 @@ SELECT
     p.doc_id, p.doc_thread_id, p.doc_comment_id,
     CASE WHEN $2::timestamptz IS NOT NULL THEN 'deferred' ELSE 'queued' END,
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
-    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
+    p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary,
+    CASE
+        WHEN p.context IS NULL THEN NULL
+        ELSE (
+            CASE
+                WHEN p.started_at IS NULL
+                     AND jsonb_typeof(p.context->'wakeup_joined') = 'array'
+                THEN (
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                            WHERE (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                               OR (
+                                   e->>'task_id' IS NULL
+                                   AND EXISTS (
+                                       SELECT 1
+                                       FROM agent_task_queue gp
+                                       WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                         AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                         AND EXISTS (
+                                             SELECT 1
+                                             FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                             WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                               AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                         )
+                                   )
+                               )
+                        )
+                        THEN (p.context - 'wakeup_checkin') || jsonb_build_object(
+                            'wakeup_joined',
+                            (
+                                SELECT jsonb_agg(e)
+                                FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                WHERE (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                   OR (
+                                       e->>'task_id' IS NULL
+                                       AND EXISTS (
+                                           SELECT 1
+                                           FROM agent_task_queue gp
+                                           WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                             AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                             AND EXISTS (
+                                                 SELECT 1
+                                                 FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                 WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                   AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                             )
+                                       )
+                                   )
+                            )
+                        )
+                        ELSE (p.context - 'wakeup_checkin' - 'wakeup_joined')
+                    END
+                    - CASE
+                        WHEN jsonb_typeof(p.context->'wakeup_base_chain') = 'array'
+                          OR jsonb_typeof(p.context->'wakeup_chain') = 'array'
+                        THEN 'wakeup_chain'
+                        ELSE ''
+                    END
+                    || CASE
+                        WHEN jsonb_typeof(p.context->'wakeup_base_chain') = 'array'
+                        THEN COALESCE((
+                            SELECT CASE WHEN jsonb_array_length(rebuilt) > 0
+                                        THEN jsonb_build_object('wakeup_chain', rebuilt)
+                                        ELSE '{}'::jsonb END
+                            FROM (
+                                SELECT COALESCE(jsonb_agg(v ORDER BY ord1, ord2), '[]'::jsonb) AS rebuilt
+                                FROM (
+                                    SELECT ord1, ord2, v
+                                    FROM (
+                                        SELECT 0 AS ord1, b.idx::int AS ord2, b.val AS v
+                                        FROM jsonb_array_elements(p.context->'wakeup_base_chain') WITH ORDINALITY AS b(val, idx)
+                                        UNION ALL
+                                        SELECT j.e_idx::int AS ord1, c.c_idx::int AS ord2, c.c_val AS v
+                                        FROM jsonb_array_elements(p.context->'wakeup_joined') WITH ORDINALITY AS j(e, e_idx),
+                                             LATERAL jsonb_array_elements(
+                                                 CASE WHEN jsonb_typeof(j.e->'chain') = 'array' THEN j.e->'chain' ELSE '[]'::jsonb END
+                                             ) WITH ORDINALITY AS c(c_val, c_idx)
+                                        WHERE (j.e->>'task_id' IS NOT NULL AND j.e->>'task_id' <> p.id::text)
+                                           OR (
+                                               j.e->>'task_id' IS NULL
+                                               AND EXISTS (
+                                                   SELECT 1
+                                                   FROM agent_task_queue gp
+                                                   WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                     AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                     AND EXISTS (
+                                                         SELECT 1
+                                                         FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                         WHERE ge->>'wakeup_id' = j.e->>'wakeup_id'
+                                                           AND ge->>'wakeup_revision' = j.e->>'wakeup_revision'
+                                                     )
+                                               )
+                                           )
+                                    ) s
+                                    ORDER BY ord1 DESC, ord2 DESC
+                                    LIMIT 32
+                                ) capped
+                            ) t
+                        ), '{}'::jsonb)
+                        WHEN jsonb_typeof(p.context->'wakeup_chain') = 'array'
+                        THEN (
+                            COALESCE((
+                                SELECT CASE WHEN jsonb_array_length(rebuilt) > 0
+                                            THEN jsonb_build_object('wakeup_chain', rebuilt)
+                                            ELSE '{}'::jsonb END
+                                FROM (
+                                    SELECT COALESCE(jsonb_agg(val ORDER BY idx), '[]'::jsonb) AS rebuilt
+                                    FROM (
+                                        SELECT r.val, r.idx
+                                        FROM (
+                                            SELECT c.val, c.idx,
+                                                   row_number() OVER (PARTITION BY c.val #>> '{}' ORDER BY c.idx DESC) AS rn_from_right
+                                            FROM jsonb_array_elements(p.context->'wakeup_chain') WITH ORDINALITY AS c(val, idx)
+                                        ) r
+                                        LEFT JOIN (
+                                            SELECT e->>'wakeup_id' AS wid, count(*) AS cnt
+                                            FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                            WHERE e->>'wakeup_id' IS NOT NULL
+                                              AND NOT (
+                                                  (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                                  OR (
+                                                      e->>'task_id' IS NULL
+                                                      AND EXISTS (
+                                                          SELECT 1
+                                                          FROM agent_task_queue gp
+                                                          WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                            AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                            AND EXISTS (
+                                                                SELECT 1
+                                                                FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                                WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                                  AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                                            )
+                                                      )
+                                                  )
+                                              )
+                                            GROUP BY 1
+                                        ) s ON s.wid = (r.val #>> '{}')
+                                        WHERE s.cnt IS NULL OR r.rn_from_right > s.cnt
+                                        ORDER BY r.idx DESC
+                                        LIMIT 32
+                                    ) capped
+                                ) t
+                            ), '{}'::jsonb)
+                            || COALESCE((
+                                SELECT CASE WHEN jsonb_array_length(stripped_ids) > 0
+                                            THEN jsonb_build_object('wakeup_legacy_stripped_joins', stripped_ids)
+                                            ELSE '{}'::jsonb END
+                                FROM (
+                                    SELECT COALESCE(jsonb_agg(to_jsonb(e->>'wakeup_id')), '[]'::jsonb) AS stripped_ids
+                                    FROM jsonb_array_elements(p.context->'wakeup_joined') AS e
+                                    WHERE e->>'wakeup_id' IS NOT NULL
+                                      AND NOT (
+                                          (e->>'task_id' IS NOT NULL AND e->>'task_id' <> p.id::text)
+                                          OR (
+                                              e->>'task_id' IS NULL
+                                              AND EXISTS (
+                                                  SELECT 1
+                                                  FROM agent_task_queue gp
+                                                  WHERE gp.id = COALESCE(p.retry_of_task_id, p.parent_task_id)
+                                                    AND jsonb_typeof(gp.context->'wakeup_joined') = 'array'
+                                                    AND EXISTS (
+                                                        SELECT 1
+                                                        FROM jsonb_array_elements(gp.context->'wakeup_joined') AS ge
+                                                        WHERE ge->>'wakeup_id' = e->>'wakeup_id'
+                                                          AND ge->>'wakeup_revision' = e->>'wakeup_revision'
+                                                    )
+                                              )
+                                          )
+                                      )
+                                ) u
+                            ), '{}'::jsonb)
+                        )
+                        ELSE '{}'::jsonb
+                    END
+                )
+                ELSE p.context - 'wakeup_checkin'
+            END
+            || CASE
+                WHEN p.context->>'wakeup_id' IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM task_supplement s WHERE s.task_id = p.id)
+                THEN '{"wakeup_supplement_inherited":true}'::jsonb
+                ELSE '{}'::jsonb
+            END
+        )
+    END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
@@ -3188,7 +3428,16 @@ SELECT
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
-  AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  AND CASE WHEN lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+      THEN (p.trigger_comment_id IS NULL OR EXISTS (
+                SELECT 1 FROM comment WHERE comment.id = p.trigger_comment_id FOR KEY SHARE
+            ))
+       AND (p.chat_session_id IS NULL OR EXISTS (
+                SELECT 1 FROM chat_session WHERE chat_session.id = p.chat_session_id FOR KEY SHARE
+            ))
+      ELSE FALSE
+  END
+FOR KEY SHARE OF p
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
@@ -3229,6 +3478,16 @@ type CreateRetryTaskParams struct {
 // Chat retry priority keeps older input ahead of newer turns. A non-NULL fire_at
 // defers dispatch until promotion. max_attempts optionally persists the effective
 // ceiling; it does not re-enable tasks whose retry budget was disabled.
+//
+// The copied trigger_comment_id and chat_session_id have no foreign keys to
+// lean on (MUL-11572): the retry takes FOR KEY SHARE on each, as the keys did,
+// after the owner rows (the CASE fixes that order; a comment delete holds the
+// issue before the comment), and is not written once either is gone. Their
+// deletes clear these columns on the parent, so that only happens in a race.
+// parent_task_id has none either (MUL-11575): FOR KEY SHARE OF p locks the
+// parent after those checks, as every task delete locks the owner rows before
+// the task, and a parent deleted meanwhile (a committed purge page, which does
+// not lock the owner) yields no row.
 func (q *Queries) CreateRetryTask(ctx context.Context, arg CreateRetryTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createRetryTask,
 		arg.ID,
@@ -3316,11 +3575,12 @@ INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode, runtime_config,
     runtime_id, model, visibility, permission_mode, max_concurrent_tasks,
     owner_id, instructions, custom_env, custom_args, kind, system_key
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, '{}'::jsonb,
     $6, $7, $8, $9, $10,
     $11, '', '{}'::jsonb, '[]'::jsonb, 'user', $12
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -3351,6 +3611,8 @@ type CreateSystemUserAgentParams struct {
 // unique index — migration 172's index keys on (workspace_id, owner_id,
 // runtime_id, system_key), so two different owners or runtimes are distinct
 // tuples and would both insert.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSystemUserAgent(ctx context.Context, arg CreateSystemUserAgentParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, createSystemUserAgent,
 		arg.WorkspaceID,
@@ -3405,16 +3667,31 @@ func (q *Queries) CreateSystemUserAgent(ctx context.Context, arg CreateSystemUse
 	return i, err
 }
 
-const deleteSystemAgentByID = `-- name: DeleteSystemAgentByID :exec
-DELETE FROM agent
-WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
+const deleteSystemAgents = `-- name: DeleteSystemAgents :exec
+WITH doomed AS MATERIALIZED (
+    SELECT id FROM agent WHERE id = ANY($1::uuid[]) AND kind = 'system'
+),
+deleted_agent_skills AS (
+    DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_daemon_connections AS (
+    DELETE FROM daemon_connection WHERE agent_id IN (SELECT id FROM doomed)
+),
+deleted_task_tokens AS (
+    DELETE FROM task_token WHERE agent_id IN (SELECT id FROM doomed)
+)
+DELETE FROM agent WHERE id IN (SELECT id FROM doomed)
 `
 
-// Builder sessions own their hidden execution agent. Deleting the session
-// removes that carrier and its task rows; the kind guard prevents this cleanup
-// path from ever deleting a user-authored agent.
-func (q *Queries) DeleteSystemAgentByID(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSystemAgentByID, id)
+// Deletes system agents with the rows that name them directly; the caller has
+// already deleted their chat sessions and tasks (deleteSystemAgents). These
+// were the agent_skill, daemon_connection and task_token foreign keys' ON
+// DELETE CASCADE (MUL-11575). task_token is also swept by task_id with the
+// tasks; this arm catches a token whose task belongs elsewhere. Every arm uses
+// the index that leads with agent_id. The kind guard keeps a user agent and its
+// rows out of this statement whatever the caller passes.
+func (q *Queries) DeleteSystemAgents(ctx context.Context, agentIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSystemAgents, agentIds)
 	return err
 }
 
@@ -3438,6 +3715,19 @@ func (q *Queries) DeleteUnstartedQuickCreateRetryTask(ctx context.Context, taskI
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const detachTasksFromComments = `-- name: DetachTasksFromComments :exec
+UPDATE agent_task_queue SET trigger_comment_id = NULL
+WHERE trigger_comment_id = ANY($1::uuid[])
+`
+
+// Replaces the ON DELETE SET NULL of agent_task_queue.trigger_comment_id for
+// the comments a delete removed (MUL-11572): their runs outlive them as
+// history. Runs after CancelAgentTasksByTriggerComment, which reads the column.
+func (q *Queries) DetachTasksFromComments(ctx context.Context, commentIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, detachTasksFromComments, commentIds)
+	return err
 }
 
 const expireStaleQueuedTasks = `-- name: ExpireStaleQueuedTasks :many
@@ -7798,6 +8088,23 @@ func (q *Queries) ListWorkspaceWorkingAgents(ctx context.Context, arg ListWorksp
 	return items, nil
 }
 
+const lockAgentBuilderCarrierForDelete = `-- name: LockAgentBuilderCarrierForDelete :one
+SELECT id FROM agent
+WHERE id = $1 AND kind = 'system' AND system_key LIKE 'agent_builder:%'
+FOR UPDATE
+`
+
+// Builder sessions own their hidden execution agent. Deleting the session
+// removes that carrier with everything keyed by it (deleteSystemAgents); the
+// kind guard prevents this cleanup path from ever deleting a user-authored
+// agent. No row means the session's agent is not a carrier.
+func (q *Queries) LockAgentBuilderCarrierForDelete(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAgentBuilderCarrierForDelete, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const lockAgentForAutopilotAssignment = `-- name: LockAgentForAutopilotAssignment :one
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
@@ -8294,7 +8601,10 @@ SET coalesced_comment_ids = (
     trigger_evidence_ref_id = $10::uuid,
     runtime_mcp_overlay = $11,
     runtime_connected_apps = $12
-WHERE id = (
+WHERE EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = $1::uuid FOR KEY SHARE
+)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $13
       AND t.agent_id = $14
@@ -8386,6 +8696,8 @@ type MergeCommentIntoPendingTaskParams struct {
 // dispatched/running). The caller must NOT blindly enqueue a fresh task in that
 // case — a dispatched sibling would trip the unique index — it defers to
 // completion reconciliation unless no active task exists at all.
+// The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+// SHARE, as the key did, and merge nothing once it is gone.
 func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeCommentIntoPendingTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, mergeCommentIntoPendingTask,
 		arg.NewTriggerCommentID,
@@ -8486,7 +8798,8 @@ SET coalesced_comment_ids = (
     ),
     trigger_comment_id = $1::uuid,
     trigger_summary = $2
-WHERE id = (
+WHERE EXISTS (SELECT 1 FROM comment WHERE comment.id = $1::uuid FOR KEY SHARE)
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $3
       AND t.agent_id = $4
@@ -8516,6 +8829,8 @@ type MergeDelegatedFailureCommentIntoPendingTaskParams struct {
 // the trigger and the prior trigger joins the coalesced plan. This preserves the
 // claim/prompt invariant that trigger_comment_id names the newest comment while
 // retaining the pending task's original human authority and connected apps.
+// The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+// SHARE, as the key did, and merge nothing once it is gone.
 func (q *Queries) MergeDelegatedFailureCommentIntoPendingTask(ctx context.Context, arg MergeDelegatedFailureCommentIntoPendingTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, mergeDelegatedFailureCommentIntoPendingTask,
 		arg.CommentID,
@@ -8652,7 +8967,10 @@ SET coalesced_comment_ids = CASE
         WHEN $1::uuid IS NULL THEN runtime_connected_apps
         ELSE $12
     END
-WHERE id = (
+WHERE ($1::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment WHERE comment.id = $1::uuid FOR KEY SHARE
+))
+  AND id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL
       AND t.issue_id = $13::uuid
@@ -8693,6 +9011,8 @@ type MergeReassignedCommentsIntoQueuedTaskParams struct {
 // index is respected without dropping comments. For direct-assign tasks (when
 // new_trigger_comment_id is NULL) it preserves the existing queued task's
 // trigger while still returning it as the coalesced target.
+// The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
+// SHARE, as the key did, and merge nothing once it is gone.
 func (q *Queries) MergeReassignedCommentsIntoQueuedTask(ctx context.Context, arg MergeReassignedCommentsIntoQueuedTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, mergeReassignedCommentsIntoQueuedTask,
 		arg.NewTriggerCommentID,
@@ -9239,7 +9559,7 @@ type RebindAgentBuilderRuntimeParams struct {
 // UPDATE is the only thing that actually moves subsequent replies; the live-draft
 // picker alone never did. model is reset wholesale because model ids are
 // per-runtime — the new runtime resolves its own default instead of inheriting an
-// id it may not serve. The kind/system_key guard mirrors DeleteSystemAgentByID so
+// id it may not serve. The kind/system_key guard mirrors LockAgentBuilderCarrierForDelete so
 // this path can never touch a user-authored agent.
 //
 // Callers MUST hold LockChatSessionForRuntimeBind on the owning chat_session for

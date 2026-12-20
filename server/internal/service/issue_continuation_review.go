@@ -155,6 +155,12 @@ func mirrorReviewInstruction(reviewerName string) string {
 // schedule — the caller that gets an error is the one that has to report it.
 func (s *IssueWakeupService) ArmContinuationReview(ctx context.Context, q *db.Queries, in ContinuationReviewArmInput) (bool, error) {
 	issue := in.Issue
+	// A status write can close and reassign an issue in the same transaction.
+	// Keep the wakeups stopped when the resulting status is terminal.
+	active, err := wakeupIssueActive(ctx, q, issue)
+	if err != nil || !active {
+		return false, err
+	}
 	ws, err := q.GetWorkspace(ctx, issue.WorkspaceID)
 	if err != nil {
 		return false, err

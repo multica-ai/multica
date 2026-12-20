@@ -2204,7 +2204,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The issue was deleted, possibly while this waited for its row lock.
+		// The issue was deleted, possibly while this waited for its row lock,
+		// or the comment replied to was (CreateComment then writes nothing).
+		if parentID.Valid {
+			if _, getErr := h.Queries.GetComment(r.Context(), parentID); errors.Is(getErr, pgx.ErrNoRows) {
+				if _, issueErr := h.Queries.GetIssue(r.Context(), issue.ID); issueErr == nil {
+					writeError(w, http.StatusBadRequest, "invalid parent comment")
+					return
+				}
+			}
+		}
 		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
@@ -4463,7 +4472,9 @@ var errTaskSupplementInFlight = errors.New("additional message is still being de
 // replies becomes a tombstone — content, attachments, reactions and resolution
 // cleared, row kept — so each reply stays attached to its direct parent. A
 // comment without replies is removed, along with every tombstone ancestor
-// that is left without replies. Nothing here relies on the parent_id cascade.
+// that is left without replies. Nothing here relies on a foreign key action
+// (MUL-11572): the removed comments' attachments, reactions and task
+// references are cleared explicitly.
 //
 // Returns pgx.ErrNoRows when the comment is already gone or already deleted.
 // commentDeleteGuard runs inside the delete transaction right after the
@@ -4533,17 +4544,14 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	if err != nil {
 		return out, err
 	}
-	out.AttachmentURLs, err = qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
-		CommentID:   target.ID,
-		WorkspaceID: target.WorkspaceID,
-	})
+
+	// The target's files and reactions go whether it is removed or
+	// tombstoned (no foreign key cascades them any more, MUL-11572). Delete
+	// them before the row: while the keys remain, deleting the row first would
+	// cascade the files away before their URLs are read. The target is locked,
+	// so nothing can add one.
+	out.AttachmentURLs, err = deleteCommentChildren(ctx, qtx, target.WorkspaceID, []pgtype.UUID{target.ID})
 	if err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
-		CommentID:   target.ID,
-		WorkspaceID: target.WorkspaceID,
-	}); err != nil {
 		return out, err
 	}
 
@@ -4589,6 +4597,23 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		}
 	}
 
+	// A pruned tombstone has no files or reactions left: its own delete
+	// cleared them, and withLiveCommentLock keeps new ones off it. Clear them
+	// anyway, as its foreign keys did.
+	if len(out.RemovedIDs) > 1 {
+		urls, err := deleteCommentChildren(ctx, qtx, target.WorkspaceID, out.RemovedIDs[1:])
+		if err != nil {
+			return out, err
+		}
+		out.AttachmentURLs = append(out.AttachmentURLs, urls...)
+	}
+	// Runs that named a removed comment as their trigger stay as history.
+	if len(out.RemovedIDs) > 0 {
+		if err := qtx.DetachTasksFromComments(ctx, out.RemovedIDs); err != nil {
+			return out, err
+		}
+	}
+
 	// Deleting an agent question's accepted answer opens the question again,
 	// in this transaction: the answer's run is cancelled with it, and a
 	// question left closed would have nothing acting on it (MUL-7067).
@@ -4625,6 +4650,25 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 	return out, nil
+}
+
+// deleteCommentChildren deletes the files and reactions of comments the caller
+// has locked, returning the files' storage URLs for cleanup after commit.
+func deleteCommentChildren(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID, commentIDs []pgtype.UUID) ([]string, error) {
+	urls, err := qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	}); err != nil {
+		return nil, err
+	}
+	return urls, nil
 }
 
 // retriggerCancelledTaskSurvivors repairs the surviving inputs from a

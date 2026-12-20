@@ -403,7 +403,12 @@ func (q *Queries) LockCommentDeliverySource(ctx context.Context, arg LockComment
 
 const releaseCommentDeliveryObligation = `-- name: ReleaseCommentDeliveryObligation :exec
 UPDATE comment_delivery_obligation
-SET lease_until = '-infinity'
+SET lease_until = '-infinity',
+    next_attempt_at = CASE
+        WHEN next_attempt_at = lease_until
+        THEN now() + LEAST(GREATEST(now() - created_at, interval '30 seconds'), interval '5 minutes')
+        ELSE next_attempt_at
+    END
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
   AND comment_revision = $4 AND lease_until = $5
 `
@@ -416,6 +421,12 @@ type ReleaseCommentDeliveryObligationParams struct {
 	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
 }
 
+// Input that is still pending after an attempt usually waits on an active
+// task, which WakeCommentDeliveryObligations reports when it ends. Until then
+// the next check backs off with the input's age: 30 seconds while it is new,
+// doubling to at most five minutes. A claim sets next_attempt_at equal to
+// lease_until, so a differing value is a wakeup that arrived during this
+// attempt and is kept.
 func (q *Queries) ReleaseCommentDeliveryObligation(ctx context.Context, arg ReleaseCommentDeliveryObligationParams) error {
 	_, err := q.db.Exec(ctx, releaseCommentDeliveryObligation,
 		arg.WorkspaceID,
@@ -595,4 +606,25 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		&i.LeaseUntil,
 	)
 	return i, err
+}
+
+const wakeCommentDeliveryObligations = `-- name: WakeCommentDeliveryObligations :exec
+UPDATE comment_delivery_obligation o
+SET next_attempt_at = now()
+FROM issue i
+WHERE i.id = $1 AND o.workspace_id = i.workspace_id AND o.issue_id = i.id
+  AND o.agent_id = $2 AND o.next_attempt_at > now()
+`
+
+type WakeCommentDeliveryObligationsParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// A task of this agent on this issue reached a terminal state. Input waiting
+// for it becomes due now instead of at the end of its backoff. This runs after
+// the task's transaction commits and locks only these rows.
+func (q *Queries) WakeCommentDeliveryObligations(ctx context.Context, arg WakeCommentDeliveryObligationsParams) error {
+	_, err := q.db.Exec(ctx, wakeCommentDeliveryObligations, arg.IssueID, arg.AgentID)
+	return err
 }

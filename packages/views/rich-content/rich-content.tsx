@@ -20,9 +20,10 @@
  *
  *   density — CSS only. Never switches parser, plugins, components map or the
  *             semantic DOM; `compact` and `document` produce the same blocks.
- *   phase   — lifecycle only. Does NOT decide whether a fence upgrades; that is
- *             the fence's real closed state (see streaming-fence.ts), so a
- *             settled-but-malformed fence still renders as source.
+ *   phase   — streaming lifecycle. Closed rich fences always render as live
+ *             previews; open rich fences render in the quiet generating
+ *             DynamicBlock frame while `streaming` and fall back to source
+ *             once `settled` (see streaming-fence.ts).
  */
 
 import { createContext, isValidElement, memo, useContext, useMemo, useRef, type ReactElement } from "react";
@@ -72,14 +73,19 @@ import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
 import { Attachment as AttachmentRenderer } from "../editor/attachment";
-import { computeClosedFences, type ClosedFence } from "./streaming-fence";
+import {
+  computeFences,
+  trimTrailingPendingFenceOpener,
+  type FenceInfo,
+} from "./streaming-fence";
 import { remarkRepairCjkStrongTrailingWhitespace } from "./cjk-emphasis";
 import {
   CodeBlockShell,
   RichFenceBlock,
   StaticCodeBody,
+  extractFenceLanguage,
   isRichFenceLanguage,
-  shouldUpgradeFence,
+  resolveRichFenceMode,
 } from "./rich-code-block";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
@@ -105,16 +111,30 @@ export type RichContentPhase = "streaming" | "settled";
 // every highlighted <code>'s innerHTML and collapses an active text selection
 // inside a code block (MUL-3621).
 
-const ClosedFenceContext = createContext<ReadonlyMap<number, ClosedFence>>(
-  new Map<number, ClosedFence>(),
-);
+interface FenceGateContextValue {
+  fences: ReadonlyMap<number, FenceInfo>;
+  phase: RichContentPhase;
+}
 
-/** The closed fence at this source offset, or undefined while it is still open. */
-function useClosedFence(offset: number | undefined): ClosedFence | undefined {
-  const closed = useContext(ClosedFenceContext);
+const EMPTY_FENCE_GATE: FenceGateContextValue = {
+  fences: new Map<number, FenceInfo>(),
+  phase: "settled",
+};
+
+const FenceGateContext = createContext<FenceGateContextValue>(EMPTY_FENCE_GATE);
+
+/** The fence state at this source offset plus the surrounding streaming phase. */
+function useFenceGate(offset: number | undefined): {
+  fence: FenceInfo | undefined;
+  phase: RichContentPhase;
+} {
+  const { fences, phase } = useContext(FenceGateContext);
   // An offset-less node cannot be matched to a source fence; refusing to
   // upgrade is the safe direction (source instead of a possibly partial block).
-  return offset == null ? undefined : closed.get(offset);
+  return {
+    fence: offset == null ? undefined : fences.get(offset),
+    phase,
+  };
 }
 
 // Mention / link renderers
@@ -382,6 +402,13 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
   return position != null && position.start.line !== position.end.line;
 }
 
+/** Normalize a react-markdown `<code>` child into plain text (`undefined` → `""`). */
+function codeChildrenToText(children: ReactNode): string {
+  if (children == null || typeof children === "boolean") return "";
+  if (Array.isArray(children)) return children.map(codeChildrenToText).join("");
+  return String(children);
+}
+
 /**
  * `code` renderer. Returns the rich leaf directly for an upgraded fence and
  * relies on the `pre` renderer below to unwrap it — react-markdown otherwise
@@ -389,22 +416,22 @@ function isMultiLineNode(node: ExtraProps["node"]): boolean {
  * diagram or preview iframe.
  */
 function RichCode({ className, children, node, ...props }: RichCodeProps) {
-  const language = /language-(\w+)/.exec(className || "")?.[1];
-  const isBlock = isMultiLineNode(node);
-  const fence = useClosedFence(nodeStartOffset(node));
+  const language = extractFenceLanguage(className);
+  const { fence, phase } = useFenceGate(nodeStartOffset(node));
+  // CommonMark `code` nodes exist in `fences` even for an empty just-opened
+  // fence (` ```html\n `), whereas inline code never enters `fences`.
+  const isBlock = isMultiLineNode(node) || fence != null;
+  const mode = isBlock ? resolveRichFenceMode(language, fence, phase) : "code";
 
-  if (isBlock && shouldUpgradeFence(language, fence != null)) {
-    // isRichFenceLanguage is re-checked for the type narrow; shouldUpgradeFence
-    // already required it.
-    if (isRichFenceLanguage(language)) {
-      return (
-        <RichFenceBlock
-          language={language}
-          body={String(children).replace(/\n$/, "")}
-          title={fence?.title}
-        />
-      );
-    }
+  if (mode !== "code" && isRichFenceLanguage(language)) {
+    return (
+      <RichFenceBlock
+        language={language}
+        body={codeChildrenToText(children).replace(/\n$/, "")}
+        title={fence?.title}
+        generating={mode === "generating"}
+      />
+    );
   }
 
   if (!isBlock && !language) {
@@ -412,7 +439,7 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return <code {...props}>{children}</code>;
   }
 
-  return <StaticCodeBody language={language} body={String(children)} />;
+  return <StaticCodeBody language={language} body={codeChildrenToText(children)} />;
 }
 
 /**
@@ -427,8 +454,7 @@ function readFencedCodeChild(children: ReactNode): {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
-    // Whole class token only: `language-htmlbars` must not read as `html`.
-    language: /(?:^|\s)language-(\w+)(?:\s|$)/.exec(child.props.className ?? "")?.[1],
+    language: extractFenceLanguage(child.props.className),
     offset: nodeStartOffset(child.props.node),
   };
 }
@@ -442,12 +468,13 @@ function readFencedCodeChild(children: ReactNode): {
  */
 function RichPre({ children }: RichPreProps) {
   const { language, offset } = readFencedCodeChild(children);
-  const isFenceClosed = useClosedFence(offset) != null;
+  const { fence, phase } = useFenceGate(offset);
 
-  // Upgraded fences escape the <pre><code> envelope entirely. An OPEN
-  // mermaid/html fence deliberately falls through to the normal code shell, so
-  // a half-streamed diagram reads as ordinary source with copy chrome.
-  if (shouldUpgradeFence(language, isFenceClosed)) {
+  // Closed rich fences and still-streaming open rich fences both escape the
+  // <pre><code> envelope to render inside the shared DynamicBlock frame.
+  // Ordinary languages and settled-but-unclosed fences fall through to the
+  // normal code shell.
+  if (resolveRichFenceMode(language, fence, phase) !== "code") {
     return <>{children}</>;
   }
 
@@ -677,23 +704,30 @@ const REHYPE_PLUGINS = [
  */
 interface RenderedMarkdown {
   processed: string;
-  closedFences: ReturnType<typeof computeClosedFences>;
+  fences: ReturnType<typeof computeFences>;
   element: ReactElement;
 }
 
 const RENDERED_MARKDOWN_LIMIT = 150;
 const renderedMarkdown = new Map<string, RenderedMarkdown>();
 
-function renderMarkdown(content: string, cdnDomain: string): RenderedMarkdown {
+function renderMarkdown(
+  content: string,
+  cdnDomain: string,
+  streaming = false,
+): RenderedMarkdown {
+  const visibleContent = streaming
+    ? trimTrailingPendingFenceOpener(content)
+    : content;
   const processed = highlightToHtml(
-    preprocessMarkdown(content, { cdnDomain, autolinkIssueIdentifiers: true }),
+    preprocessMarkdown(visibleContent, { cdnDomain, autolinkIssueIdentifiers: true }),
   );
   return {
     processed,
     // Derived from the SAME string handed to ReactMarkdown, so offsets line up
     // with the hast node positions the `code`/`pre` renderers observe. Computing
     // it from the raw pre-preprocess text would mis-match every rewritten node.
-    closedFences: computeClosedFences(processed),
+    fences: computeFences(processed),
     // react-markdown's synchronous renderer is a plain function of its options.
     element: ReactMarkdown({
       children: processed,
@@ -809,11 +843,15 @@ function MarkdownContent(props: RichContentProps) {
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
 
   const settled = phase === "settled";
-  const { processed, closedFences, element } = useMemo(
-    () => (settled ? cachedRenderMarkdown : renderMarkdown)(content, cdnDomain),
+  const { processed, fences, element } = useMemo(
+    () =>
+      settled
+        ? cachedRenderMarkdown(content, cdnDomain)
+        : renderMarkdown(content, cdnDomain, true),
     [content, cdnDomain, settled],
   );
   const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
+  const fenceGate = useMemo<FenceGateContextValue>(() => ({ fences, phase }), [fences, phase]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
@@ -827,13 +865,13 @@ function MarkdownContent(props: RichContentProps) {
   // code block (MUL-3621). A stable element reference lets React bail out.
   const markdown = useMemo(
     () => (
-      <ClosedFenceContext.Provider value={closedFences}>
+      <FenceGateContext.Provider value={fenceGate}>
         <RichTableSourceContext.Provider value={tableSource}>
           {element}
         </RichTableSourceContext.Provider>
-      </ClosedFenceContext.Provider>
+      </FenceGateContext.Provider>
     ),
-    [element, closedFences, tableSource],
+    [element, fenceGate, tableSource],
   );
 
   return (

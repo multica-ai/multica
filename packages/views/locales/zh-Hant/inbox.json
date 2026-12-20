@@ -225,8 +225,8 @@
     "tomorrow": "明天",
     "next_week": "下週",
     "next_month": "一個月後",
-    "input_placeholder": "試試 16:00、2 天後、5 週後...",
-    "input_invalid": "請輸入一年內的時間或時長。",
+    "input_placeholder": "試試 monday、週五下午3點、2天後...",
+    "input_invalid": "無法識別該時間，試試 monday、週五下午3點或 2天後。",
     "pick_time": "自訂...",
     "picker_title": "將通知延後到",
     "previous_month_button": "上個月",
@@ -249,7 +249,11 @@
     "view_empty": "沒有延後的項目",
     "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。",
     "cancel": "取消延後",
-    "toast_cancelled": "已取消延後"
+    "toast_cancelled": "已取消延後",
+    "input_past": "時間已過，請輸入未來的時間。",
+    "input_too_far": "超過一年上限，請選擇一年內的時間。",
+    "disambiguate_tomorrow_monday": "明天（下週一）",
+    "disambiguate_following_monday": "下下週一"
   },
   "auto_archive_prompt": {
     "title": "處理完的通知，可以自動歸檔",

@@ -80,7 +80,7 @@ Handle notifications by the IDs the list shows:
 multica inbox read <id>...                      # unread <id>... reverses it
 multica inbox read --issue MUL-123              # every notification on one issue
 multica inbox archive <id>...                   # unarchive <id>... restores
-multica inbox snooze <id>... --until tomorrow            # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
+multica inbox snooze <id>... --until "monday 9am"        # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, "fri 3pm", "dec 25"; unsnooze <id>... ends it
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 
@@ -128,7 +128,7 @@ Snooze takes an issue out of your inbox until a time you pick, then brings it ba
 
 Pick **An hour from now** or **In 3 hours**, or choose a local date and time. Morning, tomorrow, next Monday and a month from now default to 9:00 AM. This evening is 6:00 PM. The menu hides past and duplicate times. On Sundays, **Next week** skips the Monday already offered as **Tomorrow**. If next month is shorter, the monthly option uses its last day.
 
-You can also type `4 pm`, `2 days` or `in 5 weeks` and press Enter to accept the preview. A clock time means its next occurrence. Days and weeks keep the current local time. For an exact date within a year, choose **Custom...**, select the date and time, then click **Apply**. Two months appear side by side on wider screens.
+You can also type natural language such as `monday`, `fri 3pm`, `next monday`, `dec 25`, `4 pm`, `2 days`, or `in 5 weeks` and press Enter to accept the preview. Bare dates and weekdays default to 9:00 AM local time, and a bare clock time means its next occurrence. Day and week durations keep the current local time during the day and snap to 9:00 AM when set late at night (22:00–6:00). For an exact date within a year, choose **Custom...**, select the date and time, then click **Apply**. Two months appear side by side on wider screens.
 
 Press `Z` to undo. Rescheduled reminders return to their previous time. Undoing a new standalone reminder removes it without adding it to your inbox.
 

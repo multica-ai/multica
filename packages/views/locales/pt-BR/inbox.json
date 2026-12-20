@@ -230,8 +230,8 @@
     "tomorrow": "Amanhã",
     "next_week": "Próxima semana",
     "next_month": "Em um mês",
-    "input_placeholder": "Experimente 16:00, 2d, 5w...",
-    "input_invalid": "Informe um horário ou prazo de até um ano.",
+    "input_placeholder": "Experimente monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Horário não reconhecido. Tente monday, fri 3pm, 2d ou dec 25.",
     "pick_time": "Personalizar...",
     "picker_title": "Adiar notificação até",
     "previous_month_button": "Mês anterior",
@@ -255,7 +255,11 @@
     "view_empty": "Nada adiado",
     "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar.",
     "cancel": "Cancelar adiamento",
-    "toast_cancelled": "Adiamento cancelado"
+    "toast_cancelled": "Adiamento cancelado",
+    "input_past": "Este horário já passou. Informe um horário futuro.",
+    "input_too_far": "Excede o limite de 1 ano. Informe uma data dentro de um ano.",
+    "disambiguate_tomorrow_monday": "Amanhã (início da próxima semana)",
+    "disambiguate_following_monday": "Segunda-feira seguinte"
   },
   "auto_archive_prompt": {
     "title": "Arquive notificações assim que cuidar delas",
