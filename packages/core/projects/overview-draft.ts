@@ -77,7 +77,11 @@ export function createOverviewDraft(qc: QueryClient, wsId: string, id: string) {
     const { status } = draft.getState();
     const current = qc.getQueryData<Project>(key) ?? project;
     draft.setState({ text });
-    if (status === "conflict" || status === "error" || saving) return;
+    if (status === "conflict" || status === "error") return;
+    if (saving) {
+      previousBase = base;
+      return;
+    }
     // The editor can skip a remote update while typing. Its actual base,
     // rather than the last props rendered during the debounce, authorizes a save.
     const latest = (current.description ?? "").trim();
@@ -103,6 +107,9 @@ export function createOverviewDraft(qc: QueryClient, wsId: string, id: string) {
     },
     retry(text: string, comparedRevision?: number) {
       if (comparedRevision !== undefined) revision = comparedRevision;
+      // The editor can still be typing against the comparison draft when
+      // Save flushes newer text. Only our acknowledged revision may reuse it.
+      previousBase = draft.getState().text ?? undefined;
       draft.setState({ text });
       return save();
     },

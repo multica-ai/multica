@@ -80,6 +80,27 @@ describe("Project overview writer", () => {
     expect(draft.getState()).toMatchObject({ status: "idle", acknowledged: 4 });
   });
 
+  it("accepts debounced typing started during 'save mine' but still detects the next remote edit", async () => {
+    const { draft, initial, edit, update, current, push, retry } = setup();
+    push(project(2, "theirs"));
+    edit("mine", "base", initial);
+    expect(draft.getState().status).toBe("conflict");
+    update.mockResolvedValueOnce(project(3, "mine + flushed"))
+      .mockResolvedValueOnce(project(4, "mine + typing"));
+    // Clicking Save flushes a pending change. A keystroke during that PUT
+    // still has the comparison draft as its base when its debounce fires.
+    await retry("mine + flushed", 2);
+    edit("mine + typing", "mine", current()!);
+    expect(update).toHaveBeenLastCalledWith("p", {
+      description: "mine + typing", expected_description_revision: 3,
+    });
+    await vi.waitFor(() => expect(draft.getState().status).toBe("idle"));
+    push(project(5, "another edit"));
+    edit("still typing", "mine", current()!);
+    expect(draft.getState()).toMatchObject({ text: "still typing", status: "conflict" });
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
   it("retains unsaved text after a network failure and retries with its original revision", async () => {
     const { draft, initial, edit, update, retry } = setup();
     update.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(project(2, "revised"));
