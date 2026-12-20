@@ -16,6 +16,7 @@ import {
 import { nextContentWidth, useAppearanceStore } from "@multica/core/appearance";
 import { useChatStore } from "@multica/core/chat";
 import type { CommandBarContext } from "@multica/core/command-bar";
+import { useConfigStore } from "@multica/core/config";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
@@ -46,6 +47,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const cyclePageWidthShortcut = useShortcut("cyclePageWidth");
   const markAllRead = useMarkAllInboxRead();
   const archiveAllRead = useArchiveAllReadInbox();
+  const themeStoreEnabled = useConfigStore((s) => s.themeStoreEnabled);
   // A guest (MUL-9420) creates nothing and never chats with agents.
   const guest = useIsGuest(useCurrentWorkspace()?.id);
 
@@ -141,9 +143,20 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         id: "theme",
         label: t(($) => $.commands.change_theme),
         icon: Palette,
-        keywords: ["theme", "appearance", "dark", "light", "system", "mode", "color", "colour", "主题", "深色", "浅色", "配色"],
+        keywords: ["theme", "appearance", "dark", "light", "system", "mode", "color", "colour", "store", "主题", "深色", "浅色", "配色", "商店"],
         page: { type: "theme" },
       },
+      ...(themeStoreEnabled
+        ? [
+            {
+              id: "theme-store",
+              label: t(($) => $.theme.browse_store),
+              icon: Palette,
+              keywords: ["theme store", "store", "themes", "appearance", "install", "主题商店", "商店", "主题", "安装"],
+              run: () => useModalStore.getState().open("theme-store"),
+            },
+          ]
+        : []),
       {
         id: "cycle-page-width",
         label: t(($) => $.commands.cycle_page_width),
@@ -186,6 +199,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     t,
     tInbox,
     tSettings,
+    themeStoreEnabled,
     toggleChatShortcut,
   ]);
 }

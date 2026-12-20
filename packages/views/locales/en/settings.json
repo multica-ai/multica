@@ -220,7 +220,6 @@
       "title": "Theme",
       "description": "Colors, borders, shadows and corners across the app.",
       "default": "Default",
-      "pop": "Pop",
       "built_in": "Built in",
       "installed": "Installed",
       "remove": "Remove {{name}}",
@@ -254,8 +253,10 @@
     },
     "store": {
       "manage": "Manage",
+      "open": "Theme store",
+      "browse": "Browse theme store...",
       "title": "Themes",
-      "description": "The themes you installed, and themes made by the community.",
+      "description": "The themes you installed, plus official and community themes.",
       "description_local": "The themes you installed.",
       "search": "Search themes",
       "installed_only": "Show installed only",
@@ -283,7 +284,7 @@
       "installed_toast": "Installed “{{name}}”.",
       "updated": "Updated “{{name}}” to {{version}}.",
       "install_failed": "Couldn't install “{{name}}”",
-      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically, but they are made by the community."
+      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically before listing."
     },
     "updates": {
       "title": "Store themes",

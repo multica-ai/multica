@@ -118,7 +118,8 @@
   "theme": {
     "light": "Light",
     "dark": "Dark",
-    "system": "System"
+    "system": "System",
+    "browse_store": "Browse theme store..."
   },
   "toast": {
     "link_copied": "Link copied",

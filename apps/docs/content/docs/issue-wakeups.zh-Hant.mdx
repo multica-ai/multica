@@ -75,7 +75,7 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 ## 喚醒之後 [#after-wake]
 
 - AI 代理在任務上開始一次普通執行，讀取任務、評論和喚醒指令，結束時發一條評論。評論帶有"由喚醒觸發"標籤和觸發條件，[執行日誌](/tasks)裡也能看到觸發來源。
-- 定期檢查沒發現需要回復的事，AI 代理可以**靜默檢查**後結束：不發評論，只在任務時間線和這條喚醒的觸發記錄裡留一條說明。連續幾次靜默檢查在時間線裡合併成一條。
+- 定期檢查或持續監聽原始事件的規則沒發現需要回復的事，AI 代理可以**靜默檢查**後結束：不發評論，只在任務時間線和這條喚醒的觸發記錄裡留一條說明。連續幾次靜默檢查在時間線裡合併成一條。一次性規則、平台條件規則、系統規則、逾時提醒以及併入了其他喚醒的執行仍須發表評論。
 - AI 代理自己發的評論、自己對任務的修改，不會喚醒它自己。
 - 同一個 AI 代理在這條任務上已經有一次執行在等待開始，新的喚醒會併入那次執行，不再另起一次。
 
@@ -173,7 +173,7 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 | `multica issue wakeup disable <任務> <喚醒 ID>` | 關閉，撤回還沒開始的執行 |
 | `multica issue wakeup trigger <任務> <喚醒 ID>` | 立即喚醒一次 |
 | `multica issue wakeup delete <任務> <喚醒 ID>` | 刪除規則，撤回還沒開始的執行 |
-| `multica issue wakeup checkin <任務> <喚醒 ID> --note "..."` | 定期檢查沒發現需要回復的事時靜默結束，只能由這條規則開始的執行呼叫 |
+| `multica issue wakeup checkin <任務> <喚醒 ID> --note "..."` | 定期檢查或持續原始事件喚醒沒發現需要回復的事時靜默結束，只能由這條規則開始的、非逾時且未併入其他喚醒的執行呼叫 |
 
 `list`、`get` 和 `runs` 加 `--output table` 輸出表格。其他命令見[使用 CLI](/cli)。
 

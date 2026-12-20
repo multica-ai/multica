@@ -77,6 +77,7 @@ import {
   canonicalAnswerText,
   extractCopyText,
   liftLatestNarration,
+  resolveSettledAnswer,
   splitTimeline,
 } from "../lib/copy-text";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
@@ -865,6 +866,7 @@ function AssistantMessage({
           phase={phase}
           isStreaming={!message}
           settledContent={canonicalAnswer}
+          hasQuickActions={(message?.quick_actions?.length ?? 0) > 0}
           sourceId={sourceId}
         />
       )}
@@ -1411,6 +1413,7 @@ function TimelineView({
   attachments,
   phase = "settled",
   settledContent,
+  hasQuickActions = false,
   sourceId,
 }: {
   items: ChatTimelineItem[];
@@ -1418,11 +1421,15 @@ function TimelineView({
   attachments?: import("@multica/core/types").Attachment[];
   phase?: "streaming" | "settled";
   settledContent?: string;
+  hasQuickActions?: boolean;
   sourceId?: string;
 }) {
   if (phase === "settled" && settledContent !== undefined) {
     const { preface, middle } = splitTimeline(items);
     const processItems = [...preface, ...middle];
+    const { answer, stoppedNotice } = resolveSettledAnswer(settledContent, items, {
+      hasQuickActions,
+    });
     return (
       <>
         {processItems.length > 0 && (
@@ -1437,13 +1444,16 @@ function TimelineView({
         )}
         <div key="answer" data-comment-content={sourceId}>
           <RichContent
-            content={settledContent}
+            content={answer}
             attachments={attachments}
             density="compact"
             phase="settled"
             className="leading-relaxed"
           />
         </div>
+        {stoppedNotice && (
+          <div className="text-caption text-muted-foreground">{stoppedNotice}</div>
+        )}
       </>
     );
   }
@@ -1462,6 +1472,11 @@ function TimelineView({
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
 
+  // Preface, fold, and lifted narration all precede a later non-text step by
+  // construction (`splitTimeline`), so they are already complete even while
+  // the run itself is live — passing `settled` guarantees an unclosed fence
+  // inside an earlier step never stays stuck in a generating spinner. Only the
+  // trailing `final` region is actively receiving streamed tokens.
   return (
     <>
       {preface.length > 0 && (
@@ -1470,7 +1485,7 @@ function TimelineView({
           content={preface.map((t) => t.content ?? "").join("")}
           attachments={attachments}
           density="compact"
-          phase={phase}
+          phase="settled"
           className="leading-relaxed"
         />
       )}
@@ -1480,7 +1495,7 @@ function TimelineView({
           items={fold}
           isStreaming={!!isStreaming}
           attachments={attachments}
-          phase={phase}
+          phase="settled"
         />
       )}
       {narration.length > 0 && (
@@ -1489,7 +1504,7 @@ function TimelineView({
           content={narration.map((t) => t.content ?? "").join("")}
           attachments={attachments}
           density="compact"
-          phase={phase}
+          phase="settled"
           className="leading-relaxed"
         />
       )}

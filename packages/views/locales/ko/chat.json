@@ -46,7 +46,14 @@
     "change_project_context": "프로젝트 컨텍스트 변경",
     "remove_project_context": "프로젝트 컨텍스트 제거",
     "no_projects": "아직 프로젝트가 없습니다",
-    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다"
+    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다",
+    "queue_send_tooltip": "대기열에 추가",
+    "run_mode_aria": "실행 중 전송 모드",
+    "run_mode_steer": "끼어들기",
+    "run_mode_steer_desc": "현재 단계가 끝난 뒤 읽히며 원래 작업을 계속 진행합니다.",
+    "run_mode_queue": "대기열",
+    "run_mode_queue_reason_skill": "명시적 스킬이 포함된 메시지는 현재 실행이 끝난 뒤 새 턴으로 실행됩니다.",
+    "run_mode_queue_reason_unsupported": "이 실행은 끼어들기를 지원하지 않아 완료 후 시작됩니다."
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
