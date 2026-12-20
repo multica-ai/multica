@@ -167,6 +167,8 @@
     "copy_source": "소스 복사",
     "show_all": "모두 보기",
     "rendering": "렌더링 중...",
+    "generating_html": "HTML 미리보기 생성 중...",
+    "generating_mermaid": "Mermaid 다이어그램 생성 중...",
     "error_html": "미리보기에서 스크립트 오류가 발생했습니다",
     "error_mermaid": "이 다이어그램을 그릴 수 없습니다",
     "error_at_line": "{{message}} ({{line}}행)",
