@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Loader2, Sparkles, Square } from "@multica/ui/icons";
+import { ArrowUp, Loader2, MoreHorizontal, Sparkles, Square } from "@multica/ui/icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
@@ -34,10 +39,13 @@ function projectTagline(project: Project): string {
   if (!desc) {
     return "Discuss goals, break work into issues, and review automatic progress updates here.";
   }
+  const titleLower = project.title.trim().toLowerCase();
   const firstLine = desc
     .split("\n")
-    .map((line) => line.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").trim())
-    .find((line) => line.length > 0);
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .map((line) => line.replace(/^[-*]\s*/, "").trim())
+    .find((line) => line.length > 0 && line.toLowerCase() !== titleLower);
   if (!firstLine) {
     return "Discuss goals, break work into issues, and review automatic progress updates here.";
   }
@@ -206,7 +214,22 @@ export function ProjectWorkbenchChat({
             disabled={swappingLead || isArchived}
             variant="swap"
           />
-          {menu}
+          {menu && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="Project actions"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none"
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                }
+              />
+              <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </header>
 
