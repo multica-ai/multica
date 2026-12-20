@@ -296,18 +296,6 @@ export function advanceCommentRevision(
   );
 }
 
-export function removeTimelineEntry(
-  qc: QueryClient,
-  wsId: string,
-  issueId: string,
-  predicate: TimelinePredicate,
-) {
-  qc.setQueryData<TimelineEntry[]>(
-    issueKeys.timeline(wsId, issueId),
-    (old) => (old ? old.filter((e) => !predicate(e)) : old),
-  );
-}
-
 /**
  * Remove a deleted comment and every cached descendant reply (reply-to-reply
  * chains included). Mirrors web's `comment:deleted` handler in

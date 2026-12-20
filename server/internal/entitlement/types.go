@@ -22,6 +22,18 @@ const (
 	// GateDashboardHistoryDays caps how many calendar days back the workspace
 	// dashboard can read. Limit is a day count with no period.
 	GateDashboardHistoryDays GateName = "dashboard_history_days"
+	// GateAppToolCalls caps the app tool calls a workspace sends to the
+	// provider in a period. Like autopilot_runs it is a budget with a
+	// Cloud-defined period that resets.
+	GateAppToolCalls GateName = "app_tool_calls"
+	// GateGuestCount caps a workspace's guests (MUL-10513). Like members it
+	// has no period. It is named apart from FeatureGuests, which decides
+	// whether the plan offers guests at all; this gate decides how many.
+	GateGuestCount GateName = "guest_count"
+	// GateAPIRequests is the hourly request limit for each person's personal
+	// access tokens in a workspace (MUL-11336). It is a rate, not a budget: a
+	// limit and no period.
+	GateAPIRequests GateName = "api_requests"
 )
 
 // MaxDashboardHistoryDays is the largest dashboard_history_days limit Cloud
@@ -30,7 +42,7 @@ const MaxDashboardHistoryDays = 365
 
 func (n GateName) valid() bool {
 	switch n {
-	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays:
+	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount, GateAPIRequests:
 		return true
 	default:
 		return false
@@ -156,6 +168,14 @@ const (
 	// app that has none, giving an agent a team-account app or a higher level
 	// on one, and custom team rules.
 	FeatureTeamAppAccounts FeatureName = "team_app_accounts"
+	// FeatureSkillAccessMembers covers limiting who may view a skill to
+	// specific members: creating a skill that way, switching a skill to it,
+	// and adding someone to the list.
+	FeatureSkillAccessMembers FeatureName = "skill_access_members"
+	// FeatureSecretScanning covers comment secret scanning (MUL-10283):
+	// scanning new/edited comments and enabling auto-redact mode. Existing
+	// findings stay readable and can always be redacted or dismissed.
+	FeatureSecretScanning FeatureName = "secret_scanning"
 )
 
 // Features lists every paid feature this consumer understands.
@@ -166,12 +186,15 @@ func Features() []FeatureName {
 		FeatureAgentInvocationMembers,
 		FeatureRuntimeMemberSharing,
 		FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers,
+		FeatureSecretScanning,
 	}
 }
 
 func (n FeatureName) Valid() bool {
 	switch n {
-	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts:
+	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts,
+		FeatureSkillAccessMembers, FeatureSecretScanning:
 		return true
 	default:
 		return false

@@ -8,8 +8,13 @@ import nextConfig from "./next.config.mjs";
 import { config, markdownRewritePath, proxy } from "./proxy";
 
 describe("docs locale proxy matcher", () => {
-  it.each(["/docs/icon.svg", "/docs/icon.svg?icon.1234.svg"])(
-    "serves the favicon without a locale rewrite at %s",
+  it.each([
+    "/docs/icon.svg",
+    "/docs/icon.svg?icon.1234.svg",
+    "/docs/videos/demos/assign-light.mp4",
+    "/docs/videos/demos/assign-light.jpg",
+  ])(
+    "serves static assets without a locale rewrite at %s",
     (url) => {
       expect(unstable_doesMiddlewareMatch({ config, nextConfig, url })).toBe(false);
     },
@@ -20,6 +25,7 @@ describe("docs locale proxy matcher", () => {
     "/docs/agents",
     "/docs/zh",
     "/docs/fr/agents",
+    "/docs/pt-BR/agents",
     "/docs/llms.txt",
     "/docs/llms-full.txt",
     "/docs/agents.md",
@@ -36,6 +42,7 @@ describe("markdownRewritePath", () => {
     ["/index.md", "/docs/en/llms.mdx"],
     ["/zh/agents.md", "/docs/zh/llms.mdx/agents"],
     ["/zh-Hant/index.md", "/docs/zh-Hant/llms.mdx"],
+    ["/pt-BR/agents.md", "/docs/pt-BR/llms.mdx/agents"],
   ])("serves %s as Markdown", (pathname, target) => {
     expect(markdownRewritePath(pathname, false)).toBe(target);
   });

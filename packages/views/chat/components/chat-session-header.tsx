@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, ArchiveRestore, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -34,6 +34,9 @@ import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { ChatPreviewDockContext } from "../../editor/preview-dock";
+import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
@@ -82,6 +85,16 @@ export function ChatSessionHeader({
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
+
+  useEffect(() => {
+    clearPendingBlurCommit();
+    isComposingRef.current = false;
+    commitAfterCompositionRef.current = false;
+    setEditing(false);
+    setConfirmDelete(false);
+    setDraft(session.title ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
+  }, [session.id]);
 
   useEffect(() => {
     if (editing) {
@@ -279,6 +292,7 @@ export function ChatSessionHeader({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <ChatSidebarToggle />
           </div>
         }
       />
@@ -301,5 +315,31 @@ export function ChatSessionHeader({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function ChatSidebarToggle() {
+  const dock = use(ChatPreviewDockContext);
+  return dock && (dock.active || dock.hasDetails) ? (
+    <SidebarButton collapsed={dock.collapsed} onToggle={dock.toggle} />
+  ) : null;
+}
+
+function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { t } = useT("issues");
+  const ref = useRef<HTMLButtonElement>(null);
+  useRightSidebarShortcut(ref, onToggle);
+  return (
+    <IconButton
+      ref={ref}
+      label={t(($) => $.detail.sidebar_tooltip)}
+      shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+      tooltipSide="bottom"
+      variant={collapsed ? "ghost" : "secondary"}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+    >
+      <PanelRight />
+    </IconButton>
   );
 }

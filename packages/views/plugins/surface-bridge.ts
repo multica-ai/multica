@@ -37,8 +37,22 @@ const ALLOWED_PATHS: RegExp[] = [
 
 const MAX_RESIZE_PX = 4000;
 
+/**
+ * The path reaches fetch as part of a URL, and the URL parser normalizes it
+ * first: `\` becomes `/`, `.` / `..` / `%2e` segments are resolved, `?` and `#`
+ * end the path. The allowlist only holds for the path that is actually sent,
+ * so a path the parser would change is refused rather than matched.
+ */
+function isCanonicalPath(path: string): boolean {
+  try {
+    return new URL(path, "https://plugin-bridge.invalid").pathname === path;
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedPath(path: string): boolean {
-  return ALLOWED_PATHS.some((pattern) => pattern.test(path));
+  return isCanonicalPath(path) && ALLOWED_PATHS.some((pattern) => pattern.test(path));
 }
 
 const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH", "PUT", "DELETE"]);

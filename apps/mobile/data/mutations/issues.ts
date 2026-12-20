@@ -37,10 +37,7 @@ import { inboxKeys } from "@/data/queries/inbox";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
-import {
-  commentContentFromTimeline,
-  shouldAcceptServerRevision,
-} from "@/data/revision";
+import { shouldAcceptServerRevision } from "@/data/revision";
 import {
   advanceCommentRevision,
   invalidateIssueOwnerProjections,
@@ -239,76 +236,6 @@ export function useToggleCommentReaction(issueId: string) {
           issueId,
           vars.commentId,
           reaction.comment_revision,
-        );
-      }
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(wsId, issueId) });
-    },
-  });
-}
-
-/**
- * Edit an existing comment. Replaces `content` (and optionally
- * `attachment_ids`) on the server and patches the matching TimelineEntry
- * in the timeline cache. Mirrors web `useEditComment` semantics.
- *
- * Server returns the full updated Comment; we map it into the timeline's
- * TimelineEntry shape (`type: "comment"`, the rest of Comment fields flat).
- */
-export function useEditComment(issueId: string) {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-
-  return useMutation({
-    mutationFn: ({
-      commentId,
-      content,
-      attachmentIds,
-    }: {
-      commentId: string;
-      content: string;
-      attachmentIds?: string[];
-    }) => {
-      const timeline = qc.getQueryData<TimelineEntry[]>(
-        issueKeys.timeline(wsId, issueId),
-      );
-      return api.updateComment(
-        commentId,
-        content,
-        attachmentIds,
-        commentContentFromTimeline(timeline, commentId),
-      );
-    },
-    onMutate: async ({ commentId, content }) => {
-      const key = issueKeys.timeline(wsId, issueId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<TimelineEntry[]>(key);
-      qc.setQueryData<TimelineEntry[]>(key, (old) =>
-        old?.map((entry) =>
-          entry.type === "comment" && entry.id === commentId
-            ? {
-                ...entry,
-                content,
-                updated_at: new Date().toISOString(),
-              }
-            : entry,
-        ),
-      );
-      return { prev, key };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev !== undefined && ctx.key) {
-        qc.setQueryData(ctx.key, ctx.prev);
-      }
-    },
-    onSuccess: (comment) => {
-      if (wsId) {
-        replaceCommentTimelineEntry(
-          qc,
-          wsId,
-          issueId,
-          commentToTimelineEntry(comment),
         );
       }
     },
@@ -546,6 +473,8 @@ export function useUpdateIssue(issueId: string) {
           description_base: _descriptionBase,
           title_base: _titleBase,
           expected_revision: _expectedRevision,
+          blocked_by: _blockedBy,
+          remove_blocked_by: _removeBlockedBy,
           ...optimisticPatch
         } = patch;
         qc.setQueryData<Issue>(key, {

@@ -25,6 +25,7 @@ catalog:
   '@types/react-dom': ^19.2.0
   '@typescript/native': npm:typescript@7.0.2
   '@vitejs/plugin-react': ^6.0.1
+  chrono-node: ^2.10.3
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1
   cmdk: ^1.1.1

@@ -498,3 +498,251 @@ describe("paste-as-file", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 });
+
+describe("multi-file uploads and post-insert selection", () => {
+  const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  function makePluginEditor(
+    handler: (file: File, uploadId: string) => Promise<UploadResult | null>,
+    content = "",
+  ) {
+    const onUploadFileRef = { current: handler };
+    const element = document.createElement("div");
+    document.body.appendChild(element);
+    const editor = new Editor({
+      element,
+      content,
+      extensions: [
+        StarterKit,
+        ImageExtension,
+        FileCardExtension,
+        Markdown.configure({ indentation: { style: "space", size: 3 } }),
+        createFileUploadExtension(
+          onUploadFileRef as React.RefObject<
+            ((file: File, uploadId: string) => Promise<UploadResult | null>) | undefined
+          >,
+        ),
+      ],
+    });
+    editors.push(editor);
+    return editor;
+  }
+
+  function makeSequentialUploader() {
+    let seq = 0;
+    return vi.fn(async (file: File) => {
+      const id = ++seq;
+      const url = `/api/attachments/att-${id}/download`;
+      return makeUpload({
+        id: `att-${id}`,
+        link: url,
+        markdownLink: url,
+        filename: file.name,
+        content_type: file.type || "application/octet-stream",
+      });
+    });
+  }
+
+  function pasteFiles(editor: Editor, files: File[]) {
+    const event = {
+      clipboardData: {
+        files,
+        getData: () => "",
+      },
+    } as unknown as ClipboardEvent;
+    let handled = false;
+    editor.view.someProp("handlePaste", (fn) => {
+      handled = fn(editor.view, event, Slice.empty) === true;
+      return handled;
+    });
+    return handled;
+  }
+
+  function dropFiles(editor: Editor, files: File[], dropPos?: number) {
+    if (dropPos !== undefined) {
+      vi.spyOn(editor.view, "posAtCoords").mockReturnValue({ pos: dropPos, inside: 0 });
+    }
+    const event = {
+      clientX: 10,
+      clientY: 10,
+      dataTransfer: { files },
+    } as unknown as DragEvent;
+    let handled = false;
+    editor.view.someProp("handleDrop", (fn) => {
+      handled = fn(editor.view, event, Slice.empty, false) === true;
+      return handled;
+    });
+    return handled;
+  }
+
+  it("keeps all files in order when pasting multiple non-image documents", async () => {
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler);
+    const files = [
+      new File(["1"], "proposal-1.docx", { type: DOCX_MIME }),
+      new File(["2"], "proposal-2.docx", { type: DOCX_MIME }),
+      new File(["3"], "reference.pdf", { type: "application/pdf" }),
+    ];
+
+    expect(pasteFiles(editor, files)).toBe(true);
+
+    await vi.waitFor(() => {
+      const md = editor.getMarkdown();
+      expect(md).toContain("!file[proposal-1.docx](/api/attachments/att-1/download)");
+      expect(md).toContain("!file[proposal-2.docx](/api/attachments/att-2/download)");
+      expect(md).toContain("!file[reference.pdf](/api/attachments/att-3/download)");
+    });
+    expect(handler).toHaveBeenCalledTimes(3);
+    const md = editor.getMarkdown();
+    expect(md.indexOf("proposal-1.docx")).toBeLessThan(md.indexOf("proposal-2.docx"));
+    expect(md.indexOf("proposal-2.docx")).toBeLessThan(md.indexOf("reference.pdf"));
+  });
+
+  it("keeps all files in order when dropping multiple non-image documents into the editor", async () => {
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler);
+    const files = [
+      new File(["1"], "a.docx", { type: DOCX_MIME }),
+      new File(["2"], "b.docx", { type: DOCX_MIME }),
+      new File(["3"], "c.pdf", { type: "application/pdf" }),
+    ];
+
+    expect(dropFiles(editor, files, 1)).toBe(true);
+
+    await vi.waitFor(() => {
+      const md = editor.getMarkdown();
+      expect(md).toContain("!file[a.docx](/api/attachments/att-1/download)");
+      expect(md).toContain("!file[b.docx](/api/attachments/att-2/download)");
+      expect(md).toContain("!file[c.pdf](/api/attachments/att-3/download)");
+    });
+    const md = editor.getMarkdown();
+    expect(md.indexOf("a.docx")).toBeLessThan(md.indexOf("b.docx"));
+    expect(md.indexOf("b.docx")).toBeLessThan(md.indexOf("c.pdf"));
+  });
+
+  it("keeps all images including the first when dropping multiple images at a drop position", async () => {
+    let blobSeq = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => `blob:test-image-${++blobSeq}`),
+    });
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler);
+    const files = [
+      new File(["1"], "img-1.png", { type: "image/png" }),
+      new File(["2"], "img-2.png", { type: "image/png" }),
+      new File(["3"], "img-3.png", { type: "image/png" }),
+    ];
+
+    expect(dropFiles(editor, files, 1)).toBe(true);
+
+    await vi.waitFor(() => {
+      const md = editor.getMarkdown();
+      expect(md).toContain("![img-1.png](/api/attachments/att-1/download)");
+      expect(md).toContain("![img-2.png](/api/attachments/att-2/download)");
+      expect(md).toContain("![img-3.png](/api/attachments/att-3/download)");
+    });
+    const md = editor.getMarkdown();
+    expect(md.indexOf("img-1.png")).toBeLessThan(md.indexOf("img-2.png"));
+    expect(md.indexOf("img-2.png")).toBeLessThan(md.indexOf("img-3.png"));
+  });
+
+  it("keeps mixed image and non-image files in order on drop", async () => {
+    let blobSeq = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => `blob:mixed-${++blobSeq}`),
+    });
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler);
+    const files = [
+      new File(["1"], "spec.docx", { type: DOCX_MIME }),
+      new File(["2"], "diagram.png", { type: "image/png" }),
+      new File(["3"], "appendix.pdf", { type: "application/pdf" }),
+    ];
+
+    expect(dropFiles(editor, files, 1)).toBe(true);
+
+    await vi.waitFor(() => {
+      const md = editor.getMarkdown();
+      expect(md).toContain("!file[spec.docx](/api/attachments/att-1/download)");
+      expect(md).toContain("![diagram.png](/api/attachments/att-2/download)");
+      expect(md).toContain("!file[appendix.pdf](/api/attachments/att-3/download)");
+    });
+    const md = editor.getMarkdown();
+    expect(md.indexOf("spec.docx")).toBeLessThan(md.indexOf("diagram.png"));
+    expect(md.indexOf("diagram.png")).toBeLessThan(md.indexOf("appendix.pdf"));
+  });
+
+  it("preserves surrounding text when dropping multiple files into the middle of a paragraph", async () => {
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler, "<p>hello world</p>");
+    const files = [
+      new File(["1"], "first.docx", { type: DOCX_MIME }),
+      new File(["2"], "second.docx", { type: DOCX_MIME }),
+      new File(["3"], "third.pdf", { type: "application/pdf" }),
+    ];
+
+    // Position 6 splits "hello" and " world" inside <p>hello world</p>
+    expect(dropFiles(editor, files, 6)).toBe(true);
+
+    await vi.waitFor(() => {
+      const md = editor.getMarkdown();
+      expect(md).toContain("hello");
+      expect(md).toContain("!file[first.docx](/api/attachments/att-1/download)");
+      expect(md).toContain("!file[second.docx](/api/attachments/att-2/download)");
+      expect(md).toContain("!file[third.pdf](/api/attachments/att-3/download)");
+      expect(md).toContain("world");
+    });
+    let fileCardCount = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "fileCard") fileCardCount += 1;
+    });
+    expect(fileCardCount).toBe(3);
+    const md = editor.getMarkdown();
+    expect(md.indexOf("hello")).toBeLessThan(md.indexOf("first.docx"));
+    expect(md.indexOf("first.docx")).toBeLessThan(md.indexOf("second.docx"));
+    expect(md.indexOf("second.docx")).toBeLessThan(md.indexOf("third.pdf"));
+    expect(md.indexOf("third.pdf")).toBeLessThan(md.indexOf("world"));
+  });
+
+  it("moves selection to a trailing paragraph after fileCard insert so typing does not overwrite it", async () => {
+    const handler = makeSequentialUploader();
+    const editor = makeEditor();
+
+    // Case A: paste / caret insert (pos === undefined)
+    await uploadAndInsertFile(editor, new File(["1"], "report.docx", { type: DOCX_MIME }), handler);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    editor.commands.insertContent("notes after card");
+    expect(editor.getMarkdown()).toContain("!file[report.docx](/api/attachments/att-1/download)");
+    expect(editor.getMarkdown()).toContain("notes after card");
+
+    // Case B: button attach at end of document (pos === doc.content.size)
+    await uploadAndInsertFile(
+      editor,
+      new File(["2"], "second.docx", { type: DOCX_MIME }),
+      handler,
+      editor.state.doc.content.size,
+    );
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    editor.commands.insertContent("trailing text");
+    expect(editor.getMarkdown()).toContain("!file[second.docx](/api/attachments/att-2/download)");
+    expect(editor.getMarkdown()).toContain("trailing text");
+  });
+
+  it("inserts a trailing paragraph when a fileCard lands immediately before a non-paragraph block", async () => {
+    const handler = makeSequentialUploader();
+    const editor = makePluginEditor(handler, "<pre><code>const x = 1;</code></pre>");
+
+    await uploadAndInsertFile(editor, new File(["1"], "before-code.docx", { type: DOCX_MIME }), handler, 0);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    editor.commands.insertContent("caption");
+
+    const md = editor.getMarkdown();
+    expect(md).toContain("!file[before-code.docx](/api/attachments/att-1/download)");
+    expect(md).toContain("caption");
+    expect(md).toContain("const x = 1;");
+    expect(md.indexOf("before-code.docx")).toBeLessThan(md.indexOf("caption"));
+    expect(md.indexOf("caption")).toBeLessThan(md.indexOf("const x = 1;"));
+  });
+});

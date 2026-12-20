@@ -753,6 +753,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Title = sanitizeNullBytesPtr(req.Title)
 	req.Description = sanitizeNullBytesPtr(req.Description)
+	if req.Title != nil && *req.Title == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
 	var rawFields map[string]json.RawMessage
 	json.Unmarshal(bodyBytes, &rawFields)
 
@@ -945,6 +949,15 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project subscribers")
+		return
+	}
+	// No foreign key detaches issues and autopilots or deletes resources any
+	// more (MUL-11572).
+	if err := qtx.DetachProjectReferences(r.Context(), db.DetachProjectReferencesParams{
+		ProjectID:   project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to detach project references")
 		return
 	}
 	if err := qtx.DeleteProject(r.Context(), db.DeleteProjectParams{

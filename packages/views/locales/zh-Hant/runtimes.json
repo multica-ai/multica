@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "執行時",
-    "connect_remote": "新增機器",
     "scope_mine": "我的",
     "scope_all": "全部",
     "live": "實時",
-    "live_tooltip": "實時更新 · 離線檢測 75 秒以內",
     "filter_all": "全部",
-    "filter_all_description": "當前檢視下的所有執行時",
     "empty": {
       "title": "還沒有執行時",
       "hint": "桌面端會自動識別這臺電腦；其他機器可以在這裡新增。"
@@ -15,9 +12,7 @@
     "no_matches": {
       "title": "無匹配",
       "with_query": "沒有執行時匹配 \"{{query}}\"{{filterSuffix}}。",
-      "with_query_filter_suffix": "（在當前篩選下）",
-      "no_query": "當前篩選下沒有匹配的執行時。",
-      "try_widening": "試試放寬篩選或清除條件。"
+      "with_query_filter_suffix": "（在當前篩選下）"
     },
     "bootstrapping": {
       "title": "正在啟動本地執行時...",
@@ -32,8 +27,7 @@
       "other_machine": "其他機器或伺服器",
       "other_machine_hint": "在那臺機器上執行兩條命令",
       "cloud_services": "雲服務",
-      "qoder_manage_hint": "已連線 · 管理連線",
-      "cloud_runtime_hint": "建立一臺 Multica 託管的雲節點"
+      "qoder_manage_hint": "已連線 · 管理連線"
     },
     "columns": {
       "name": "名稱",
@@ -60,6 +54,7 @@
       "view_commands": "檢視命令",
       "owner_you": "你",
       "connect": "連線",
+      "runtime_settings": "執行時設定",
       "not_connected": "未連線",
       "provided_by": "由 {{vendor}} 提供",
       "no_matches": "沒有匹配的機器或雲服務"
@@ -78,6 +73,47 @@
     "dialog_title": "讓 Mika 在哪臺機器上執行？",
     "cancel": "取消"
   },
+  "restart": {
+    "action": "重新啟動 CLI…",
+    "terminal": "在終端機重新啟動…",
+    "confirm": "確認重新啟動",
+    "idle": "閒置時重新啟動",
+    "title": "重新啟動 CLI 背景程式？",
+    "impact": "{{name}} 將重新讀取設定檔 {{profile}}（PID {{pid}}）。使用此程序的所有工作區都會短暫中斷連線。",
+    "busy": "目前有 {{total}} 個執行，全部結束後自動重新啟動。等待時可以取消。",
+    "env": "若只在新終端機修改環境變數，請從該終端機重新啟動。",
+    "commands": "查看指令",
+    "cancel": "取消重新啟動",
+    "wait": "正在等待 {{total}} 個執行結束。",
+    "checking": "正在等待背景程式檢查重新啟動條件…",
+    "reconnecting": "正在等待新程序重新連線…",
+    "done": "已重新連線，目前工作區已註冊 {{total}} 個執行環境。",
+    "partial": "已重新連線，部分執行環境需要檢查。",
+    "preflight": "登入或連線檢查失敗，原程序仍在執行。",
+    "unavailable": "暫時無法重新啟動，請檢查更新狀態和背景程式記錄。",
+    "conflict": "程序或待執行的操作有變化，請先檢查狀態。",
+    "unknown": "尚未確認重新啟動結果，請先檢查狀態。",
+    "check": "檢查狀態",
+    "cancelled": "已取消重新啟動。",
+    "expired": "重新啟動要求已過期。",
+    "multiple": "偵測到多個程序，請在終端機確認設定檔名稱。",
+    "result": "重新啟動結果",
+    "incomplete": "無法確認部分註冊結果，請查看背景程式記錄。",
+    "failed": "{{names}} 註冊失敗。",
+    "fallback": "{{names}} 使用了備用指令，請檢查路徑與執行權限。",
+    "verify": "請發起一次新執行，驗證第三方路由。",
+    "guide": "在 {{name}} 上重新啟動",
+    "original": "選擇原本的 CLI 設定檔，保留原啟動參數，並在該終端機載入修改過的環境變數。",
+    "default": "預設設定檔",
+    "named": "指定設定檔名稱",
+    "invalid": "請確認設定檔名稱後再複製指令。",
+    "before": "確認 profile 為 {{profile}}，active_task_count 為 0。若 launched_by 為 desktop，請在桌面版操作。",
+    "after": "再次執行第一個指令，確認 PID 已變更且狀態為 running。",
+    "copy": "複製 {{command}}",
+    "manual": "請選取指令並手動複製。",
+    "back": "上一步",
+    "close": "關閉"
+  },
   "machine": {
     "search_placeholder": "搜尋機器...",
     "filters": {
@@ -85,30 +121,16 @@
       "online": "線上",
       "issues": "異常"
     },
-    "section_local": "本機",
-    "section_remote": "遠端",
-    "section_cloud": "雲端",
     "this_machine": "本機",
-    "local_badge": "本地 · 這臺機器",
-    "pending_custom_runtimes": "待註冊自定義執行時",
     "daemon_title": "守護程序",
-    "busy_count_other": "{{count}} 個忙碌",
-    "no_matches_title": "沒有機器",
-    "no_matches_hint": "沒有機器匹配當前搜尋或篩選。",
-    "select_machine": "選擇一臺機器檢視它的執行時。",
-    "select_runtime": "內建執行時會自動出現。選擇一項檢視設定，或新增自定義命令。",
     "no_runtimes_title": "還沒有註冊執行時",
     "no_runtimes_hint": "啟動或重新連線這臺機器的守護程序。檢測到已安裝的 CLI 後，執行時會自動出現在這裡。",
     "not_found_title": "未找到機器",
     "not_found_hint": "它可能已離線、被移除，或你已無權訪問。",
     "metrics": {
       "runtimes": "執行時",
-      "runtimes_hint_other": "{{count}} 個線上",
       "health": "健康度",
-      "health_clear": "無異常",
-      "health_issues_other": "{{count}} 個異常",
       "workload": "工作負載",
-      "workload_value_idle": "空閒",
       "workload_idle": "全部空閒",
       "workload_hint": "{{running}} 個執行中 · {{queued}} 個排隊中",
       "cli": "CLI",
@@ -280,45 +302,6 @@
     "view_runtime": "檢視執行時",
     "create_agent": "建立 AI 代理"
   },
-  "cloud_runtime": {
-    "action": "雲端執行時",
-    "title": "雲端執行時",
-    "description": "建立雲端執行環境。",
-    "create_title": "新節點",
-    "nodes_title": "雲端節點",
-    "refresh": "重新整理",
-    "nodes_empty": "還沒有云端節點",
-    "nodes_failed": "雲端執行時不可用",
-    "nodes_failed_hint": "無法載入雲端節點，請重試。",
-    "node_fallback_name": "雲端節點",
-    "create": "建立節點",
-    "creating": "建立中...",
-    "cancel": "取消",
-    "toast_created": "雲端節點已建立",
-    "toast_create_failed": "建立雲端節點失敗",
-    "delete": "刪除節點",
-    "delete_confirm": "確定要刪除此雲節點嗎？此操作無法撤銷。",
-    "toast_deleted": "雲節點已刪除",
-    "toast_delete_failed": "刪除雲節點失敗",
-    "fields": {
-      "name": "名稱",
-      "instance_type": "例項規格",
-      "region": "Region",
-      "disk_size": "磁碟大小（GiB）",
-      "image_id": "映像 ID（AMI）",
-      "subnet_id": "Subnet ID",
-      "key_name": "SSH 金鑰對",
-      "bootstrap_pat": "初始化 Token（PAT）"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "例項規格不能為空",
-      "disk_size_invalid": "磁碟大小必須是正整數"
-    }
-  },
   "update": {
     "cli_version_label": "CLI 版本：",
     "version_unknown": "未知",
@@ -370,13 +353,11 @@
     "col_cost": "費用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
-    "cli_managed_badge": "桌面端",
     "row_actions_aria": "行操作",
     "edit_action": "編輯自定義執行時",
     "delete_action": "刪除",
     "delete_profile_action": "從工作區刪除",
     "delete_permission_hint": "只有執行時所有者和工作區管理員可以刪除這個執行時",
-    "delete_admin_hint": "只有執行時所有者和工作區管理員可以刪除執行時。",
     "badge_builtin": "內建",
     "badge_custom": "自定義",
     "badge_registering": "註冊中",
@@ -675,10 +656,6 @@
       "remote": {
         "title": "其他機器，兩條命令",
         "description": "在伺服器或另一臺電腦上裝好 CLI，執行 multica setup 就連上了。"
-      },
-      "cloud": {
-        "title": "或者用雲端節點",
-        "description": "不想自己管機器？建立一臺 Multica 託管的雲節點。"
       }
     },
     "art": {
@@ -690,10 +667,10 @@
   },
   "rate_limits": {
     "title": "額度",
-    "caption": "執行任務時由 CLI 回報",
+    "caption": "由 CLI 在執行任務或定時偵測時回報",
     "updated": "{{ago}}更新",
     "empty_title": "還沒有額度資料",
-    "empty_hint": "這個執行時下次執行任務時會自動記錄。API Key 帳號沒有方案額度。",
+    "empty_hint": "此執行環境回報方案額度後會自動顯示。API Key 帳號沒有方案額度。",
     "window_session": "工作階段",
     "window_session_hours": "工作階段 · {{hours}} 小時",
     "window_weekly": "本週",
@@ -719,6 +696,21 @@
     "credits_none": "無",
     "duration_minutes": "{{minutes}} 分鐘",
     "duration_hours": "{{hours}} 小時 {{minutes}} 分",
-    "duration_days": "{{days}} 天 {{hours}} 小時"
+    "duration_days": "{{days}} 天 {{hours}} 小時",
+    "window_monthly": "本月",
+    "short_monthly": "本月",
+    "remaining": "剩餘 {{pct}}%",
+    "remaining_short": "剩 {{pct}}%",
+    "reset_short": "已重設",
+    "bar_trigger": "額度",
+    "bar_aria": "執行環境剩餘用量",
+    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
+    "bar_provider_limited": "{{provider}} 已達上限",
+    "tab_my_online": "我的線上",
+    "tab_others": "其他",
+    "group_my_offline": "我的離線執行環境",
+    "group_shared": "工作區共享",
+    "empty_my_online": "目前沒有線上的個人執行環境",
+    "manage_runtimes": "管理執行環境"
   }
 }

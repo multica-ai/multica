@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,16 @@ func TestLaunchAgentRoundTrip(t *testing.T) {
 	// wrote with the system's own parser.
 	if out, err := exec.Command("/usr/bin/plutil", "-lint", stagingPath).CombinedOutput(); err != nil {
 		t.Fatalf("plutil -lint rejected the LaunchAgent: %v\n%s", err, out)
+	}
+	// The handoff depends on launchd reading these two keys exactly so.
+	for keyPath, want := range map[string]string{
+		"KeepAlive.SuccessfulExit":                  "false",
+		"EnvironmentVariables." + launchAgentJobEnv: "ai.multica.daemon.staging",
+	} {
+		out, err := exec.Command("/usr/bin/plutil", "-extract", keyPath, "raw", "-o", "-", stagingPath).CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("plist %s = %q (err %v), want %q", keyPath, got, err, want)
+		}
 	}
 
 	// Refreshing with the same spec is a no-op — the property that keeps
@@ -137,5 +148,50 @@ func TestLaunchAgentLeavesForeignPlistAlone(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != foreign {
 		t.Fatalf("foreign plist was modified:\n%s", got)
+	}
+}
+
+// TestLaunchAgentHandoffGate pins when the binary-update handoff exits for
+// launchd instead of spawning: only under a job whose LOADED plist carries
+// our marker for this profile. A job loaded from an older plist (no marker,
+// no KeepAlive) must keep the spawn handoff, or the exit would leave the
+// daemon offline until the next login.
+func TestLaunchAgentHandoffGate(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, profile string
+		want               bool
+	}{
+		{"manual start", "", "", false},
+		{"job loaded from an older plist", "", "staging", false},
+		{"own default job", "ai.multica.daemon", "", true},
+		{"own named job", "ai.multica.daemon.staging", "staging", true},
+		{"another profile's job", "ai.multica.daemon.staging", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(launchAgentJobEnv, tc.env)
+			if got := platformDaemonUnderOwnSupervisor(tc.profile); got != tc.want {
+				t.Fatalf("platformDaemonUnderOwnSupervisor(%q) with %s=%q = %t, want %t",
+					tc.profile, launchAgentJobEnv, tc.env, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPreventSupervisorRestartBootsOutOwnJob pins the forced-stop hook to
+// this profile's job in the user's GUI domain, so KeepAlive cannot restart
+// the daemon the stop is about to kill.
+func TestPreventSupervisorRestartBootsOutOwnJob(t *testing.T) {
+	var calls [][]string
+	original := launchctl
+	launchctl = func(args ...string) error {
+		calls = append(calls, args)
+		return errors.New("not loaded")
+	}
+	t.Cleanup(func() { launchctl = original })
+
+	platformPreventSupervisorRestart("staging")
+	want := []string{"bootout", "gui/" + strconv.Itoa(os.Getuid()) + "/ai.multica.daemon.staging"}
+	if len(calls) != 1 || strings.Join(calls[0], " ") != strings.Join(want, " ") {
+		t.Fatalf("launchctl calls = %q, want [%q]", calls, want)
 	}
 }

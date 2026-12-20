@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 import { createStore } from "zustand/vanilla";
 import { viewStoreSlice, type IssueViewState } from "../issues/stores/view-store";
 

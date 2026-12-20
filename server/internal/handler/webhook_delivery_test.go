@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -57,7 +58,9 @@ func installWebhookAcknowledgementFailure(t *testing.T) {
 	functionName := fmt.Sprintf("webhook_ack_fail_fn_%d", suffix)
 	triggerName := fmt.Sprintf("webhook_ack_fail_%d", suffix)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON webhook_delivery`, triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON webhook_delivery`, triggerName)); err != nil {
+			t.Errorf("drop acknowledgement failure trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, functionName))
 	})
 
@@ -73,7 +76,7 @@ $$;
 `, functionName)); err != nil {
 		t.Fatalf("install acknowledgement failure function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 BEFORE UPDATE ON webhook_delivery
 FOR EACH ROW EXECUTE FUNCTION %s();
@@ -934,9 +937,14 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 
 			// Fail only this agent's inserts, after the issue transaction commits.
 			constraint := fmt.Sprintf("test_enqueue_%d", time.Now().UnixNano())
-			exec(fmt.Sprintf("ALTER TABLE agent_task_queue ADD CONSTRAINT %s CHECK (agent_id <> '%s') NOT VALID", constraint, agent))
+			ddl := func(sql string) {
+				if err := testutil.ExecDDL(ctx, testPool, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ddl(fmt.Sprintf("ALTER TABLE agent_task_queue ADD CONSTRAINT %s CHECK (agent_id <> '%s') NOT VALID", constraint, agent))
 			drop := "ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS " + constraint
-			t.Cleanup(func() { exec(drop) })
+			t.Cleanup(func() { ddl(drop) })
 			failed := processQueuedWebhookDelivery(t, delivery)
 			if failed.Status != "failed" {
 				t.Fatalf("expected failed delivery, got %s", failed.Status)
@@ -945,7 +953,7 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 			if err != nil || !before.IssueID.Valid {
 				t.Fatalf("expected a committed issue, got run=%v err=%v", before, err)
 			}
-			exec(drop)
+			ddl(drop)
 			retry := processQueuedWebhookDelivery(t, post())
 			if retry.Status != "dispatched" || retry.AutopilotRunID != before.ID {
 				t.Fatalf("redelivery should dispatch original run %v, got %v", before.ID, retry)
@@ -1162,5 +1170,54 @@ func TestSetSigningSecretParams_NullableWrite(t *testing.T) {
 			SigningSecret: pgtype.Text{}, // explicit NULL
 		}); err != nil {
 		t.Fatalf("sqlc NULL write: %v", err)
+	}
+}
+
+// total counts every row for the autopilot, not just the returned page, so a
+// paging client can tell when it has seen everything.
+func TestListAutopilotDeliveriesAndRuns_TotalCountsAllRows(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "DeliveryTotal Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+
+	for _, key := range []string{"total-1", "total-2"} {
+		w := postWebhook(t, *trig.WebhookToken, map[string]any{"key": key}, map[string]string{"Idempotency-Key": key})
+		if w.Code != http.StatusOK {
+			t.Fatalf("post webhook %s: %d body=%s", key, w.Code, w.Body.String())
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		list func(http.ResponseWriter, *http.Request)
+		key  string
+	}{
+		{"deliveries", testHandler.ListAutopilotDeliveries, "deliveries"},
+		{"runs", testHandler.ListAutopilotRuns, "runs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := newRequest("GET", "/api/autopilots/"+apID+"/"+tc.name+"?limit=1", nil)
+			req = withURLParam(req, "id", apID)
+			tc.list(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("list %s: %d body=%s", tc.name, w.Code, w.Body.String())
+			}
+			var resp map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			var rows []map[string]any
+			var total int
+			if err := json.Unmarshal(resp[tc.key], &rows); err != nil {
+				t.Fatalf("decode rows: %v", err)
+			}
+			if err := json.Unmarshal(resp["total"], &total); err != nil {
+				t.Fatalf("decode total: %v", err)
+			}
+			if len(rows) != 1 || total != 2 {
+				t.Fatalf("got %d rows, total %d; want 1 row, total 2", len(rows), total)
+			}
+		})
 	}
 }

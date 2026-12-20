@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -78,7 +79,7 @@ VALUES ($1, $2, $3, 'local', $4, now()) ON CONFLICT (id) DO NOTHING`, rbAgentArc
 // the runtime and agents with them. channel_installation has no such FK — the
 // bug under test — so those rows are cleaned by app_id separately.
 func cleanRebindOwners(ctx context.Context, pool *pgxpool.Pool) {
-	_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = ANY($1)`, []string{rbWS, rbWS2})
+	_, _ = pool.Exec(ctx, testutil.DeleteWorkspacesByID, []string{rbWS, rbWS2})
 }
 
 // TestChannelStore_ReclaimDeadRevokedFences guards the REVOKED branch of the

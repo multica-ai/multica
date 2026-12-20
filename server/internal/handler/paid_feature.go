@@ -83,7 +83,7 @@ func (h *Handler) paidFeature(ctx context.Context, workspaceID pgtype.UUID, feat
 		return paidFeature{}
 	}
 	return paidFeature{
-		attempts: service.EntitlementFeatureAttempts{Queries: h.Queries},
+		attempts: service.EntitlementFeatureAttempts{Queries: h.Queries, RecordTimeout: h.featureAttemptRecordTimeout},
 		attempt:  service.FeatureAttempt{WorkspaceID: workspaceID, Feature: feature, Decision: decision},
 		active:   true,
 	}

@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListWorkspaceAgentTaskSnapshot covers the agent presence snapshot endpoint:
@@ -180,6 +182,84 @@ func TestListWorkspaceAgentTaskSnapshot(t *testing.T) {
 	}
 }
 
+func TestListWorkspaceAgentTaskSnapshotHydratesIssueMetadataAndPreservesRedaction(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	f := newPrivateProjectFixture(t)
+	agentID := seededHandlerTestAgent(t)
+
+	publicTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.publicIssue,
+		"status":     "running",
+	})
+	secretTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID,
+		"issue_id":   f.secretIssue,
+		"status":     "running",
+	})
+
+	fetch := func(userID string) map[string]AgentTaskResponse {
+		t.Helper()
+		req := asUser(newRequest(http.MethodGet, "/api/agent-task-snapshot", nil), userID)
+		w := httptest.NewRecorder()
+		testHandler.ListWorkspaceAgentTaskSnapshot(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("ListWorkspaceAgentTaskSnapshot(%s): expected 200, got %d: %s", userID, w.Code, w.Body.String())
+		}
+		var rows []AgentTaskResponse
+		if err := json.NewDecoder(w.Body).Decode(&rows); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		out := make(map[string]AgentTaskResponse, len(rows))
+		for _, r := range rows {
+			out[r.ID] = r
+		}
+		return out
+	}
+
+	// Insider sees hydrated identifier + title on both public and private issues.
+	insiderRows := fetch(f.insider)
+	pubForInsider, ok := insiderRows[publicTaskID]
+	if !ok {
+		t.Fatalf("insider missing public task %s", publicTaskID)
+	}
+	if pubForInsider.IssueIdentifier == "" || pubForInsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("insider public task metadata = (%q, %q), want non-empty identifier and %q",
+			pubForInsider.IssueIdentifier, pubForInsider.IssueTitle, f.marker+" public issue")
+	}
+	secForInsider, ok := insiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("insider missing secret task %s", secretTaskID)
+	}
+	if secForInsider.IssueIdentifier == "" || secForInsider.IssueTitle != f.marker+" secret issue" {
+		t.Errorf("insider secret task metadata = (%q, %q), want non-empty identifier and %q",
+			secForInsider.IssueIdentifier, secForInsider.IssueTitle, f.marker+" secret issue")
+	}
+
+	// Outsider sees hydrated public issue metadata, while the private-project
+	// task remains restricted with empty issue_identifier and issue_title.
+	outsiderRows := fetch(f.outsider)
+	pubForOutsider := outsiderRows[publicTaskID]
+	if pubForOutsider.IssueIdentifier == "" || pubForOutsider.IssueTitle != f.marker+" public issue" {
+		t.Errorf("outsider public task metadata = (%q, %q), want hydrated",
+			pubForOutsider.IssueIdentifier, pubForOutsider.IssueTitle)
+	}
+	secForOutsider, ok := outsiderRows[secretTaskID]
+	if !ok {
+		t.Fatalf("outsider missing restricted secret task %s", secretTaskID)
+	}
+	if !secForOutsider.Restricted {
+		t.Errorf("outsider secret task Restricted = false, want true")
+	}
+	if secForOutsider.IssueIdentifier != "" || secForOutsider.IssueTitle != "" {
+		t.Errorf("outsider secret task leaked metadata: identifier=%q title=%q",
+			secForOutsider.IssueIdentifier, secForOutsider.IssueTitle)
+	}
+}
+
 func TestListWorkspaceWorkingAgents(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -201,7 +281,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 		t.Fatalf("insert outsider user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, outsiderUserID)
+		testPool.Exec(ctx, testutil.DeleteUserByID, outsiderUserID)
 	})
 
 	var outsiderAgentID string
@@ -798,38 +878,117 @@ func TestCreateAgent_RejectsDuplicateName(t *testing.T) {
 	}
 }
 
-// TestUpdateAgent_RejectsRenameToArchivedName is the regression for #5914: the
-// (workspace_id, name) unique constraint does not exclude archived agents, so a
-// rename that collides with an *archived* agent's still-reserved name used to
-// fall through UpdateAgent as a raw 500 that leaked the constraint name — while
-// CreateAgent already mapped the same collision to a clean 409. This asserts the
-// two entry points now agree: a structured 409, and no raw constraint in the body.
-func TestUpdateAgent_RejectsRenameToArchivedName(t *testing.T) {
+func archiveHandlerTestAgentViaHandler(t *testing.T, id string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	testHandler.ArchiveAgent(w, withURLParam(newRequest(http.MethodPost, "/api/agents/"+id+"/archive", nil), "id", id))
+	if w.Code != http.StatusOK {
+		t.Fatalf("ArchiveAgent: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func restoreHandlerTestAgentViaHandler(id string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	testHandler.RestoreAgent(w, withURLParam(newRequest(http.MethodPost, "/api/agents/"+id+"/restore", nil), "id", id))
+	return w
+}
+
+// TestAgentName_ArchivedAgentFreesItsName is the regression for MUL-11185:
+// archived agents kept their name reserved, so neither a new agent nor a
+// rename could reuse it. Names are now unique among active agents only.
+func TestAgentName_ArchivedAgentFreesItsName(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 
-	// Agent A holds the name, then is archived — the name stays reserved.
-	const heldName = "rename-collision-archived-name"
-	idA := createHandlerTestAgent(t, heldName, nil)
-	archiveReq := withURLParam(newRequest(http.MethodPost, "/api/agents/"+idA+"/archive", nil), "id", idA)
-	archiveW := httptest.NewRecorder()
-	testHandler.ArchiveAgent(archiveW, archiveReq)
-	if archiveW.Code != http.StatusOK {
-		t.Fatalf("ArchiveAgent: expected 200, got %d: %s", archiveW.Code, archiveW.Body.String())
+	const createName = "archived-frees-name-create"
+	archiveHandlerTestAgentViaHandler(t, createHandlerTestAgent(t, createName, nil))
+
+	w := httptest.NewRecorder()
+	testHandler.CreateAgent(w, newRequest(http.MethodPost, "/api/agents", map[string]any{
+		"name":                 createName,
+		"runtime_id":           testRuntimeID,
+		"visibility":           "private",
+		"max_concurrent_tasks": 1,
+	}))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create with an archived agent's name: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var created map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	createdID, _ := created["id"].(string)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, createdID)
+	})
+
+	const renameName = "archived-frees-name-rename"
+	archiveHandlerTestAgentViaHandler(t, createHandlerTestAgent(t, renameName, nil))
+	idB := createHandlerTestAgent(t, "archived-frees-name-source", nil)
+	w = httptest.NewRecorder()
+	testHandler.UpdateAgent(w, withURLParam(
+		newRequest(http.MethodPatch, "/api/agents/"+idB, map[string]any{"name": renameName}), "id", idB))
+	if w.Code != http.StatusOK {
+		t.Fatalf("rename to an archived agent's name: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestUpdateAgent_RejectsRenameToActiveName keeps the #5914 contract for the
+// collision that still exists: a rename onto another active agent's name is a
+// structured 409 that does not leak the raw index name.
+func TestUpdateAgent_RejectsRenameToActiveName(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
 	}
 
-	// Agent B renames itself into the archived agent's name.
+	const heldName = "rename-collision-active-name"
+	createHandlerTestAgent(t, heldName, nil)
 	idB := createHandlerTestAgent(t, "rename-collision-source", nil)
 	w := httptest.NewRecorder()
 	testHandler.UpdateAgent(w, withURLParam(
 		newRequest(http.MethodPatch, "/api/agents/"+idB, map[string]any{"name": heldName}), "id", idB))
 
 	if w.Code != http.StatusConflict {
-		t.Fatalf("rename to archived agent's name: expected 409, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("rename to an active agent's name: expected 409, got %d: %s", w.Code, w.Body.String())
 	}
-	if strings.Contains(w.Body.String(), "agent_workspace_name_unique") {
-		t.Fatalf("409 body leaked the raw constraint name: %s", w.Body.String())
+	if strings.Contains(w.Body.String(), "agent_workspace_active_name_unique") {
+		t.Fatalf("409 body leaked the raw index name: %s", w.Body.String())
+	}
+}
+
+// TestRestoreAgent_RejectsNameTakenByActiveAgent: once archiving frees a name,
+// another agent can take it, so restoring the archived one must refuse with a
+// clear 409 (not a 500) and leave it archived until the clash is resolved.
+func TestRestoreAgent_RejectsNameTakenByActiveAgent(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	const name = "restore-name-taken"
+	idA := createHandlerTestAgent(t, name, nil)
+	archiveHandlerTestAgentViaHandler(t, idA)
+	idB := createHandlerTestAgent(t, name, nil)
+
+	w := restoreHandlerTestAgentViaHandler(idA)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("restore into a taken name: expected 409, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), name) || strings.Contains(w.Body.String(), "agent_workspace_active_name_unique") {
+		t.Fatalf("409 body should name the agent without the raw index name: %s", w.Body.String())
+	}
+	var archived bool
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT archived_at IS NOT NULL FROM agent WHERE id = $1`, idA).Scan(&archived); err != nil {
+		t.Fatalf("read agent: %v", err)
+	}
+	if !archived {
+		t.Fatal("refused restore must leave the agent archived")
+	}
+
+	archiveHandlerTestAgentViaHandler(t, idB)
+	if w := restoreHandlerTestAgentViaHandler(idA); w.Code != http.StatusOK {
+		t.Fatalf("restore after the name is free: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -842,10 +1001,13 @@ func TestCreateAgent_AssignsAvatarDefault(t *testing.T) {
 		name       string
 		avatarURL  *string
 		wantAvatar string
-		wantEmoji  bool
+		wantRobot  bool
 	}{
-		{name: "omitted", wantEmoji: true},
-		{name: "empty", avatarURL: ptr(""), wantEmoji: true},
+		{name: "omitted", wantRobot: true},
+		{name: "empty", avatarURL: ptr(""), wantRobot: true},
+		{name: "blank", avatarURL: ptr("  "), wantRobot: true},
+		{name: "emoji", avatarURL: ptr("emoji:🚀"), wantAvatar: "emoji:🚀"},
+		{name: "preview", avatarURL: ptr(RobotAvatarPath + "24.png"), wantAvatar: RobotAvatarPath + "24.png"},
 		{
 			name:       "explicit",
 			avatarURL:  ptr("https://cdn.example.com/avatars/agent.png"),
@@ -884,9 +1046,10 @@ func TestCreateAgent_AssignsAvatarDefault(t *testing.T) {
 			if response.AvatarURL == nil {
 				t.Fatal("CreateAgent: avatar_url is nil")
 			}
-			if tt.wantEmoji {
-				if !strings.HasPrefix(*response.AvatarURL, "emoji:") {
-					t.Fatalf("CreateAgent: avatar_url = %q, want emoji avatar", *response.AvatarURL)
+			if tt.wantRobot {
+				filename, found := strings.CutPrefix(*response.AvatarURL, RobotAvatarPath)
+				if _, ok := robotSeed(filename); !found || !ok {
+					t.Fatalf("CreateAgent: avatar_url = %q, want robot avatar", *response.AvatarURL)
 				}
 				return
 			}

@@ -28,7 +28,10 @@ export function IssuePropertyPills({
   isDuplicate,
 }: {
   issue: Issue;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   onMarkDuplicate?: () => void;
   isDuplicate?: boolean;
 }) {

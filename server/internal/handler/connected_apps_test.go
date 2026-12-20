@@ -100,7 +100,7 @@ type appsFixture struct {
 	member  string
 }
 
-func newAppsFixture(t *testing.T) *appsFixture {
+func newAppsFixture(t *testing.T, opts ...func(*connectedapps.Config)) *appsFixture {
 	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -116,13 +116,17 @@ func newAppsFixture(t *testing.T) *appsFixture {
 	}
 	h := *testHandler
 	h.Composio = svc
-	apps, err := connectedapps.New(connectedapps.Config{
+	cfg := connectedapps.Config{
 		Queries:       h.Queries,
 		TxStarter:     testPool,
 		Composio:      svc,
 		TokenSecret:   connectedapps.DeriveTokenSecret([]byte("apps-test-secret")),
 		PublicBaseURL: "https://api.multica.test",
-	})
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	apps, err := connectedapps.New(cfg)
 	if err != nil {
 		t.Fatalf("connectedapps.New: %v", err)
 	}
@@ -130,6 +134,9 @@ func newAppsFixture(t *testing.T) *appsFixture {
 	h.ConnectedApps = apps
 	withComposioMCPAppsFlag(t, &h, true)
 
+	// Created before the agent so its cleanup runs after the agent's: tests
+	// hand the agent to this member, and agent.owner_id would block the delete.
+	member := createTestUserAndMember(t, "member")
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("apps-agent-%d", testSeq.Add(1)), nil)
 	issueID := createTestIssue(t, "apps confirmation test", "todo", "medium")
 	t.Cleanup(func() { deleteTestIssue(t, issueID) })
@@ -160,7 +167,7 @@ func newAppsFixture(t *testing.T) *appsFixture {
 
 	return &appsFixture{
 		h: &h, sdk: fake, agentID: agentID, issueID: issueID, taskID: taskID,
-		member: createTestUserAndMember(t, "member"),
+		member: member,
 	}
 }
 
@@ -256,6 +263,30 @@ func (f *appsFixture) legacyRequest(t *testing.T, scope, slug, tool, class strin
 		t.Fatal(err)
 	}
 	return f.h.requestResponse(req, parseUUID(testUserID), true)
+}
+
+// An integer ID above 2^53 does not fit a float64; the app must get the digits
+// the agent sent, at any depth.
+func TestConnectedApps_ToolArgumentsKeepLargeIntegers(t *testing.T) {
+	f := newAppsFixture(t)
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "gmail", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
+		t.Fatalf("UpdateAgentApps: %d %s", w.Code, w.Body.String())
+	}
+	args := map[string]any{"filter": map[string]any{"ids": []int64{1234567890123456789}}, "id": int64(9007199254740993)}
+	if _, text, isErr := f.gateway(t, f.token(t), "apps_run_tool", map[string]any{"tool": "GMAIL_FETCH_EMAILS", "arguments": args}); isErr {
+		t.Fatalf("call failed: %s", text)
+	}
+	calls := f.sdk.executions()
+	if len(calls) != 1 {
+		t.Fatalf("executions = %d, want 1", len(calls))
+	}
+	got, err := json.Marshal(calls[0].Arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"filter":{"ids":[1234567890123456789]},"id":9007199254740993}`; string(got) != want {
+		t.Fatalf("app received %s, want %s", got, want)
+	}
 }
 
 func TestConnectedApps_LegacyApprovalResumes(t *testing.T) {

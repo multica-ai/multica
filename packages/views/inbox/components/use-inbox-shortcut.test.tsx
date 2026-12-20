@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, renderHook } from "@testing-library/react";
 import { toast } from "sonner";
 import { useModalStore } from "@multica/core/modals";
-import { hasInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, hasInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 import { useInboxShortcut, useInboxUndoShortcut } from "./use-inbox-shortcut";
 
 vi.mock("sonner", () => {
@@ -135,6 +135,14 @@ describe("useInboxShortcut", () => {
     expect(press(E)).toBe(true);
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it("ignores keys while a floating Issue Peek panel is open", () => {
+    const handler = vi.fn();
+    renderHook(() => useInboxShortcut("nextInboxItem", handler));
+    mountTarget("<aside data-issue-peek></aside>");
+    expect(press({ key: "j", code: "KeyJ" })).toBe(true);
+    expect(handler).not.toHaveBeenCalled();
+  });
 });
 
 describe("useInboxUndoShortcut", () => {
@@ -149,7 +157,7 @@ describe("useInboxUndoShortcut", () => {
     const undo = vi.fn();
     const toastUndo = vi.fn();
     renderHook(() => useInboxUndoShortcut(undo));
-    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo });
+    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo, turn: beginInboxUndoAction() });
 
     press(Z);
     expect(toastUndo).toHaveBeenCalledTimes(1);
