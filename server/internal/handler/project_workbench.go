@@ -349,3 +349,73 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": resp})
 	writeJSON(w, http.StatusOK, resp)
 }
+
+const (
+	projectLeadHandoffMessageLimit = 12
+	projectLeadHandoffMaxChars     = 6000
+)
+
+// buildProjectLeadHandoffPrefix builds a compact chronological digest of recent
+// visible messages in a Project main chat when the active Lead Agent has no
+// provider session to resume (e.g. immediately after hot-swapping Lead Agents).
+func (h *Handler) buildProjectLeadHandoffPrefix(
+	ctx context.Context,
+	chatSessionID pgtype.UUID,
+	excludeIDs []pgtype.UUID,
+) string {
+	rows, err := h.Queries.ListRecentChatMessagesForHandoff(ctx, db.ListRecentChatMessagesForHandoffParams{
+		ChatSessionID: chatSessionID,
+		Limit:         projectLeadHandoffMessageLimit + int32(len(excludeIDs)),
+	})
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	excluded := make(map[string]struct{}, len(excludeIDs))
+	for _, id := range excludeIDs {
+		if id.Valid {
+			excluded[uuidToString(id)] = struct{}{}
+		}
+	}
+	filtered := make([]db.ListRecentChatMessagesForHandoffRow, 0, len(rows))
+	for _, row := range rows {
+		if _, skip := excluded[uuidToString(row.ID)]; skip {
+			continue
+		}
+		if strings.TrimSpace(row.Content) == "" {
+			continue
+		}
+		filtered = append(filtered, row)
+		if len(filtered) >= projectLeadHandoffMessageLimit {
+			break
+		}
+	}
+	if len(filtered) == 0 {
+		return ""
+	}
+	// Rows came newest-first; reverse to chronological order.
+	for i, j := 0, len(filtered)-1; i < j; i, j = i+1, j-1 {
+		filtered[i], filtered[j] = filtered[j], filtered[i]
+	}
+
+	var b strings.Builder
+	b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
+	for _, row := range filtered {
+		label := "User"
+		if row.MessageKind == protocol.ChatMessageKindProjectNotice {
+			label = "System"
+		} else if row.Role == "assistant" {
+			label = "Previous Lead"
+		}
+		snippet := strings.TrimSpace(row.Content)
+		if len(snippet) > 800 {
+			snippet = snippet[:800] + "..."
+		}
+		line := fmt.Sprintf("- %s: %s\n", label, snippet)
+		if b.Len()+len(line) > projectLeadHandoffMaxChars {
+			break
+		}
+		b.WriteString(line)
+	}
+	b.WriteString("[End Handoff Context]")
+	return b.String()
+}

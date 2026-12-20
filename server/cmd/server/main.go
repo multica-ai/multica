@@ -809,6 +809,14 @@ func main() {
 	// claim until the cache TTL expires.
 	taskSvc, autopilotSvc := backgroundServices(h)
 	registerAutopilotListeners(bus, autopilotSvc)
+	projectFlowbackSvc := &service.ProjectFlowbackService{
+		Queries:      queries,
+		TxStarter:    pool,
+		TaskSvc:      taskSvc,
+		Bus:          bus,
+		FeatureFlags: h.FeatureFlags,
+	}
+	registerProjectFlowbackListeners(sweepCtx, bus, projectFlowbackSvc)
 
 	// Construct a LivenessStore that mirrors the one wired into the HTTP
 	// handler. Both the heartbeat write path (handler) and the sweeper read

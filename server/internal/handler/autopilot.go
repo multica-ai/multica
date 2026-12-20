@@ -54,8 +54,9 @@ type AutopilotResponse struct {
 	AssigneeID         string  `json:"assignee_id"`
 	Status             string  `json:"status"`
 	PauseReason        *string `json:"pause_reason"`
-	ExecutionMode      string  `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	ExecutionMode       string  `json:"execution_mode"`
+	TargetChatSessionID *string `json:"target_chat_session_id,omitempty"`
+	IssueTitleTemplate  *string `json:"issue_title_template"`
 	CreatedByType      string  `json:"created_by_type"`
 	CreatedByID        string  `json:"created_by_id"`
 	LastRunAt          *string `json:"last_run_at"`
@@ -217,8 +218,9 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		AssigneeID:         uuidToString(a.AssigneeID),
 		Status:             a.Status,
 		PauseReason:        textToPtr(a.PauseReason),
-		ExecutionMode:      a.ExecutionMode,
-		IssueTitleTemplate: textToPtr(a.IssueTitleTemplate),
+		ExecutionMode:       a.ExecutionMode,
+		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
+		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:      a.CreatedByType,
 		CreatedByID:        uuidToString(a.CreatedByID),
 		LastRunAt:          timestampToPtr(a.LastRunAt),
@@ -373,8 +375,9 @@ type CreateAutopilotRequest struct {
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
 	AssigneeID         string            `json:"assignee_id"`
-	ExecutionMode      string            `json:"execution_mode"`
-	IssueTitleTemplate *string           `json:"issue_title_template"`
+	ExecutionMode       string            `json:"execution_mode"`
+	TargetChatSessionID *string           `json:"target_chat_session_id,omitempty"`
+	IssueTitleTemplate  *string           `json:"issue_title_template"`
 	Subscribers        []SubscriberInput `json:"subscribers"`
 }
 
@@ -385,8 +388,9 @@ type UpdateAutopilotRequest struct {
 	AssigneeType       *string `json:"assignee_type"`
 	AssigneeID         *string `json:"assignee_id"`
 	Status             *string `json:"status"`
-	ExecutionMode      *string `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	ExecutionMode       *string `json:"execution_mode"`
+	TargetChatSessionID *string `json:"target_chat_session_id"`
+	IssueTitleTemplate  *string `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -853,8 +857,8 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "execution_mode is required")
 		return
 	}
-	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" {
-		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" && req.ExecutionMode != "chat_turn" {
+		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
 		return
 	}
 	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, "")) {
@@ -936,18 +940,28 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var targetChatSessionID pgtype.UUID
+	if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+		var ok bool
+		targetChatSessionID, ok = parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+		if !ok {
+			return
+		}
+	}
+
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
-		WorkspaceID:        wsUUID,
-		Title:              req.Title,
-		AssigneeType:       assigneeType,
-		AssigneeID:         assigneeUUID,
-		Status:             "active",
-		ExecutionMode:      req.ExecutionMode,
-		CreatedByType:      "member",
-		CreatedByID:        actor.UserID,
-		Description:        ptrToText(req.Description),
-		IssueTitleTemplate: ptrToText(req.IssueTitleTemplate),
-		ProjectID:          projectID,
+		WorkspaceID:         wsUUID,
+		Title:               req.Title,
+		AssigneeType:        assigneeType,
+		AssigneeID:          assigneeUUID,
+		Status:              "active",
+		ExecutionMode:       req.ExecutionMode,
+		CreatedByType:       "member",
+		CreatedByID:         actor.UserID,
+		Description:         ptrToText(req.Description),
+		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
+		ProjectID:           projectID,
+		TargetChatSessionID: targetChatSessionID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -1103,11 +1117,23 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(bodyBytes, &rawFields)
 
 	params := db.UpdateAutopilotParams{
-		ID:                 prev.ID,
-		Description:        prev.Description,
-		AssigneeID:         prev.AssigneeID,
-		IssueTitleTemplate: prev.IssueTitleTemplate,
-		ProjectID:          prev.ProjectID,
+		ID:                  prev.ID,
+		Description:         prev.Description,
+		AssigneeID:          prev.AssigneeID,
+		IssueTitleTemplate:  prev.IssueTitleTemplate,
+		ProjectID:           prev.ProjectID,
+		TargetChatSessionID: prev.TargetChatSessionID,
+	}
+	if _, ok := rawFields["target_chat_session_id"]; ok {
+		if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+			parsed, valid := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+			if !valid {
+				return
+			}
+			params.TargetChatSessionID = parsed
+		} else {
+			params.TargetChatSessionID = pgtype.UUID{Valid: false}
+		}
 	}
 	if req.Title != nil {
 		if strings.TrimSpace(*req.Title) == "" {
@@ -1124,8 +1150,8 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		params.Status = pgtype.Text{String: *req.Status, Valid: true}
 	}
 	if req.ExecutionMode != nil {
-		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" {
-			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" && m != "chat_turn" {
+			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
 			return
 		}
 		params.ExecutionMode = pgtype.Text{String: *req.ExecutionMode, Valid: true}

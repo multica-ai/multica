@@ -4476,19 +4476,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		resp.IsProjectMainChat = cs.IsProjectMain
 		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. When the chat_session
-			// pointer is missing (legacy NULL runtime_id), stale (last task
-			// failed before reporting completion), or runtime-mismatched, fall
-			// back to the most recent task row that recorded a session_id —
-			// otherwise a single failed turn would silently drop the entire
-			// conversation memory on the next message. The fallback also
-			// requires runtime to match.
-			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
+			// by the SAME agent and runtime as the claiming task. Guarding on
+			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
+			// Agent on the same runtime from inheriting the outgoing Lead's
+			// CLI provider session (MUL-11612).
+			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			if cs.WorkDir.Valid {
+			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4550,6 +4548,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
 					ChatSessionID:          cs.ID,
+					AgentID:                task.AgentID,
 					ChannelContextRevision: contextRevision,
 				})
 				h.Metrics.ObserveChatClaimLastSessionQuery(time.Since(started).Seconds())
@@ -4644,6 +4643,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
+		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
+		// starts a fresh provider session inside a Project main chat that
+		// already has prior conversation history, prepend a concise recent
+		// transcript so the incoming Lead picks up seamlessly with zero amnesia.
+		if cs.IsProjectMain && resp.PriorSessionID == "" {
+			if handoff := h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs); handoff != "" {
+				if resp.ChatMessage != "" {
+					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
+				} else {
+					resp.ChatMessage = handoff
+				}
+			}
+		}
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
