@@ -1,0 +1,24 @@
+{
+  "role": {
+    "owner": "Inhaber",
+    "admin": "Administrator",
+    "member": "Mitglied"
+  },
+  "card": {
+    "unavailable": "Mitglied nicht verfügbar",
+    "agents_section": "Agenten ({{count}})",
+    "detail_link": "Details →",
+    "more_agents_one": "und {{count}} weiterer Agent",
+    "more_agents_other": "und {{count}} weitere Agenten"
+  },
+  "detail": {
+    "members_breadcrumb": "Mitglieder",
+    "role": "Rolle",
+    "email": "E-Mail",
+    "joined": "Beigetreten",
+    "relation": "Beziehung",
+    "breadcrumb_fallback": "Mitglied",
+    "not_found_title": "Mitglied nicht gefunden",
+    "not_found_description": "Dieses Mitglied hat den Arbeitsbereich möglicherweise verlassen."
+  }
+}

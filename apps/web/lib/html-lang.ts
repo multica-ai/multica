@@ -13,4 +13,5 @@ export const HTML_LANG: Record<SupportedLocale, string> = {
   es: "es",
   ru: "ru",
   "pt-BR": "pt-BR",
+  de: "de",
 };

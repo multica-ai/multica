@@ -73,6 +73,7 @@ var supportedLanguages = map[string]struct{}{
 	"es":      {},
 	"ru":      {},
 	"pt-BR":   {},
+	"de":      {},
 }
 
 type UserResponse struct {

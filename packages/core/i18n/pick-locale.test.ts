@@ -12,6 +12,10 @@ function makeAdapter(overrides: Partial<LocaleAdapter> = {}): LocaleAdapter {
 }
 
 describe("matchLocale", () => {
+  it.each(["de", "de-DE", "de-AT", "de-CH"])("matches German locale %s", (locale) => {
+    expect(matchLocale([locale])).toBe("de");
+  });
+
   it("returns DEFAULT_LOCALE when given an empty list", () => {
     expect(matchLocale([])).toBe("en");
   });
@@ -43,7 +47,7 @@ describe("matchLocale", () => {
   });
 
   it("falls back to DEFAULT_LOCALE when no candidate matches", () => {
-    expect(matchLocale(["it", "de"])).toBe("en");
+    expect(matchLocale(["it", "nl"])).toBe("en");
   });
 
   it("Traditional-script and TW/HK tags resolve to zh-Hant, mainland tags to zh-Hans", () => {
@@ -67,6 +71,13 @@ describe("matchLocale", () => {
 });
 
 describe("pickLocale", () => {
+  it("keeps an explicit German choice ahead of the system language", () => {
+    expect(pickLocale(makeAdapter({
+      getUserChoice: () => "de",
+      getSystemPreferences: () => ["en-US"],
+    }))).toBe("de");
+  });
+
   it("prefers explicit user choice over system signal", () => {
     const adapter = makeAdapter({
       getUserChoice: () => "zh-Hans",
@@ -85,7 +96,7 @@ describe("pickLocale", () => {
   it("returns DEFAULT_LOCALE when neither choice nor preference yields a match", () => {
     const adapter = makeAdapter({
       getUserChoice: () => null,
-      getSystemPreferences: () => ["it", "de"],
+      getSystemPreferences: () => ["it", "nl"],
     });
     expect(pickLocale(adapter)).toBe("en");
   });

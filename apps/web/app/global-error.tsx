@@ -121,4 +121,9 @@ const EMERGENCY_COPY = {
       "A página encontrou um erro inesperado. Tente recarregar.",
     reload: "Recarregar",
   },
+  de: {
+    title: "Etwas ist schiefgelaufen",
+    description: "Auf der Seite ist ein unerwarteter Fehler aufgetreten. Versuche, sie neu zu laden.",
+    reload: "Neu laden",
+  },
 } as const;
