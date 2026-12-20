@@ -145,9 +145,9 @@ type streamState struct {
 	// lastPushed is the body the chat shows, so a push that would change
 	// nothing is not sent.
 	lastPushed string
-	// ended is set when the run is over and the stream is released, for a
-	// request that was with Telegram at that moment.
-	ended bool
+	// If cancellation raced the first send, that send fills in the message
+	// ID for the closing worker under Outbound.mu before releasing the turn.
+	pendingCleanup *streamRemnant
 	// flushAt is when the stream's deferred push is due; zero when none is
 	// armed. One per stream: held-back frames and the clock share it.
 	// flushGen names the timer that is current.
@@ -567,21 +567,6 @@ func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn 
 		return
 	}
 	pushed, retryAt := o.pushPartial(ctx, target, st, lease, body)
-	if pushed {
-		o.mu.Lock()
-		var remnant *streamRemnant
-		if st.ended {
-			// The run was cancelled while this request was with Telegram, so
-			// what it put in the chat was not there to be tidied. This frame
-			// still holds the turn: tidy it now.
-			remnant = o.remnantLocked(st)
-		}
-		o.mu.Unlock()
-		if remnant != nil {
-			o.tidyRemnant(ctx, remnant)
-			return
-		}
-	}
 	switch {
 	case !retryAt.IsZero():
 		o.armFlush(target, st, retryAt)
@@ -747,6 +732,10 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 	st.schedule.lastEdit = o.now()
 	o.mu.Lock()
 	st.messageID = m.MessageID
+	if st.pendingCleanup != nil {
+		st.pendingCleanup.messageID = m.MessageID
+		st.pendingCleanup = nil
+	}
 	st.lastPushed = body
 	o.mu.Unlock()
 	return true, time.Time{}
@@ -1482,6 +1471,11 @@ func (o *Outbound) clearStream(e events.Event) {
 
 func (o *Outbound) clearStreamKey(key string) {
 	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.clearStreamKeyLocked(key)
+}
+
+func (o *Outbound) clearStreamKeyLocked(key string) {
 	st := o.streams[key]
 	delete(o.streams, key)
 	if st != nil {
@@ -1490,7 +1484,6 @@ func (o *Outbound) clearStreamKey(key string) {
 		}
 		o.releaseChatLocked(st.schedule, st.chatID)
 	}
-	o.mu.Unlock()
 }
 
 func (o *Outbound) retainChatLocked(botKey string, chatID int64) *chatSchedule {

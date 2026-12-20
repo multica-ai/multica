@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -30,11 +32,14 @@ type progressHarness struct {
 	requests []progressRequest
 	// hold, when set, keeps every sendMessage unanswered until it is closed.
 	hold chan struct{}
+	// sending signals that the first sendMessage is waiting for a response.
+	sending chan struct{}
 }
 
 type progressRequest struct {
-	method string
-	text   string
+	messageID int64
+	method    string
+	text      string
 }
 
 // newProgressHarness starts an Outbound for one chat. The clock under the
@@ -47,11 +52,17 @@ func newProgressHarness(t *testing.T, chatType channel.ChatType, configure ...fu
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		text, _ := body["text"].(string)
+		messageID, _ := body["message_id"].(float64)
 		h.mu.Lock()
 		h.requests = append(h.requests, progressRequest{
-			method: r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], text: text,
+			messageID: int64(messageID),
+			method:    r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], text: text,
 		})
 		hold := h.hold
+		if h.sending != nil && strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			close(h.sending)
+			h.sending = nil
+		}
 		h.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
@@ -391,6 +402,69 @@ func TestOutboundTakesTheStepsOffACancelledReply(t *testing.T) {
 			t.Fatalf("after cancel = %+v", got)
 		}
 	})
+}
+
+type failedPlaceholderWrite struct{ outboundQueries }
+
+func (failedPlaceholderWrite) RecordChannelReplyDeliveryPlaceholder(context.Context, db.RecordChannelReplyDeliveryPlaceholderParams) (int64, error) {
+	return 0, errors.New("placeholder write failed")
+}
+
+func TestOutboundCloseDuringFirstSendCleansUpOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, method string
+		failWrite          bool
+	}{
+		{name: "steps only", method: "deleteMessage"},
+		{name: "partial text", text: "Checking the build.", method: "editMessageText"},
+		{name: "accepted but not recorded", method: "deleteMessage", failWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newProgressHarness(t, channel.ChatTypeP2P, func(o *Outbound) {
+				if tc.failWrite {
+					o.q = failedPlaceholderWrite{o.q}
+				}
+			})
+			sending, hold := make(chan struct{}), make(chan struct{})
+			h.mu.Lock()
+			h.sending, h.hold = sending, hold
+			h.mu.Unlock()
+			release := sync.OnceFunc(func() { close(hold) })
+			defer release()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if tc.text == "" {
+					h.launch()
+				} else {
+					h.text(tc.text)
+				}
+			}()
+			select {
+			case <-sending:
+			case <-done:
+				t.Fatal("the first send did not reach the Bot API")
+			}
+
+			// Drive both close attempts synchronously. Checking the request count
+			// as soon as the first delete arrives can miss a second cleanup.
+			e := events.Event{TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskCancelled}
+			reply := &terminalReply{event: e, kind: terminalKindClose, settleReason: "cancelled", remnant: h.o.takeStream(e)}
+			first := h.o.initializeTerminalReply(t.Context(), reply)
+			release()
+			<-done
+			if first.done || first.retryAt.IsZero() {
+				t.Fatalf("close did not wait for the in-flight send: %+v", first)
+			}
+			if result := h.o.initializeTerminalReply(t.Context(), reply); !result.done || result.err != nil {
+				t.Fatalf("close after send failed: %+v", result)
+			}
+			got := h.sent()
+			if len(got) != 2 || got[0].method != "sendMessage" || got[1].method != tc.method || got[1].messageID != 99 || got[1].text != tc.text {
+				t.Fatalf("requests = %+v, want one send followed by one %s for message 99 with text %q", got, tc.method, tc.text)
+			}
+		})
+	}
 }
 
 // Who sees a step's argument is the mode's decision and the chat's.
