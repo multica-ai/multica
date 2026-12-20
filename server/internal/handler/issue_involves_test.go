@@ -51,7 +51,7 @@ func setupInvolvesFixture(t *testing.T) *involvesFixture {
 	`, "Involves Other User", fmt.Sprintf("involves-other-%d@multica.ai", suffix)).Scan(&otherUserID); err != nil {
 		t.Fatalf("create other user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, otherUserID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, otherUserID) })
 	fx.otherID = otherUserID
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')

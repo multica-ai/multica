@@ -102,7 +102,7 @@ func seedMediaBindFixture(t *testing.T, pool *pgxpool.Pool) mediaBindFixture {
 			_, _ = pool.Exec(cleanup, testutil.DeleteWorkspaceByID, f.workspaceID)
 		}
 		if f.userID.Valid {
-			_, _ = pool.Exec(cleanup, `DELETE FROM "user" WHERE id = $1`, f.userID)
+			_, _ = pool.Exec(cleanup, testutil.DeleteUserByID, f.userID)
 		}
 	})
 	if err := pool.QueryRow(ctx, `INSERT INTO workspace (name, slug, description) VALUES ($1, $2, '') RETURNING id`,

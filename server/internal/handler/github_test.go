@@ -2261,7 +2261,7 @@ func TestGitHubRoutes_RoleGating(t *testing.T) {
 
 	const slug = "github-routes-role-gating"
 	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
-	_, _ = testPool.Exec(ctx, `DELETE FROM "user" WHERE email LIKE $1`, "github-routes-"+slug+"-%")
+	_, _ = testPool.Exec(ctx, testutil.DeleteUsersWhere("email LIKE $1"), "github-routes-"+slug+"-%")
 
 	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
 		"name":         "GitHub Routes Role Gating",
@@ -2311,7 +2311,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, $3)
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 		for _, uid := range []string{adminUserID, memberUserID, outsiderUserID} {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, uid)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, uid)
 		}
 	})
 
