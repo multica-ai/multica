@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -61,7 +62,7 @@ func setupScanDB(t *testing.T, agents int) (context.Context, *pgxpool.Pool) {
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE workspace_id = $1`, wcScanWS)
 		_, _ = pool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1`, wcScanWS)
 		_, _ = pool.Exec(ctx, `DELETE FROM agent_runtime WHERE workspace_id = $1`, wcScanWS)
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wcScanWS)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wcScanWS)
 	}
 	cleanScan()
 	t.Cleanup(cleanScan)

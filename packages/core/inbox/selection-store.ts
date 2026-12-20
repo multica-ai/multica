@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import type { IssueStatus } from "../types";
 import type { HeldInboxRow } from "./open-row";
 
 /**
@@ -12,6 +13,18 @@ export type LastInboxCleared =
   | {
       kind: "archived";
       itemId: string;
+      key: string;
+      label: string;
+      href: string;
+      clearedAt: number;
+    }
+  | {
+      kind: "done_archived";
+      actionId?: number;
+      doneRevision?: number;
+      itemId: string;
+      issueId: string;
+      prevStatus: IssueStatus;
       key: string;
       label: string;
       href: string;

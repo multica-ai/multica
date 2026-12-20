@@ -7,7 +7,7 @@
  * runtime coupling. Zod schemas + fallbacks are imported from
  * @multica/core/api/schemas (pure data, on the mobile sharing whitelist).
  *
- * Design checklist (apps/mobile/CLAUDE.md "Lessons → ApiClient capability list"):
+ * Design checklist:
  *   1. Zod parseWithFallback for endpoints with schemas (drift defense)
  *   2. onUnauthorized callback on 401 (auto sign-out, avoids retry loops)
  *   3. X-Request-ID per request + structured logger (debug + tracing)
@@ -57,6 +57,7 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
@@ -64,6 +65,7 @@ import {
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +74,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -134,7 +137,7 @@ import {
   WorkspaceListSchema,
 } from "./schemas";
 import type { ZodType } from "zod";
-import { getCurrentSlug } from "./workspace-store";
+import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
 import { parseWithFallback } from "@/lib/parse-response";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
@@ -163,8 +166,7 @@ export interface FileAsset {
   type: string;
 }
 
-/** Web mirrors this from `packages/core/constants/upload.ts`. Mobile keeps
- *  its own copy per the `mirror, don't import` rule in apps/mobile/CLAUDE.md. */
+/** Mirrors `packages/core/constants/upload.ts` locally for mobile. */
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 /** Hard ceiling for every HTTP request. Mobile-specific because iOS may
@@ -237,6 +239,10 @@ class ApiClient {
     const slug = getCurrentSlug();
     if (slug && !headers["X-Workspace-Slug"]) {
       headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by its
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
     }
 
     // Timeout + caller-signal forwarding.
@@ -989,6 +995,23 @@ class ApiClient {
     );
   }
 
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
+    );
+  }
+
   // --- Projects ---
   async listProjects(opts?: {
     signal?: AbortSignal;
@@ -1344,7 +1367,11 @@ class ApiClient {
     };
     if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
 
     const formData = new FormData();
     // RN's FormData accepts `{ uri, name, type }` as the file value.

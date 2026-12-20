@@ -36,7 +36,6 @@ export function useRecipientActions({
   issueId,
   agents,
   allowSteer,
-  hasAttachments = false,
   steerByDefault: steerHere,
   resetKey,
 }: {
@@ -44,7 +43,6 @@ export function useRecipientActions({
   agents: CommentTriggerPreviewAgent[];
   /** False for edits: an edit neither steers nor stops a run. */
   allowSteer: boolean;
-  hasAttachments?: boolean;
   /** Whether a running turn takes the message by default from this composer. */
   steerByDefault: (task: AgentTask) => boolean;
   /** Choices reset when the composer's context changes. */
@@ -88,7 +86,7 @@ export function useRecipientActions({
   const recipients = useMemo<RecipientEntry[]>(() => agents.map((agent) => {
     const state = agentRunState(tasks, agent.id);
     const opts = {
-      canSteer: allowSteer && !hasAttachments,
+      canSteer: allowSteer,
       canRestart: allowSteer,
       steerByDefault: state.kind === "running" && steerByDefault(state.task),
     };
@@ -98,12 +96,7 @@ export function useRecipientActions({
       action: resolveRecipientAction(state, chosen[agent.id], opts),
       actions: recipientActions(state, opts),
     };
-  }), [agents, tasks, chosen, allowSteer, hasAttachments, steerByDefault]);
-
-  // A recipient would take this in its running turn, but files cannot go there.
-  const attachmentsBlockSteer = allowSteer && hasAttachments && recipients.some((r) =>
-    r.state.kind === "running" && r.state.steerable
-    && (chosen[r.agent.id] === "steer" || (!chosen[r.agent.id] && steerByDefault(r.state.task))));
+  }), [agents, tasks, chosen, allowSteer, steerByDefault]);
 
   const setAction = useCallback((agentId: string, action: RecipientAction) => {
     setChosen((prev) => (prev[agentId] === action ? prev : { ...prev, [agentId]: action }));
@@ -117,5 +110,5 @@ export function useRecipientActions({
     agentId: r.agent.id, action: r.action, state: r.state,
   }))), [recipients]);
 
-  return { recipients, attachmentsBlockSteer, routing, setAction, reset };
+  return { recipients, routing, setAction, reset };
 }

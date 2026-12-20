@@ -1996,3 +1996,46 @@ describe("tabs shared with other windows", () => {
     ).toEqual(["/acme/issues", "/acme/projects"]);
   });
 });
+
+describe("closedTabs & reopenClosedTab", () => {
+  beforeEach(() => {
+    useTabStore.getState().reset();
+  });
+
+  it("reopens closed tabs in LIFO order scoped to the active workspace", () => {
+    const store = useTabStore.getState();
+    store.switchWorkspace("acme");
+    const tabA = store.openTab("/acme/projects", "Projects");
+    const tabB = store.openTab("/acme/agents", "Agents");
+    store.closeTab(tabA);
+    store.closeTab(tabB);
+
+    // Other workspace has no closed tabs.
+    store.switchWorkspace("beta");
+    expect(useTabStore.getState().reopenClosedTab()).toBeNull();
+
+    store.switchWorkspace("acme");
+    expect(useTabStore.getState().reopenClosedTab()).not.toBeNull();
+    let group = useTabStore.getState().byWorkspace.acme;
+    expect(group.tabs.find((t) => t.id === group.activeTabId)?.url).toBe("/acme/agents");
+
+    expect(useTabStore.getState().reopenClosedTab()).not.toBeNull();
+    group = useTabStore.getState().byWorkspace.acme;
+    expect(group.tabs.find((t) => t.id === group.activeTabId)?.url).toBe("/acme/projects");
+
+    expect(useTabStore.getState().reopenClosedTab()).toBeNull();
+  });
+
+  it("records closed tabs from closeOtherTabs and clears stack on reset", () => {
+    const store = useTabStore.getState();
+    store.switchWorkspace("acme");
+    const keepId = store.openTab("/acme/projects", "Projects");
+    store.openTab("/acme/agents", "Agents");
+    store.closeOtherTabs(keepId);
+
+    expect(useTabStore.getState().closedTabs.acme?.length).toBeGreaterThan(0);
+
+    useTabStore.getState().reset();
+    expect(useTabStore.getState().closedTabs).toEqual({});
+  });
+});

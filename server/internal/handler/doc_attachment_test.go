@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -33,6 +32,32 @@ func TestDocUploadsReturnPrivateURLs(t *testing.T) {
 	if att.URL != att.MarkdownURL || !strings.Contains(att.URL, "/api/attachments/") {
 		t.Fatalf("doc upload must expose the authenticated attachment URL: %+v", att)
 	}
+	testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
+}
+
+func TestDocAttachmentMarkdownUsesCurrentDocAccess(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	h := *testHandler
+	h.Storage = &mockStorage{}
+	h.cfg.PublicURL = "https://app.example.test"
+	upload := func(docID string) AttachmentResponse {
+		t.Helper()
+		var att AttachmentResponse
+		testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, docID, nil)).Want(http.StatusOK).JSON(&att)
+		want := "https://app.example.test/api/attachments/" + att.ID + "/download"
+		if att.MarkdownURL != want {
+			t.Errorf("Markdown URL = %q, want %q", att.MarkdownURL, want)
+		}
+		return att
+	}
+	draft := upload("")
+	var doc DocResponse
+	testutil.Call(t, h.CreateDoc, newRequest("POST", "/api/docs", map[string]any{
+		"title": "Personal notes", "visibility": "private", "attachment_ids": []string{draft.ID},
+	})).Want(http.StatusCreated).JSON(&doc)
+	upload(doc.ID)
 	testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
 }
 
@@ -84,7 +109,11 @@ func docFileRequest(t *testing.T, id string, fields map[string]string) *http.Req
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", "/api/docs/"+id+"/attachments", &body)
+	path := "/api/docs/attachments"
+	if id != "" {
+		path = "/api/docs/" + id + "/attachments"
+	}
+	req := httptest.NewRequestWithContext(t.Context(), "POST", path, &body)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("X-User-ID", testUserID)
 	req.Header.Set("X-Workspace-ID", testWorkspaceID)
@@ -129,6 +158,44 @@ func TestDocAttachmentLifetimeAndOwnerIsolation(t *testing.T) {
 	}
 }
 
+func TestDocAttachmentSurvivesCollaborativeIssueReference(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	h := *testHandler
+	store := &mockStorage{}
+	h.Storage = store
+	doc := createDocForTest(t)
+	var att AttachmentResponse
+	testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, doc.ID, nil)).Want(http.StatusOK).JSON(&att)
+	issueID := dbfx.Issue(t, "Document file reference")
+	issue := getIssueForTest(t, issueID)
+	content := fmt.Sprintf("[Document file](/api/attachments/%s/download)", att.ID)
+	if len(referencedAttachmentIDs(content)) != 1 {
+		t.Fatal("fixture must contain a live-description attachment reference")
+	}
+	testutil.Call(t, h.StoreCollabIssue, withURLParam(newRequest("POST", "/internal/collab/issues/"+issueID+"/store", map[string]any{
+		"base_revision": *issue.DescriptionRevision,
+		"content":       content,
+		"ystate":        "AQID",
+		"contributors":  []DocContributor{{Type: "member", ID: testUserID}},
+	}), "id", issueID)).Want(http.StatusOK)
+	if got := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id=$1 AND doc_id=$2 AND issue_id IS NULL`, att.ID, doc.ID); got != 1 {
+		t.Fatal("collaborative issue reference adopted the document's attachment")
+	}
+	testutil.Call(t, h.DeleteIssue, withURLParam(newRequest("DELETE", "/api/issues/"+issueID, nil), "id", issueID)).Want(http.StatusNoContent)
+	if got := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id=$1 AND doc_id=$2`, att.ID, doc.ID); got != 1 {
+		t.Fatal("issue deletion removed the referenced document's attachment")
+	}
+	store.mu.Lock()
+	stored := len(store.files)
+	store.mu.Unlock()
+	if stored != 1 {
+		t.Fatalf("stored document files after issue deletion = %d, want 1", stored)
+	}
+	testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
+}
+
 func TestDocUploadsRejectOtherOwnersAndInvalidDocs(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
@@ -143,7 +210,7 @@ func TestDocUploadsRejectOtherOwnersAndInvalidDocs(t *testing.T) {
 		})
 	}
 	testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, "not-a-uuid", nil)).Want(http.StatusBadRequest)
-	testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, "00000000-0000-4000-8000-000000000001", nil)).Want(http.StatusForbidden)
+	testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, "00000000-0000-4000-8000-000000000001", nil)).Want(http.StatusNotFound)
 	guest := dbfx.User(t, "Guest", fmt.Sprintf("doc-guest-%s@example.test", uuid.NewString()))
 	dbfx.Member(t, testWorkspaceID, guest, "guest")
 	guestRequest := docFileRequest(t, doc.ID, nil)
@@ -153,7 +220,7 @@ func TestDocUploadsRejectOtherOwnersAndInvalidDocs(t *testing.T) {
 	dbfx.Member(t, otherWorkspace, testUserID, "member")
 	foreignRequest := docFileRequest(t, doc.ID, nil)
 	foreignRequest.Header.Set("X-Workspace-ID", otherWorkspace)
-	testutil.Call(t, h.UploadDocAttachment, foreignRequest).Want(http.StatusForbidden)
+	testutil.Call(t, h.UploadDocAttachment, foreignRequest).Want(http.StatusNotFound)
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if len(store.files) != 0 {
@@ -181,48 +248,88 @@ func (s *pausedDocUploadStorage) Upload(ctx context.Context, key string, data []
 	}
 }
 
-func TestDocDeletedDuringUploadLeavesNoAttachmentOrBytes(t *testing.T) {
+func TestDocAttachmentFollowsVisibility(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	store := &pausedDocUploadStorage{mockStorage: &mockStorage{}, stored: make(chan struct{}), release: make(chan struct{})}
-	var once sync.Once
-	release := func() { once.Do(func() { close(store.release) }) }
-	t.Cleanup(release)
 	h := *testHandler
-	h.Storage = store
+	h.Storage = &mockStorage{}
 	doc := createDocForTest(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan *httptest.ResponseRecorder, 1)
-	request := withURLParam(docFileRequest(t, doc.ID, nil).WithContext(ctx), "id", doc.ID)
-	go func() {
-		response := httptest.NewRecorder()
-		h.UploadDocAttachment(response, request)
-		done <- response
-	}()
-	select {
-	case <-store.stored:
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not reach storage")
+	peer := dbfx.User(t, "Member", "doc-reader-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, peer, "member")
+	upload := func() *http.Request {
+		req := docFileRequest(t, doc.ID, nil)
+		req.Header.Set("X-User-ID", peer)
+		return req
 	}
+	var att AttachmentResponse
+	testutil.Call(t, h.UploadDocAttachment, upload()).Want(http.StatusOK).JSON(&att)
+	file := func(user, method string) *http.Request {
+		return withURLParam(newRequestAs(user, method, "/api/attachments/"+att.ID, nil), "id", att.ID)
+	}
+	move := func(visibility string) {
+		req := newRequest("POST", "/api/docs/"+doc.ID+"/move", map[string]any{"visibility": visibility})
+		testutil.Call(t, h.MoveDoc, withURLParam(req, "id", doc.ID)).Want(http.StatusOK)
+	}
+	// Even the uploader cannot discard a file referenced by a doc version.
+	testutil.Call(t, h.DeleteAttachment, file(peer, "DELETE")).Want(http.StatusNotFound)
+	move("private")
+	testutil.Call(t, h.UploadDocAttachment, upload()).Want(http.StatusNotFound)
+	testutil.Call(t, h.GetAttachmentByID, file(peer, "GET")).Want(http.StatusNotFound)
+	testutil.Call(t, h.DownloadAttachment, file(peer, "GET")).Want(http.StatusNotFound)
+	testutil.Call(t, h.GetAttachmentByID, file(testUserID, "GET")).Want(http.StatusOK)
+	testutil.Call(t, h.UploadDocAttachment, docFileRequest(t, doc.ID, nil)).Want(http.StatusOK)
+	move("workspace")
+	testutil.Call(t, h.GetAttachmentByID, file(peer, "GET")).Want(http.StatusOK)
 	testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
-	release()
-	select {
-	case response := <-done:
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("upload after doc deletion = %d: %s", response.Code, response.Body.String())
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("upload did not finish after doc deletion")
+}
+
+func TestDocChangesDuringUploadLeaveNoAttachmentOrBytes(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
 	}
-	if got := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE doc_id=$1`, doc.ID); got != 0 {
-		t.Fatal("upload left metadata for a deleted doc")
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if len(store.files) != 0 {
-		t.Fatal("upload left bytes for a deleted doc")
+	for _, change := range []string{"delete", "make private"} {
+		t.Run(change, func(t *testing.T) {
+			store := &pausedDocUploadStorage{mockStorage: &mockStorage{}, stored: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(store.release) })
+			t.Cleanup(release)
+			h := *testHandler
+			h.Storage = store
+			doc := createDocForTest(t)
+			peer := dbfx.User(t, "Member", "doc-writer-"+uuid.NewString()+"@example.test")
+			dbfx.Member(t, testWorkspaceID, peer, "member")
+			request := docFileRequest(t, doc.ID, nil)
+			request.Header.Set("X-User-ID", peer)
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				response := httptest.NewRecorder()
+				h.UploadDocAttachment(response, request)
+				done <- response
+			}()
+			select {
+			case <-store.stored:
+			case response := <-done:
+				t.Fatalf("upload returned before storage: %d %s", response.Code, response.Body.String())
+			}
+			if change == "delete" {
+				testutil.Call(t, h.DeleteDoc, withURLParam(newRequest("DELETE", "/api/docs/"+doc.ID, nil), "id", doc.ID)).Want(http.StatusNoContent)
+			} else {
+				req := newRequest("POST", "/api/docs/"+doc.ID+"/move", map[string]any{"visibility": "private"})
+				testutil.Call(t, h.MoveDoc, withURLParam(req, "id", doc.ID)).Want(http.StatusOK)
+			}
+			release()
+			if response := <-done; response.Code != http.StatusNotFound {
+				t.Fatalf("upload after %s = %d: %s", change, response.Code, response.Body.String())
+			}
+			if got := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE doc_id=$1`, doc.ID); got != 0 {
+				t.Fatal("refused upload left attachment metadata")
+			}
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			if len(store.files) != 0 {
+				t.Fatal("refused upload left stored bytes")
+			}
+		})
 	}
 }
 

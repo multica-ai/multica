@@ -6,6 +6,13 @@ export {
   type CommandBarContextKind,
 } from "./context-store";
 export {
+  useCommandFrecencyStore,
+  selectCommandFrecencyEntries,
+  computeFrecencyBonus,
+  MAX_FRECENCY_BONUS,
+  type CommandUsageEntry,
+} from "./frecency-store";
+export {
   useRecentVisitsStore,
   selectRecentVisits,
   type RecentVisitEntry,

@@ -117,6 +117,22 @@ describe("HtmlBlockPreview — height", () => {
     expect(frame.className).not.toContain("invisible");
   });
 
+  it("accepts equal user additions but still arrests a viewport feedback loop", () => {
+    render(<HtmlBlockPreview html="<p>tasks</p>" />);
+    const frame = inlineFrame();
+    post(frame, { type: "height", height: 160 });
+    for (const height of [200, 240, 280, 320]) {
+      post(frame, { type: "height", height, interaction: true });
+      expect(body(frame).style.height).toBe(`${height}px`);
+    }
+    for (const height of [360, 400, 440, 480]) {
+      post(frame, { type: "height", height });
+    }
+    expect(body(frame).style.height).toBe("400px");
+    post(frame, { type: "height", height: 160, interaction: true });
+    expect(body(frame).style.height).toBe("160px");
+  });
+
   it("never goes below the minimum body height", () => {
     render(<HtmlBlockPreview html="<p>hi</p>" />);
     const frame = inlineFrame();

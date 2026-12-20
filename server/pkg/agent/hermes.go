@@ -715,7 +715,8 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// agentCapabilities.mcpCapabilities; sending an http/sse entry to
 		// a runtime that says it only supports stdio reliably rejects the
 		// whole session/new request.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -917,7 +918,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice)},
+				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -1064,6 +1065,10 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			sessionID = ""
 			resumeRejected = true
 		}
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("hermes", finalStatus, finalError, promptStopReason)
+
 		// A poisoned session history (400 "assistant must not be empty") is
 		// unresumable: every resume replays the identical body and reproduces
 		// the same 400. Signal the daemon to drop the old session so it can
@@ -1553,7 +1558,7 @@ func (c *hermesClient) handleAgentRequest(raw map[string]json.RawMessage) {
 			if grant {
 				c.cfg.Logger.Debug("auto-approved agent permission request", "method", method, "optionId", optionID)
 			} else {
-				c.cfg.Logger.Warn("no safe grant offered; selecting offered reject option", "method", method, "optionId", optionID)
+				c.cfg.Logger.Warn("not auto-granting (no safe grant, or a choice only a user can make); selecting offered reject option", "method", method, "optionId", optionID)
 			}
 		} else {
 			// The request offered nothing we can safely select: no safe grant
@@ -1651,13 +1656,27 @@ var acpSessionScopedOptionIDs = []string{"allow_session", "approve_for_session"}
 // opaque optionId, so unknown kinds fail closed. Order of preference:
 //
 //  1. a known session-scoped grant id;
-//  2. any single-use (kind=allow_once) grant;
+//  2. the single-use (kind=allow_once) grant, only when exactly one is
+//     offered;
 //  3. an offered single-use reject_once — deny just this action rather than
 //     reply "cancelled", which other ACP backends read as cancelling the
 //     whole prompt turn.
+//
+// ACP has no dedicated question method, so agents reuse request_permission
+// for choices nobody is attached to make: Kimi Code's AskUserQuestion
+// (q0_opt_N answers + a q0_skip) and multi-option plan_review (plan_opt_N),
+// ZeroClaw's choice-N. Every answer is kind=allow_once, so picking "the first
+// allow_once" fabricated the user's choice (GitHub multica#12366). Hence a
+// request titled AskUserQuestion, or one offering several allow_once options,
+// is never granted: it falls through to step 3 (the agent's skip / reject),
+// which agents read as "dismissed without an answer". An ordinary tool
+// approval offers a single allow_once and is unaffected.
 func selectACPPermissionOption(params json.RawMessage) (optionID string, grant bool, ok bool) {
 	var p struct {
-		Options []acpPermissionOption `json:"options"`
+		Options  []acpPermissionOption `json:"options"`
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
 	}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -1665,20 +1684,22 @@ func selectACPPermissionOption(params json.RawMessage) (optionID string, grant b
 		}
 	}
 
-	// 1. A known session-scoped grant id, if actually offered with a grant kind.
-	for _, want := range acpSessionScopedOptionIDs {
-		for _, opt := range p.Options {
-			if opt.OptionID == want && isACPGrantKind(opt.Kind) {
-				return opt.OptionID, true, true
+	if !isACPChoiceRequest(p.ToolCall.Title, p.Options) {
+		// 1. A known session-scoped grant id, if actually offered with a grant kind.
+		for _, want := range acpSessionScopedOptionIDs {
+			for _, opt := range p.Options {
+				if opt.OptionID == want && isACPGrantKind(opt.Kind) {
+					return opt.OptionID, true, true
+				}
 			}
 		}
-	}
-	// 2. Any single-use grant. kind=allow_once is inherently scoped to this
-	//    one action, so it is safe regardless of the (opaque) optionId — this
-	//    also covers agents that use non-standard option ids.
-	for _, opt := range p.Options {
-		if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
-			return opt.OptionID, true, true
+		// 2. The single-use grant. kind=allow_once is inherently scoped to
+		//    this one action, so it is safe regardless of the (opaque)
+		//    optionId — this also covers agents that use non-standard ids.
+		for _, opt := range p.Options {
+			if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
+				return opt.OptionID, true, true
+			}
 		}
 	}
 	// 3. No safe grant: deny THIS action by selecting an offered reject_once.
@@ -1687,9 +1708,27 @@ func selectACPPermissionOption(params json.RawMessage) (optionID string, grant b
 			return opt.OptionID, false, true
 		}
 	}
-	// 4. Nothing safely selectable (empty, malformed, permanent-only, or
-	//    reject_always-only). Signal the caller to return a protocol error.
+	// 4. Nothing safely selectable (empty, malformed, permanent-only,
+	//    reject_always-only, or a choice with no skip). Signal the caller to
+	//    return a protocol error.
 	return "", false, false
+}
+
+// isACPChoiceRequest reports whether a session/request_permission asks for a
+// choice between answers rather than approval of one action: it is titled
+// AskUserQuestion, or it offers more than one kind=allow_once option (an
+// approval has exactly one way to say "yes, once").
+func isACPChoiceRequest(title string, options []acpPermissionOption) bool {
+	if strings.EqualFold(strings.TrimSpace(title), "AskUserQuestion") {
+		return true
+	}
+	allowOnce := 0
+	for _, opt := range options {
+		if opt.OptionID != "" && strings.EqualFold(strings.TrimSpace(opt.Kind), acpKindAllowOnce) {
+			allowOnce++
+		}
+	}
+	return allowOnce > 1
 }
 
 // isACPGrantKind reports whether an ACP PermissionOptionKind grants the
@@ -1721,6 +1760,38 @@ func (e *acpRPCError) Error() string {
 		return fmt.Sprintf("%s: %s (code=%d, data=%s)", e.Method, e.Message, e.Code, e.Data)
 	}
 	return fmt.Sprintf("%s: %s (code=%d)", e.Method, e.Message, e.Code)
+}
+
+// acpErrorDataDetail renders a JSON-RPC error `data` value for acpRPCError.
+// `data` carries the provider-specific reason (e.g. Kiro returns "No session
+// found with id" for code=-32603), so it is surfaced to show *why* the agent
+// failed instead of a bare "Internal error". Strings render unquoted, other
+// values as raw JSON. An object's `_meta` member is dropped: ACP reserves
+// `_meta` for extension metadata, not the error itself, and Qoder fills it
+// with account usage (`_meta.quota`) that the task failure classifier would
+// otherwise read as quota exhaustion. An object left empty renders nothing.
+func acpErrorDataDetail(data json.RawMessage) string {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || string(data) == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		return s
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err == nil {
+		if _, ok := obj["_meta"]; ok {
+			delete(obj, "_meta")
+			if len(obj) == 0 {
+				return ""
+			}
+			if out, err := json.Marshal(obj); err == nil {
+				return string(out)
+			}
+		}
+	}
+	return string(data)
 }
 
 // isACPSessionErrorCode reports whether a JSON-RPC error code is one the ACP
@@ -1839,22 +1910,7 @@ func (c *hermesClient) handleResponse(raw map[string]json.RawMessage) {
 			Data    json.RawMessage `json:"data"`
 		}
 		_ = json.Unmarshal(errData, &rpcErr)
-		// JSON-RPC `data` carries the provider-specific reason (e.g. Kiro
-		// returns "No session found with id" for code=-32603). Surface it
-		// in the wrapped error so daemon logs / UI can show *why* the
-		// agent failed instead of a bare "Internal error". `data` may be
-		// any JSON value: render strings unquoted, everything else as raw
-		// JSON.
-		detail := ""
-		if len(rpcErr.Data) > 0 && string(rpcErr.Data) != "null" {
-			var s string
-			if err := json.Unmarshal(rpcErr.Data, &s); err == nil {
-				detail = s
-			} else {
-				detail = string(rpcErr.Data)
-			}
-		}
-		pr.ch <- rpcResult{err: &acpRPCError{Method: pr.method, Code: rpcErr.Code, Message: rpcErr.Message, Data: detail}}
+		pr.ch <- rpcResult{err: &acpRPCError{Method: pr.method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}}
 	} else {
 		// If this is a prompt response, extract usage and stop reason.
 		if pr.method == "session/prompt" && !pr.command {

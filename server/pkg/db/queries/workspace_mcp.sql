@@ -34,10 +34,6 @@ SELECT id FROM workspace_mcp_server
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
--- name: GetWorkspaceMcpServer :one
-SELECT * FROM workspace_mcp_server
-WHERE id = $1 AND workspace_id = $2;
-
 -- name: CreateWorkspaceMcpServer :one
 INSERT INTO workspace_mcp_server (workspace_id, name, config, created_by, config_sealed)
 VALUES ($1, $2, $3, $4, sqlc.narg('config_sealed')::bytea)

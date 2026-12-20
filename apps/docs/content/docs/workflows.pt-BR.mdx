@@ -37,12 +37,19 @@ Dê um nome ao fluxo de trabalho e escolha suas colunas de status. Arraste as co
 </Step>
 <Step>
 
-Selecione uma coluna e defina o que acontece quando uma tarefa entra nela: **Sem repasse**, **Repassar para um agente** ou **Repassar para um membro**. Você também pode escolher **Líder do projeto** no seletor de membros.
+Selecione uma coluna e escolha em **Ao entrar, repassar para** quem assume a tarefa quando ela entra: manter o responsável atual, um agente ou squad, um membro ou o **Líder do projeto**. O seletor mostra o que acontece ao entrar na etapa, como iniciar uma execução imediatamente.
 
 </Step>
 <Step>
 
-Para uma etapa de agente, escreva o que ele deve fazer. Depois configure **Ao concluir, mover para** (se deixar sem definir, avança para a próxima coluna, pulando colunas fechadas como Não será corrigido; colunas Concluído ou Fechado não movem para lugar nenhum por padrão) e **Se rejeitado, devolver para** (usado quando esta etapa considera inaceitável o trabalho recebido e pede retrabalho). Use **Bloqueado**, e não a devolução, quando a etapa não puder continuar por um motivo externo; a etapa só devolve a tarefa nesse caso se o fluxo de trabalho não tiver uma coluna Bloqueado, ou se estiver em uma coluna Concluído ou Fechado.
+Para uma etapa de agente, escreva em **O que esta etapa faz** o que ele deve fazer. Para indicar a etapa para onde o trabalho vai, digite `#` ou escolha **# Citar uma etapa**, por exemplo "envie mudanças de interface para #QA". A referência aparece como o status daquela etapa, acompanha uma renomeação e mostra para quem a entrada nela repassa a tarefa.
+
+Depois escolha a **Próxima etapa**:
+
+- **Pelas instruções**, o padrão para uma nova etapa de agente: o agente decide para onde a tarefa vai com base nas instruções e no contexto da tarefa. As etapas citadas são sugestões; o agente pode escolher outra etapa quando a tarefa pedir.
+- **Definir destinos**: configure **Ao concluir, mover para** (se deixar sem definir, avança para a próxima coluna, pulando colunas fechadas como Não será corrigido; colunas Concluído ou Fechado não movem para lugar nenhum por padrão) e **Se rejeitada, enviar de volta para** (usado quando esta etapa considera inaceitável o trabalho recebido e pede retrabalho). Use **Bloqueado**, e não a devolução, quando a etapa não puder continuar por um motivo externo; a etapa só devolve a tarefa nesse caso se o fluxo de trabalho não tiver uma coluna Bloqueado, ou se estiver em uma coluna Concluído ou Fechado.
+
+Ao remover uma etapa citada nas instruções de outras etapas, essas referências ficam marcadas para que você corrija as frases antes de salvar.
 
 </Step>
 <Step>
@@ -54,7 +61,7 @@ Pré-visualize o resumo que o agente receberá e clique em salvar.
 
 Se você adicionou um novo status, salve o fluxo de trabalho antes de configurar o repasse daquele status.
 
-**Sem repasse** mantém o responsável atual. Repassar para um membro atribui o trabalho sem iniciar nenhum agente. Repassar para um agente pede que ele inicie aquela etapa; ele ainda precisa estar disponível para você, e o computador dele precisa estar online para executar.
+**Manter responsável** não repassa a tarefa e mantém o responsável atual. Repassar para um membro atribui o trabalho sem iniciar nenhum agente. Repassar para um agente pede que ele inicie aquela etapa; ele ainda precisa estar disponível para você, e o computador dele precisa estar online para executar.
 
 ## Usar em um projeto
 
@@ -70,13 +77,13 @@ Altere o status de uma tarefa ou arraste o cartão dela para outra coluna. Se es
 
 <WorkflowDemo />
 
-Quando você cria uma tarefa em um projeto sem escolher um responsável e o status dela tem um repasse, a tarefa vai direto para o responsável daquela etapa; sendo um agente, ele começa imediatamente. A caixa de criação mostra para quem ela será repassada. Para criar sem iniciar nada ainda, coloque a tarefa em Backlog (`backlog`).
+Quando você cria uma tarefa em um projeto sem escolher um responsável e o status dela tem um repasse, a tarefa vai direto para o responsável daquela etapa. Se for um agente, ele começa automaticamente quando o status permite e não há [bloqueios](/issues#relations) pendentes. A caixa de criação mostra para quem ela será repassada. Para criar sem iniciar nada ainda, escolha um status sem repasse (ou um status estacionado configurado em **Configurações → Fluxos de trabalho → Biblioteca de status**), ou passe `--no-start` na CLI.
 
 Se o agente, o squad ou o líder do squad configurado na etapa tiver sido arquivado, ou se o membro tiver saído do espaço de trabalho, a tarefa ainda pode entrar na etapa. Uma tarefa movida mantém o responsável atual. Uma nova tarefa criada sem responsável continua sem responsável.
 
 Quando o responsável anterior é um agente com uma execução em andamento ou aguardando início, a confirmação acrescenta a opção de parar ou cancelar essa execução, marcada por padrão. Deixe-a marcada a menos que queira os dois agentes trabalhando ao mesmo tempo; os comentários e o trabalho já salvos são preservados.
 
-**Ao concluir, mover para** e **Se rejeitado, devolver para** dizem ao agente para onde mover a tarefa em seguida. O término de uma execução não move a tarefa por si só: o membro ou agente responsável pela etapa atualiza o status. Quando um agente move a tarefa para a etapa seguinte, o repasse dessa etapa é acionado da mesma forma que quando um membro faz o movimento.
+As instruções da etapa, ou seus campos **Ao concluir, mover para** e **Se rejeitada, enviar de volta para**, dizem ao agente para onde mover a tarefa em seguida. O término de uma execução não move a tarefa por si só: o membro ou agente responsável pela etapa atualiza o status. Quando um agente move a tarefa para a etapa seguinte, o repasse dessa etapa é acionado da mesma forma que quando um membro faz o movimento.
 
 Você pode ver o repasse e suas instruções na linha do tempo da tarefa. Abra o menu de fluxo de trabalho no quadro do projeto para visualizar o fluxo completo.
 

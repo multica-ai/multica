@@ -33,20 +33,25 @@ func configureProcessGroup(cmd *exec.Cmd) {
 
 // startOwnedProcessTree is a plain Start on non-Windows platforms:
 // newRuntimeCmd already put the child in its own process group before it
-// existed, so there is nothing left to claim once it is running. The logger is
-// unused here; Windows needs it to report degraded ownership.
+// existed, so there is nothing left to claim once it is running. It only tells
+// an observer about the group, because unlike a Windows Job Object a group
+// outlives a daemon that crashes; see ObserveProcessGroups.
 //
 // It is still the only way this package starts a long-lived runtime process,
 // so the two platforms share one call site per backend.
 //
 // An oversized command line (E2BIG) is reported as ErrArgvLimitExceeded.
-func startOwnedProcessTree(cmd *exec.Cmd, _ *slog.Logger) error {
-	return wrapArgvLimitError(cmd.Start())
+func startOwnedProcessTree(cmd *exec.Cmd, logger *slog.Logger) error {
+	if err := cmd.Start(); err != nil {
+		return wrapArgvLimitError(err)
+	}
+	observeProcessGroupStart(cmd, logger)
+	return nil
 }
 
-// releaseProcessGroup is a no-op on non-Windows platforms: a process group needs
-// no handle and is gone once its members are.
-func releaseProcessGroup(cmd *exec.Cmd) {}
+// releaseProcessGroup only ends the observation on non-Windows platforms: a
+// process group needs no handle and is gone once its members are.
+func releaseProcessGroup(cmd *exec.Cmd) { observeProcessGroupEnd(cmd) }
 
 func codexInitializeRetrySupported() bool { return true }
 

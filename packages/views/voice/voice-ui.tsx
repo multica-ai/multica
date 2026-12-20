@@ -157,7 +157,7 @@ function RecDot({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
-      className={cn("size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse", className)}
+      className={cn("size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse motion-reduce:animate-none", className)}
     />
   );
 }
@@ -323,11 +323,13 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
                     transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
                   }
             }
-            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink pl-3.5 pr-4 text-multica-paper shadow-[var(--floating-shadow)]"
+            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink pl-3.5 pr-4 text-multica-paper shadow-floating"
           >
             <motion.div
               key={isRecording ? "recording" : phase ?? "idle"}
-              layout={false}
+              // The pill resizes with a scale transform; as a layout child the
+              // content is scale-corrected instead of stretched with it.
+              layout={reduceMotion ? false : "position"}
               initial={reduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}

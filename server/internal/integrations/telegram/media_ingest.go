@@ -88,30 +88,59 @@ func (r *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 		return msg
 	}
 	api := newBotAPI(r.apiBase, creds.BotToken, r.client)
+	// The Router drops every ref of a message whose media deadline passes. A
+	// message with several files therefore stops fetching short of it, so the
+	// files stored by then are kept and the notice still fits; one file keeps
+	// the whole budget, as there is nothing to keep by stopping early.
+	fetchCtx, noticeBy := ctx, time.Time{}
+	if deadline, ok := ctx.Deadline(); ok && len(raw.Media) > 1 {
+		reserve := min(mediaStopEarly, time.Until(deadline)/3)
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancel()
+		noticeBy = deadline.Add(-reserve / mediaReturnShare)
+	}
 	// Every file is attempted; one that fails keeps its placeholder in the
 	// body, and the sender hears about it once.
-	failed := false
+	failed := 0
 	for i, m := range raw.Media {
-		ref, err := r.ingest(ctx, inst, chatMessageID, i, m, api)
+		ref, err := r.ingest(fetchCtx, inst, chatMessageID, i, m, api)
 		if err != nil {
 			r.logWarn(msg, err)
-			failed = true
+			failed++
 			continue
 		}
 		msg.MediaRefs = append(msg.MediaRefs, ref)
 	}
-	if failed {
-		r.notifyUnavailable(ctx, api, msg)
+	if failed > 0 {
+		text := msgMediaUnavailable
+		if len(raw.Media) > 1 {
+			text = fmt.Sprintf(msgSomeMediaUnavailable, failed, len(raw.Media))
+		}
+		r.notifyUnavailable(ctx, api, msg, text, noticeBy)
 	}
 	return msg
 }
 
+const (
+	// mediaNoticeTimeout bounds the notice that a file could not be fetched.
+	mediaNoticeTimeout = 5 * time.Second
+	// mediaStopEarly is how long before the Router's media deadline a message
+	// with several files stops fetching, at most: the notice's budget and a
+	// margin for returning the refs. With less time left, a third of it.
+	mediaStopEarly = mediaNoticeTimeout + time.Second
+	// mediaReturnShare: the notice may use all but this fraction of the time
+	// kept back, which is left for returning the refs.
+	mediaReturnShare = 6
+)
+
 // notifyUnavailable tells the sender a file did not make it — their own or
-// the one they quoted, over Telegram's 20 MB bot download limit or a failed
-// fetch — so the placeholder the agent is left with is not mistaken for a
-// file it saw. Best effort, on its own short budget: the failure may be the
-// fetch context running out.
-func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg channel.InboundMessage) {
+// the one they quoted, over Telegram's 20 MB bot download limit, a failed
+// fetch, or one the time ran out for — so the placeholder the agent is left
+// with is not mistaken for a file it saw. Best effort, on its own short
+// budget: the failure may be the fetch context running out. A non-zero by
+// ends it sooner, before the refs it is sent beside are due back.
+func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg channel.InboundMessage, text string, by time.Time) {
 	chatID, err := strconv.ParseInt(msg.Source.ChatID, 10, 64)
 	if err != nil {
 		return
@@ -120,11 +149,15 @@ func (r *mediaResolver) notifyUnavailable(ctx context.Context, api *botAPI, msg 
 	if msg.Source.ThreadID != "" {
 		threadID, _ = strconv.ParseInt(msg.Source.ThreadID, 10, 64)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	limit := time.Now().Add(mediaNoticeTimeout)
+	if !by.IsZero() && by.Before(limit) {
+		limit = by
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), limit)
 	defer cancel()
 	if _, err := api.SendMessage(ctx, sendMessageParams{
 		ChatID:          chatID,
-		Text:            msgMediaUnavailable,
+		Text:            text,
 		MessageThreadID: threadID,
 		ReplyParameters: optionalReplyParameters(parseMessageRef(msg.MessageID)),
 	}); err != nil {

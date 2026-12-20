@@ -3,7 +3,7 @@
 import { create } from "zustand";
 
 /** Cards that slide into the bottom-right corner, which holds one at a time. */
-export type CornerCard = "whats-new" | "star" | "trial";
+export type CornerCard = "update" | "whats-new" | "star" | "trial";
 
 interface SessionPromptStore {
   /**
@@ -16,10 +16,20 @@ interface SessionPromptStore {
   deckDealt: boolean;
   /** The source survey is open, or has yet to decide whether to open. */
   surveyPending: boolean;
+  /**
+   * Standalone dialogs that manage their own open state outside `useModalStore`
+   * (e.g. `AutoArchivePromptDialog`). Proactive dialogs yield while any entry
+   * is present so two dialogs never stack.
+   */
+  activeDialogs: readonly string[];
+  /** True while a higher-priority desktop update card is waiting for or holding the corner. */
+  updatePending: boolean;
   corner: CornerCard | null;
   markPrompted: () => void;
   markDeckDealt: () => void;
   setSurveyPending: (pending: boolean) => void;
+  setDialogOpen: (id: string, open: boolean) => void;
+  setUpdatePending: (pending: boolean) => void;
   /** True when the corner is now `card`'s, false when another card holds it. */
   claimCorner: (card: CornerCard) => boolean;
   releaseCorner: (card: CornerCard) => void;
@@ -36,12 +46,28 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
   prompted: false,
   deckDealt: false,
   surveyPending: false,
+  activeDialogs: [],
+  updatePending: false,
   corner: null,
   markPrompted: () => set({ prompted: true }),
   markDeckDealt: () => set({ deckDealt: true }),
   setSurveyPending: (pending) => set({ surveyPending: pending }),
+  setDialogOpen: (id, open) =>
+    set((state) => {
+      const present = state.activeDialogs.includes(id);
+      if (open === present) return state;
+      return {
+        activeDialogs: open
+          ? [...state.activeDialogs, id]
+          : state.activeDialogs.filter((entry) => entry !== id),
+      };
+    }),
+  setUpdatePending: (pending) => {
+    if (get().updatePending !== pending) set({ updatePending: pending });
+  },
   claimCorner: (card) => {
-    const { corner } = get();
+    const { corner, updatePending } = get();
+    if (card !== "update" && updatePending) return false;
     if (corner !== null && corner !== card) return false;
     if (corner !== card) set({ corner: card });
     return true;

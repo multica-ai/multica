@@ -14,12 +14,22 @@ import {
   unwatchFile,
   type StatsListener,
 } from "fs";
-import { join } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 import { homedir, hostname } from "os";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   DaemonPrefs,
+  DaemonTaskKind,
+  DaemonTaskPhase,
+  DaemonTaskSummary,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResponse,
+  StorageCleanResult,
+  StorageFetchResult,
+  StorageReport,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
@@ -84,7 +94,11 @@ const HEALTH_PROBE_TIMEOUT_MS = 2_000;
 // misses this second independent window is no longer treated as merely busy.
 const RECOVERY_HEALTH_PROBE_TIMEOUT_MS = 10_000;
 
-const DEFAULT_PREFS: DaemonPrefs = { autoStart: true, autoStop: false };
+const DEFAULT_PREFS: DaemonPrefs = {
+  autoStart: true,
+  autoStop: false,
+  showTrayTaskCount: false,
+};
 
 // Always a resolved Desktop-owned profile. "Not resolved yet" is represented by
 // `null` at every call site, never by an empty name — see daemon-profile.ts.
@@ -94,10 +108,13 @@ interface ActiveProfile {
 
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
 let logTailWatcher: { path: string; listener: StatsListener } | null = null;
+let logTailRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let logTailGeneration = 0;
 let logTailOwner: Electron.WebContents | null = null;
 let currentState: DaemonStatus["state"] = "installing_cli";
 let getMainWindow: () => BrowserWindow | null = () => null;
 let getStatusWindows: () => readonly BrowserWindow[] = () => [];
+let onDaemonStatusChange: ((status: DaemonStatus) => void) | null = null;
 let statusPollInProgress = false;
 let cachedCliBinary: string | null | undefined = undefined;
 let cliResolvePromise: Promise<string | null> | null = null;
@@ -188,13 +205,105 @@ function urlsMatch(a: string, b: string): boolean {
 }
 
 function sendStatus(status: DaemonStatus): void {
+  onDaemonStatusChange?.(status);
   // One daemon serves every main window, and each shows its status.
   for (const win of getStatusWindows()) {
     if (!win.isDestroyed()) win.webContents.send("daemon:status", status);
   }
 }
 
+interface RawHealthTaskSummary {
+  task_id?: unknown;
+  agent_name?: unknown;
+  provider?: unknown;
+  kind?: unknown;
+  title?: unknown;
+  issue_id?: unknown;
+  issue_identifier?: unknown;
+  chat_session_id?: unknown;
+  doc_id?: unknown;
+  autopilot_id?: unknown;
+  workspace_slug?: unknown;
+  phase?: unknown;
+  started_at?: unknown;
+  completed_at?: unknown;
+  duration_ms?: unknown;
+}
+
+const VALID_TASK_KINDS = new Set<DaemonTaskKind>([
+  "issue",
+  "chat",
+  "doc",
+  "autopilot",
+  "quick_create",
+  "agent",
+]);
+
+const VALID_TASK_PHASES = new Set<DaemonTaskPhase>([
+  "running",
+  "waiting_local_directory",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+function parseHealthTaskSummaries(
+  raw: unknown,
+  defaultPhase: DaemonTaskPhase,
+): DaemonTaskSummary[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: DaemonTaskSummary[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as RawHealthTaskSummary;
+    const taskId = typeof r.task_id === "string" ? r.task_id.trim() : "";
+    if (!taskId || seen.has(taskId)) continue;
+    seen.add(taskId);
+    const kind =
+      typeof r.kind === "string" && VALID_TASK_KINDS.has(r.kind as DaemonTaskKind)
+        ? (r.kind as DaemonTaskKind)
+        : "agent";
+    const phase =
+      typeof r.phase === "string" && VALID_TASK_PHASES.has(r.phase as DaemonTaskPhase)
+        ? (r.phase as DaemonTaskPhase)
+        : defaultPhase;
+    const agentName =
+      typeof r.agent_name === "string" && r.agent_name.trim()
+        ? r.agent_name.trim()
+        : "Agent";
+    const title = typeof r.title === "string" ? r.title.trim() : "";
+    const startedAt = typeof r.started_at === "string" ? r.started_at.trim() : "";
+    const optStr = (v: unknown) =>
+      typeof v === "string" && v.trim() ? v.trim() : undefined;
+    const durationMs =
+      typeof r.duration_ms === "number" && Number.isFinite(r.duration_ms) && r.duration_ms >= 0
+        ? Math.floor(r.duration_ms)
+        : undefined;
+    out.push({
+      taskId,
+      agentName,
+      kind,
+      title,
+      phase,
+      startedAt,
+      ...(optStr(r.provider) ? { provider: optStr(r.provider) } : {}),
+      ...(optStr(r.issue_id) ? { issueId: optStr(r.issue_id) } : {}),
+      ...(optStr(r.issue_identifier) ? { issueIdentifier: optStr(r.issue_identifier) } : {}),
+      ...(optStr(r.chat_session_id) ? { chatSessionId: optStr(r.chat_session_id) } : {}),
+      ...(optStr(r.doc_id) ? { docId: optStr(r.doc_id) } : {}),
+      ...(optStr(r.autopilot_id) ? { autopilotId: optStr(r.autopilot_id) } : {}),
+      ...(optStr(r.workspace_slug) ? { workspaceSlug: optStr(r.workspace_slug) } : {}),
+      ...(optStr(r.completed_at) ? { completedAt: optStr(r.completed_at) } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    });
+  }
+  return out;
+}
+
 interface HealthPayload {
+  codex_inherit_user_hooks?: boolean;
+  codex_hooks_env_override?: boolean;
   status?: string;
   pid?: number;
   profile?: string;
@@ -206,6 +315,9 @@ interface HealthPayload {
   server_url?: string;
   cli_version?: string;
   active_task_count?: number;
+  running_task_count?: number;
+  active_tasks?: RawHealthTaskSummary[];
+  recent_tasks?: RawHealthTaskSummary[];
   agents?: string[];
   workspaces?: unknown[];
 }
@@ -253,6 +365,129 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
   return focusEnvironmentAt(health.port, key);
 }
 
+let lastObservedWorkspacesRoot: string | null = null;
+
+async function resolveRunningDaemonPort(): Promise<number | null> {
+  const active = await ensureActiveProfile();
+  if (!active) return null;
+  const health = await probeProfileHealth(active.name, async (port) => {
+    const payload = await fetchHealthAtPort(port);
+    return payload ? { ...payload, port } : null;
+  });
+  if (!health || health.status !== "running") return null;
+  return health.port;
+}
+
+async function fetchStorageReport(opts?: {
+  includeGit?: boolean;
+  refresh?: boolean;
+}): Promise<StorageFetchResult> {
+  const includeGit = opts?.includeGit !== false;
+  const refresh = opts?.refresh === true;
+
+  const port = await resolveRunningDaemonPort();
+  if (port !== null) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const qs = new URLSearchParams({
+        include_git: includeGit ? "true" : "false",
+        refresh: refresh ? "true" : "false",
+      });
+      const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+      }
+      const report = (await res.json()) as StorageReport;
+      if (report.workspaces_root) {
+        lastObservedWorkspacesRoot = report.workspaces_root;
+      }
+      return { ok: true, report, source: "daemon" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Fallback when the daemon is stopped: run bundled CLI read-only disk-usage scan.
+  const active = await ensureActiveProfile();
+  const bin = await resolveCliBinary();
+  if (!active || !bin) {
+    return {
+      ok: false,
+      code: "daemon_unavailable",
+      error: "Local daemon is not running and CLI is unavailable.",
+    };
+  }
+  try {
+    const stdout = await new Promise<string>((res, rej) => {
+      execFile(
+        bin,
+        ["daemon", "disk-usage", "--profile", active.name, "--output", "json"],
+        { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+        (err, out) => (err ? rej(err) : res(out)),
+      );
+    });
+    const report = JSON.parse(stdout) as StorageReport;
+    if (report.workspaces_root) {
+      lastObservedWorkspacesRoot = report.workspaces_root;
+    }
+    return { ok: true, report, source: "cli" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
+  const port = await resolveRunningDaemonPort();
+  if (port === null) {
+    return {
+      ok: false,
+      code: "daemon_stopped",
+      error: "Start the local daemon to clean workspace directories.",
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+    }
+    const result = (await res.json()) as StorageCleanResponse;
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function revealStoragePath(targetPath: unknown): Promise<StorageRevealResult> {
+  if (typeof targetPath !== "string" || targetPath.trim() === "") {
+    return { ok: false, code: "reveal_rejected", error: "Invalid path" };
+  }
+  if (!lastObservedWorkspacesRoot) {
+    return { ok: false, code: "reveal_rejected", error: "Storage root not loaded yet" };
+  }
+  const resolvedRoot = resolve(lastObservedWorkspacesRoot);
+  const resolvedTarget = resolve(targetPath);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    return { ok: false, code: "reveal_rejected", error: "Path is outside managed workspaces root" };
+  }
+  shell.showItemInFolder(resolvedTarget);
+  return { ok: true };
+}
+
 /**
  * Validates the daemon profile's token against the backend to find out whether
  * a stuck start is an auth problem. Hits the same endpoint `multica auth status`
@@ -269,37 +504,53 @@ async function probeTokenValidity(profile: string): Promise<AuthProbeResult> {
   const cfg = await readProfileConfig(profile);
   const token = typeof cfg.token === "string" ? cfg.token : "";
   if (!token) return classifyAuthProbe({ noToken: true });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4_000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4_000);
     const res = await net.fetch(`${targetApiBaseUrl.replace(/\/+$/, "")}/api/me`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
     return classifyAuthProbe({ status: res.status });
   } catch {
     return classifyAuthProbe({ networkError: true });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function readProfileConfig(
   profile: string,
+  mode: "optional" | "auth" | "strict" = "optional",
 ): Promise<Record<string, unknown>> {
+  let raw: string;
   try {
-    const raw = await readFile(profileConfigPath(profile), "utf-8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
+    raw = await readFile(profileConfigPath(profile), "utf-8");
+  } catch (error) {
+    if (mode === "optional" || (error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error("Cannot read daemon profile");
   }
+  // Login can rebuild a malformed Desktop profile. A settings edit must
+  // never replace an unreadable profile and lose its authentication data.
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // Invalid JSON follows the same recovery policy as a non-object root.
+  }
+  if (mode === "strict") throw new Error("Cannot read daemon profile");
+  return {};
 }
 
-async function writeProfileConfig(
+// Read inside the queue so token rotation and settings changes cannot
+// overwrite one another with an earlier snapshot of the profile.
+async function patchProfileConfig(
   profile: string,
-  cfg: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  mode: "auth" | "strict",
 ): Promise<void> {
   const op = async () => {
+    const cfg = { ...await readProfileConfig(profile, mode), ...patch };
     await mkdir(profileDir(profile), { recursive: true });
     await writeFile(
       profileConfigPath(profile),
@@ -329,8 +580,7 @@ async function resolveActiveProfile(): Promise<ActiveProfile | null> {
   const cfg = await readProfileConfig(name);
 
   if (cfg.server_url !== target) {
-    cfg.server_url = target;
-    await writeProfileConfig(name, cfg);
+    await patchProfileConfig(name, { server_url: target }, "auth");
     console.log(`[daemon] initialized profile "${name}" → ${target}`);
   }
 
@@ -417,14 +667,23 @@ async function fetchHealth(): Promise<DaemonStatus> {
         profile: active.name,
       };
     }
+    // The CLI can return while the daemon is still in preflight. Once the
+    // launch operation has finished, a vanished process must reach the
+    // stopped state so normal recovery can take over.
+    if (
+      currentState === "starting" &&
+      (lifecycleOperations.inProgress ||
+        // Keep the startup auth grace window: reporting stopped before its
+        // probe would let recovery reset the window without detecting expiry.
+        (!authProbeDone && startingSince !== null) ||
+        !(await daemonProcessIsConfirmedAbsent(active.name)))
+    ) {
+      return { state: "starting", profile: active.name };
+    }
     return {
-      state:
-        currentState === "starting"
-          ? "starting"
-          : recoveryPolicy.isPaused
-            ? "recovery_paused"
-            : "stopped",
+      state: recoveryPolicy.isPaused ? "recovery_paused" : "stopped",
       profile: active.name,
+      externalDaemonObserved,
     };
   }
 
@@ -457,6 +716,8 @@ async function fetchHealth(): Promise<DaemonStatus> {
   return {
     state: "running",
     pid: data.pid,
+    codexInheritUserHooks: data.codex_inherit_user_hooks,
+    codexHooksEnvOverride: data.codex_hooks_env_override,
     uptime: data.uptime,
     daemonId: data.daemon_id,
     deviceName: data.device_name,
@@ -464,9 +725,56 @@ async function fetchHealth(): Promise<DaemonStatus> {
     workspaceCount: Array.isArray(data.workspaces)
       ? data.workspaces.length
       : 0,
+    activeTaskCount:
+      typeof data.active_task_count === "number" &&
+      Number.isFinite(data.active_task_count) &&
+      data.active_task_count >= 0
+        ? Math.floor(data.active_task_count)
+        : 0,
+    runningTaskCount:
+      typeof data.running_task_count === "number" &&
+      Number.isFinite(data.running_task_count) &&
+      data.running_task_count >= 0
+        ? Math.floor(data.running_task_count)
+        : 0,
+    ...(data.active_tasks !== undefined
+      ? { activeTasks: parseHealthTaskSummaries(data.active_tasks, "running") ?? [] }
+      : {}),
+    ...(data.recent_tasks !== undefined
+      ? { recentTasks: parseHealthTaskSummaries(data.recent_tasks, "completed") ?? [] }
+      : {}),
     profile: active.name,
     serverUrl: data.server_url,
     externallyManaged,
+  };
+}
+
+// Resolve the target in the main process. The renderer supplies only a
+// stale-view guard, never a path or an arbitrary daemon configuration key.
+async function codexHooks(profile: string, enabled?: boolean): Promise<CodexHookSetting> {
+  const status = await fetchHealth();
+  if (!profile || status.profile !== profile || status.externallyManaged ||
+      !targetApiBaseUrl || deriveProfileName(targetApiBaseUrl) !== profile) {
+    throw new Error("Daemon profile unavailable");
+  }
+  const env = desktopSpawnEnv().MULTICA_CODEX_INHERIT_USER_HOOKS?.trim().toLowerCase();
+  const override = env && ["1", "on", "yes", "true"].includes(env) ? true
+    : env && ["0", "off", "no", "false"].includes(env) ? false : undefined;
+  const managed = status.codexHooksEnvOverride || override !== undefined;
+  if (enabled !== undefined) {
+    if (typeof enabled !== "boolean" || managed ||
+        (status.state === "running" && status.codexInheritUserHooks === undefined)) {
+      throw new Error("Cannot update Codex hook setting");
+    }
+    await patchProfileConfig(profile, { codex_inherit_user_hooks: enabled }, "strict");
+    return { enabled, managed: false };
+  }
+  await configWriteChain;
+  const cfg = await readProfileConfig(profile, "strict");
+  const saved = cfg.codex_inherit_user_hooks === true;
+  return {
+    enabled: managed ? status.codexInheritUserHooks ?? override ?? saved : saved,
+    managed,
   };
 }
 
@@ -791,9 +1099,10 @@ async function syncToken(
     }
   }
 
-  config.token = finalToken;
-  if (targetApiBaseUrl) config.server_url = targetApiBaseUrl;
-  await writeProfileConfig(active.name, config);
+  await patchProfileConfig(active.name, {
+    token: finalToken,
+    ...(targetApiBaseUrl ? { server_url: targetApiBaseUrl } : {}),
+  }, "auth");
   await writeProfileUserId(active.name, userId);
 
   return { active, userChanged };
@@ -848,8 +1157,7 @@ async function clearToken(): Promise<void> {
   if (!active) return;
   const config = await readProfileConfig(active.name);
   if ("token" in config) {
-    delete config.token;
-    await writeProfileConfig(active.name, config);
+    await patchProfileConfig(active.name, { token: undefined }, "auth");
   }
   // Always drop the sidecar so a subsequent syncToken from any user is
   // treated as a fresh mint, not a reuse of a stale cached PAT.
@@ -1359,47 +1667,56 @@ function sendLines(win: BrowserWindow, text: string): void {
 // poll its stat with fs.watchFile and forward any new bytes since the last
 // known offset. watchFile works on macOS, Linux, and Windows; spawn("tail")
 // would silently fail on Windows.
-function startLogTail(win: BrowserWindow, retryCount = 0): void {
+function startLogTail(win: BrowserWindow): void {
   stopLogTail();
+  void attachLogTail(win, logTailGeneration);
+}
 
-  void ensureActiveProfile().then(async (active) => {
+async function attachLogTail(
+  win: BrowserWindow,
+  generation: number,
+  retryCount = 0,
+): Promise<void> {
+  const isCurrent = () => generation === logTailGeneration && !win.isDestroyed();
+  try {
+    const active = await ensureActiveProfile();
+    if (!isCurrent()) return;
     // Before the renderer reports its apiUrl there is no Desktop-owned profile
     // yet, and therefore no log file of ours to tail. Retry rather than reach
     // for the default profile's log.
     const logPath = active ? profileLogPath(active.name) : null;
     if (!logPath || !existsSync(logPath)) {
       if (retryCount < LOG_TAIL_MAX_RETRIES) {
-        setTimeout(() => startLogTail(win, retryCount + 1), LOG_TAIL_RETRY_MS);
+        logTailRetryTimer = setTimeout(() => {
+          logTailRetryTimer = undefined;
+          if (isCurrent()) void attachLogTail(win, generation, retryCount + 1);
+        }, LOG_TAIL_RETRY_MS);
       }
       return;
     }
 
-    let position = 0;
-    try {
-      const initialStats = await stat(logPath);
-      const windowBytes = Math.min(
-        initialStats.size,
-        LOG_TAIL_INITIAL_WINDOW_BYTES,
-      );
-      const startAt = initialStats.size - windowBytes;
-      if (windowBytes > 0) {
-        const text = await readLogRange(logPath, startAt, windowBytes);
-        if (win.isDestroyed()) return;
-        const lines = text
-          .split("\n")
-          .filter((line) => line.length > 0)
-          .slice(-LOG_TAIL_INITIAL_LINES);
-        for (const line of lines) {
-          win.webContents.send("daemon:log-line", line);
-        }
+    const initialStats = await stat(logPath);
+    if (!isCurrent()) return;
+    let position = initialStats.size;
+    const windowBytes = Math.min(
+      initialStats.size,
+      LOG_TAIL_INITIAL_WINDOW_BYTES,
+    );
+    const startAt = initialStats.size - windowBytes;
+    if (windowBytes > 0) {
+      const text = await readLogRange(logPath, startAt, windowBytes);
+      if (!isCurrent()) return;
+      const lines = text
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .slice(-LOG_TAIL_INITIAL_LINES);
+      for (const line of lines) {
+        win.webContents.send("daemon:log-line", line);
       }
-      position = initialStats.size;
-    } catch (err) {
-      console.warn("[daemon] log tail initial read failed:", err);
-      return;
     }
 
     const listener: StatsListener = (curr) => {
+      if (generation !== logTailGeneration) return;
       if (win.isDestroyed()) {
         stopLogTail();
         return;
@@ -1411,7 +1728,9 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
       const length = curr.size - from;
       position = curr.size;
       readLogRange(logPath, from, length)
-        .then((text) => sendLines(win, text))
+        .then((text) => {
+          if (isCurrent()) sendLines(win, text);
+        })
         .catch((err) => {
           console.warn("[daemon] log tail read failed:", err);
         });
@@ -1419,10 +1738,15 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
 
     watchFile(logPath, { interval: LOG_TAIL_POLL_MS }, listener);
     logTailWatcher = { path: logPath, listener };
-  });
+  } catch (err) {
+    if (isCurrent()) console.warn("[daemon] log tail initial read failed:", err);
+  }
 }
 
 function stopLogTail(): void {
+  logTailGeneration++;
+  clearTimeout(logTailRetryTimer);
+  logTailRetryTimer = undefined;
   if (logTailWatcher) {
     unwatchFile(logTailWatcher.path, logTailWatcher.listener);
     logTailWatcher = null;
@@ -1464,6 +1788,19 @@ export function resumeDaemonAfterAbortedUpdateInstall(): void {
   startPolling();
 }
 
+export interface SetupDaemonManagerOptions {
+  onStatusChange?: (status: DaemonStatus) => void;
+  onPrefsChange?: (prefs: DaemonPrefs) => void;
+}
+
+export interface DaemonManagerController {
+  start: () => Promise<{ success: boolean; error?: string }>;
+  stop: () => Promise<{ success: boolean; error?: string }>;
+  restart: () => Promise<{ success: boolean; error?: string }>;
+  getStatus: () => Promise<DaemonStatus>;
+  getPrefs: () => Promise<DaemonPrefs>;
+}
+
 /**
  * `windowGetter` is the main window that hosts dialogs and progress;
  * `statusWindowsGetter` lists every main window that shows daemon status.
@@ -1474,9 +1811,32 @@ export function setupDaemonManager(
     const window = windowGetter();
     return window ? [window] : [];
   },
-): void {
+  options: SetupDaemonManagerOptions = {},
+): DaemonManagerController {
   getMainWindow = windowGetter;
   getStatusWindows = statusWindowsGetter;
+  onDaemonStatusChange = options.onStatusChange ?? null;
+
+  const requestStart = () => {
+    if (desiredRunningBeforeUpdateStop !== null) return Promise.resolve(updateInProgressResult());
+    externalDaemonObserved = false;
+    setDesiredDaemonRunning(true, true);
+    return lifecycleOperations.runForeground(() => startDaemon());
+  };
+  const requestStop = () => {
+    if (desiredRunningBeforeUpdateStop !== null) {
+      desiredRunningBeforeUpdateStop = false;
+      return Promise.resolve({ success: true });
+    }
+    setDesiredDaemonRunning(false, true);
+    return lifecycleOperations.runForeground(() => stopDaemon());
+  };
+  const requestRestart = () => {
+    if (desiredRunningBeforeUpdateStop !== null) return Promise.resolve(updateInProgressResult());
+    externalDaemonObserved = false;
+    setDesiredDaemonRunning(true, true);
+    return lifecycleOperations.runForeground(() => restartDaemon());
+  };
 
   ipcMain.handle("daemon:set-target-api-url", async (_e, url: string) => {
     const normalized = url || null;
@@ -1488,29 +1848,22 @@ export function setupDaemonManager(
       await pollOnce();
     }
   });
-  ipcMain.handle("daemon:start", () => {
-    if (desiredRunningBeforeUpdateStop !== null) return updateInProgressResult();
-    externalDaemonObserved = false;
-    setDesiredDaemonRunning(true, true);
-    return lifecycleOperations.runForeground(() => startDaemon());
-  });
-  ipcMain.handle("daemon:stop", () => {
-    if (desiredRunningBeforeUpdateStop !== null) {
-      desiredRunningBeforeUpdateStop = false;
-      return { success: true };
-    }
-    setDesiredDaemonRunning(false, true);
-    return lifecycleOperations.runForeground(() => stopDaemon());
-  });
-  ipcMain.handle("daemon:restart", () => {
-    if (desiredRunningBeforeUpdateStop !== null) return updateInProgressResult();
-    externalDaemonObserved = false;
-    setDesiredDaemonRunning(true, true);
-    return lifecycleOperations.runForeground(() => restartDaemon());
-  });
+  ipcMain.handle("daemon:start", requestStart);
+  ipcMain.handle("daemon:stop", requestStop);
+  ipcMain.handle("daemon:restart", requestRestart);
   ipcMain.handle("daemon:get-status", () => fetchHealth());
+  ipcMain.handle("daemon:codex-hooks", (_event, profile: string, enabled?: boolean) =>
+    codexHooks(profile, enabled),
+  );
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
+  ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>
+    fetchStorageReport(opts),
+  );
+  ipcMain.handle("daemon:clean-storage", (_e, req: StorageCleanRequest) => runStorageClean(req));
+  ipcMain.handle("daemon:reveal-storage-path", (_e, targetPath: unknown) =>
+    revealStoragePath(targetPath),
+  );
   // The host's OS name, available regardless of daemon state. The Runtimes
   // page uses it as a fallback identity for "this machine" when no
   // app-managed daemon is reporting a device name (e.g. the daemon runs
@@ -1559,7 +1912,10 @@ export function setupDaemonManager(
         // Changing the preference still affects the next logged-in launch; it
         // does not start/stop the current session. The Settings copy explicitly
         // states that a launched daemon is supervised while Desktop stays open.
-        return savePrefs(merged).then(() => merged);
+        return savePrefs(merged).then(() => {
+          options.onPrefsChange?.(merged);
+          return merged;
+        });
       }),
   );
   ipcMain.handle("daemon:auto-start", async () => {
@@ -1712,4 +2068,12 @@ export function setupDaemonManager(
     }
     handleQuit(event);
   });
+
+  return {
+    start: requestStart,
+    stop: requestStop,
+    restart: requestRestart,
+    getStatus: fetchHealth,
+    getPrefs: loadPrefs,
+  };
 }

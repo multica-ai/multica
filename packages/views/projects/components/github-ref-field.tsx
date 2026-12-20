@@ -7,6 +7,7 @@ import {
   type GitRefInvalidReason,
 } from "@multica/core/github";
 import { useT } from "../../i18n/use-t";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * Free-text entry for the branch a project's tasks work on.
@@ -66,6 +67,7 @@ export function GithubRefField({
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Enter" && onSubmit) {
             e.preventDefault();
             onSubmit();

@@ -30,7 +30,7 @@ export function CopyCheckIcon({
   }
 
   const enterAnimation = hasFlipped
-    ? "animate-in fade-in-0 zoom-in-50 duration-[140ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:animate-none!"
+    ? "animate-in fade-in-0 zoom-in-50 duration-[140ms] ease-ui-out motion-reduce:animate-none!"
     : undefined;
 
   return (

@@ -1,5 +1,5 @@
 ---
-title: Multica 与 Linear、Jira 对比：人和智能体协作的团队怎么选
+title: Multica 与 Linear、Jira 对比：用 Coding Agent 的研发团队怎么选
 description: 使用 AI 编程智能体的团队，什么时候继续用 Linear 或 Jira，什么时候把智能体的工作搬进 Multica，什么时候两者一起用。
 ---
 
@@ -10,7 +10,7 @@ Linear 和 Jira 都可以把任务分配给 AI 智能体，所以已经在用其
 ## 简短回答
 
 - **继续用 Linear 或 Jira**：如果规划是流程的核心（周期或冲刺、路线图、跨团队报表），并且你想用的智能体是已经接入这些工具的托管服务。
-- **用 Multica**：如果你想要一组共用的智能体，基于 Claude Code、Codex、Cursor Agent 或 Copilot 等命令行工具，运行在自己的电脑或服务器上，按智能体控制访问，保留完整运行日志，并且可以整套自托管。
+- **用 Multica**：如果你想要一个研发团队的 Agent 工作台，接入 Antigravity、Claude Code、Codex、Cursor Agent 或 Copilot 等命令行工具，运行在自有机器或 Multica Cloud 上，支持定时巡检、按智能体控制访问、保留完整运行日志，并且可以整套自托管。
 - **两者一起用**：规划放在 Linear 或 Jira，执行交给智能体。Multica 的智能体可以通过 MCP Server 读取和更新 Linear；两者之间没有自动同步。
 
 ## 对比
@@ -41,7 +41,7 @@ Linear 和 Jira 都可以把任务分配给 AI 智能体，所以已经在用其
 ## 什么时候 Multica 更合适
 
 - **你已经在为编程命令行工具付费。** Multica 驱动开发者已有的 Claude Code、Codex、Cursor Agent、Copilot CLI、Kimi 等订阅，而不是每个供应商再单独买一套智能体服务。
-- **代码和凭据应该留在自己的机器上。** 智能体运行在你连接的运行时上；自托管 Multica 时，工作区数据也留在你的服务器上。见[安全模型](/security-model)。
+- **你想自己决定智能体在哪儿运行。** 本地运行时使用所连接电脑上的工具和登录凭据。自托管时，保存执行日志和其他工作区数据的服务器也由你管理。见[安全模型](/security-model)。
 - **多名开发者共用同一组智能体。** 智能体、运行时和 Skills 属于工作区，Access 决定谁能运行每个智能体，看板上能看到哪个智能体在做什么。见[团队共享智能体池](/team-agent-pool)。
 - **你想确切看到智能体做了什么。** 每次运行的工具调用和命令都留在任务上，运行过程中还可以[插话](/mentioning-agents#给正在运行的智能体插话)调整方向。
 - **审查是固定环节，而不是事后补救。** 智能体交付到 `in_review`；[工作流](/workflows)可以把结果交给审查智能体或同事，被打回时退回修改。

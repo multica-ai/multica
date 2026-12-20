@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // extContentTypes overrides http.DetectContentType for extensions it gets wrong.
@@ -186,7 +189,7 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 	}
 	// Installed clients recognize this API shape and fetch private image bytes
 	// with credentials. Keep unbound upload URLs intact for avatar setters.
-	if _, local := h.Storage.(*storage.LocalStorage); local && attachmentIsBound(a) {
+	if _, local := h.Storage.(*storage.LocalStorage); a.DocID.Valid || (local && attachmentIsBound(a)) {
 		resp.URL = resp.MarkdownURL
 	}
 	// Only CloudFront mode overrides the stable path here; the presign and proxy
@@ -251,17 +254,15 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 //     already broken before MUL-3192 and stay broken here, but we
 //     don't make them worse.
 func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
-	relPath := util.AttachmentDownloadPath(id)
-	publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
-
-	if h.storageURLIsPubliclyReadable(a.Url) {
+	// Docs can move between workspace and private scopes after upload.
+	if !a.DocID.Valid && h.storageURLIsPubliclyReadable(a.Url) {
 		return a.Url
 	}
+	return h.attachmentAPIURL(id)
+}
 
-	if publicURL != "" {
-		return publicURL + relPath
-	}
-	return relPath
+func (h *Handler) attachmentAPIURL(id string) string {
+	return strings.TrimRight(h.cfg.PublicURL, "/") + util.AttachmentDownloadPath(id)
 }
 
 // storageURLIsPubliclyReadable returns true when the deployment has signaled
@@ -395,6 +396,19 @@ func (h *Handler) groupChatMessageAttachments(ctx context.Context, workspaceID s
 // UploadFile — POST /api/upload-file
 
 func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
+	h.uploadFile(w, r, false)
+}
+
+// UploadDocAttachment uses the doc route as the only source of ownership.
+// Uploads without a doc ID are drafts adopted in CreateDoc's transaction.
+func (h *Handler) UploadDocAttachment(w http.ResponseWriter, r *http.Request) {
+	if _, _, _, ok := h.docWorkspace(w, r); !ok {
+		return
+	}
+	h.uploadFile(w, r, true)
+}
+
+func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request, docUpload bool) {
 	r = h.withWakeupActor(r)
 	if h.Storage == nil {
 		writeFeatureDisabled(w, "file_upload_not_configured", "file upload not configured")
@@ -407,6 +421,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
+	// A workspace-bound PAT uploads only into its own workspace: not into
+	// another one, and not as a user-level file outside any workspace.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return
+	}
 
 	err := parseUploadForm(w, r)
 	if r.MultipartForm != nil {
@@ -421,9 +441,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.FormValue("doc_id") != "" && workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspace_id is required for doc files")
-		return
+
+	if docUpload {
+		for _, field := range []string{"doc_id", "issue_id", "comment_id", "chat_session_id", "task_id"} {
+			if r.FormValue(field) != "" {
+				writeError(w, http.StatusBadRequest, "doc uploads cannot specify another attachment owner")
+				return
+			}
+		}
 	}
 
 	file, header, err := r.FormFile("file")
@@ -492,27 +517,19 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:    int64(len(data)),
 		}
 
-		if docID := r.FormValue("doc_id"); docID != "" {
-			for _, field := range []string{"issue_id", "comment_id", "chat_session_id", "task_id"} {
-				if r.FormValue(field) != "" {
-					writeError(w, http.StatusBadRequest, "doc_id cannot be combined with another attachment owner")
-					return
-				}
-			}
+		if docUpload {
 			if projectaccess.IsGuestRole(member.Role) {
 				writeError(w, http.StatusForbidden, "guests cannot upload doc files")
 				return
 			}
-			docUUID, ok := parseUUIDOrBadRequest(w, docID, "doc_id")
-			if !ok {
-				return
+			if chi.URLParam(r, "id") != "" {
+				doc, ok := h.loadDoc(w, r, params.WorkspaceID)
+				if !ok {
+					return
+				}
+				params.DocID = doc.ID
+				params.DocViewerID = h.docViewerID(r)
 			}
-			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: docUUID, WorkspaceID: params.WorkspaceID})
-			if err != nil {
-				writeError(w, http.StatusForbidden, "invalid doc_id")
-				return
-			}
-			params.DocID = doc.ID
 		}
 		if issueID := r.FormValue("issue_id"); issueID != "" {
 			issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
@@ -655,18 +672,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		params.Url = link
 
 		var att db.CreateAttachmentRow
-		if params.DocID.Valid {
-			err = h.withDocAttachmentLock(r.Context(), params.DocID, params.WorkspaceID, func(q *db.Queries) error {
-				var createErr error
-				att, createErr = q.CreateAttachment(r.Context(), params)
-				return createErr
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				h.deleteS3Objects(r.Context(), []string{link})
-				writeError(w, http.StatusForbidden, "invalid doc_id")
-				return
-			}
-		} else if params.CommentID.Valid {
+		if params.CommentID.Valid {
 			// A comment attachment is written under the comment's lock, so a
 			// delete that commits while the object uploaded cannot leave it on
 			// a tombstone. A refused upload takes its stored object with it.
@@ -691,10 +697,28 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.DocID.Valid {
-				// A commit error can be ambiguous; retain the bytes unless the
-				// owner was confirmed missing above.
+			if docUpload {
+				// The document may have been moved or deleted during storage
+				// upload. Only remove bytes if the insert definitely wrote no row.
+				if errors.Is(err, pgx.ErrNoRows) {
+					h.deleteS3Objects(r.Context(), []string{link})
+					writeError(w, http.StatusNotFound, "doc not found")
+					return
+				}
 				writeError(w, http.StatusInternalServerError, "failed to attach doc file")
+				return
+			}
+			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
+				// The chat was deleted while the file uploaded (its owner, or
+				// their account, deleted it), or its whole workspace was:
+				// CreateAttachment found no session or workspace to lock and
+				// wrote no row. Nothing can reference the object, so it goes
+				// too. A failed delete leaves an object nothing points at; it is
+				// logged at error level so it can be removed.
+				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
+					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+				}
+				writeError(w, http.StatusNotFound, "chat session not found")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)
@@ -721,7 +745,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
-			writeJSON(w, http.StatusOK, h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r)))
+			response := h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r))
+			if docUpload && !att.DocID.Valid {
+				// The CLI embeds the draft link before the doc adopts it.
+				response.MarkdownURL = h.attachmentAPIURL(response.ID)
+				response.URL = response.MarkdownURL
+			}
+			writeJSON(w, http.StatusOK, response)
 			return
 		}
 
@@ -934,7 +964,15 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 		WorkspaceID: wsUUID,
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "attachment not found")
+		// Only a missing row (absent, or in another workspace) is a 404. A
+		// failed query is not proof the file is gone: callers such as Quick
+		// Create recovery drop a 404 attachment for good, but retry a 5xx.
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "attachment not found")
+		} else {
+			slog.Error("failed to load attachment", "id", attachmentID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to load attachment")
+		}
 		return db.Attachment{}, false
 	}
 	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
@@ -987,6 +1025,11 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	// that workspace into X-Workspace-ID. Membership alone is not enough:
 	// the task's user may belong to the attachment's other workspace too.
 	if r.Header.Get("X-Actor-Source") == "task_token" && r.Header.Get("X-Workspace-ID") != workspaceID {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return db.Attachment{}, false
+	}
+	// A workspace-bound PAT likewise reads only its own workspace's files.
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}
@@ -1464,7 +1507,9 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 
 // GetAttachmentContent — GET /api/attachments/{id}/content
 //
-// Streams the raw bytes of a text-previewable attachment back to the client.
+// Streams the bytes of a text-previewable attachment back to the client. UTF-16
+// files with a byte order mark are converted to UTF-8; everything else is sent
+// unchanged.
 // Exists to (a) bypass CloudFront CORS (not configured) and (b) bypass
 // Content-Disposition: attachment which Chromium honors for iframe document
 // loads. Media types (image/video/audio/pdf) intentionally use download_url
@@ -1472,7 +1517,8 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 // the explicit /download route signs redirects as attachment downloads and
 // proxy mode streams with the same media-type policy as storage uploads.
 //
-// Files above the configured preview limit return 413. Anything outside the
+// Files above the configured preview limit return 413. The limit applies to the
+// stored file, before any UTF-16 conversion. Anything outside the
 // text whitelist returns 415.
 
 func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
@@ -1518,6 +1564,19 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Windows PowerShell 5.1 and Excel save text as UTF-16 with a byte order
+	// mark, and the reply is declared as UTF-8. Anything else is sent as is.
+	// The size limit above applies to the stored file, so a converted reply
+	// can be up to about 1.5x the limit.
+	if bytes.HasPrefix(body, []byte{0xff, 0xfe}) || bytes.HasPrefix(body, []byte{0xfe, 0xff}) {
+		body, _, err = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
+		if err != nil {
+			slog.Error("failed to decode attachment body for preview", "id", attachmentID, "error", err)
+			writeError(w, http.StatusBadGateway, "failed to read attachment body")
+			return
+		}
+	}
+
 	// Always reply as text/plain so a hostile HTML payload can't be
 	// re-interpreted as a document by the browser. The original MIME is
 	// surfaced via X-Original-Content-Type for the client-side dispatcher.
@@ -1544,6 +1603,70 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 // generated output.
 func isTextPreviewable(contentType, filename string) bool {
 	return attachmentTextPreview.allows(contentType, filename)
+}
+
+// GetAttachmentBinaryPreview — GET /api/attachments/{id}/preview-binary
+//
+// Streams the raw bytes of an allowlisted client-parsed binary attachment
+// (XLSX, DOCX, ZIP, TAR/TGZ/TAR.GZ) back to the browser. Exists for the same
+// reason as GetAttachmentContent: CloudFront does not send CORS headers for
+// script-driven ArrayBuffer fetches.
+//
+// Always replies as application/octet-stream with Content-Disposition:
+// attachment and nosniff so the browser never interprets the response as an
+// active document. Files above the binary preview limit return 413; anything
+// outside the binary whitelist returns 415.
+func (h *Handler) GetAttachmentBinaryPreview(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.loadAttachmentForRequest(w, r)
+	if !ok {
+		return
+	}
+	attachmentID := uuidToString(att.ID)
+
+	if !isBinaryPreviewable(att.ContentType, att.Filename) {
+		writeError(w, http.StatusUnsupportedMediaType, "binary preview not supported for this file type")
+		return
+	}
+
+	if h.Storage == nil {
+		writeFeatureDisabled(w, "storage_not_configured", "storage not configured")
+		return
+	}
+	limit := h.maxBinaryPreviewSizeBytes()
+	if att.SizeBytes > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+	key := h.Storage.KeyFromURL(att.Url)
+	reader, err := h.Storage.GetReader(r.Context(), key)
+	if err != nil {
+		slog.Error("failed to open attachment for binary preview", "id", attachmentID, "key", key, "error", err)
+		writeError(w, http.StatusNotFound, "attachment object not found")
+		return
+	}
+	defer reader.Close()
+
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		slog.Error("failed to read attachment body for binary preview", "id", attachmentID, "error", err)
+		writeError(w, http.StatusBadGateway, "failed to read attachment body")
+		return
+	}
+	if int64(len(body)) > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", storage.AttachmentContentDisposition(att.Filename))
+	w.Header().Set("X-Original-Content-Type", att.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	h.setAttachmentPreviewSecurityHeaders(w)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	if _, err := w.Write(body); err != nil {
+		slog.Error("failed to write attachment binary preview body", "id", attachmentID, "error", err)
+	}
 }
 
 // DeleteAttachment — DELETE /api/attachments/{id}
@@ -1582,9 +1705,9 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
 		return
 	}
-	// Captured-context attachments are immutable historical copies. They are
-	// deleted only with their target issue, workspace, or abandoned context.
-	if att.SourceContextID.Valid {
+	// Captured contexts and doc versions retain their files until the
+	// owning context or doc is deleted.
+	if att.SourceContextID.Valid || att.DocID.Valid {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return
 	}
@@ -1618,13 +1741,18 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete attachment")
 		return
 	}
-	if deleted.Changed && att.IssueID.Valid {
+	// A draft may have been adopted by a doc while the delete waited.
+	if !deleted.Changed {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	if att.IssueID.Valid {
 		h.publish(protocol.EventIssueAttachmentsChanged, workspaceID, "member", userID, map[string]any{
 			"issue_id":       uuidToString(att.IssueID),
 			"issue_revision": deleted.IssueRevision,
 		})
 	}
-	if deleted.Changed && att.CommentID.Valid {
+	if att.CommentID.Valid {
 		if comment, loadErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
 			ID:          att.CommentID,
 			WorkspaceID: att.WorkspaceID,
@@ -1687,11 +1815,6 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
-	if att.DocID.Valid {
-		if _, err := qtx.GetDocForUpdate(ctx, db.GetDocForUpdateParams{ID: att.DocID, WorkspaceID: att.WorkspaceID}); err != nil {
-			return db.Attachment{}, err
-		}
-	}
 	if att.IssueID.Valid {
 		// A missing issue is not an error here: its cascade took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
@@ -1711,7 +1834,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 		}
 	}
 	var fresh db.Attachment
-	if att.DocID.Valid || att.IssueID.Valid || att.CommentID.Valid {
+	if att.IssueID.Valid || att.CommentID.Valid {
 		fresh, err = qtx.GetAttachment(ctx, db.GetAttachmentParams{ID: att.ID, WorkspaceID: att.WorkspaceID})
 	} else {
 		// Nothing to lock above: take the row itself so it cannot gain an owner
@@ -1721,7 +1844,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	if err != nil {
 		return db.Attachment{}, err
 	}
-	if fresh.DocID != att.DocID || fresh.IssueID != att.IssueID || fresh.CommentID != att.CommentID {
+	if fresh.IssueID != att.IssueID || fresh.CommentID != att.CommentID {
 		return fresh, errAttachmentOwnerChanged
 	}
 	if err := write(qtx); err != nil {

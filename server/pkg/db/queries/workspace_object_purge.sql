@@ -72,3 +72,14 @@ WHERE workspace_id = @workspace_id
 DELETE FROM workspace_object_purge
 WHERE workspace_id = @workspace_id
   AND lease_token = @lease_token;
+
+-- name: DeleteWorkspaceUsageRollupLeftovers :exec
+-- Runs in a deleted workspace's final purge pass, at least redelete_delay (1 h)
+-- after the delete committed — longer than the scheduler lets a rollup tick run
+-- (25 min). By then no tick can still write this workspace's rows, so what is
+-- left here is final: rows the teardown skipped because a tick held them, and
+-- rows a tick that overlapped the delete wrote back after it.
+WITH deleted_dirty AS (
+    DELETE FROM task_usage_hourly_dirty dirty WHERE dirty.workspace_id = @workspace_id
+)
+DELETE FROM task_usage_hourly hourly WHERE hourly.workspace_id = @workspace_id;

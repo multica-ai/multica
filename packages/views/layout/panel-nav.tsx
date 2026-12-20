@@ -41,11 +41,12 @@ export function PanelHeader({
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
 }) {
-  // `pr-2.5` centres a 28px action on the same line as a section's 24px
-  // action (`PanelBody px-2` + `PanelSection pr-1`), so the trailing column
-  // does not step between the header and the sections under it.
+  // `pe-panel-header` centres a 28px action on the same line as a section's
+  // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
+  // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
+  // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 pl-5 pr-2.5">
+    <div className="flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header">
       {leading}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* A control passed as the title truncates its own label; clipping
@@ -98,7 +99,7 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="scrollbar-slim min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 [&>section:first-child]:mt-0"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel pb-4 [&>section:first-child]:mt-0"
     >
       <PanelScrollContext.Provider value={ref}>{children}</PanelScrollContext.Provider>
     </div>
@@ -198,6 +199,7 @@ export function PanelDisclosure({
 
 export function PanelSection({
   label,
+  icon,
   heading,
   action,
   collapsed,
@@ -206,6 +208,8 @@ export function PanelSection({
   ...props
 }: Omit<React.ComponentProps<"section">, "children" | "className"> & {
   label: string;
+  /** Optional leading icon rendered inline before `label` when `heading` is not set. */
+  icon?: React.ReactNode;
   /**
    * Shown in place of the label (the Inbox's tabs), which then only names the
    * section for assistive tech. With `onCollapsedChange`, a chevron after it
@@ -227,7 +231,7 @@ export function PanelSection({
     <ChevronDown
       aria-hidden
       className={cn(
-        "size-3.5 shrink-0 transition-[rotate,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        "size-3.5 shrink-0 transition-[rotate,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
         collapsed
           ? "-rotate-90"
           : "opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100",
@@ -271,11 +275,17 @@ export function PanelSection({
                 aria-expanded={!collapsed}
                 aria-controls={collapsed ? undefined : contentId}
                 onClick={() => onCollapsedChange(!collapsed)}
-                className="-mx-1 flex max-w-full items-center gap-0.5 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                className="-mx-1 flex max-w-full items-center gap-1 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
+                {icon}
                 <span className="truncate">{label}</span>
                 {chevron}
               </button>
+            ) : icon ? (
+              <span className="flex items-center gap-1">
+                {icon}
+                <span className="truncate">{label}</span>
+              </span>
             ) : (
               label
             )}

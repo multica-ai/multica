@@ -44,7 +44,7 @@ import (
 // the requester (the admin doing the kick); for LeaveWorkspace it's the leaver
 // themselves.
 func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "", memberLimit{})
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "", memberLimit{}, pgtype.UUID{})
 }
 
 // revokeAndDemoteToGuest is revokeAndRemoveMember for a member who becomes a
@@ -57,10 +57,10 @@ func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID
 // with the guest role); over an enforced limit nothing changes and
 // errGuestLimitReached is returned.
 func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole, guestLimit)
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole, guestLimit, pgtype.UUID{})
 }
 
-func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
+func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit, deletionID pgtype.UUID) (revocationResult, error) {
 	var empty revocationResult
 	demote := guestProjects != nil
 
@@ -231,6 +231,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 
+	// skill.visible_to has no FK either: drop this member from every skill's
+	// list here, so a re-invited user does not regain restricted skills.
+	if err := qtx.RemoveUserFromSkillVisibleTo(ctx, db.RemoveUserFromSkillVisibleToParams{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	}); err != nil {
+		return empty, err
+	}
+
 	// A private quick action is visible and runnable ONLY by its creator
 	// (quick_action carries no FK, so nothing removes it implicitly). Once the
 	// creator is gone the row is unreachable by every remaining member while
@@ -259,6 +268,32 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		UserID:      userID,
 	}); err != nil {
 		return empty, err
+	}
+
+	// Private docs and folders are visible only to their owner (and guests are
+	// excluded from docs), so drop them on removal or demotion while leaving
+	// workspace-visible docs untouched.
+	deletedPrivateDocIDs, err := qtx.DeletePrivateDocsByOwner(ctx, db.DeletePrivateDocsByOwnerParams{
+		WorkspaceID: workspaceID,
+		OwnerID:     userID,
+	})
+	if err != nil {
+		return empty, err
+	}
+	var docFiles []string
+	if len(deletedPrivateDocIDs) > 0 {
+		docFiles, err = qtx.DeletePrivateDocAttachments(ctx, db.DeletePrivateDocAttachmentsParams{
+			WorkspaceID: workspaceID, DocIds: deletedPrivateDocIDs,
+		})
+		if err != nil {
+			return empty, err
+		}
+		if deletionID.Valid {
+			// Account deletion retries storage failures in its objects step.
+			if err := h.queueAccountDeletionFiles(ctx, qtx, deletionID, docFiles); err != nil {
+				return empty, err
+			}
+		}
 	}
 
 	// issue_subscriber carries no FK either (same MUL-3515 rule as the two
@@ -390,18 +425,34 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if err := markSearchAccessChanged(ctx, qtx, workspaceID, userID); err != nil {
 			return empty, err
 		}
-	} else if err := qtx.DeleteMember(ctx, memberID); err != nil {
-		return empty, err
+	} else {
+		if err := qtx.DeleteMember(ctx, memberID); err != nil {
+			return empty, err
+		}
+		// No foreign key cascades from member any more (MUL-11572).
+		if err := qtx.DeleteLegacyLarkUserBindingsByMember(ctx, db.DeleteLegacyLarkUserBindingsByMemberParams{
+			UserID: userID, WorkspaceID: workspaceID,
+		}); err != nil {
+			return empty, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return empty, err
 	}
 	limitAdmission.record(ctx)
+	if !deletionID.Valid {
+		h.deleteS3Objects(ctx, docFiles)
+	}
 	// After commit, like publishRevocation: admins are told about what is
 	// still waiting only once the cancellations are final.
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(ctx, cancelledAppRequests...)
+	}
+	for _, docID := range deletedPrivateDocIDs {
+		if err := h.TaskService.CancelTasksForDoc(ctx, docID); err != nil {
+			slog.Warn("revoke member: cancel private doc runs failed", "doc_id", uuidToString(docID), "error", err)
+		}
 	}
 
 	return result, nil
