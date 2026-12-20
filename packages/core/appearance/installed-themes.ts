@@ -65,6 +65,20 @@ function installedThemesLimit(legacyMigratedThemeId: string | null): number {
   return legacyMigratedThemeId ? MAX_INSTALLED_THEMES + 1 : MAX_INSTALLED_THEMES;
 }
 
+/**
+ * Keeps the migrated legacy theme in its dedicated slot and bounds ordinary
+ * themes to the most recent `MAX_INSTALLED_THEMES`. Using this everywhere
+ * ensures writes and `revalidate()` always agree on the exact kept list.
+ */
+function capInstalledThemes(list: readonly Theme[], legacyId: string | null): Theme[] {
+  if (!legacyId) return list.slice(-MAX_INSTALLED_THEMES);
+  const legacyIndex = list.findIndex((t) => t.id === legacyId);
+  if (legacyIndex === -1) return list.slice(-MAX_INSTALLED_THEMES);
+  const legacy = list[legacyIndex]!;
+  const ordinary = list.filter((t) => t.id !== legacyId).slice(-MAX_INSTALLED_THEMES);
+  return legacyIndex === 0 ? [legacy, ...ordinary] : [...ordinary, legacy];
+}
+
 function pruneMap<T>(record: Readonly<Record<string, T>>, kept: ReadonlySet<string>): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([id]) => kept.has(id)));
 }
@@ -84,7 +98,7 @@ function revalidate(
   const legacyInFolders = rawLegacyId !== null && typeof rawFolders[rawLegacyId] === "string";
   const legacyMigratedThemeId =
     rawLegacyId && !legacyInFolders && parsed.some((t) => t.id === rawLegacyId) ? rawLegacyId : null;
-  const themes = legacyMigratedThemeId ? parsed : parsed.slice(0, MAX_INSTALLED_THEMES);
+  const themes = capInstalledThemes(parsed, legacyMigratedThemeId);
   const folders: Record<string, string> = {};
   for (const [id, folder] of Object.entries(rawFolders)) {
     if (typeof folder === "string" && themes.some((t) => t.id === id)) folders[id] = folder;
@@ -120,8 +134,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
       install: (theme) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
-          const limit = installedThemesLimit(state.legacyMigratedThemeId);
-          const themes = [...others, theme].slice(-limit);
+          const themes = capInstalledThemes([...others, theme], state.legacyMigratedThemeId);
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
@@ -134,8 +147,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
       installFromStore: (theme, version) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
-          const limit = installedThemesLimit(state.legacyMigratedThemeId);
-          const themes = [...others, theme].slice(-limit);
+          const themes = capInstalledThemes([...others, theme], state.legacyMigratedThemeId);
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
@@ -175,14 +187,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
             state.legacyMigratedThemeId && imported.some((t) => t.id === state.legacyMigratedThemeId)
               ? state.legacyMigratedThemeId
               : null;
-          const limit = installedThemesLimit(activeLegacyId);
-          // Place the migrated legacy theme after folder themes when trimming so a full
-          // 20-entry Desktop themes folder never evicts the active migrated theme.
-          const nonLegacyImported = activeLegacyId ? imported.filter((t) => t.id !== activeLegacyId) : imported;
-          const legacyTheme = activeLegacyId ? imported.find((t) => t.id === activeLegacyId) : undefined;
-          const themes = [...nonLegacyImported, ...fromFolder.values(), ...(legacyTheme ? [legacyTheme] : [])].slice(
-            -limit,
-          );
+          const themes = capInstalledThemes([...imported, ...fromFolder.values()], activeLegacyId);
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,
@@ -196,8 +201,7 @@ export const useInstalledThemesStore = create<InstalledThemesState>()(
       migrateLegacyBuiltIn: (theme, version) =>
         set((state) => {
           const others = state.themes.filter((t) => t.id !== theme.id);
-          const limit = installedThemesLimit(theme.id);
-          const themes = [...others, theme].slice(-limit);
+          const themes = capInstalledThemes([...others, theme], theme.id);
           const kept = new Set(themes.map((t) => t.id));
           return {
             themes,

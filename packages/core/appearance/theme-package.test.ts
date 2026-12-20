@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { activeTheme, DEFAULT_APPEARANCE, useAppearanceStore } from "./index";
 import {
   INSTALLED_THEMES_STORAGE_KEY,
   MAX_INSTALLED_THEMES,
@@ -468,6 +469,62 @@ describe("installed themes", () => {
       expect(Object.keys(afterReload.folders)).toHaveLength(MAX_INSTALLED_THEMES);
       expect(afterReload.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
       expect(findTheme("pop")?.options?.length).toBeGreaterThan(0);
+    });
+
+    it("keeps the migrated theme and a newly file-imported 21st ordinary theme active across reload", async () => {
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(true);
+      for (let i = 1; i <= MAX_INSTALLED_THEMES; i += 1) {
+        useInstalledThemesStore.getState().install(theme(`ordinary-${i}`));
+      }
+      // Install a 21st ordinary theme from a file and activate it.
+      useInstalledThemesStore.getState().install(theme("ordinary-21"));
+      useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, theme: "ordinary-21" });
+
+      const beforeReload = useInstalledThemesStore.getState();
+      expect(beforeReload.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(beforeReload.themes.map((t) => t.id)).toContain("pop");
+      expect(beforeReload.themes.map((t) => t.id)).toContain("ordinary-21");
+      expect(beforeReload.themes.map((t) => t.id)).not.toContain("ordinary-1");
+      expect(beforeReload.legacyMigratedThemeId).toBe("pop");
+      expect(beforeReload.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+
+      await useInstalledThemesStore.persist.rehydrate();
+      const afterReload = useInstalledThemesStore.getState();
+      expect(afterReload.themes.map((t) => t.id)).toEqual(beforeReload.themes.map((t) => t.id));
+      expect(afterReload.legacyMigratedThemeId).toBe("pop");
+      expect(afterReload.fromStore).toEqual({ pop: LEGACY_BUILT_IN_THEME_VERSION });
+      expect(activeTheme(useAppearanceStore.getState()).id).toBe("ordinary-21");
+    });
+
+    it("keeps the migrated theme and a newly store-installed 21st ordinary theme active across reload", async () => {
+      expect(migrateLegacyBuiltInTheme("pop")).toBe(true);
+      for (let i = 1; i <= MAX_INSTALLED_THEMES; i += 1) {
+        useInstalledThemesStore.getState().install(theme(`ordinary-${i}`));
+      }
+      // Install a 21st ordinary theme from the store and activate it.
+      useInstalledThemesStore.getState().installFromStore(theme("store-21", "2.0.0"), "2.0.0");
+      useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, theme: "store-21" });
+
+      const beforeReload = useInstalledThemesStore.getState();
+      expect(beforeReload.themes).toHaveLength(MAX_INSTALLED_THEMES + 1);
+      expect(beforeReload.themes.map((t) => t.id)).toContain("pop");
+      expect(beforeReload.themes.map((t) => t.id)).toContain("store-21");
+      expect(beforeReload.themes.map((t) => t.id)).not.toContain("ordinary-1");
+      expect(beforeReload.legacyMigratedThemeId).toBe("pop");
+      expect(beforeReload.fromStore).toEqual({
+        pop: LEGACY_BUILT_IN_THEME_VERSION,
+        "store-21": "2.0.0",
+      });
+
+      await useInstalledThemesStore.persist.rehydrate();
+      const afterReload = useInstalledThemesStore.getState();
+      expect(afterReload.themes.map((t) => t.id)).toEqual(beforeReload.themes.map((t) => t.id));
+      expect(afterReload.legacyMigratedThemeId).toBe("pop");
+      expect(afterReload.fromStore).toEqual({
+        pop: LEGACY_BUILT_IN_THEME_VERSION,
+        "store-21": "2.0.0",
+      });
+      expect(activeTheme(useAppearanceStore.getState()).id).toBe("store-21");
     });
   });
 });
