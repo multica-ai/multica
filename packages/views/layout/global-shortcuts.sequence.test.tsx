@@ -80,6 +80,22 @@ describe("GlobalShortcuts sequences", () => {
     });
   });
 
+  it("keeps a v2 plain G navigation binding after adding defaults", () => {
+    act(() => useShortcutStore.setState({
+      overrides: { goSettings: createShortcutChord("G") },
+    }));
+    press("g");
+    expect(adapter.push).toHaveBeenCalledExactlyOnceWith("/w/settings");
+    press("i");
+    expect(adapter.push).toHaveBeenCalledTimes(1);
+
+    act(() => useShortcutStore.getState().resetShortcut("goSettings"));
+    press("g");
+    press("i");
+    expect(adapter.push).toHaveBeenLastCalledWith("/w/inbox");
+    expect(adapter.push).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["I", "/w/inbox"],
     ["M", "/w/my-issues"],
