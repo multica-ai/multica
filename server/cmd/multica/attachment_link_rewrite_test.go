@@ -55,10 +55,10 @@ func TestRewriteAttachmentLinks(t *testing.T) {
 			want:  "![](" + rewriteURL + ")",
 		},
 		{
-			name:  "absolute path in the workdir",
-			paths: []string{"a.png"},
-			body:  "![](" + filepath.ToSlash(filepath.Join(workdir, "a.png")) + ")",
-			want:  "![](" + rewriteURL + ")",
+			name:  "absolute path with spaces in the workdir",
+			paths: []string{"my shot.png"},
+			body:  "![](<" + filepath.ToSlash(filepath.Join(workdir, "my shot.png")) + ">)",
+			want:  "![](<" + rewriteURL + ">)",
 		},
 		{
 			name:  "plain link, angle brackets and title",
@@ -237,7 +237,7 @@ func TestPreviewAttachmentLinksSatisfiesLocalPathLint(t *testing.T) {
 	if err := os.WriteFile(shot, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := "![shot](" + shot + ")"
+	body := "![shot](<" + shot + ">)"
 	if err := guardLocalPathLinks(previewAttachmentLinks(body, []string{"shot.png"}), "comment body", "hint"); err != nil {
 		t.Errorf("attached path should pass the lint, got: %v", err)
 	}
@@ -369,11 +369,11 @@ func TestRewriteAttachmentLinksCaseInsensitiveOnWindows(t *testing.T) {
 	}
 	fileURL := "file:///" + strings.ToLower(filepath.ToSlash(filepath.Join(workdir, "shots", "shot.png")))
 	got, _ := rewriteAttachmentLinks(
-		"![bare](shot.png) and ![url]("+fileURL+")",
+		"![bare](shot.png) and ![url](<"+fileURL+">)",
 		[]string{filepath.Join("shots", "Shot.PNG")},
 		[]string{rewriteURL},
 	)
-	want := "![bare](" + rewriteURL + ") and ![url](" + rewriteURL + ")"
+	want := "![bare](" + rewriteURL + ") and ![url](<" + rewriteURL + ">)"
 	if got != want {
 		t.Fatalf("rewrite =\n%q\nwant\n%q", got, want)
 	}
