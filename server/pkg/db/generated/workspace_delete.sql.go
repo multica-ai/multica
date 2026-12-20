@@ -214,9 +214,20 @@ func (q *Queries) DeleteWorkspaceAutopilotRuns(ctx context.Context, workspaceID 
 }
 
 const deleteWorkspaceAutopilots = `-- name: DeleteWorkspaceAutopilots :exec
+WITH ws_autopilots AS MATERIALIZED (
+    SELECT id FROM autopilot WHERE autopilot.workspace_id = $1
+),
+deleted_late_runs AS (
+    DELETE FROM autopilot_run WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+),
+deleted_late_triggers AS (
+    DELETE FROM autopilot_trigger WHERE autopilot_id IN (SELECT id FROM ws_autopilots)
+)
 DELETE FROM autopilot WHERE autopilot.workspace_id = $1
 `
 
+// After LockWorkspaceAutopilotsForDelete: deletes the runs and triggers written
+// since the earlier steps, then the autopilots.
 func (q *Queries) DeleteWorkspaceAutopilots(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteWorkspaceAutopilots, workspaceID)
 	return err
@@ -905,7 +916,11 @@ func (q *Queries) DeleteWorkspaceRuntimesAndProjects(ctx context.Context, worksp
 }
 
 const deleteWorkspaceSquadsAndSkills = `-- name: DeleteWorkspaceSquadsAndSkills :exec
-WITH deleted_squads AS (
+WITH deleted_late_squad_members AS (
+    DELETE FROM squad_member
+    WHERE squad_id IN (SELECT squad.id FROM squad WHERE squad.workspace_id = $1)
+),
+deleted_squads AS (
     DELETE FROM squad WHERE squad.workspace_id = $1
 ),
 deleted_skill_versions AS (
@@ -916,6 +931,8 @@ deleted_skill_versions AS (
 DELETE FROM skill WHERE skill.workspace_id = $1
 `
 
+// After LockWorkspaceSquadsForDelete: deletes the squad members added since
+// DeleteWorkspaceLeafData, then the squads.
 func (q *Queries) DeleteWorkspaceSquadsAndSkills(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteWorkspaceSquadsAndSkills, workspaceID)
 	return err
@@ -1428,6 +1445,42 @@ func (q *Queries) ListWorkspaceRuntimeIDPage(ctx context.Context, arg ListWorksp
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorkspaceAutopilotsForDelete = `-- name: LockWorkspaceAutopilotsForDelete :exec
+SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 FOR UPDATE
+`
+
+// Run right before DeleteWorkspaceAutopilots, which would take the same row
+// locks at the same point, so teardown's lock order is unchanged.
+//
+// The write fence for the autopilots' runs and triggers. CreateAutopilotRun and
+// CreateAutopilotTrigger take FOR KEY SHARE on the autopilot, so a run or
+// trigger written after DeleteWorkspaceAutopilotRuns or
+// DeleteWorkspaceAutopilotChildren swept the table has either committed before
+// this lock, and DeleteWorkspaceAutopilots, a later statement, deletes it; or it
+// waits, finds the autopilot gone, and writes no row. That is what the
+// autopilot_id foreign keys' cascade did (MUL-11571).
+func (q *Queries) LockWorkspaceAutopilotsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockWorkspaceAutopilotsForDelete, workspaceID)
+	return err
+}
+
+const lockWorkspaceSquadsForDelete = `-- name: LockWorkspaceSquadsForDelete :exec
+SELECT 1 FROM squad WHERE squad.workspace_id = $1 FOR UPDATE
+`
+
+// Run right before DeleteWorkspaceSquadsAndSkills, which would take the same
+// row locks at the same point, so teardown's lock order is unchanged.
+//
+// The write fence for squad members. AddSquadMember takes FOR KEY SHARE on the
+// squad, so a member added after DeleteWorkspaceLeafData swept the table has
+// either committed before this lock, and DeleteWorkspaceSquadsAndSkills, a later
+// statement, deletes it; or it waits, finds the squad gone, and writes no row.
+// That is what the squad_id foreign key's cascade did (MUL-11571).
+func (q *Queries) LockWorkspaceSquadsForDelete(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockWorkspaceSquadsForDelete, workspaceID)
+	return err
 }
 
 const lockWorkspaceTaskOwnerAgents = `-- name: LockWorkspaceTaskOwnerAgents :exec
