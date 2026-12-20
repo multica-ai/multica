@@ -199,6 +199,36 @@ describe("shortcut sequences in the store", () => {
     expect(resolveShortcut({}, "goInbox")).toEqual(seq("G", "I"));
   });
 
+  it("checks defaults that return when a saved single key becomes a sequence", () => {
+    const { setShortcut } = useShortcutStore.getState();
+    setShortcut("goSettings", createShortcutChord("G"));
+    expect(findShortcutConflict("goSettings", seq("G", "I"))).toBe("goInbox");
+    expect(findShortcutConflict("goSettings", seq("G", "S"))).toBeNull();
+    expect(findShortcutConflict("goProjects", seq("G", "S"))).toBe("goSettings");
+    expect(getShortcut("goInbox")).toBeNull();
+
+    setShortcut("goInbox", null);
+    expect(findShortcutConflict("goSettings", seq("G", "I"))).toBeNull();
+    setShortcut("goInbox", seq("Y", "I"));
+    expect(findShortcutConflict("goSettings", seq("G", "I"))).toBeNull();
+    expect(findShortcutConflict("goSettings", seq("Y", "I"))).toBe("goInbox");
+  });
+
+  it("keeps an explicitly assigned sequence when its default owner is reset", () => {
+    const { setShortcut, resetShortcut } = useShortcutStore.getState();
+    setShortcut("goInbox", createShortcutChord("Y"));
+    setShortcut("goSettings", seq("G", "I"));
+    resetShortcut("goInbox");
+    expect(getShortcut("goInbox")).toBeNull();
+    expect(getShortcut("goSettings")).toEqual(seq("G", "I"));
+    expect(getShortcut("goMyIssues")).toEqual(seq("G", "M"));
+    expect(findShortcutConflict("goSettings", seq("G", "I"))).toBeNull();
+    expect(findShortcutConflict("goProjects", seq("G", "I"))).toBe("goSettings");
+
+    resetShortcut("goSettings");
+    expect(getShortcut("goInbox")).toEqual(seq("G", "I"));
+  });
+
   it("preserves explicit sequences and ignores disabled or unrelated overrides", () => {
     expect(resolveShortcut({ goSettings: null }, "goInbox")).toEqual(seq("G", "I"));
     expect(resolveShortcut({ goSettings: createShortcutChord("Z") }, "goInbox")).toEqual(seq("G", "I"));
