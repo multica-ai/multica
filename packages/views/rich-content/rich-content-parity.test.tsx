@@ -659,6 +659,50 @@ describe("streaming fence gate in Chat", () => {
     expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
   });
 
+  it("does not duplicate Stopped. when a normal reply literally says Stopped.", async () => {
+    const client = makeClient();
+    seedTimeline(client, "Stopped.");
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[assistantMessage("Stopped.")] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText("Stopped.")).toHaveLength(1);
+    });
+    expect(container.querySelector("code")).toBeNull();
+  });
+
+  it("buffers partial first-line fence openers inside blockquotes and lists without flashing raw markers", async () => {
+    const client = makeClient();
+    for (const prefix of ["> ", "- "]) {
+      for (const partial of ["`", "``", "```", "```ht", '```html title="Half']) {
+        seedTimeline(client, `${prefix}${partial}`);
+        const view = render(
+          withClient(
+            <ChatMessageList
+              messages={[]}
+              pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+              availability={undefined}
+            />,
+            client,
+          ),
+        );
+        expect(view.container.querySelector("pre")).toBeNull();
+        expect(view.container.querySelector("code")).toBeNull();
+        expect(view.container.querySelector("[data-dynamic-block]")).toBeNull();
+        expect(view.container.textContent).not.toContain("`");
+        expect(view.container.textContent).not.toContain("Half");
+        view.unmount();
+      }
+    }
+  });
+
   it("holds the generating height while Mermaid renders after closing instead of jumping to 280px", async () => {
     let resolveMermaid!: (value: { svg: string }) => void;
     mermaidRenderMock.mockImplementation(

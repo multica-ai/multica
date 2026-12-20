@@ -77,6 +77,7 @@ import {
   canonicalAnswerText,
   extractCopyText,
   liftLatestNarration,
+  resolveSettledAnswer,
   splitTimeline,
 } from "../lib/copy-text";
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
@@ -819,6 +820,7 @@ function AssistantMessage({
           phase={phase}
           isStreaming={!message}
           settledContent={canonicalAnswer}
+          hasQuickActions={(message?.quick_actions?.length ?? 0) > 0}
           sourceId={sourceId}
         />
       )}
@@ -1365,6 +1367,7 @@ function TimelineView({
   attachments,
   phase = "settled",
   settledContent,
+  hasQuickActions = false,
   sourceId,
 }: {
   items: ChatTimelineItem[];
@@ -1372,19 +1375,15 @@ function TimelineView({
   attachments?: import("@multica/core/types").Attachment[];
   phase?: "streaming" | "settled";
   settledContent?: string;
+  hasQuickActions?: boolean;
   sourceId?: string;
 }) {
   if (phase === "settled" && settledContent !== undefined) {
-    const { preface, middle, final } = splitTimeline(items);
+    const { preface, middle } = splitTimeline(items);
     const processItems = [...preface, ...middle];
-    const finalText = final.map((t) => t.content ?? "").join("");
-    // When a user clicks Stop mid-stream, the server persists a synthetic
-    // `"Stopped."` assistant row while the streamed draft remains in
-    // `task_message`. Keep that trailing draft visible (as settled content, so
-    // an unclosed Dynamic block falls back to copyable source) instead of
-    // wiping it out with bare `"Stopped."` (MUL-11654).
-    const preserveStoppedDraft =
-      settledContent.trim() === "Stopped." && finalText.trim().length > 0;
+    const { answer, stoppedNotice } = resolveSettledAnswer(settledContent, items, {
+      hasQuickActions,
+    });
     return (
       <>
         {processItems.length > 0 && (
@@ -1399,15 +1398,15 @@ function TimelineView({
         )}
         <div key="answer" data-comment-content={sourceId}>
           <RichContent
-            content={preserveStoppedDraft ? finalText : settledContent}
+            content={answer}
             attachments={attachments}
             density="compact"
             phase="settled"
             className="leading-relaxed"
           />
         </div>
-        {preserveStoppedDraft && (
-          <div className="text-caption text-muted-foreground">{settledContent}</div>
+        {stoppedNotice && (
+          <div className="text-caption text-muted-foreground">{stoppedNotice}</div>
         )}
       </>
     );

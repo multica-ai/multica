@@ -74,10 +74,59 @@ export function canonicalAnswerText(
   return transformContent ? transformContent(content) : content;
 }
 
+export interface SettledAnswerResolution {
+  /** Authoritative answer markdown for both display and Copy. */
+  answer: string;
+  /**
+   * Optional `"Stopped."` caption rendered beneath a recovered trailing draft
+   * when a turn was cancelled mid-answer. Never set when the agent itself
+   * completed with the literal text `"Stopped."` or when there is no trailing
+   * post-tool output to recover.
+   */
+  stoppedNotice?: string;
+}
+
 /**
- * Markdown source for Copy. Completed messages use canonical content instead
- * of inferring an answer from transcript position. Legacy rows with empty
- * content retain the previous visible-timeline fallback.
+ * Resolve the display and copy answer for a settled assistant turn.
+ *
+ * When a user clicks Stop mid-stream, the server persists a synthetic
+ * `"Stopped."` assistant row while the streamed partial output remains in
+ * `task_message` (`final`). Display and Copy share this exact rule:
+ *   - Recover ONLY `final` (never folded `preface` narration).
+ *   - Require `final` to be non-empty AND distinct from `"Stopped."`, so a
+ *     normal reply whose text is literally `"Stopped."` neither duplicates the
+ *     word nor triggers stop recovery, and a stop before post-tool prose
+ *     preserves `"Stopped."` for both display and Copy (MUL-11654).
+ */
+export function resolveSettledAnswer(
+  canonical: string,
+  timeline: ChatTimelineItem[],
+  opts?: { hasQuickActions?: boolean },
+): SettledAnswerResolution {
+  const { final } = splitTimeline(timeline);
+  const finalText = final.map((item) => item.content ?? "").join("");
+
+  // A cancelled run never receives follow-up quick actions, and its synthetic
+  // `"Stopped."` row differs from the streamed trailing draft in `final`.
+  if (
+    !opts?.hasQuickActions &&
+    canonical.trim() === "Stopped." &&
+    finalText.trim().length > 0 &&
+    finalText.trim() !== "Stopped."
+  ) {
+    return {
+      answer: finalText,
+      stoppedNotice: canonical,
+    };
+  }
+
+  return { answer: canonical };
+}
+
+/**
+ * Markdown source for Copy. Completed messages use the same settled-answer
+ * resolution as `TimelineView` so Copy always matches what the answer displays.
+ * Legacy rows with empty content retain the previous visible-timeline fallback.
  */
 export function extractCopyText(
   message: ChatMessage,
@@ -85,12 +134,15 @@ export function extractCopyText(
   transformContent?: (content: string) => string,
 ): string {
   const canonical = canonicalAnswerText(message, transformContent);
-  if (canonical.trim() && canonical.trim() !== "Stopped.") return canonical;
+  if (canonical.trim()) {
+    return resolveSettledAnswer(canonical, timeline, {
+      hasQuickActions: (message.quick_actions?.length ?? 0) > 0,
+    }).answer;
+  }
 
   const { preface, final } = splitTimeline(timeline);
-  const timelineText = [...preface, ...final]
+  return [...preface, ...final]
     .map((item) => item.content ?? "")
     .filter((content) => content.length > 0)
     .join("\n\n");
-  return timelineText || canonical;
 }

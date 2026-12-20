@@ -6,6 +6,7 @@ import {
   canonicalAnswerText,
   extractCopyText,
   liftLatestNarration,
+  resolveSettledAnswer,
   splitTimeline,
 } from "./copy-text";
 
@@ -155,12 +156,36 @@ describe("extractCopyText", () => {
     expect(extractCopyText(message(""), [])).toBe("");
   });
 
-  it("prefers preserved streamed timeline text over a synthetic Stopped. row", () => {
+  it("recovers only the trailing post-tool draft on a synthetic Stopped. row and never leaks preface", () => {
+    // Preface before tool + partial HTML after tool -> copy ONLY final, never preface.
     expect(
       extractCopyText(message("Stopped."), [
-        text(1, "```html\n<div>partial"),
+        text(1, "pre-tool note"),
+        tool(2),
+        text(3, "```html\n<div>partial"),
       ]),
     ).toBe("```html\n<div>partial");
+
+    // Stopped before any post-tool output -> keep "Stopped." (never leak preface).
+    expect(
+      extractCopyText(message("Stopped."), [
+        text(1, "pre-tool note"),
+        tool(2),
+      ]),
+    ).toBe("Stopped.");
+
+    // Normal completed reply whose text is literally "Stopped." -> no duplicate notice.
+    expect(
+      resolveSettledAnswer("Stopped.", [text(1, "Stopped.")]),
+    ).toEqual({ answer: "Stopped." });
+    expect(
+      extractCopyText(message("Stopped."), [text(1, "Stopped.")]),
+    ).toBe("Stopped.");
+
+    // Completed turn carrying quick actions is never treated as stopped even if text is "Stopped.".
+    expect(
+      resolveSettledAnswer("Stopped.", [text(1, "other")], { hasQuickActions: true }),
+    ).toEqual({ answer: "Stopped." });
     expect(extractCopyText(message("Stopped."), [])).toBe("Stopped.");
   });
 });

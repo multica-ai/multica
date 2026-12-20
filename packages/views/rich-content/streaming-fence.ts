@@ -33,6 +33,10 @@ const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 const PENDING_OPENER_LINE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/;
 // Leading 1–2 fence characters on a new line before the 3rd character arrives.
 const PARTIAL_MARKER_LINE_RE = /^(`{1,2}|~{1,2})$/;
+// Container prefixes allowed before an opening fence: blockquote markers (`> `),
+// list item markers (`- `, `* `, `+ `, `1. `, `1) `), and indentation.
+const CONTAINER_PREFIX_RE = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)*[ \t]*/;
+const CONTAINER_PREFIX_ONLY_RE = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)*[ \t]*$/;
 
 const RICH_FENCE_LANGUAGES = ["html", "mermaid"] as const;
 
@@ -153,11 +157,12 @@ export function trimTrailingPendingFenceOpener(source: string): string {
   const lastNewline = source.lastIndexOf("\n");
   const trailingLine = lastNewline === -1 ? source : source.slice(lastNewline + 1);
   // Quick reject before parsing: only lines starting (after optional
-  // indentation) with backticks or tildes can be a pending fence opener.
-  const trimmedLeading = trailingLine.replace(/^[ \t]+/, "");
-  const isPartialMarker = PARTIAL_MARKER_LINE_RE.test(trimmedLeading);
+  // indentation / blockquote / list container prefixes) with backticks or
+  // tildes can be a pending fence opener.
+  const withoutContainerPrefix = trailingLine.replace(CONTAINER_PREFIX_RE, "");
+  const isPartialMarker = PARTIAL_MARKER_LINE_RE.test(withoutContainerPrefix);
   const isFullMarker =
-    trimmedLeading.startsWith("```") || trimmedLeading.startsWith("~~~");
+    withoutContainerPrefix.startsWith("```") || withoutContainerPrefix.startsWith("~~~");
   if (!isPartialMarker && !isFullMarker) {
     return source;
   }
@@ -202,10 +207,10 @@ export function trimTrailingPendingFenceOpener(source: string): string {
   const info = match[2] ?? "";
   if (!isPendingRichInfoString(info)) return source;
 
-  // Only strip when the prefix on that line before the fence is indentation
-  // (top-level or list item), avoiding mangling blockquote markers (`> `).
+  // Strip only when everything on the trailing line before the fence is valid
+  // container syntax (indentation, blockquote `> `, or list markers `- ` / `1. `).
   const linePrefix = source.slice(lastNewline + 1, start.offset);
-  if (/[^ \t]/.test(linePrefix)) return source;
+  if (!CONTAINER_PREFIX_ONLY_RE.test(linePrefix)) return source;
 
   return lastNewline === -1 ? "" : source.slice(0, lastNewline).trimEnd();
 }

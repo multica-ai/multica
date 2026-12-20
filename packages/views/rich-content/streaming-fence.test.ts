@@ -217,9 +217,47 @@ describe("trimTrailingPendingFenceOpener", () => {
     expect(trimTrailingPendingFenceOpener(closingRich)).toBe(closingRich);
   });
 
-  it("handles indented pending openers inside list items without mangling blockquotes", () => {
+  it("holds back pending fence openers inside blockquotes and lists while preserving ordinary and nested code", () => {
+    for (const src of [
+      "> `",
+      "> ``",
+      "> ```",
+      "> ```ht",
+      '> ```html title="Weekly',
+      "> > ```merm",
+      "- `",
+      "- ``",
+      "- ```",
+      "- ```ht",
+      '- ```html title="Weekly',
+      "  - ```ht",
+      "1. ```merm",
+      "> - ```ht",
+    ]) {
+      expect(trimTrailingPendingFenceOpener(src), src).toBe("");
+    }
+
+    expect(trimTrailingPendingFenceOpener("> Quote intro\n> ```ht")).toBe("> Quote intro");
+    expect(trimTrailingPendingFenceOpener("- item 1\n- ```ht")).toBe("- item 1");
     expect(trimTrailingPendingFenceOpener("- item\n\n  ```htm")).toBe("- item");
-    const quoted = "> ```htm";
-    expect(trimTrailingPendingFenceOpener(quoted)).toBe(quoted);
+
+    // Ordinary languages, inline backticks, and nested fences stay untouched.
+    for (const src of [
+      "> ```ts",
+      "- ```ts",
+      "> ```html-template",
+      "- ```html-template",
+      "> Use `inline",
+      "- Use `inline",
+      "> ````md\n> ```html",
+      "- ````md\n  ```html",
+      "> ```html\n> <b>x</b>\n> ``",
+    ]) {
+      expect(trimTrailingPendingFenceOpener(src), src).toBe(src);
+    }
+
+    // Released immediately once newline finishes the opening line.
+    expect(trimTrailingPendingFenceOpener('> ```html title="Q3"\n')).toBe('> ```html title="Q3"\n');
+    expect(trimTrailingPendingFenceOpener('- ```html title="Q3"\n')).toBe('- ```html title="Q3"\n');
   });
 });
