@@ -12,6 +12,7 @@ import {
   type ToolKindTotals,
 } from "./build-steps";
 import { DeferredTooltip } from "../deferred-tooltip";
+import { telepathyTone } from "../telepathy-tone";
 import { useT } from "../../i18n";
 
 /**
@@ -35,6 +36,9 @@ import { useT } from "../../i18n";
 
 const SEGMENT_TONE: Record<LaneSegment["kind"], string> = {
   tool: "bg-chart-2",
+  // Time spent on a Telepathy send or wait: the one category colour, because
+  // it is time the run spent on the person rather than on the work.
+  telepathy: telepathyTone.rail,
   think: "bg-chart-3",
   report: "bg-success",
   error: "bg-destructive",
@@ -89,16 +93,21 @@ function LaneTrack({
   totalMs: number;
   onSeek: (ms: number) => void;
 }) {
+  const { t } = useT("issues");
+  const telepathyLabel = t(($) => $.telepathy.label);
   return (
     <div className="relative h-[15px] rounded-sm bg-muted/55">
-      {segments.map((segment) => (
+      {segments.map((segment) => {
+        const segmentLabel = segment.kind === "telepathy" ? telepathyLabel : label;
+        return (
         <DeferredTooltip
           key={`${segment.kind}:${segment.startMs}`}
-          content={`${label} · ${formatLaneTotal(segment.durationMs)}`}
+          content={`${segmentLabel} · ${formatLaneTotal(segment.durationMs)}`}
           trigger={
             <button
               type="button"
-              aria-label={`${label} ${formatLaneTotal(segment.durationMs)}`}
+              data-lane-kind={segment.kind}
+              aria-label={`${segmentLabel} ${formatLaneTotal(segment.durationMs)}`}
               onClick={() => onSeek(segment.startMs)}
               className={cn(
                 "absolute inset-y-0 rounded-[3px] transition-opacity hover:opacity-80",
@@ -108,7 +117,8 @@ function LaneTrack({
             />
           }
         />
-      ))}
+        );
+      })}
     </div>
   );
 }

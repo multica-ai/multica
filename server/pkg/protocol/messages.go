@@ -403,6 +403,12 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// MessageKind is set for a message that is not an ordinary one
+	// (a Telepathy message); omitted otherwise.
+	MessageKind string `json:"message_kind,omitempty"`
+	// Notification asks for the owner's chat reply alert, as a finished
+	// turn's reply does (a Telepathy message wants an answer now).
+	Notification *ChatReplyNotification `json:"notification,omitempty"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values
@@ -428,6 +434,10 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindTelepathy is an assistant message a live run sent with
+	// Telepathy: the run keeps working, and a reply to it goes into that run.
+	// It never carries a task_id, so it is never the turn's reply.
+	ChatMessageKindTelepathy = "telepathy"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat

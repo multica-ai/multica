@@ -119,6 +119,7 @@
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",
+    "telepathy": "進行中の実行からのメッセージ",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
     "app_action_result": "アプリ操作の結果",
@@ -141,7 +142,10 @@
     "created_with_agent": "エージェントで作成: {{identifier}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
-    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました"
+    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "telepathy_ask": "Telepathy · 質問",
+    "telepathy_share": "Telepathy · お知らせ",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "元のコンテキストで再試行を開始しました",

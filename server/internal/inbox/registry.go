@@ -68,6 +68,9 @@ var typeGroups = map[string]string{
 	// An agent asked this person a question on an issue (MUL-7067) and
 	// ended its turn waiting for the answer.
 	"agent_question":        "",
+	// A live run sent this person a Telepathy message; the run keeps
+	// working and a reply goes back into it.
+	"telepathy":             "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }

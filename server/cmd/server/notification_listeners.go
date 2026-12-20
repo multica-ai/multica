@@ -1166,6 +1166,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
+		var telepathyID, answeredTelepathyID string
 		switch c := payload["comment"].(type) {
 		case handler.CommentResponse:
 			issueID = c.IssueID
@@ -1185,6 +1186,12 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			isQuestion = len(c.Question) > 0
 			if len(c.QuestionAnswer) > 0 && c.ParentID != nil {
 				answeredQuestionID = *c.ParentID
+			}
+			if c.Telepathy != nil {
+				telepathyID = c.Telepathy.ID
+			}
+			if c.TelepathyReply != nil {
+				answeredTelepathyID = c.TelepathyReply.TelepathyID
 			}
 		case map[string]any:
 			issueID, _ = c["issue_id"].(string)
@@ -1259,6 +1266,17 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if answeredQuestionID != "" {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
+		// A Telepathy message from a live run goes to the person the run works
+		// for as an action item, the same way; a reply retires it.
+		if telepathyID != "" && authorType == "agent" {
+			if recipient := deliverTelepathy(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, commentDetails, telepathyID); recipient != "" {
+				mentioned[recipient] = true
+			}
+		}
+		if answeredTelepathyID != "" {
+			archiveAnsweredTelepathyInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredTelepathyID)
+		}
 
 		// Turn-Boundary delivery (MUL-10815):
 		//   - Agent comments with @member/@all cross the human boundary
@@ -1274,7 +1292,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		newCommentDetails := commentDetails
 		if authorType == "agent" {
 			switch {
-			case hasHumanMention(mentions) || isQuestion:
+			case hasHumanMention(mentions) || isQuestion || telepathyID != "":
 				if commentID != "" {
 					markIssueCommentSettled(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
 				}

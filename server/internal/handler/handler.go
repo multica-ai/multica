@@ -294,6 +294,9 @@ type Handler struct {
 	// a transcript report can tell the daemon how often to report (MUL-11279).
 	// Nil (no Redis) leaves every daemon at its own default interval.
 	TaskTranscriptWatch TaskTranscriptWatch
+	// TelepathySignals wakes held Telepathy waits across API replicas. Nil
+	// (no Redis) wakes waits on this process only.
+	TelepathySignals TelepathySignals
 	// TaskMessageSlowFlushInterval is the report interval sent for runs nobody
 	// is reading. Zero means DefaultTaskMessageSlowFlushInterval.
 	TaskMessageSlowFlushInterval time.Duration

@@ -6,6 +6,7 @@ import {
   groupSteps,
   laneSegmentPosition,
   rowCalls,
+  telepathyCallStep,
   timelineTicks,
   toolKindTotals,
   type TraceCallStep,
@@ -390,5 +391,35 @@ describe("toolKindTotals", () => {
       read: 1_000,
       other: 0,
     });
+  });
+});
+
+describe("Telepathy steps", () => {
+  const TOOL = "mcp__multica-telepathy__telepathy_send";
+
+  it("reads a Telepathy call off a step and never folds Telepathy calls into a group", () => {
+    const steps = buildSteps([
+      call(TOOL, 0, { message: "One" }),
+      call(TOOL, 1, { message: "Two" }),
+      call(TOOL, 2, { message: "Three", kind: "share" }),
+    ]);
+    const rows = groupSteps(steps);
+    expect(rows.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(telepathyCallStep(steps[2] as TraceCallStep)).toMatchObject({ action: "send", kind: "share", message: "Three" });
+    expect(telepathyCallStep(buildSteps([call("Read", 0, { file_path: "/a" })])[0] as TraceCallStep)).toBeNull();
+  });
+
+  it("gives the time a Telepathy wait took its own lane segment", () => {
+    const steps = buildSteps([
+      call("Bash", 0, { command: "ls" }),
+      result("Bash", 5),
+      call("mcp__multica-telepathy__telepathy_wait", 10, { id: "tp-1" }),
+      result("mcp__multica-telepathy__telepathy_wait", 40, "yes"),
+    ]);
+    const lanes = buildLanes(steps, at(0), at(60))!;
+    expect(lanes.tool.map((segment) => [segment.kind, segment.startMs, segment.durationMs])).toEqual([
+      ["tool", 0, 5_000],
+      ["telepathy", 10_000, 30_000],
+    ]);
   });
 });

@@ -238,7 +238,9 @@
       "searching_code": "코드 검색 중",
       "making_edits": "수정 중",
       "searching_web": "웹 검색 중",
-      "fallback": "작업 중"
+      "fallback": "작업 중",
+      "telepathy_send": "Telepathy 메시지 보내는 중",
+      "telepathy_wait": "답장을 기다리는 중"
     }
   },
   "list": {

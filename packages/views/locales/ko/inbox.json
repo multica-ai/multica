@@ -119,6 +119,7 @@
     "app_tool_calls_quota_exceeded": "앱 호출 한도 도달",
     "app_action_requested": "확인 필요",
     "agent_question": "답변 필요",
+    "telepathy": "진행 중인 실행의 메시지",
     "app_action_reminder": "확인 곧 만료",
     "app_connect_requested": "앱 연결 요청",
     "app_action_result": "앱 작업 결과",
@@ -141,7 +142,10 @@
     "created_with_agent": "에이전트가 생성: {{identifier}}",
     "autopilot_quota_blocked": "한도에 도달하여 실행이 차단됨",
     "app_tool_calls_quota_blocked": "이번 달에는 에이전트가 앱 도구를 더 이상 실행할 수 없습니다",
-    "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다"
+    "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다",
+    "telepathy_ask": "Telepathy · 질문",
+    "telepathy_share": "Telepathy · 참고",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "원본 컨텍스트로 재시도를 시작했습니다",

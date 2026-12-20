@@ -46,6 +46,9 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { useLocale, useT } from "@/lib/i18n";
+import { telepathyLivenessFromPendingChatTask } from "@/lib/telepathy";
+import { ChatTelepathyMessage } from "@/components/telepathy/chat-telepathy";
+import { TelepathySensitiveReply } from "@/components/telepathy/telepathy-card";
 
 interface Props {
   messages: ChatMessage[];
@@ -182,11 +185,14 @@ export function ChatMessageList({
       key={messages[0]?.id ?? "empty"}
       data={messages}
       keyExtractor={(m) => m.id}
+      // The pending task decides whether a Telepathy message's run is live.
+      extraData={pendingTask}
       renderItem={({ item }) => (
         <MessageRow
           message={item}
           onQuickAction={onQuickAction}
           quickActionsDisabled={quickActionsDisabled}
+          pendingTask={pendingTask}
         />
       )}
       ItemSeparatorComponent={MessageSeparator}
@@ -294,10 +300,13 @@ function MessageRow({
   message,
   onQuickAction,
   quickActionsDisabled,
+  pendingTask,
 }: {
   message: ChatMessage;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
   quickActionsDisabled: boolean;
+  /** `undefined` while the session's pending task is still loading. */
+  pendingTask?: ChatPendingTask | null;
 }) {
   const isUser = message.role === "user";
   const { t } = useT("chat");
@@ -317,6 +326,33 @@ function MessageRow({
         isSelecting={isSelecting}
         longPress={longPress}
       />
+    );
+  }
+
+  // A live run's Telepathy message: its card with a reply box. The card
+  // carries the long-press on its message area only, so the reply input
+  // never opens the action sheet.
+  if (!isUser && message.telepathy) {
+    return (
+      <ChatTelepathyMessage
+        message={message}
+        telepathy={message.telepathy}
+        liveness={telepathyLivenessFromPendingChatTask(message.telepathy, pendingTask)}
+        selectable={isSelecting}
+        onMessageLongPress={isSelecting ? undefined : longPress.onLongPress}
+      />
+    );
+  }
+
+  // The stored text of a sensitive reply is a placeholder; say what it was.
+  if (isUser && message.telepathy_reply?.sensitive) {
+    return (
+      <View
+        className="self-end max-w-[80%] rounded-xl border-2 border-transparent bg-muted px-3.5 py-2"
+        style={continuousCorners}
+      >
+        <TelepathySensitiveReply />
+      </View>
     );
   }
 

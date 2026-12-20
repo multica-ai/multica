@@ -71,6 +71,35 @@ Open the full log to see each delivered message in context with its full text, a
 - Set the default in **Settings → Preferences** under **When replying to a running agent**. You can still change it for any message before sending.
 - In Chat, during a supported reply, messages without skill links (attachments included) follow your **When replying to a running agent** default (saved per device) and can be switched between **Steer** and **Queue** per message. Messages with skill links, messages sent before the reply starts, and messages sent to runtimes without steering support are queued automatically; see [Chat](/chat#send-messages-while-a-reply-is-in-progress).
 
+## Telepathy: an agent asks while it keeps working [#telepathy]
+
+Steering lets you reach a running agent. Telepathy works the other way: a running agent can message you mid-run, keep working, and get your answer back in the same run. A Telepathy message is one of two kinds, and the card shows which:
+
+- **Question** (an ask): the agent wants something only you can give it, such as a value, a choice, a code shown on your phone or a quick yes or no. It keeps working on everything that doesn't need the answer and uses your answer from the moment it arrives. An unanswered question stands out on the card.
+- **FYI** (a share): the agent tells you something you'd want to know now, such as a finding, a risk or a heads-up on what it is about to do. A reply is optional.
+
+The agent also uses Telepathy to answer when you ask it something while it works.
+
+Telepathy has its own look wherever it appears: a violet accent and wave icon, labeled **Telepathy · live run**, or **Telepathy · run ended** once the run is over. You'll see it on the card, on the step in the run's live steps and transcript, on the inbox item and in the notification title.
+
+The message appears where the run lives: in the issue thread under the run's trigger comment, or in the chat. It is marked as coming from a live run, carries its own reply box, and you are notified in your inbox and by push, as with a mention.
+
+- **Reply on the card.** While the run is live, your reply goes into that run. The agent reads it at its next step, just like a steered comment. If the agent is waiting for your answer, the card says so, and the reply goes straight to the waiting command.
+- **After the run ends**, the card says so. Your reply then works like any other reply: on an issue it starts the agent's next run, and in a chat it starts the next reply.
+- **Sensitive replies.** Switch on **Sensitive** (it starts on when the agent asked for a sensitive answer) to send a value such as a sign-in code. The run gets the value, but the history keeps only a placeholder. The value is dropped once the run has it.
+- Only a person who may start the agent can answer. Agents cannot answer Telepathy messages.
+- Telepathy works in issue runs and in direct chat sessions. Slack and Lark channel conversations keep their existing behavior.
+
+Agents send Telepathy messages in one of three ways:
+
+| Form | How | Where it works |
+|---|---|---|
+| CLI | `multica telepathy send "<message>"`, with `--kind share` for an FYI; add `--wait` to a question to block until the reply arrives | Every runtime |
+| Tool | The `telepathy_send` tool (with `kind`: `ask` or `share`) and `telepathy_wait` from the daemon's local MCP server | Runtimes that load Multica-managed MCP servers |
+| Marker | A line of the agent's reply text that starts with `⟪telepathy⟫ ` (a question) or `⟪telepathy:share⟫ ` (an FYI) followed by the message | Every runtime, from written text; from thinking only on Oh-My-Pi, which streams it verbatim (Claude Code's thinking reaches the daemon without text) |
+
+The daemon sends a marker line once. It reads only a well-formed marker at the start of a line, never inside a code block.
+
 ## Coalescing consecutive comments
 
 When the same agent already has a waiting run on the issue, new comments normally merge into that pending run and are handled together when it starts. If the agent is already running, each comment is handled the way you chose in the comment box; see the previous section. You can keep adding information without waiting for the agent to reply.

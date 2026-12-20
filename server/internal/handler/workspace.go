@@ -1668,6 +1668,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			run:  func() error { return qtx.DeleteChatTaskSupplementsByWorkspace(ctx, wsID) },
 		},
 		{
+			name: "delete telepathy messages",
+			run:  func() error { return qtx.DeleteTelepathyMessagesByWorkspace(ctx, wsID) },
+		},
+		{
 			name: "delete chat pins",
 			run:  func() error { return qtx.DeleteChatPinnedAgentsByWorkspace(ctx, wsID) },
 		},

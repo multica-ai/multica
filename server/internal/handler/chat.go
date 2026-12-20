@@ -813,10 +813,13 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 // Chat Messages
 
 type SendChatMessageRequest struct {
-	Steer         bool     `json:"steer"`
-	SubmissionID  *string  `json:"submission_id"`
-	Content       string   `json:"content"`
-	AttachmentIDs []string `json:"attachment_ids"`
+	// TelepathyReply makes the message the person's reply to a Telepathy
+	// message from this chat's live run; the server routes it.
+	TelepathyReply *TelepathyReplyRequest `json:"telepathy_reply,omitempty"`
+	Steer          bool                   `json:"steer"`
+	SubmissionID   *string                `json:"submission_id"`
+	Content        string                 `json:"content"`
+	AttachmentIDs  []string               `json:"attachment_ids"`
 }
 
 type SendChatMessageResponse = service.ChatSubmissionResponse
@@ -938,6 +941,23 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A reply to a Telepathy message goes where the server decides: into the
+	// live turn (steered), to the turn's wait, or as the next turn's input.
+	telepathyPlan, ok := h.planTelepathyReply(w, r, req.TelepathyReply, session.WorkspaceID, actorType, actorID, req.Content)
+	if !ok {
+		return
+	}
+	if telepathyPlan != nil {
+		if telepathyPlan.msg.ChatSessionID != session.ID {
+			writeError(w, http.StatusBadRequest, "the Telepathy message is not in this chat")
+			return
+		}
+		if telepathyPlan.sensitive {
+			req.Content = telepathySensitivePlaceholder(uuidToString(telepathyPlan.msg.ID))
+		}
+		req.Steer = telepathyPlan.delivery != telepathyDeliveryFollowUp
+	}
+
 	// Detect whether this is the very first human message in the session,
 	// BEFORE we insert the new row. This scopes LLM auto-titling (MUL-4295) to
 	// the opening turn: we upgrade the default/original title exactly once, off
@@ -999,7 +1019,23 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	msg := sent.Message
 	task := sent.Task
-	if sent.Steered {
+	var telepathyReply *TelepathyReplyRef
+	if telepathyPlan != nil {
+		switch {
+		case !sent.Steered:
+			// The turn ended (or could not take input) meanwhile: the reply
+			// is the next turn's input.
+			telepathyPlan.delivery = telepathyDeliveryFollowUp
+		case telepathyPlan.delivery == telepathyDeliveryWait:
+			// The run's wait takes the reply. The binding keeps it part of
+			// that turn's history; it is never injected as well.
+			if _, err := h.Queries.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: task.ID, MessageID: msg.ID}); err != nil {
+				slog.Warn("settle telepathy wait reply failed", "message_id", uuidToString(msg.ID), "error", err)
+			}
+		}
+		telepathyReply = h.recordTelepathyReply(r.Context(), telepathyPlan, parseUUID(userID), pgtype.UUID{}, msg.ID)
+	}
+	if sent.Steered && (telepathyPlan == nil || telepathyPlan.delivery != telepathyDeliveryWait) {
 		h.notifyTaskSupplementAvailable(r.Context(), task)
 	}
 	currentTitle := session.Title
@@ -1053,7 +1089,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		h.maybeGenerateChatTitleAsync(workspaceID, userID, session.ID, currentTitle, req.Content)
 	}
 
-	writeJSON(w, http.StatusCreated, SendChatMessageResponse{
+	writeJSON(w, http.StatusCreated, sendChatMessageResult{SendChatMessageResponse: SendChatMessageResponse{
 		MessageID:        uuidToString(msg.ID),
 		TaskID:           uuidToString(task.ID),
 		SupportsQueue:    true,
@@ -1063,7 +1099,14 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		MessageCreatedAt: timestampToString(msg.CreatedAt),
 		CreatedAt:        timestampToString(task.CreatedAt),
 		AttachmentIDs:    boundAttachmentIDs,
-	})
+	}, TelepathyReply: telepathyReply})
+}
+
+// sendChatMessageResult adds where a Telepathy reply went to the send
+// response; the field is omitted for every other message.
+type sendChatMessageResult struct {
+	SendChatMessageResponse
+	TelepathyReply *TelepathyReplyRef `json:"telepathy_reply,omitempty"`
 }
 
 func shouldGenerateFirstMessageTitle(hadUserMessage bool, currentTitle, initializedTitle string, channelBacked, channelSourceKnown bool) bool {
@@ -1244,9 +1287,11 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
 
+	telepathy := h.listChatTelepathy(r.Context(), session.WorkspaceID, messageIDs)
 	resp := make([]ChatMessageResponse, len(messages))
 	for i, m := range messages {
 		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
+		telepathy.applyChat(&resp[i])
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1309,9 +1354,11 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
 
+	telepathy := h.listChatTelepathy(r.Context(), session.WorkspaceID, messageIDs)
 	resp := make([]ChatMessageResponse, len(messages))
 	for i, m := range messages {
 		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
+		telepathy.applyChat(&resp[i])
 	}
 	writeJSON(w, http.StatusOK, ChatMessagesPageResponse{
 		Messages:   resp,
@@ -2098,11 +2145,18 @@ type ChatLastMessage struct {
 // the list payload grow with every long agent answer (#9954).
 const chatLastMessagePreviewMaxRunes = 256
 
+// telepathyPreviewMarkers drops Telepathy marker tokens from a preview: the
+// marked line was sent as its own message, and the token is not prose.
+var telepathyPreviewMarkers = strings.NewReplacer(
+	"⟪telepathy:share⟫", "", "⟪telepathy⟫", "", "<<telepathy:share>>", "", "<<telepathy>>", "",
+)
+
 // chatLastMessagePreview mirrors the list client's cleanup before applying the
 // cap. Complete fences become whitespace, and Markdown markers are dropped before
 // counting runes so they cannot crowd out visible text.
 func chatLastMessagePreview(content string) string {
 	const fence = "```"
+	content = telepathyPreviewMarkers.Replace(content)
 	var preview strings.Builder
 	preview.Grow(min(len(content), chatLastMessagePreviewMaxRunes))
 	remaining := chatLastMessagePreviewMaxRunes
@@ -2183,6 +2237,10 @@ type ChatMessageResponse struct {
 	// whose content is withheld: it is the runtime's input, not something
 	// the person wrote.
 	WakeupID *string `json:"wakeup_id,omitempty"`
+	// Telepathy is set on a message a live run sent with Telepathy
+	// (message_kind "telepathy"); TelepathyReply on a person's reply to one.
+	Telepathy      *TelepathyResponse `json:"telepathy,omitempty"`
+	TelepathyReply *TelepathyReplyRef `json:"telepathy_reply,omitempty"`
 	// Attachments linked to this message via chat_message_id. The chat
 	// bubble renders file cards from these, and the daemon claim path
 	// (daemon.go) pulls structured metadata from the same source so the
@@ -2273,6 +2331,8 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindOnboardingOpening
 	case protocol.ChatMessageKindWakeup:
 		return protocol.ChatMessageKindWakeup
+	case protocol.ChatMessageKindTelepathy:
+		return protocol.ChatMessageKindTelepathy
 	default:
 		return protocol.ChatMessageKindMessage
 	}

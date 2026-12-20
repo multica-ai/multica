@@ -7,6 +7,7 @@ import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentAvailability } from "@multica/core/agents";
+import { detectTelepathyToolCall } from "@multica/core/telepathy";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
 import { useT } from "../../i18n";
@@ -41,10 +42,12 @@ type ToolKey =
   | "searching_code"
   | "making_edits"
   | "searching_web"
+  | "telepathy_send"
+  | "telepathy_wait"
   | "fallback";
 
 // Tool slug → translation key. Unknown tools fall back to "Working".
-const TOOL_KEY_BY_SLUG: Record<string, Exclude<ToolKey, "fallback">> = {
+const TOOL_KEY_BY_SLUG: Record<string, Exclude<ToolKey, "fallback" | "telepathy_send" | "telepathy_wait">> = {
   bash: "running_command",
   exec: "running_command",
   read: "reading_files",
@@ -104,10 +107,12 @@ export function pickStageKeys(
 
   // running: latest meaningful message decides the label.
   let latest: TaskMessagePayload | null = null;
+  let latestIndex = -1;
   for (let i = taskMessages.length - 1; i >= 0; i--) {
     const m = taskMessages[i];
     if (m && m.type !== "error" && m.type !== "tool_result") {
       latest = m;
+      latestIndex = i;
       break;
     }
   }
@@ -116,6 +121,16 @@ export function pickStageKeys(
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
+    // A Telepathy send or wait is a message to the person, not a command:
+    // say so, and say when the agent is holding for the reply.
+    const telepathy = detectTelepathyToolCall(latest.tool, latest.input);
+    if (telepathy) {
+      // Once its result is back the message went out (or the reply came in),
+      // and the agent is thinking again.
+      const answered = taskMessages.slice(latestIndex + 1).some((m) => m.type === "tool_result");
+      if (answered) return { stageKey: "thinking" };
+      return { stageKey: "thinking", toolKey: telepathy.waits ? "telepathy_wait" : "telepathy_send" };
+    }
     const tool = (latest.tool ?? "").toLowerCase();
     const toolKey = TOOL_KEY_BY_SLUG[tool] ?? "fallback";
     // tool_use is technically still "thinking + tool" — surface the tool

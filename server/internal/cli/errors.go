@@ -782,6 +782,12 @@ func ExitCodeFor(err error) int {
 		return 0
 	}
 
+	// A command-specific status (for example "no reply yet" from a wait).
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+
 	var netErr *NetworkError
 	if errors.As(err, &netErr) {
 		return ExitNetwork

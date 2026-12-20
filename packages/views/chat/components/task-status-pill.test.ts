@@ -79,3 +79,51 @@ describe("pickStageKeys wait reason", () => {
     }
   });
 });
+
+describe("pickStageKeys — Telepathy", () => {
+  const msg = (seq: number, type: "tool_use" | "tool_result" | "text", extra: Record<string, unknown> = {}) => ({
+    task_id: "task-1",
+    issue_id: "",
+    seq,
+    type,
+    ...extra,
+  });
+
+  it("says a Telepathy send is a message, not a command", () => {
+    expect(
+      pickStageKeys("running", [msg(1, "tool_use", { tool: "mcp__multica-telepathy__telepathy_send", input: { message: "Hi" } })], "online"),
+    ).toEqual({ stageKey: "thinking", toolKey: "telepathy_send" });
+    expect(
+      pickStageKeys("running", [msg(1, "tool_use", { tool: "Bash", input: { command: "multica telepathy send 'Hi'" } })], "online"),
+    ).toEqual({ stageKey: "thinking", toolKey: "telepathy_send" });
+  });
+
+  it("says the agent is waiting for the reply on a wait or a send --wait", () => {
+    expect(
+      pickStageKeys("running", [msg(1, "tool_use", { tool: "mcp__multica-telepathy__telepathy_wait", input: { id: "tp-1" } })], "online"),
+    ).toEqual({ stageKey: "thinking", toolKey: "telepathy_wait" });
+    expect(
+      pickStageKeys("running", [msg(1, "tool_use", { tool: "Bash", input: { command: "multica telepathy send --wait 'Ready?'" } })], "online"),
+    ).toEqual({ stageKey: "thinking", toolKey: "telepathy_wait" });
+  });
+
+  it("goes back to thinking once the send's result is in", () => {
+    expect(
+      pickStageKeys(
+        "running",
+        [
+          msg(1, "tool_use", { tool: "mcp__multica-telepathy__telepathy_wait", input: { id: "tp-1" } }),
+          msg(2, "tool_result", { tool: "mcp__multica-telepathy__telepathy_wait", output: "yes" }),
+        ],
+        "online",
+      ),
+    ).toEqual({ stageKey: "thinking" });
+  });
+
+  it("keeps an ordinary command a command", () => {
+    expect(pickStageKeys("running", [msg(1, "tool_use", { tool: "Bash", input: { command: "ls" } })], "online")).toEqual({
+      stageKey: "thinking",
+      toolKey: "running_command",
+    });
+  });
+});

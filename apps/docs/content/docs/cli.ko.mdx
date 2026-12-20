@@ -280,6 +280,20 @@ multica chat wakeup list
 
 `list`, `get <id>`로 조회하고 `cancel <id>`로 취소하세요. 주기적 확인 실행에서는 `checkin <id> --note "..."`으로 답변 없이 상황을 기록할 수 있습니다. 목표를 달성하면 `finish <id>`로 확인을 끝냅니다. 기한에 도달한 마지막 실행은 반드시 보고해야 하며 조용히 체크인할 수 없습니다.
 
+## Telepathy [#telepathy]
+
+태스크나 채팅 실행 중에 에이전트는 턴을 끝내지 않고 그 실행을 요청한 사람에게 메시지를 보낼 수 있습니다. [Telepathy](/mentioning-agents#telepathy)를 참고하세요. `send`는 바로 메시지 ID를 반환하고, 답장은 다음 단계에서 `Telepathy reply to your message <id>`로 시작하는 메시지로 실행에 전달됩니다.
+
+```bash
+multica telepathy send "Which region should the export use?"
+multica telepathy send "Heads up: the eu-west bucket is 90% full." --kind share
+multica telepathy send "What is the code on your phone?" --sensitive-reply --wait --timeout 5m
+multica telepathy wait <telepathy-id> --timeout 10m
+multica telepathy read <telepathy-id>
+```
+
+`--kind ask`(기본값)는 무언가를 묻고, `--kind share`는 지금 알려 줄 내용을 전하며 답장은 선택 사항입니다. `--wait`(질문에만 해당)는 답장이 올 때까지 기다렸다가 답장을 stdout에 출력합니다. 폴링하지 않고 서버에서 기다립니다. `--timeout`이 지나도록 답장이 없으면 상태 코드 `6`으로 종료합니다. 메시지는 열린 채로 남고, 나중에 온 답장도 실행에 전달됩니다. 셸 도구 자체의 타임아웃은 `--timeout`보다 길게 설정하세요. `--sensitive-reply`는 기록에 자리표시자로만 남는 값을 요청합니다. 진행 중인 실행은 답장과 함께 값을 받고, 이후 실행은 `telepathy read`로 한 번만 읽습니다.
+
 ## 에이전트와 스킬
 
 ```bash
@@ -451,6 +465,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | --- | --- |
 | `issue` | 태스크 생성, 업데이트, 할당, 검색. 댓글, 구독, 라벨, 속성, 깨우기, 타임라인, 실행 기록 관리 |
 | `project` | 프로젝트, 리소스, 적용 워크플로 관리 |
+| `telepathy` | 진행 중인 에이전트 실행을 요청한 사람에게 메시지를 보내고 같은 실행에서 답장 받기(에이전트 실행 안에서만) |
 | `inbox` | 내 알림 읽기와 관리: 목록, 읽음 표시, 보관, 다시 알림 |
 | `workflow` | 태스크 워크플로(상태와 단계별 담당자) 관리 |
 | `issue-status` | 워크스페이스 상태 카탈로그(상태, 색상, 아이콘) 관리 |
@@ -602,6 +617,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `briefs <squad>` | 각 에이전트 멤버가 받는 스쿼드 내용 보기. 스쿼드를 관리할 권한 필요 | `--agent`(이름 또는 ID) |
 | | `member list/add/set-role/remove` | 스쿼드 멤버 관리 | |
 | | `activity <issue-id> <outcome>` | 리더 평가 기록 | |
+| `telepathy` | `send [message]`, `wait <id>`, `read <id>` | 진행 중인 실행을 요청한 사람에게 메시지를 보내고 같은 실행에서 답장 받기; [Telepathy](#telepathy) 참고 | `send`: `--content` / `--content-stdin` / `--content-file`, `--kind`, `--sensitive-reply`, `--wait`, `--timeout`, `--output`; `wait`: `--timeout` |
 | `chat` | `history`, `thread [id]` | 에이전트가 현재 처리 중인 외부 채팅 대화 읽기 | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |
