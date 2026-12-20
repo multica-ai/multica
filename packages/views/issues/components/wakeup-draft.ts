@@ -109,10 +109,12 @@ export function localDate(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** The instant `timeZone`'s wall clock reads 23:59:59 on `date` (YYYY-MM-DD).
- *  A daily check runs on the schedule's clock, so its last day must end on that
- *  clock too, not the browser's. A zone this runtime does not know falls back
- *  to the browser's day. */
+/** The last second of `date` (YYYY-MM-DD) on `timeZone`'s clock: one second
+ *  before the next day starts there. A daily check runs on the schedule's clock,
+ *  so its last day must end on that clock too, not the browser's. Anchoring on
+ *  the next day's start keeps the whole day when a DST change repeats or skips
+ *  the hour around midnight. A zone this runtime does not know falls back to the
+ *  browser's day. */
 function endOfDayIn(date: string, timeZone: string): Date {
   const local = new Date(`${date}T23:59:59`);
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -132,16 +134,20 @@ function endOfDayIn(date: string, timeZone: string): Date {
   } catch {
     return local;
   }
-  // How far `timeZone`'s wall clock is ahead of UTC at instant `t`.
-  const offsetAt = (t: number) => {
+  // `timeZone`'s wall clock at instant `t`, written as if it were UTC.
+  const wallAt = (t: number) => {
     const part = (type: Intl.DateTimeFormatPartTypes) =>
       Number(format.formatToParts(t).find((p) => p.type === type)?.value);
-    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second")) - t;
+    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
   };
-  const wall = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59, 59);
-  // Second pass settles days where the offset changes (DST) before midnight.
-  const guess = wall - offsetAt(wall);
-  return new Date(wall - offsetAt(guess));
+  const nextDay = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1);
+  // The next day starts under the offset in force just before or just after
+  // midnight; the earliest candidate already on that day is the real start.
+  const starts = [nextDay - 12 * 3600_000, nextDay + 12 * 3600_000]
+    .map((t) => nextDay - (wallAt(t) - t))
+    .filter((t) => wallAt(t) >= nextDay);
+  if (starts.length === 0) return local;
+  return new Date(Math.min(...starts) - 1000);
 }
 
 export function emptyWakeupDraft(agentId: string, timezone: string, now = new Date()): WakeupDraft {
