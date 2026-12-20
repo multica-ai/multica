@@ -71,29 +71,21 @@ UPDATE "user" SET
 WHERE id = $1
   AND star_prompt_starred_at IS NULL
   AND star_prompt_shown_count < $2::int
-  AND created_at <= $3::timestamptz
-  AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $4::timestamptz)
+  AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $3::timestamptz)
 RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email
 `
 
 type ClaimStarPromptShowingParams struct {
-	ID            pgtype.UUID        `json:"id"`
-	MaxShowings   int32              `json:"max_showings"`
-	CreatedBefore pgtype.Timestamptz `json:"created_before"`
-	ShownBefore   pgtype.Timestamptz `json:"shown_before"`
+	ID          pgtype.UUID        `json:"id"`
+	MaxShowings int32              `json:"max_showings"`
+	ShownBefore pgtype.Timestamptz `json:"shown_before"`
 }
 
 // Grants one showing of the star prompt, atomically, so two tabs or devices
 // reacting to the same moment cannot both show it. No row comes back when the
-// user already starred, used up the showings, is inside the cooldown, or has
-// an account newer than the cutoff.
+// user already starred, used up the showings, or is inside the cooldown.
 func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromptShowingParams) (User, error) {
-	row := q.db.QueryRow(ctx, claimStarPromptShowing,
-		arg.ID,
-		arg.MaxShowings,
-		arg.CreatedBefore,
-		arg.ShownBefore,
-	)
+	row := q.db.QueryRow(ctx, claimStarPromptShowing, arg.ID, arg.MaxShowings, arg.ShownBefore)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -178,6 +170,51 @@ type CreateUserParams struct {
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, createUser, arg.Name, arg.Email, arg.AvatarUrl)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
+	)
+	return i, err
+}
+
+const dismissStarPrompt = `-- name: DismissStarPrompt :one
+UPDATE "user" SET
+    star_prompt_shown_count = GREATEST(star_prompt_shown_count, $1::int),
+    star_prompt_last_shown_at = COALESCE(star_prompt_last_shown_at, now())
+WHERE id = $2
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email
+`
+
+type DismissStarPromptParams struct {
+	MaxShowings int32       `json:"max_showings"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+// Retires the prompt permanently without recording a confirmed GitHub star.
+func (q *Queries) DismissStarPrompt(ctx context.Context, arg DismissStarPromptParams) (User, error) {
+	row := q.db.QueryRow(ctx, dismissStarPrompt, arg.MaxShowings, arg.ID)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -437,7 +474,7 @@ WHERE id = $1
 RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email
 `
 
-// Keeps the first click time; repeating the call is a no-op.
+// Keeps the first confirmed star time; repeating the call is a no-op.
 func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, markStarPromptStarred, id)
 	var i User

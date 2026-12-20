@@ -1,34 +1,54 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 
 describe("JumpToLatestButton", () => {
-  it("is a round button named by its label, with no count when nothing is new", () => {
+  it("renders a compact round button named by its label when nothing is new", () => {
     const onClick = vi.fn();
     render(<JumpToLatestButton onClick={onClick} label="Jump to latest" />);
 
     const button = screen.getByRole("button", { name: "Jump to latest" });
-    expect(button).toHaveClass("rounded-full");
+    expect(button).toHaveClass("rounded-full", "h-8", "min-w-8", "px-0");
     expect(button).not.toHaveTextContent("Jump to latest");
-    expect(button.querySelector("[data-jump-count]")).toBeNull();
+    expect(button.querySelector("[data-jump-new-pill]")).toBeNull();
 
     fireEvent.click(button);
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it("counts the comments that arrived while away", () => {
-    render(<JumpToLatestButton onClick={() => {}} label="3 new comments" count={3} />);
+  it("expands into an unread pill showing the label when comments arrive while away", () => {
+    const onClick = vi.fn();
+    render(<JumpToLatestButton onClick={onClick} label="3 new comments" count={3} />);
 
     const button = screen.getByRole("button", { name: "3 new comments" });
-    expect(button.querySelector("[data-jump-count]")).toHaveTextContent(/^3$/);
+    expect(button).toHaveClass("rounded-full", "h-8", "px-3");
+    expect(button.querySelector("[data-jump-new-pill]")).toHaveTextContent(/^3 new comments$/);
+
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it("caps the count at 9+", () => {
-    render(<JumpToLatestButton onClick={() => {}} label="12 new comments" count={12} />);
+  it("preserves the same button element and keyboard focus when unread count transitions from 0 to 1", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <JumpToLatestButton onClick={onClick} label="Jump to latest" count={0} />,
+    );
 
-    expect(
-      screen.getByRole("button", { name: "12 new comments" }).querySelector("[data-jump-count]"),
-    ).toHaveTextContent(/^9\+$/);
+    const idleButton = screen.getByRole("button", { name: "Jump to latest" });
+    act(() => {
+      idleButton.focus();
+    });
+    expect(idleButton).toHaveFocus();
+
+    rerender(<JumpToLatestButton onClick={onClick} label="1 new comment" count={1} />);
+
+    const pillButton = screen.getByRole("button", { name: "1 new comment" });
+    expect(pillButton).toBe(idleButton);
+    expect(pillButton).toHaveFocus();
+    expect(pillButton.querySelector("[data-jump-new-pill]")).toHaveTextContent(/^1 new comment$/);
+
+    fireEvent.click(pillButton);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
   it("can mount without entrance animation for initial page load", () => {
@@ -40,7 +60,7 @@ describe("JumpToLatestButton", () => {
 });
 
 describe("ComposerDock", () => {
-  it("floats only Jump to latest at the right edge above the composer", () => {
+  it("centers Jump to latest above the composer", () => {
     const { container } = render(
       <ComposerDock
         className="bottom-full"
@@ -49,7 +69,7 @@ describe("ComposerDock", () => {
     );
 
     const dock = container.querySelector<HTMLElement>("[data-composer-dock]")!;
-    expect(dock).toHaveClass("justify-end", "bottom-full");
+    expect(dock).toHaveClass("justify-center", "bottom-full");
     expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
   });
 });

@@ -231,6 +231,29 @@ func TestParseCronScheduleTimezonePrefix(t *testing.T) {
 	})
 }
 
+func TestCronFiresOnHourOrHalfHour(t *testing.T) {
+	cases := map[string]bool{
+		"0 9 * * *":                    true,
+		"30 * * * *":                   true,
+		"*/30 * * * *":                 true,
+		"*/15 * * * *":                 true,
+		"* * * * *":                    true,
+		"5,30 8 * * 1-5":               true,
+		"CRON_TZ=Asia/Tokyo 0 9 * *":   false, // four fields: does not parse
+		"CRON_TZ=Asia/Tokyo 0 9 * * *": true,
+		"15 9 * * *":                   false,
+		"5,35 * * * *":                 false,
+		"*/7 1 * * *":                  true, // 0, 7, …, 56
+		"1-29 * * * *":                 false,
+		"not a cron":                   false,
+	}
+	for expr, want := range cases {
+		if got := CronFiresOnHourOrHalfHour(expr); got != want {
+			t.Errorf("CronFiresOnHourOrHalfHour(%q) = %v, want %v", expr, got, want)
+		}
+	}
+}
+
 // TestNextOccurrencesUTCAcrossDaylightSaving pins cron(8) semantics at DST
 // changes. A schedule with a fixed minute and hour names a wall time, so it
 // fires once when clocks go back over it and still fires (at the change)

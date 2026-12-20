@@ -99,20 +99,54 @@ ORDER BY id;
 SELECT * FROM project
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
--- name: SearchIndexSinceIsPruned :one
--- True when retention pruning may have removed a change the client has not
--- seen yet: a pruned xid at or above the snapshot's xmin could be one it has
--- not consumed.
-SELECT EXISTS (
-    SELECT 1 FROM search_index_prune_mark
-    WHERE singleton
-      AND pruned_through_xid >= pg_snapshot_xmin((@since_snapshot::text)::pg_snapshot)
-) AS pruned;
+-- name: SearchIndexCursorExpired :one
+-- True when the client must rebuild instead of catching up from the cursor.
+--
+-- Retention pruning may have removed a change the client has not seen yet: a
+-- pruned xid at or above the since snapshot's xmin could be one it has not
+-- consumed.
+--
+-- Or the cursor is ahead of this database: its newest snapshot (the target
+-- while a catch-up spans pages, else since) has an xmax above the current
+-- one, which only grows on one database. Such a cursor was issued under
+-- transaction ids this database does not share: before a logical dump was
+-- restored into it, or on a timeline that a point-in-time recovery or a
+-- failover dropped. Its xids say nothing about this database's changes.
+--
+-- Every stored xid that a committed write left here is below the current
+-- snapshot's xmax, so a prune mark at or above it came over in a logical
+-- dump from a database further along in xids. It is ignored rather than
+-- rejecting every cursor this database issues; the prune job resets it
+-- (ResetSearchIndexPruneMarkAhead).
+SELECT (
+    pg_snapshot_xmax((@newest_snapshot::text)::pg_snapshot) > pg_snapshot_xmax(pg_current_snapshot())
+    OR EXISTS (
+        SELECT 1 FROM search_index_prune_mark
+        WHERE singleton
+          AND pruned_through_xid >= pg_snapshot_xmin((@since_snapshot::text)::pg_snapshot)
+          AND pruned_through_xid < pg_snapshot_xmax(pg_current_snapshot())
+    )
+)::bool AS expired;
 
 -- name: ListSearchIndexChanges :many
 -- Changes committed in the target snapshot but not in the since snapshot, in
 -- keyset order. An entity rewritten after the target snapshot carries a newer
 -- xid, drops out of this range, and is returned by the next catch-up instead.
+--
+-- An xid is missing from the since snapshot exactly when it is at or above the
+-- snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip, always
+-- below xmax). The query reads three disjoint parts, each a direct index seek:
+-- the rest of the keyset's own xid, later xids from xmax up, and later
+-- in-progress xids. A catch-up so skips [xmin, xmax), which the caller has
+-- already consumed and which spans every xid assigned while the oldest open
+-- transaction ran, and a page that ends inside one xid's changes resumes
+-- where it stopped.
+--
+-- No part compares (change_xid, entity_type, entity_id) as one row: btree
+-- would start the scan at that row's bound rather than at the change_xid
+-- bound, and a first page, whose keyset starts at zero, would walk every
+-- change the workspace has ever logged.
+--
 -- stored_bytes sizes the entity's text so the caller can cut the page before
 -- reading any body: octet_length reads the stored length without
 -- decompressing TOAST, and jsonb columns count their stored size. A deleted
@@ -130,20 +164,47 @@ SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
                SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
                FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
        END, 0)::bigint AS stored_bytes
-FROM search_index_change c
-WHERE c.workspace_id = @workspace_id
-  AND c.change_xid >= pg_snapshot_xmin((@since_snapshot::text)::pg_snapshot)
-  AND c.change_xid < pg_snapshot_xmax((@target_snapshot::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(c.change_xid, (@since_snapshot::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(c.change_xid, (@target_snapshot::text)::pg_snapshot)
-  AND (c.change_xid, c.entity_type, c.entity_id)
-      > ((@after_xid::text)::xid8, @after_type::text, @after_id::uuid)
+FROM (
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid = (@after_xid::text)::xid8
+       AND (sic.entity_type, sic.entity_id) > (@after_type::text, @after_id::uuid)
+       AND NOT pg_visible_in_snapshot((@after_xid::text)::xid8, (@since_snapshot::text)::pg_snapshot)
+       AND pg_visible_in_snapshot((@after_xid::text)::xid8, (@target_snapshot::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid > (@after_xid::text)::xid8
+       AND sic.change_xid >= pg_snapshot_xmax((@since_snapshot::text)::pg_snapshot)
+       AND sic.change_xid < pg_snapshot_xmax((@target_snapshot::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(sic.change_xid, (@target_snapshot::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid = ANY(ARRAY(
+           SELECT xip.x FROM pg_snapshot_xip((@since_snapshot::text)::pg_snapshot) AS xip(x)
+           WHERE xip.x > (@after_xid::text)::xid8
+             AND pg_visible_in_snapshot(xip.x, (@target_snapshot::text)::pg_snapshot)))
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+) c
 ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT @page_limit;
 
 -- name: PruneSearchIndexChanges :one
 -- Deletes one bounded batch of rows older than the cutoff and raises the prune
--- mark to the highest xid removed, in the same statement.
+-- mark to the highest xid removed, in the same statement. A row whose xid is
+-- at or above the current snapshot's xmax came over in a logical dump (see
+-- SearchIndexCursorExpired): every snapshot this database issues already
+-- includes its change, so removing it raises nothing. Raising the mark to it
+-- would expire every cursor until this database's xids pass it.
 WITH doomed AS (
     SELECT sic.entity_type, sic.entity_id
     FROM search_index_change sic
@@ -160,12 +221,27 @@ WITH doomed AS (
     RETURNING c.change_xid
 ), marked AS (
     INSERT INTO search_index_prune_mark (singleton, pruned_through_xid)
-    SELECT TRUE, deleted.change_xid FROM deleted ORDER BY deleted.change_xid DESC LIMIT 1
+    SELECT TRUE, deleted.change_xid FROM deleted
+    WHERE deleted.change_xid < pg_snapshot_xmax(pg_current_snapshot())
+    ORDER BY deleted.change_xid DESC LIMIT 1
     ON CONFLICT (singleton) DO UPDATE
         SET pruned_through_xid = GREATEST(search_index_prune_mark.pruned_through_xid, EXCLUDED.pruned_through_xid)
     RETURNING 1
 )
 SELECT count(*)::bigint AS deleted_count FROM deleted;
+
+-- name: ResetSearchIndexPruneMarkAhead :execrows
+-- Resets a prune mark at or above the current snapshot's xmax, which came
+-- over in a logical dump (see SearchIndexCursorExpired). While it stood,
+-- GREATEST kept it over every xid this database pruned, so which ones is
+-- unknown. They all committed before the oldest transaction still running,
+-- so the mark becomes the xid just below the current snapshot's xmin: every
+-- cursor issued before that transaction began rebuilds once, a cursor issued
+-- now does not, and pruning is recorded again.
+UPDATE search_index_prune_mark
+SET pruned_through_xid = (pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text::xid8
+WHERE singleton
+  AND pruned_through_xid >= pg_snapshot_xmax(pg_current_snapshot());
 
 -- name: DeleteWorkspaceSearchIndexChanges :exec
 DELETE FROM search_index_change WHERE workspace_id = $1;
@@ -188,6 +264,10 @@ SELECT EXISTS (
     WHERE workspace_id = @workspace_id
       AND user_id = @user_id
       AND NOT pg_visible_in_snapshot(changed_xid, (@since_snapshot::text)::pg_snapshot)
+      -- A marker at or above the current snapshot's xmax came over in a
+      -- logical dump (see SearchIndexCursorExpired); every snapshot this
+      -- database issues already reflects the change it records.
+      AND changed_xid < pg_snapshot_xmax(pg_current_snapshot())
 )::bool AS changed;
 
 -- name: DeleteWorkspaceMemberSearchAccess :exec

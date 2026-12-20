@@ -18,12 +18,28 @@ import (
 // hiddenProjects returns the private projects (MUL-8472) this request may not
 // see. A member request is bounded by the member; an agent request by the
 // run's originator and the agent's owner together (projectaccess.RunPrincipals).
+//
+// A request that keeps requestReads resolves it once; a failed lookup is not
+// kept.
 func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectaccess.Hidden, error) {
-	ctx := r.Context()
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
+	reads := requestReadsFrom(r.Context()).hidden()
+	if hidden, ok := reads.get(wsUUID); ok {
+		return hidden, nil
+	}
+	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	if err != nil {
+		return projectaccess.Hidden{}, err
+	}
+	reads.set(wsUUID, hidden)
+	return hidden, nil
+}
+
+func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+	ctx := r.Context()
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType == "agent" {

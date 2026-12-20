@@ -59,8 +59,11 @@ vi.mock("../editor/use-download-attachment", () => ({
 }));
 
 const getAttachmentForDownload = vi.hoisted(() => vi.fn());
+const getAttachmentBinaryContent = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/api", () => ({
-  api: { getBaseUrl: () => "", getAttachmentForDownload },
+  api: { getBaseUrl: () => "", getAttachmentForDownload, getAttachmentBinaryContent },
+  PreviewTooLargeError: class PreviewTooLargeError extends Error {},
+  PreviewUnsupportedError: class PreviewUnsupportedError extends Error {},
 }));
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -193,10 +196,10 @@ describe("RichContent link routing", () => {
   it("downloads a non-previewable attachment link through the download hook (WK-11)", async () => {
     const id = "01a13179-08aa-7898-ae86-3a1994d2147e";
     const download = `https://multica-api.erlinerd.com/api/attachments/${id}/download`;
-    getAttachmentForDownload.mockResolvedValue(attachmentRecord(id, "audit.zip", "application/zip"));
-    renderContent(`[audit.zip](${download})`);
+    getAttachmentForDownload.mockResolvedValue(attachmentRecord(id, "audit.bin", "application/octet-stream"));
+    renderContent(`[audit.bin](${download})`);
 
-    screen.getByText("audit.zip").click();
+    screen.getByText("audit.bin").click();
 
     await vi.waitFor(() => expect(downloadAttachmentSpy).toHaveBeenCalledWith(id));
     expect(getAttachmentForDownload).toHaveBeenCalledWith(id);
@@ -207,14 +210,31 @@ describe("RichContent link routing", () => {
   it("recognizes the API-host link when runtime config arrives after rendering", async () => {
     const id = "01a13179-08aa-7898-ae86-3a1994d2147e";
     const download = `https://multica-api.erlinerd.com/api/attachments/${id}/download`;
-    getAttachmentForDownload.mockResolvedValue(attachmentRecord(id, "report.zip", "application/zip"));
+    getAttachmentForDownload.mockResolvedValue(attachmentRecord(id, "report.bin", "application/octet-stream"));
     act(() => configStore.getState().setAttachmentPublicUrl(""));
-    renderContent(`[report.zip](${download})`);
+    renderContent(`[report.bin](${download})`);
 
     act(() => configStore.getState().setAttachmentPublicUrl("https://multica-api.erlinerd.com"));
-    screen.getByText("report.zip").click();
+    screen.getByText("report.bin").click();
 
     await vi.waitFor(() => expect(downloadAttachmentSpy).toHaveBeenCalledWith(id));
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("opens a ZIP attachment link in the in-app preview viewer", async () => {
+    const id = "01a13179-08aa-7898-ae86-3a1994d2147e";
+    const download = `https://multica-api.erlinerd.com/api/attachments/${id}/download`;
+    getAttachmentForDownload.mockResolvedValue(attachmentRecord(id, "audit.zip", "application/zip"));
+    getAttachmentBinaryContent.mockResolvedValue({
+      data: new ArrayBuffer(0),
+      originalContentType: "application/zip",
+    });
+    renderContent(`[audit.zip](${download})`);
+
+    screen.getByText("audit.zip").click();
+
+    expect(await screen.findByRole("dialog", { name: "audit.zip" })).toBeTruthy();
+    expect(downloadAttachmentSpy).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
   });
 

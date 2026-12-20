@@ -47,7 +47,7 @@ func TestLoginAccessAllowlist(t *testing.T) {
 	}
 
 	const outsider = "outsider@other.example"
-	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, outsider)
+	dbfx.Cleanup(t, testutil.DeleteUserByEmail, outsider)
 	if _, _, err := h.findOrCreateUser(context.Background(), outsider); !errors.Is(err, ErrEmailNotAllowed) {
 		t.Fatalf("expected ErrEmailNotAllowed, got %v", err)
 	}

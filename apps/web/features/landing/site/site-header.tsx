@@ -20,7 +20,7 @@ import { ActionLink, focusRing } from "./primitives";
 import { isLiveRoute } from "./sitemap";
 
 const NAV_LINK = cn(
-  "inline-flex h-site-control-sm items-center rounded-site-control px-3 text-site-small text-site-muted transition-colors hover:bg-site-hover hover:text-site-ink",
+  "inline-flex h-site-control-sm items-center rounded-site-control px-3 text-site-small text-site-ink transition-colors hover:bg-site-hover",
   focusRing,
 );
 
@@ -58,13 +58,13 @@ export function SiteHeader() {
         )}
       >
         <div className="mx-auto flex h-site-header w-full max-w-site-wide items-center justify-between gap-4 px-site-gutter">
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-9">
             <Link
               href="/"
               aria-label={labels.home}
               className={cn("flex shrink-0 items-center rounded-sm", focusRing)}
             >
-              <MulticaWordmark aria-hidden className="h-6 text-site-ink" />
+              <MulticaWordmark aria-hidden className="h-[22px] -translate-y-[3px] text-site-ink" />
             </Link>
 
             <nav aria-label={labels.navigation} className="hidden items-center gap-1 sm:flex">

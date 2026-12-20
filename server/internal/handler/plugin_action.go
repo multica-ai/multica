@@ -767,13 +767,17 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		authorID = caller.Installation.ID
 	}
 
+	scannedPlugin, commentSaved := h.scanCommentWrite(r.Context(), caller.WorkspaceID, CommentWrite{
+		Content:  content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	createdComment, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          dbid.NewV7(),
 		IssueID:     issue.ID,
 		WorkspaceID: caller.WorkspaceID,
 		AuthorType:  authorType,
 		AuthorID:    authorID,
-		Content:     content,
+		Content:     scannedPlugin.Content,
 		Type:        "comment",
 		ParentID:    parentID,
 		ViaPluginID: caller.Installation.ID,
@@ -783,6 +787,9 @@ func (h *Handler) CreatePluginComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := createdComment.Comment()
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 
 	// The same two follow-ups every other comment path performs. Skipping them
 	// made a plugin-posted comment invisible until the next refetch, and left a
