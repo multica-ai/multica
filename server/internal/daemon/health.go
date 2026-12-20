@@ -962,6 +962,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			AgentName:           req.AgentName,
 			TaskID:              req.TaskID,
 			CoAuthoredByEnabled: d.workspaceCoAuthoredByEnabled(req.WorkspaceID),
+			GitHubPaused:        !d.workspaceGitHubEnabled(req.WorkspaceID),
 			IsolatedGitMetadata: req.CheckoutMode == repoCheckoutModeIsolated,
 			Fresh:               req.Fresh,
 			WorkspacesRoot:      d.cfg.WorkspacesRoot,

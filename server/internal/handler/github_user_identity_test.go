@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,15 +160,18 @@ func TestParseGitHubOwnerRepo(t *testing.T) {
 
 func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
 	// 1. Live lookup resolves real bot user ID (49699333), ignoring GITHUB_APP_ID (29110).
-	var hits int
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
-		if r.URL.Path != "/users/multica-app[bot]" {
+		switch r.URL.Path {
+		case "/users/multica-app[bot]":
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 49699333, "login": "multica-app[bot]"})
+		case "/users/offline-app[bot]", "/user/77777":
+			http.Error(w, "upstream outage", http.StatusBadGateway)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": 49699333, "login": "multica-app[bot]"})
 	}))
 	defer srv.Close()
 
@@ -177,6 +181,7 @@ func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
 
 	t.Setenv("GITHUB_APP_SLUG", "multica-app")
 	t.Setenv("GITHUB_APP_ID", "29110")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "")
 
 	login, email := githubBotIdentity(context.Background())
@@ -185,15 +190,17 @@ func TestGitHubBotIdentity_UsesBotUserIDNotAppID(t *testing.T) {
 	}
 	// Second call hits in-process cache.
 	_, _ = githubBotIdentity(context.Background())
-	if hits != 1 {
-		t.Fatalf("expected cached bot user id lookup (1 hit), got %d", hits)
+	if hits.Load() != 1 {
+		t.Fatalf("expected cached bot user id lookup (1 hit), got %d", hits.Load())
 	}
 
-	// 2. Explicit GITHUB_APP_BOT_USER_ID override takes precedence.
+	// 2. Explicit GITHUB_APP_BOT_USER_ID acts as offline fallback when GitHub is
+	// unreachable (502), never falling back to GITHUB_APP_ID.
+	t.Setenv("GITHUB_APP_SLUG", "offline-app")
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "77777")
 	login, email = githubBotIdentity(context.Background())
-	if login != "multica-app[bot]" || email != "77777+multica-app[bot]@users.noreply.github.com" {
-		t.Fatalf("env override githubBotIdentity() = (%q, %q)", login, email)
+	if login != "offline-app[bot]" || email != "77777+offline-app[bot]@users.noreply.github.com" {
+		t.Fatalf("offline env override githubBotIdentity() = (%q, %q)", login, email)
 	}
 
 	// 3. Unresolved bot user falls back to github@multica.ai (never GITHUB_APP_ID).
@@ -267,7 +274,7 @@ func TestGitHubBotIdentity_CalibratesCanonicalSlugFromGitHubApp(t *testing.T) {
 		t.Fatalf("expected cached lookups (1/1), got app=%d user=%d", appHits.Load(), userHits.Load())
 	}
 
-	// Explicit GITHUB_APP_BOT_USER_ID also uses the canonical slug (zero extra /users lookups).
+	// Matching GITHUB_APP_BOT_USER_ID uses cached lookups (zero extra hits within TTL).
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
 	login, email = githubBotIdentity(context.Background())
 	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
@@ -305,16 +312,24 @@ func TestGitHubBotIdentity_CalibratesCanonicalSlugFromGitHubApp(t *testing.T) {
 	}
 }
 
-func TestGitHubBotIdentity_CalibratesLoginByUserIDWithoutAppJWT(t *testing.T) {
+func TestGitHubBotIdentity_CalibratesAndRejectsFalsifiedBotUserIDs(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/app":
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": "multica-team"})
+		case "/users/multica-team[bot]":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 222, "login": "multica-team[bot]", "type": "Bot"})
 		case "/user/280593070":
-			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 280593070, "login": "multica-team[bot]", "type": "Bot"})
 		case "/user/999999":
-			// Non-bot user account must not hijack the bot login.
-			w.Header().Set("Content-Type", "application/json")
+			// Non-bot human user account must be rejected (never written into bot email).
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 999999, "login": "some-human", "type": "User"})
+		case "/user/888888":
+			// Bot belonging to a different GitHub App must be rejected when App slug is known.
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 888888, "login": "other-app[bot]", "type": "Bot"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -325,21 +340,303 @@ func TestGitHubBotIdentity_CalibratesLoginByUserIDWithoutAppJWT(t *testing.T) {
 	githubAPIBase = srv.URL
 	t.Cleanup(func() { githubAPIBase = prevBase })
 
+	// 1. Misconfigured GITHUB_APP_BOT_USER_ID=111 (accidentally copied App ID)
+	// must be overridden by live bot user ID 222 from /users/multica-team[bot].
+	t.Setenv("GITHUB_APP_ID", "111")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_SLUG", "multica-staging")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "111")
+
+	login, email := githubBotIdentity(context.Background())
+	if login != "multica-team[bot]" || email != "222+multica-team[bot]@users.noreply.github.com" {
+		t.Fatalf("misconfigured App ID in GITHUB_APP_BOT_USER_ID = (%q, %q), want 222+multica-team[bot]", login, email)
+	}
+
+	// 2. Without App JWT, valid Bot ID 280593070 calibrates stale slug via GET /user/280593070.
 	t.Setenv("GITHUB_APP_ID", "")
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
 	t.Setenv("GITHUB_APP_SLUG", "multica-staging")
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
-
-	login, email := githubBotIdentity(context.Background())
+	login, email = githubBotIdentity(context.Background())
 	if login != "multica-team[bot]" || email != "280593070+multica-team[bot]@users.noreply.github.com" {
-		t.Fatalf("githubBotIdentity(by user id) = (%q, %q), want multica-team[bot]", login, email)
+		t.Fatalf("githubBotIdentity(by user id) = (%q, %q), want 280593070+multica-team[bot]", login, email)
 	}
 
-	// Non-bot response falls back to configured slug.
+	// 3. Without App JWT, proven non-Bot human account (999999) must NOT enter the email.
 	t.Setenv("GITHUB_APP_BOT_USER_ID", "999999")
 	login, email = githubBotIdentity(context.Background())
-	if login != "multica-staging[bot]" || email != "999999+multica-staging[bot]@users.noreply.github.com" {
-		t.Fatalf("githubBotIdentity(non-bot id) = (%q, %q), want fallback multica-staging[bot]", login, email)
+	if login != "multica-staging[bot]" || email != "github@multica.ai" {
+		t.Fatalf("non-Bot GITHUB_APP_BOT_USER_ID = (%q, %q), want fallback github@multica.ai", login, email)
+	}
+
+	// 4. With App JWT where /users/<slug>[bot] returns 404, a Bot ID belonging
+	// to a different App (other-app[bot]) must be rejected.
+	srvMismatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/app":
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": "multica-only"})
+		case "/user/888888":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 888888, "login": "other-app[bot]", "type": "Bot"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srvMismatch.Close()
+	githubAPIBase = srvMismatch.URL
+	t.Setenv("GITHUB_APP_ID", "111")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_SLUG", "multica-only")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "888888")
+
+	login, email = githubBotIdentity(context.Background())
+	if login != "multica-only[bot]" || email != "github@multica.ai" {
+		t.Fatalf("different-bot GITHUB_APP_BOT_USER_ID = (%q, %q), want fallback github@multica.ai", login, email)
+	}
+}
+
+func TestGitHubBotIdentityCached_NeverBlocksOnSlowGitHub(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
+	var hits atomic.Int32
+	unblock := make(chan struct{})
+	defer close(unblock)
+	hangingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-unblock
+	}))
+	defer hangingSrv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = hangingSrv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	t.Setenv("GITHUB_APP_ID", "55555")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_SLUG", "multica-fast")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
+
+	start := time.Now()
+	login, email := githubBotIdentityCached()
+	elapsed := time.Since(start)
+	if elapsed > 100*time.Millisecond {
+		t.Fatalf("githubBotIdentityCached() took %v, want non-blocking fast path", elapsed)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("githubBotIdentityCached() made %d HTTP calls, want 0", hits.Load())
+	}
+	if login != "multica-fast[bot]" || email != "280593070+multica-fast[bot]@users.noreply.github.com" {
+		t.Fatalf("cold githubBotIdentityCached() = (%q, %q)", login, email)
+	}
+
+	// Once live checkout warms the cache, githubBotIdentityCached() returns the
+	// calibrated canonical slug & bot user ID with zero network calls.
+	var warmHits atomic.Int32
+	warmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		warmHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/app":
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": "multica-canonical"})
+		case "/users/multica-canonical[bot]":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 280593070, "login": "multica-canonical[bot]", "type": "Bot"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer warmSrv.Close()
+	githubAPIBase = warmSrv.URL
+
+	_, _ = githubBotIdentity(context.Background())
+	before := warmHits.Load()
+	login, email = githubBotIdentityCached()
+	if warmHits.Load() != before {
+		t.Fatalf("warm githubBotIdentityCached() made unexpected HTTP calls: before=%d after=%d", before, warmHits.Load())
+	}
+	if login != "multica-canonical[bot]" || email != "280593070+multica-canonical[bot]@users.noreply.github.com" {
+		t.Fatalf("warm githubBotIdentityCached() = (%q, %q), want calibrated multica-canonical[bot]", login, email)
+	}
+}
+
+func TestClaimTask_ManagedBotDoesNotBlockOnSlowGitHub(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
+	var hits atomic.Int32
+	unblock := make(chan struct{})
+	defer close(unblock)
+	hangingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-unblock
+	}))
+	defer hangingSrv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = hangingSrv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	t.Setenv("GITHUB_APP_ID", "66666")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_SLUG", "multica-claim")
+	t.Setenv("GITHUB_APP_BOT_USER_ID", "280593070")
+
+	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "bot-claim-fast", `{}`)
+	if _, err := testPool.Exec(ctx,
+		`UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"agent_git_identity_mode":"bot"}'::jsonb WHERE id = $1`,
+		testWorkspaceID); err != nil {
+		t.Fatalf("enable bot mode on test workspace: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(),
+			`UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) - 'agent_git_identity_mode' WHERE id = $1`,
+			testWorkspaceID)
+	})
+
+	start := time.Now()
+	code, task, raw := claimTaskForTest(t, runtimeID)
+	elapsed := time.Since(start)
+	if code != http.StatusOK || task == nil {
+		t.Fatalf("claim failed: %d %s", code, raw)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("claim took %v while GitHub /app hung, want fast non-blocking claim", elapsed)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("claim made %d outbound GitHub API calls, want 0", hits.Load())
+	}
+	if task.GitHubBotName != "multica-claim[bot]" || task.GitHubBotEmail != "280593070+multica-claim[bot]@users.noreply.github.com" {
+		t.Fatalf("claim bot identity = (%q, %q), want env fast-path identity", task.GitHubBotName, task.GitHubBotEmail)
+	}
+}
+
+func TestGitHubBotIdentity_ConcurrentRefreshCoalescesAndNeverRegressesToStaleSlug(t *testing.T) {
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+
+	var mu sync.Mutex
+	currentTime := time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)
+	prevNow := githubIdentityNow
+	githubIdentityNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return currentTime
+	}
+	t.Cleanup(func() { githubIdentityNow = prevNow })
+
+	var appHits atomic.Int32
+	enteredRefresh := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app":
+			n := appHits.Add(1)
+			if n == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"slug": "old-slug"})
+				return
+			}
+			// Second request (after TTL expiry): pause so a second concurrent
+			// caller joins the same singleflight lookup; if coalescing failed,
+			// a third request would hit 502 and try to clobber the new slug.
+			if n == 2 {
+				close(enteredRefresh)
+				<-releaseRefresh
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"slug": "new-slug"})
+				return
+			}
+			http.Error(w, "late failure must never happen or clobber", http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	t.Setenv("GITHUB_APP_ID", "777777")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	t.Setenv("GITHUB_APP_SLUG", "env-slug")
+
+	// Seed cache with "old-slug".
+	if got := effectiveGitHubAppSlug(context.Background()); got != "old-slug" {
+		t.Fatalf("seed effectiveGitHubAppSlug() = %q, want old-slug", got)
+	}
+
+	// Expire TTL and fire two concurrent refreshes.
+	mu.Lock()
+	currentTime = currentTime.Add(githubAppSlugCacheTTL + time.Minute)
+	mu.Unlock()
+
+	results := make([]string, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0] = effectiveGitHubAppSlug(context.Background())
+	}()
+	<-enteredRefresh
+	go func() {
+		defer wg.Done()
+		results[1] = effectiveGitHubAppSlug(context.Background())
+	}()
+	// Give the second goroutine a brief moment to attach to the in-flight call.
+	time.Sleep(25 * time.Millisecond)
+	close(releaseRefresh)
+	wg.Wait()
+
+	if appHits.Load() != 2 {
+		t.Fatalf("expected coalesced refresh (2 total /app hits), got %d", appHits.Load())
+	}
+	if results[0] != "new-slug" || results[1] != "new-slug" {
+		t.Fatalf("concurrent refresh results = %v, want [new-slug new-slug]", results)
+	}
+	if got := effectiveGitHubAppSlug(context.Background()); got != "new-slug" {
+		t.Fatalf("subsequent effectiveGitHubAppSlug() = %q, want new-slug", got)
+	}
+
+	// Directly verify monotonic guard: a slow failed fetch cannot overwrite a
+	// fresher unexpired entry in ttlSingleflightCache.
+	c := newTTLSingleflightCache[string]()
+	const testKey = "k"
+	c.entries[testKey] = ttlCacheEntry[string]{
+		value:     "old-slug",
+		hasValue:  true,
+		expiresAt: currentTime.Add(-time.Second),
+	}
+	inFetch := make(chan struct{})
+	finishFail := make(chan struct{})
+	done := make(chan string, 1)
+	go func() {
+		val, _ := c.Get(context.Background(), testKey, githubBotLookupFailureBackoff, func(context.Context) (string, time.Duration, bool) {
+			close(inFetch)
+			<-finishFail
+			return "", 0, false
+		})
+		done <- val
+	}()
+	<-inFetch
+	// Simulate another writer landing a fresher unexpired "new-slug" while the
+	// slow failing fetch is still in flight.
+	c.mu.Lock()
+	c.entries[testKey] = ttlCacheEntry[string]{
+		value:     "new-slug",
+		hasValue:  true,
+		expiresAt: currentTime.Add(githubAppSlugCacheTTL),
+	}
+	c.mu.Unlock()
+	close(finishFail)
+
+	if got := <-done; got != "new-slug" {
+		t.Fatalf("slow failure returned %q, want fresher new-slug", got)
+	}
+	if cached, ok := c.GetCached(testKey); !ok || cached != "new-slug" {
+		t.Fatalf("cache after late failure = (%q, %v), want (new-slug, true)", cached, ok)
 	}
 }
 
