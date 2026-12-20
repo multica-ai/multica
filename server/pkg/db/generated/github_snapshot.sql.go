@@ -468,7 +468,8 @@ watched_chat_prs AS (
 candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -555,7 +556,8 @@ const listStaleConflictWatchedGitHubPRs = `-- name: ListStaleConflictWatchedGitH
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -649,7 +651,8 @@ WITH linked_open AS MATERIALIZED (
            pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
            pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr

@@ -665,6 +665,68 @@ func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIss
 	return items, nil
 }
 
+const listLocalSyncedOpenGitHubPRs = `-- name: ListLocalSyncedOpenGitHubPRs :many
+SELECT
+    pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha,
+    pr.snapshot_fetched_at,
+    COALESCE(array_agg(DISTINCT ipr.linked_by_id) FILTER (WHERE ipr.linked_by_id IS NOT NULL), '{}')::uuid[] AS linked_by_ids
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE pr.workspace_id = $1
+  AND pr.installation_id = 0
+  AND pr.state IN ('open', 'draft')
+GROUP BY pr.id
+ORDER BY pr.updated_at ASC
+LIMIT $2
+`
+
+type ListLocalSyncedOpenGitHubPRsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Limit       int32       `json:"limit"`
+}
+
+type ListLocalSyncedOpenGitHubPRsRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	RepoOwner         string             `json:"repo_owner"`
+	RepoName          string             `json:"repo_name"`
+	PrNumber          int32              `json:"pr_number"`
+	HeadSha           string             `json:"head_sha"`
+	SnapshotFetchedAt pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	LinkedByIds       []pgtype.UUID      `json:"linked_by_ids"`
+}
+
+// Open/draft GitHub PRs synced without a GitHub App (installation_id = 0)
+// that are linked to at least one issue in the workspace. Returns the linked
+// actor IDs so the daemon polling endpoint can restrict polling to workspace
+// repositories or PRs linked by the runtime owner.
+func (q *Queries) ListLocalSyncedOpenGitHubPRs(ctx context.Context, arg ListLocalSyncedOpenGitHubPRsParams) ([]ListLocalSyncedOpenGitHubPRsRow, error) {
+	rows, err := q.db.Query(ctx, listLocalSyncedOpenGitHubPRs, arg.WorkspaceID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLocalSyncedOpenGitHubPRsRow{}
+	for rows.Next() {
+		var i ListLocalSyncedOpenGitHubPRsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.HeadSha,
+			&i.SnapshotFetchedAt,
+			&i.LinkedByIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPullRequestsByIssue = `-- name: ListPullRequestsByIssue :many
 WITH issue_prs AS (
     SELECT pr.id, pr.snapshot_head_sha

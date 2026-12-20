@@ -188,7 +188,8 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n", strings.Join(parts, " · "))
+	b.WriteString("Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.\n\n")
 	return b.String()
 }
 

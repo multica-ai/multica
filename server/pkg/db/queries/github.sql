@@ -328,3 +328,21 @@ WHERE workspace_id = $1
   AND lower(rtrim(html_url, '/')) = lower(sqlc.arg('html_url')::text)
 ORDER BY pr_updated_at DESC
 LIMIT 1;
+
+-- name: ListLocalSyncedOpenGitHubPRs :many
+-- Open/draft GitHub PRs synced without a GitHub App (installation_id = 0)
+-- that are linked to at least one issue in the workspace. Returns the linked
+-- actor IDs so the daemon polling endpoint can restrict polling to workspace
+-- repositories or PRs linked by the runtime owner.
+SELECT
+    pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha,
+    pr.snapshot_fetched_at,
+    COALESCE(array_agg(DISTINCT ipr.linked_by_id) FILTER (WHERE ipr.linked_by_id IS NOT NULL), '{}')::uuid[] AS linked_by_ids
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE pr.workspace_id = $1
+  AND pr.installation_id = 0
+  AND pr.state IN ('open', 'draft')
+GROUP BY pr.id
+ORDER BY pr.updated_at ASC
+LIMIT $2;

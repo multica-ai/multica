@@ -894,6 +894,11 @@ type Daemon struct {
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
 
+	// ghTokenCache caches per-repository GitHub App installation tokens minted
+	// on demand for the task `gh` proxy (45m TTL inside GitHub's 60m window).
+	ghTokenCacheMu sync.Mutex
+	ghTokenCache   map[string]cachedGHToken
+
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each
 	// task's issue. Nil when the daemon has no workspaces root.
@@ -2421,6 +2426,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
+	go d.runLocalGHPRSyncLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -3763,11 +3769,7 @@ func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
 	return "host"
 }
 
-// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
-// process when the workspace uses Managed Bot Git identity. Supports both
-// single-repository tasks and multi-repository workspaces sharing one GitHub
-// App installation. Returns (token, botMode).
-func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+func (d *Daemon) isTaskBotGitIdentityMode(task Task) bool {
 	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
 	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
 		d.mu.Lock()
@@ -3778,7 +3780,14 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (
 			mode = "bot"
 		}
 	}
-	if mode != "bot" {
+	return mode == "bot"
+}
+
+// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
+// process when the workspace uses Managed Bot Git identity. Used only when the
+// localhost gh proxy shim is unavailable (e.g. health port disabled).
+func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+	if !d.isTaskBotGitIdentityMode(task) {
 		return "", false
 	}
 	if d.client == nil {
@@ -10187,13 +10196,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
 	var daemonManagedEnvKeys []string
-	if ghToken, botMode := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
-		agentEnv["GH_TOKEN"] = ghToken
-		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
-	} else if botMode && isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID) {
+	botMode := d.isTaskBotGitIdentityMode(task)
+	useGHShim := d.cfg.HealthPort > 0
+	if !useGHShim {
+		if ghToken, _ := d.resolveTaskManagedGitHubToken(ctx, task); ghToken != "" {
+			agentEnv["GH_TOKEN"] = ghToken
+			daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
+		}
+	}
+	if botMode && isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID) && agentEnv["GH_TOKEN"] == "" {
 		// Prevent gh CLI from silently borrowing the runtime owner's host
-		// ~/.config/gh credentials when Managed Bot mode could not mint a token
-		// for a cross-user or unattended task.
+		// ~/.config/gh credentials on cross-user or unattended tasks, even if
+		// an agent invokes the real gh binary directly bypassing PATH.
 		emptyGHConfig := filepath.Join(taskTempDir, "gh-config")
 		if mkErr := os.MkdirAll(emptyGHConfig, 0o700); mkErr == nil {
 			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
@@ -10281,6 +10295,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				agentEnv["PATH"] = binDir + string(os.PathListSeparator) + cur
 			} else {
 				agentEnv["PATH"] = binDir
+			}
+		}
+	}
+	// Install the stable `gh` proxy shim AFTER custom_env so agent settings
+	// cannot hijack credential routing or bypass Managed Bot / cross-user policy.
+	if useGHShim {
+		if shimDir, realGH, shimErr := d.ensureGHShim(); shimErr != nil {
+			taskLog.Warn("gh proxy shim setup failed", "error", shimErr)
+		} else if shimDir != "" && realGH != "" {
+			agentEnv["MULTICA_REAL_GH_PATH"] = realGH
+			if cur := agentEnv["PATH"]; cur != "" {
+				agentEnv["PATH"] = shimDir + string(os.PathListSeparator) + cur
+			} else {
+				agentEnv["PATH"] = shimDir
 			}
 		}
 	}
