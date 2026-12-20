@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/idna"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1155,6 +1156,73 @@ func isForbiddenHTTPSRedirectAddr(addr netip.Addr) bool {
 	return false
 }
 
+var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri cannot target private or link-local IP addresses")
+
+// validateHTTPSRedirectHost classifies an https redirect host the way a
+// browser will when it follows the redirect. Hosts that are not canonical IP
+// literals but that the WHATWG URL host parser still treats as IPv4 (trailing
+// dot, hex/octal/integer forms, full-width digits mapped by IDNA) are
+// normalized before the IP range check; numeric hosts we cannot reduce to a
+// canonical IPv4 address are rejected rather than treated as domain names.
+// The registered URI itself is stored unchanged for exact matching.
+func validateHTTPSRedirectHost(host string) error {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isForbiddenHTTPSRedirectAddr(addr) {
+			return errForbiddenHTTPSRedirectIP
+		}
+		return nil
+	}
+	normalized := host
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		normalized = ascii
+	}
+	normalized = strings.TrimSuffix(strings.ToLower(normalized), ".")
+	if !hostEndsInIPv4Number(normalized) {
+		return nil
+	}
+	addr, err := netip.ParseAddr(normalized)
+	if err != nil || !addr.Is4() {
+		return errors.New("https redirect_uri IP addresses must use dotted-decimal notation")
+	}
+	if isForbiddenHTTPSRedirectAddr(addr) {
+		return errForbiddenHTTPSRedirectIP
+	}
+	return nil
+}
+
+// hostEndsInIPv4Number implements the WHATWG URL "ends in a number" check: a
+// host whose last label is all digits or a 0x-prefixed hex number is parsed by
+// browsers as an IPv4 address rather than a domain name.
+func hostEndsInIPv4Number(host string) bool {
+	parts := strings.Split(host, ".")
+	if parts[len(parts)-1] == "" {
+		if len(parts) == 1 {
+			return false
+		}
+		parts = parts[:len(parts)-1]
+	}
+	last := parts[len(parts)-1]
+	if last == "" {
+		return false
+	}
+	if isAllASCII(last, "0123456789") {
+		return true
+	}
+	if strings.HasPrefix(last, "0x") {
+		return isAllASCII(last[2:], "0123456789abcdef")
+	}
+	return false
+}
+
+func isAllASCII(s, allowed string) bool {
+	for i := 0; i < len(s); i++ {
+		if !strings.ContainsRune(allowed, rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateSingleRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -1173,10 +1241,7 @@ func validateSingleRedirectURI(raw string) error {
 		if host == "" {
 			return errors.New("https redirect_uri must have a host")
 		}
-		if addr, err := netip.ParseAddr(host); err == nil && isForbiddenHTTPSRedirectAddr(addr) {
-			return errors.New("https redirect_uri cannot target private or link-local IP addresses")
-		}
-		return nil
+		return validateHTTPSRedirectHost(host)
 	case "http":
 		host := strings.ToLower(u.Hostname())
 		if host == "localhost" || host == "127.0.0.1" || host == "::1" {

@@ -106,6 +106,10 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://claude.ai/api/mcp/auth_callback",
 		"https://127.0.0.1:8443/callback",
 		"https://[::1]:8443/callback",
+		"https://93.184.216.34./callback",
+		"https://claude.ai./api/mcp/auth_callback",
+		"https://1password.example/callback",
+		"https://123.example/callback",
 		"https://93.184.216.34/callback",
 		"https://[2606:2800:220:1:248:1893:25c8:1946]/callback",
 		"http://127.0.0.1:54321/callback",
@@ -162,6 +166,20 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://[64:ff9b:1::1]/callback",
 		"https://[2002:a9fe:a9fe::1]/callback",
 		"https://[2001::1]/callback",
+		// Non-canonical spellings that browsers still parse as the same IPv4.
+		"https://100.64.0.1./callback",
+		"https://10.0.0.1./callback",
+		"https://0x64.0x40.0.1/callback",
+		"https://0144.0100.0.1/callback",
+		"https://1681915905/callback",
+		"https://100.64.1/callback",
+		"https://0xa9fea9fe/callback",
+		"https://１００.６４.０.１/callback",
+		"https://100。64。0。1/callback",
+		"https://999.1.1.1/callback",
+		// IPv4-mapped IPv6 spellings of non-public IPv4 addresses.
+		"https://[::ffff:100.64.0.1]/callback",
+		"https://[::ffff:a9fe:a9fe]/callback",
 	}
 	for _, u := range invalid {
 		if _, err := validateRedirectURIs([]string{u}); err == nil {
