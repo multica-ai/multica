@@ -70,6 +70,9 @@ vi.mock("@multica/core/inbox/mutations", () => ({
   useMarkInboxRead: () => ({ mutate: state.markRead }),
   useMarkInboxUnread: () => ({ mutate: state.markUnread }),
   useDeleteInbox: () => ({ mutateAsync: state.deleteInbox, isPending: false }),
+  MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+  useMarkDoneArchiveInbox: () => ({ mutate: vi.fn() }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
@@ -349,6 +352,28 @@ describe("InboxSection", () => {
     expect(rows()[0]!.querySelector("[data-mc='unread-dot']")).not.toBeNull();
   });
 
+  it("puts a read row's agents at a tree row's right edge, and leaves an unread row's dot in the dots' column", () => {
+    useSidebarTreeStore.setState({ inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, compact: true } });
+    renderSection(
+      [
+        item({ id: "n1", issue_id: "issue-a", title: "Read one", read: true }),
+        item({ id: "n2", issue_id: "issue-b", title: "Unread one", created_at: "2026-11-09T08:00:00Z" }),
+      ],
+      null,
+      "/acme/issues",
+      [
+        { id: "t1", issue_id: "issue-a", agent_id: "a1", status: "running" },
+        { id: "t2", issue_id: "issue-b", agent_id: "a2", status: "running" },
+      ],
+    );
+    const link = screen.getByRole("link", { name: /^Read one/ });
+    expect(link.lastElementChild).toContainElement(within(link).getByTestId("agents"));
+    const [read, unread] = rows().map((row) => row.querySelector("[data-mc='nav-item']"));
+    expect(read).toHaveClass("pr-2");
+    expect(unread).not.toHaveClass("pr-2");
+    expect(unread!.querySelector("[data-mc='unread-dot']")).not.toBeNull();
+  });
+
   it("shows the whole notification on hover, with its actions", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a", title: "Commented", body: "Ship it on Friday" })]);
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
@@ -356,6 +381,10 @@ describe("InboxSection", () => {
     const actions = within(card.closest<HTMLElement>("[data-inbox-card]")!);
 
     expect(actions.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/acme/inbox?issue=issue-a");
+    // Icon-only past Open, so the row fits the card's fixed width in every locale.
+    for (const name of ["Mark as read", "Snooze", "Archive"]) {
+      expect(actions.getByRole("button", { name })).toHaveTextContent(/^$/);
+    }
     fireEvent.click(actions.getByRole("button", { name: "Mark as read" }));
     expect(state.markRead).toHaveBeenCalledWith("n1", expect.any(Object));
     fireEvent.click(actions.getByRole("button", { name: "Archive" }));
@@ -384,7 +413,9 @@ describe("InboxSection", () => {
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
     const theirs = await screen.findByText("Their comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
     fireEvent.click(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: label }));
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n1", issueId: "issue-a", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n1", issueId: "issue-a", scope: "issue" }),
+    );
   });
 
   it("closes the card when the row is pressed, and keeps a pending hover from reopening it", async () => {
@@ -780,7 +811,7 @@ describe("InboxSection", () => {
   it("snoozes a row from its hover button", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
     fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 day/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^(Tomorrow|Today)/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n1", until: expect.any(Date) });
   });
 

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { toast } from "sonner";
 import {
   Archive,
+  ArrowLeftRight,
   CheckCheck,
   FolderPlus,
   MessageCircleQuestion,
@@ -12,8 +13,10 @@ import {
   SquarePen,
   Zap,
 } from "@multica/ui/icons";
+import { nextContentWidth, useAppearanceStore } from "@multica/core/appearance";
 import { useChatStore } from "@multica/core/chat";
 import type { CommandBarContext } from "@multica/core/command-bar";
+import { useConfigStore } from "@multica/core/config";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
@@ -35,13 +38,16 @@ const MEMBER_ONLY_COMMAND_IDS = new Set(["new-issue", "chat-with-agent", "new-pr
 export function useGlobalCommands(contexts: readonly CommandBarContext[]): PaletteCommand[] {
   const { t } = useT("search");
   const { t: tInbox } = useT("inbox");
+  const { t: tSettings } = useT("settings");
   const palette = usePalette();
   const p = useWorkspacePaths();
   const navigation = useNavigation();
   const createIssueShortcut = useShortcut("createIssue");
   const toggleChatShortcut = useShortcut("toggleChat");
+  const cyclePageWidthShortcut = useShortcut("cyclePageWidth");
   const markAllRead = useMarkAllInboxRead();
   const archiveAllRead = useArchiveAllReadInbox();
+  const themeStoreEnabled = useConfigStore((s) => s.themeStoreEnabled);
   // A guest (MUL-9420) creates nothing and never chats with agents.
   const guest = useIsGuest(useCurrentWorkspace()?.id);
 
@@ -58,7 +64,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         id: "new-issue",
         label: t(($) => $.commands.new_issue),
         icon: SquarePen,
-        keywords: ["new", "issue", "create", "add", "新建", "任务"],
+        keywords: ["create issue", "new", "issue", "create", "add", "新建", "任务"],
         shortcut: createIssueShortcut,
         run: () => openCreateIssueWithPreference(projectId ? { project_id: projectId } : undefined),
         primary: true,
@@ -85,14 +91,14 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         id: "new-project",
         label: t(($) => $.commands.new_project),
         icon: FolderPlus,
-        keywords: ["new", "project", "create", "add", "新建", "项目"],
+        keywords: ["create project", "new", "project", "create", "add", "新建", "项目"],
         run: () => useModalStore.getState().open("create-project"),
       },
       {
         id: "new-autopilot",
         label: t(($) => $.commands.new_autopilot),
         icon: Zap,
-        keywords: ["new", "autopilot", "automation", "schedule", "create", "新建", "自动化"],
+        keywords: ["create autopilot", "new", "autopilot", "automation", "schedule", "create", "新建", "自动化"],
         run: () => palette.openHostDialog({ type: "new-autopilot" }),
       },
       {
@@ -137,8 +143,37 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         id: "theme",
         label: t(($) => $.commands.change_theme),
         icon: Palette,
-        keywords: ["theme", "appearance", "dark", "light", "system", "mode", "color", "colour", "主题", "深色", "浅色", "配色"],
+        keywords: ["theme", "appearance", "dark", "light", "system", "mode", "color", "colour", "store", "主题", "深色", "浅色", "配色", "商店"],
         page: { type: "theme" },
+      },
+      ...(themeStoreEnabled
+        ? [
+            {
+              id: "theme-store",
+              label: t(($) => $.theme.browse_store),
+              icon: Palette,
+              keywords: ["theme store", "store", "themes", "appearance", "install", "主题商店", "商店", "主题", "安装"],
+              run: () => useModalStore.getState().open("theme-store"),
+            },
+          ]
+        : []),
+      {
+        id: "cycle-page-width",
+        label: t(($) => $.commands.cycle_page_width),
+        icon: ArrowLeftRight,
+        keywords: ["width", "page width", "wide", "full width", "margin", "compact", "页面宽度", "宽屏", "铺满", "留白", "边距"],
+        shortcut: cyclePageWidthShortcut,
+        run: () => {
+          const state = useAppearanceStore.getState();
+          const next = nextContentWidth(state.contentWidth);
+          state.set({ contentWidth: next });
+          toast(
+            tSettings(($) => $.appearance.content_width.switched_toast, {
+              width: tSettings(($) => $.appearance.content_width[next]),
+            }),
+            { id: "content-width-toast" },
+          );
+        },
       },
       {
         id: "feedback",
@@ -152,6 +187,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   }, [
     archiveAllRead,
     createIssueShortcut,
+    cyclePageWidthShortcut,
     guest,
     inbox,
     markAllRead,
@@ -162,6 +198,8 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     projectId,
     t,
     tInbox,
+    tSettings,
+    themeStoreEnabled,
     toggleChatShortcut,
   ]);
 }

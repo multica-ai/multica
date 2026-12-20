@@ -19,6 +19,7 @@ import {
   useAgentPresenceDetail,
   useWorkspaceAgentAvailability,
 } from "@multica/core/agents";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
   chatSessionsOptions,
   chatMessagesPageOptions,
@@ -26,6 +27,7 @@ import {
   chatKeys,
   isTaskMessageTaskId,
   sortChatSessions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import {
   useCreateChatSession,
@@ -61,7 +63,7 @@ const apiLogger = createLogger("chat.api");
  * from? Decides whether to scrub the composer and open the sent session, or
  * treat the send as fire-and-forget (the reply surfaces as unread instead).
  *
- * The active session answers this on its own, deliberately. The new-chat
+ * Within one workspace the session alone answers this. The new-chat
  * composer is ONE box per workspace (see DRAFT_NEW_SESSION), so moving the
  * agent picker re-points where the next send goes without moving the view or
  * the draft slot — that is not "navigating away" (MUL-4864). Counting it as
@@ -240,7 +242,11 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
       : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const stopRequestedBeforeTaskRef = useRef(false);
+  usePendingChatTurnPolling(wsId, activeSessionId ?? "", isActive ? pendingTaskId : null);
+  // A Stop pressed while a send still waits for its server task id. The intent
+  // belongs to that one send: it acts on it once accepted, and a send that
+  // fails or is replaced simply drops it, so it can never cancel a later send.
+  const sendAwaitingTaskRef = useRef<{ stopRequested: boolean } | null>(null);
   // Durable deferred-cancellation draft restores (#5219). The whole lifecycle —
   // fetch, offer, skip-and-re-offer, apply, consume, reconcile — lives in this
   // hook, shared with the floating chat window.
@@ -287,6 +293,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
     () => setConversationStarterRequest(null),
     [],
   );
+  // A follow-up suggestion the user wants to reword before sending. ChatInput
+  // puts it into the draft and focuses the caret after it.
+  const [draftInsertRequest, setDraftInsertRequest] = useState<{
+    id: number;
+    content: string;
+  } | null>(null);
+  const nextDraftInsertRequestIdRef = useRef(0);
+  const insertIntoDraft = useCallback((content: string) => {
+    setDraftInsertRequest({ id: ++nextDraftInsertRequestIdRef.current, content });
+  }, []);
+  const handleDraftInsertApplied = useCallback(() => setDraftInsertRequest(null), []);
 
   const currentSession = activeSessionId
     ? sessions.find((s) => s.id === activeSessionId)
@@ -363,6 +380,20 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const isAgentAccessRevoked =
     !!activeAgent && !canAssignAgent(activeAgent, user?.id, memberRole);
 
+  // Skills the `/` picker lists. An open chat only offers its own agent's: while
+  // the session row or agent list is still loading, or once that agent is
+  // archived or no longer invocable, the picker stays empty rather than falling
+  // back to the stored preference like `activeAgent` does. A new chat offers
+  // the skills of the agent its first send goes to.
+  const slashSkillAgent = activeSessionId
+    ? sessionAgent &&
+      !sessionAgent.archived_at &&
+      canAssignAgent(sessionAgent, user?.id, memberRole)
+      ? sessionAgent
+      : null
+    : activeAgent;
+  const slashSkills = (slashSkillAgent?.skills ?? []).filter(isSlashPickableSkill);
+
   const agentAvailability = useWorkspaceAgentAvailability();
   const noAgent = agentAvailability === "none";
 
@@ -406,7 +437,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
   }, [isActive, appForeground, activeSessionId, currentHasUnread]);
 
-  const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
+  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(
     async (): Promise<string | null> => {
       // Trust the current session id only when it's real: present in the
@@ -423,25 +454,25 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return activeSessionId;
       }
       if (!activeAgent) return null;
-      if (sessionPromiseRef.current) return sessionPromiseRef.current;
+      if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
 
-      const promise = (async () => {
-        try {
-          // Untitled on purpose: the server derives the title from the first
-          // message it accepts, the same rule for every client and channel.
-          const session = await createSession.mutateAsync({
-            agent_id: activeAgent.id,
-            project_id: activeProjectId,
-          });
-          return session.id;
-        } finally {
-          sessionPromiseRef.current = null;
-        }
-      })();
-      sessionPromiseRef.current = promise;
-      return promise;
+      // Untitled on purpose: the server derives the title from the first
+      // message it accepts, the same rule for every client and channel.
+      const promise = createSession.mutateAsync({
+        workspaceId: wsId,
+        agent_id: activeAgent.id,
+        project_id: activeProjectId,
+      }).then((session) => session.id);
+      sessionPromiseRef.current = { wsId, promise };
+      try {
+        return await promise;
+      } finally {
+        // A retained controller may already be creating a different session.
+        if (sessionPromiseRef.current?.promise === promise) sessionPromiseRef.current = null;
+      }
     },
     [
+      wsId,
       activeSessionId,
       activeAgent,
       activeProjectId,
@@ -480,6 +511,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       draftAttachments: Attachment[] = [],
       options?: { queue?: boolean },
     ): Promise<boolean> => {
+      if (getCurrentWsId() !== wsId) return false;
       if (!activeAgent) {
         apiLogger.warn("sendChatMessage skipped: no active agent");
         return false;
@@ -527,6 +559,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
+      const sendAttempt = { stopRequested: false };
+      sendAwaitingTaskRef.current = sendAttempt;
+
       let sessionId: string | null = null;
       try {
         sessionId = await ensureSession();
@@ -557,11 +592,16 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // draft is never cleared, before the roundtrip settles — a slow send never
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
+      //
+      // The request is bound to this controller's workspace, like the session
+      // create in ensureSession: switching workspaces mid-send must not
+      // redirect it to the newly active one.
       let result;
       try {
-        result = options?.queue
-          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
-          : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
+          queue: options?.queue,
+          workspace: { workspaceId: wsId },
+        });
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         // Invoke permission can be revoked mid-session; the send is refused with
@@ -621,21 +661,25 @@ export function useChatController(opts?: { isActive?: boolean }) {
       if (sessionId !== activeSessionId) {
         void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
       }
-      // Cache primed → publish the new active session, but only if the user
-      // hasn't navigated away mid-send. See isStillOnComposeTarget. commitInput
-      // clears the sent draft, and scrubs the shared editor only when the user
-      // is still on the session they sent from.
-      const live = useChatStore.getState();
-      const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
-      if (stillOnSourceSession) {
-        setActiveSession(sessionId);
+      // Both workspaces can have a null session for a new chat. Only the
+      // source workspace can publish the session or consume its draft.
+      const stillInSourceWorkspace = getCurrentWsId() === wsId;
+      if (stillInSourceWorkspace) {
+        const live = useChatStore.getState();
+        const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+        if (stillOnSourceSession) {
+          setActiveSession(sessionId);
+        }
+        commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
       }
-      commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
 
-      if (stopRequestedBeforeTaskRef.current) {
-        stopRequestedBeforeTaskRef.current = false;
+      // A Stop pressed before the task id existed still applies after a
+      // workspace switch. The source draft was never consumed in that case, so
+      // nothing needs restoring into the composer now showing another
+      // workspace.
+      if (sendAttempt.stopRequested) {
         await cancelChatTask(result.task_id, sessionId, {
-          restoreDraftToInput: true,
+          restoreDraftToInput: stillInSourceWorkspace,
           source: "deferred-send",
         });
         return false;
@@ -679,7 +723,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       return;
     }
     if (!isTaskMessageTaskId(pendingTaskId)) {
-      stopRequestedBeforeTaskRef.current = true;
+      if (sendAwaitingTaskRef.current) sendAwaitingTaskRef.current.stopRequested = true;
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
         sessionId: activeSessionId,
@@ -886,6 +930,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isAgentAccessRevoked,
     isAgentRuntimeBound,
     activeAgent,
+    slashSkills,
     noAgent,
     availability,
     // messages
@@ -907,6 +952,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     conversationStarterRequest,
     handleConversationStarterApplied,
     sendConversationStarter,
+    draftInsertRequest,
+    handleDraftInsertApplied,
+    insertIntoDraft,
     // actions
     handleSend,
     handleStop,
@@ -927,5 +975,3 @@ export function useChatController(opts?: { isActive?: boolean }) {
     setSelectedAgentId,
   };
 }
-
-export type ChatController = ReturnType<typeof useChatController>;

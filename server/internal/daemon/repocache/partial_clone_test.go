@@ -209,3 +209,223 @@ func TestIsPartialClone(t *testing.T) {
 		t.Fatal("a missing repository must not be reported as a partial clone")
 	}
 }
+
+func TestSyncWithPartialCloneEnabled(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createFilterableTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync with partial clone enabled failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if barePath == "" {
+		t.Fatal("expected bare repo cache to exist")
+	}
+	if !isPartialClone(barePath) {
+		t.Fatal("expected bare cache cloned from filterable remote to be a partial clone")
+	}
+
+	// Both linked worktrees and isolated checkouts must resolve all file contents.
+	wt, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		AgentName:   "tester",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("linked CreateWorktree failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, wt.Path)
+
+	isolated, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             sourceRepo,
+		WorkDir:             t.TempDir(),
+		AgentName:           "tester",
+		TaskID:              "22222222-2222-2222-2222-222222222222",
+		IsolatedGitMetadata: true,
+	})
+	if err != nil {
+		t.Fatalf("isolated CreateWorktree failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, isolated.Path)
+}
+
+func TestSyncPartialCloneFallsBackWhenRemoteDisallowsFilter(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", dir)
+	run("-C", dir, "config", "uploadpack.allowFilter", "false")
+	for _, name := range partialCloneTestFiles {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("contents of "+name+"\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		run("-C", dir, "add", name)
+		run("-C", dir, "-c", "commit.gpgsign=false", "commit", "-m", "add "+name)
+	}
+	sourceRepo := "file://" + dir
+
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync against non-filterable remote should succeed via fallback: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if barePath == "" {
+		t.Fatal("expected bare repo cache to exist after fallback")
+	}
+	if isPartialClone(barePath) {
+		t.Fatal("cache cloned from non-filterable remote must not remain marked as a partial clone")
+	}
+
+	wt, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		AgentName:   "tester",
+		TaskID:      "33333333-3333-3333-3333-333333333333",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree after fallback failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, wt.Path)
+}
+
+func TestRunGitFetchPrunesDeletedRemoteBranches(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", "-b", "main", srcDir)
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", srcDir, "add", "a.txt")
+	run("-C", srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	run("-C", srcDir, "branch", "feat/ephemeral")
+
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: srcDir}}); err != nil {
+		t.Fatalf("initial sync failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", srcDir)
+	if err := runGit("-C", barePath, "rev-parse", "--verify", "refs/remotes/origin/feat/ephemeral"); err != nil {
+		t.Fatalf("expected remote tracking ref before delete: %v", err)
+	}
+
+	run("-C", srcDir, "branch", "-D", "feat/ephemeral")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("fetch failed: %v", err)
+	}
+	if err := runGit("-C", barePath, "rev-parse", "--verify", "refs/remotes/origin/feat/ephemeral"); err == nil {
+		t.Fatal("expected deleted remote branch tracking ref to be pruned by git fetch --prune origin")
+	}
+}
+
+func TestPartialCloneIsolatedCheckoutUncachedCommitFetchesCleanly(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", "-b", "main", dir)
+	run("-C", dir, "config", "uploadpack.allowFilter", "true")
+	run("-C", dir, "config", "uploadpack.allowReachableSHA1InWant", "true")
+	for _, name := range partialCloneTestFiles {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("contents of "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run("-C", dir, "add", name)
+	}
+	run("-C", dir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	initialSHA := gitHead(t, dir)
+
+	sourceRepo := "file://" + dir
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("partial clone sync failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if !isPartialClone(barePath) {
+		t.Fatal("expected bare cache to be a partial clone")
+	}
+
+	// Push a brand-new commit to origin after sync. Without --no-lazy-fetch /
+	// GIT_NO_LAZY_FETCH=1 on the local probe, rev-parse lazily fetches only the
+	// bare commit object without its tree and skips gitFetchContext, leaving
+	// refs/remotes/origin/main stale (or failing isolated checkout).
+	if err := os.WriteFile(filepath.Join(dir, "new-file.txt"), []byte("fresh content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", dir, "add", "new-file.txt")
+	run("-C", dir, "-c", "commit.gpgsign=false", "commit", "-m", "second")
+	newSHA := gitHead(t, dir)
+
+	isolated, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             sourceRepo,
+		WorkDir:             t.TempDir(),
+		Ref:                 newSHA,
+		AgentName:           "codex",
+		TaskID:              "44444444-4444-4444-4444-444444444444",
+		IsolatedGitMetadata: true,
+	})
+	if err != nil {
+		t.Fatalf("isolated checkout of uncached commit on partial clone failed: %v", err)
+	}
+	if isolated.RefreshSkipped {
+		t.Fatal("RefreshSkipped = true for an uncached commit on a partial clone")
+	}
+	assertCheckoutIsComplete(t, isolated.Path)
+	data, err := os.ReadFile(filepath.Join(isolated.Path, "new-file.txt"))
+	if err != nil || string(data) != "fresh content\n" {
+		t.Fatalf("unexpected new-file.txt: %q %v", data, err)
+	}
+	if got := gitHead(t, isolated.Path); got != newSHA {
+		t.Fatalf("HEAD = %s, want %s", got, newSHA)
+	}
+	if got := gitRefCommit(t, barePath, "refs/remotes/origin/main"); got != newSHA {
+		t.Fatalf("bare refs/remotes/origin/main = %s, want %s after fetching uncached commit", got, newSHA)
+	}
+
+	// Cached commit on a partial clone should still skip remote refresh when offline.
+	if err := os.Rename(dir, dir+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := refreshForCheckoutContext(t.Context(), barePath, initialSHA, true)
+	if err != nil || !skipped {
+		t.Fatalf("cached commit on partial clone contacted origin: skipped=%v err=%v", skipped, err)
+	}
+}

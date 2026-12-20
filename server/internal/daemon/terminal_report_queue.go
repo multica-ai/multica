@@ -55,6 +55,8 @@ type persistedTerminalTaskReport struct {
 	WorkDir               string    `json:"work_dir,omitempty"`
 	DurableWorkDir        string    `json:"durable_work_dir,omitempty"`
 	FailureReason         string    `json:"failure_reason,omitempty"`
+	NoToolCallsStarted    bool      `json:"no_tool_calls_started,omitempty"`
+	ProcessCleanupCheck   bool      `json:"process_cleanup_check,omitempty"`
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
 
@@ -146,6 +148,8 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		WorkDir:               report.workDir,
 		DurableWorkDir:        report.durableWorkDir,
 		FailureReason:         report.failureReason,
+		NoToolCallsStarted:    report.noToolCallsStarted,
+		ProcessCleanupCheck:   report.processCleanupCheck,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 	}, nil
@@ -177,6 +181,8 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		workDir:               record.WorkDir,
 		durableWorkDir:        record.DurableWorkDir,
 		failureReason:         record.FailureReason,
+		noToolCallsStarted:    record.NoToolCallsStarted,
+		processCleanupCheck:   record.ProcessCleanupCheck,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 	}, nil

@@ -69,6 +69,7 @@ const h = vi.hoisted(() => {
     createSessionMutate: vi.fn(async () => ({ id: "new-session" })),
     // Foreground gate for the auto mark-read effect; tests flip it.
     appForeground: { value: true },
+    currentWorkspaceId: "ws-1",
     consumeRestoreMutate: vi.fn(),
     setProjectMutate: vi.fn(),
     removeFromCaches: vi.fn(),
@@ -84,9 +85,9 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => h.currentWorkspaceId }));
 vi.mock("@multica/core/platform", () => ({
-  getCurrentWsId: () => "ws-1",
+  getCurrentWsId: () => h.currentWorkspaceId,
 }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
@@ -558,6 +559,77 @@ describe("useChatController project context", () => {
   });
 });
 
+describe("useChatController slash skills", () => {
+  const plannerSkill = { id: "plan", name: "plan", description: "" };
+  const reviewSkill = { id: "review-patch", name: "review-patch", description: "" };
+  const pausedSkill = { id: "paused", name: "paused", description: "", enabled: false };
+  // Still runs with the agent, but the viewer can't open it to pick it.
+  const restrictedSkill = { id: "pricing", name: "pricing", description: "", restricted: true };
+  const planner = { ...agentA, skills: [plannerSkill] } as Agent;
+  const reviewer = { ...agentB, skills: [reviewSkill, pausedSkill, restrictedSkill] } as Agent;
+  const reviewSession = makeSession({ id: "review-session", agent_id: reviewer.id });
+
+  afterEach(() => {
+    invokableAgentIds.current = null;
+  });
+
+  function render(
+    activeSessionId: string | null,
+    sessions: ChatSession[],
+    agents: Agent[],
+    // By default the stored preference still points at the other agent, the
+    // way opening an older chat by its link leaves it.
+    selectedAgentId: string | null = planner.id,
+  ) {
+    h.store.activeSessionId = activeSessionId;
+    h.store.selectedAgentId = selectedAgentId;
+    h.store.selectedProjectId = null;
+    h.sessions = sessions;
+    h.agents = agents;
+    h.projects = [];
+    h.pendingTask = null;
+    return renderHook(() => useChatController()).result;
+  }
+
+  it("lists the open chat's agent skills, not the stored preference's", () => {
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+
+  it("stays empty while the open chat's session row has not loaded", () => {
+    const result = render(reviewSession.id, [], [planner, reviewer]);
+    expect(result.current.activeAgent?.id).toBe(planner.id);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty while the agent list has not loaded", () => {
+    const result = render(reviewSession.id, [reviewSession], []);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent is archived", () => {
+    const archived = { ...reviewer, archived_at: "2026-12-01T00:00:00Z" } as Agent;
+    const result = render(reviewSession.id, [reviewSession], [planner, archived]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("stays empty when the open chat's agent can no longer be invoked", () => {
+    invokableAgentIds.current = [planner.id];
+    const result = render(reviewSession.id, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([]);
+  });
+
+  it("lists the selected agent's skills for a new chat", () => {
+    const result = render(null, [reviewSession], [planner, reviewer]);
+    expect(result.current.slashSkills).toEqual([plannerSkill]);
+  });
+
+  it("falls back to the first available agent for a new chat without a preference", () => {
+    const result = render(null, [], [reviewer, planner], null);
+    expect(result.current.slashSkills).toEqual([reviewSkill]);
+  });
+});
+
 describe("useChatController message loading", () => {
   it("does not load the open session's messages while its surface is hidden", () => {
     h.store.activeSessionId = "session-1";
@@ -691,6 +763,7 @@ describe("useChatController queued task actions", () => {
     expect(api.cancelTaskById).toHaveBeenCalledWith("task-queued", {
       queuedAction: "edit",
       sessionId: "sA",
+      workspace: { workspaceId: "ws-1" },
     });
     expect(h.removeFromCaches).toHaveBeenCalledWith(
       expect.anything(),
@@ -723,6 +796,7 @@ describe("useChatController queued task actions", () => {
       expect(api.cancelTaskById).toHaveBeenCalledWith(taskId, {
         queuedAction: "edit",
         sessionId: "sA",
+        workspace: { workspaceId: "ws-1" },
       });
     });
   });
@@ -750,7 +824,7 @@ describe("useChatController queued task actions", () => {
     act(() => result.current.handleStop());
 
     await waitFor(() => {
-      expect(api.cancelTaskById).toHaveBeenCalledWith(taskId, undefined);
+      expect(api.cancelTaskById).toHaveBeenCalledWith(taskId, { workspace: { workspaceId: "ws-1" } });
       expect(h.store.enqueuePendingSendRestore).toHaveBeenCalledWith(
         expect.objectContaining({ content: "Keep this prompt" }),
       );
@@ -786,8 +860,9 @@ describe("useChatController queued task actions", () => {
       expect(api.cancelTaskById).toHaveBeenNthCalledWith(1, taskId, {
         queuedAction: "edit",
         sessionId: "sA",
+        workspace: { workspaceId: "ws-1" },
       });
-      expect(api.cancelTaskById).toHaveBeenNthCalledWith(2, taskId);
+      expect(api.cancelTaskById).toHaveBeenNthCalledWith(2, taskId, { workspace: { workspaceId: "ws-1" } });
       expect(h.store.enqueuePendingSendRestore).toHaveBeenCalledWith(
         expect.objectContaining({ content: "Stop and restore this" }),
       );
@@ -814,6 +889,7 @@ describe("useChatController queued task actions", () => {
     expect(api.cancelTaskById).toHaveBeenCalledWith("task-queued", {
       queuedAction: "remove",
       sessionId: "sA",
+      workspace: { workspaceId: "ws-1" },
     });
     expect(h.removeFromCaches).toHaveBeenCalled();
     expect(h.store.enqueuePendingSendRestore).not.toHaveBeenCalled();
@@ -934,7 +1010,7 @@ describe("useChatController queued task actions", () => {
     });
 
     expect(api.prioritizeQueuedChatTask).toHaveBeenCalledWith("sA", "task-queued");
-    expect(api.cancelTaskById).toHaveBeenCalledWith("task-active", undefined);
+    expect(api.cancelTaskById).toHaveBeenCalledWith("task-active", { workspace: { workspaceId: "ws-1" } });
     expect(
       vi.mocked(api.prioritizeQueuedChatTask).mock.invocationCallOrder[0],
     ).toBeLessThan(vi.mocked(api.cancelTaskById).mock.invocationCallOrder[0]!);
@@ -1206,6 +1282,10 @@ describe("useChatController.handleSend — compose target tracking", () => {
     } as unknown as Awaited<ReturnType<typeof api.sendChatMessage>>);
   });
 
+  afterEach(() => {
+    h.currentWorkspaceId = "ws-1";
+  });
+
   function sendFrom(activeSessionId: string | null, whileSending?: () => void) {
     h.store.activeSessionId = activeSessionId;
     h.store.selectedAgentId = "agent-a";
@@ -1251,6 +1331,149 @@ describe("useChatController.handleSend — compose target tracking", () => {
     ]);
     expect(commitInput).toHaveBeenCalled();
     expect(api.cancelTaskById).not.toHaveBeenCalled();
+  });
+
+  it("still posts to the source workspace after switching workspaces during session creation", async () => {
+    const { send, commitInput } = sendFrom(null, () => {
+      h.currentWorkspaceId = "ws-2";
+    });
+    await send();
+
+    expect(h.createSessionMutate).toHaveBeenCalledOnce();
+    // Bound to the workspace the send started in, not the newly active one.
+    expect(api.sendChatMessage).toHaveBeenCalledWith("new-session", "hello", undefined, {
+      queue: undefined,
+      workspace: { workspaceId: "ws-1" },
+    });
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(commitInput).not.toHaveBeenCalled();
+  });
+
+  it("cancels a deferred Stop in its source workspace without leaking into the next send", async () => {
+    vi.mocked(api.cancelTaskById).mockReset();
+    vi.mocked(api.cancelTaskById).mockResolvedValue({
+      id: "task-1",
+      cancelled_chat_message: {
+        chat_session_id: "sA",
+        message_id: "msg-1",
+        content: "hello",
+        restore_to_input: true,
+        attachments: [],
+      },
+    } as Awaited<ReturnType<typeof api.cancelTaskById>>);
+    h.store.enqueuePendingSendRestore.mockClear();
+    // A running task whose server id is not known yet, so Stop is deferred.
+    h.pendingTask = { task_id: "local-pending", status: "running", supports_queue: true };
+    h.store.activeSessionId = "sA";
+    h.store.selectedAgentId = "agent-a";
+    h.sessions = [sA];
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController());
+
+    let accepted: boolean | undefined;
+    await act(async () => {
+      const pending = result.current.handleSend("hello");
+      result.current.handleStop();
+      h.currentWorkspaceId = "ws-2";
+      accepted = await pending;
+    });
+
+    expect(accepted).toBe(false);
+    expect(api.cancelTaskById).toHaveBeenCalledOnce();
+    expect(api.cancelTaskById).toHaveBeenCalledWith("task-1", {
+      workspace: { workspaceId: "ws-1" },
+    });
+    // The source draft was never consumed, so nothing is restored into the
+    // composer that now shows another workspace.
+    expect(h.store.enqueuePendingSendRestore).not.toHaveBeenCalled();
+
+    // The same controller (Desktop's floating chat) sends in the new workspace.
+    h.pendingTask = null;
+    rerender();
+    await act(async () => {
+      accepted = await result.current.handleSend("next");
+    });
+    expect(accepted).toBe(true);
+    expect(api.cancelTaskById).toHaveBeenCalledOnce();
+  });
+
+  it("drops a deferred Stop with its send when that send fails", async () => {
+    vi.mocked(api.cancelTaskById).mockReset();
+    h.pendingTask = { task_id: "local-pending", status: "running", supports_queue: true };
+    h.store.activeSessionId = "sA";
+    h.store.selectedAgentId = "agent-a";
+    h.sessions = [sA];
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController());
+    vi.mocked(api.sendChatMessage).mockRejectedValueOnce(new Error("offline"));
+
+    let accepted: boolean | undefined;
+    await act(async () => {
+      const pending = result.current.handleSend("hello");
+      result.current.handleStop();
+      h.currentWorkspaceId = "ws-2";
+      accepted = await pending;
+    });
+    expect(accepted).toBe(false);
+
+    // The same controller's next send, in the new workspace, is not cancelled.
+    h.pendingTask = null;
+    rerender();
+    await act(async () => {
+      accepted = await result.current.handleSend("next");
+    });
+    expect(accepted).toBe(true);
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse another workspace's in-flight session when the controller stays mounted", async () => {
+    let finish!: (session: { id: string }) => void;
+    h.createSessionMutate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = "agent-a";
+    h.sessions = [];
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController());
+    let source!: Promise<boolean>;
+    act(() => { source = result.current.handleSend("from source"); });
+    h.currentWorkspaceId = "ws-2";
+    rerender();
+    await act(async () => {
+      const target = result.current.handleSend("from target");
+      finish({ id: "source-session" });
+      await Promise.all([source, target]);
+    });
+
+    expect(h.createSessionMutate).toHaveBeenCalledTimes(2);
+    expect(h.createSessionMutate).toHaveBeenNthCalledWith(1, expect.objectContaining({ workspaceId: "ws-1" }));
+    expect(h.createSessionMutate).toHaveBeenNthCalledWith(2, expect.objectContaining({ workspaceId: "ws-2" }));
+    // Each send lands in its own workspace's session.
+    expect(api.sendChatMessage).toHaveBeenCalledTimes(2);
+    expect(api.sendChatMessage).toHaveBeenCalledWith("source-session", "from source", undefined, {
+      queue: undefined,
+      workspace: { workspaceId: "ws-1" },
+    });
+    expect(api.sendChatMessage).toHaveBeenCalledWith("new-session", "from target", undefined, {
+      queue: undefined,
+      workspace: { workspaceId: "ws-2" },
+    });
+  });
+
+  it("caches an accepted message without selecting its session in another workspace", async () => {
+    const { send, commitInput } = sendFrom(null);
+    h.queryClient.setQueryData.mockClear();
+    vi.mocked(api.sendChatMessage).mockImplementationOnce(async () => {
+      // Both workspaces are composing a new chat, so both session IDs are null.
+      h.currentWorkspaceId = "ws-2";
+      return { message_id: "accepted", task_id: "task-1", created_at: new Date(0).toISOString() };
+    });
+    await send();
+
+    const cacheWrite = h.queryClient.setQueryData.mock.calls.find(([key]) =>
+      JSON.stringify(key) === JSON.stringify(chatKeys.messages("new-session")));
+    expect(cacheWrite?.[1](undefined)).toEqual([expect.objectContaining({ id: "accepted" })]);
+    expect(h.store.setActiveSession).not.toHaveBeenCalled();
+    expect(commitInput).not.toHaveBeenCalled();
   });
 
   it("scrubs the composer after a new chat's first send", async () => {

@@ -15,9 +15,8 @@
 }
 
 /* Fitted, the diagram fits this box and nothing scrolls. Zoomed in, it
-   scrolls both ways inside it; the height cap (inline style, from
-   MERMAID_PREVIEW_MAX_HEIGHT_PX) keeps a zoomed diagram from pushing the
-   rest of the page down. */
+   scrolls both ways inside it. The inline height cap limits how far a
+   zoomed diagram can push the rest of the page down. */
 .rich-text-editor .mermaid-diagram-scroll {
   display: flex;
   overflow: auto;
@@ -88,13 +87,22 @@
   border: 0;
   border-radius: 0;
   margin: 0;
+  /* Keep the 32px inset (16 + 12 + 4) around the canvas and 28px row. */
+  padding-bottom: 0.25rem;
+}
+
+.rich-text-editor .mermaid-diagram[data-framed] .mermaid-diagram-zoom {
+  justify-content: flex-end;
+  margin: 0.75rem -0.5rem 0 0;
 }
 
 .rich-text-editor .mermaid-diagram[data-framed]::before {
+  bottom: 2rem;
   background: linear-gradient(to right, var(--surface), transparent);
 }
 
 .rich-text-editor .mermaid-diagram[data-framed]::after {
+  bottom: 2rem;
   background: linear-gradient(to left, var(--surface), transparent);
 }
 
@@ -187,36 +195,11 @@
   background: color-mix(in srgb, white 15%, transparent);
 }
 
-/* Zoom pill — bottom-right, over a framed diagram, in the frame's light
-   chrome. The standalone preview puts the same controls in its dark toolbar
-   instead (below). */
+/* The standalone preview puts these controls in its floating toolbar. */
 .rich-text-editor .mermaid-diagram-zoom {
-  position: absolute;
-  right: 0.5rem;
-  bottom: 0.5rem;
   display: flex;
   align-items: center;
   gap: 1px;
-  padding: 0.125rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--surface-shadow);
-  transition: opacity 0.15s;
-  z-index: 2;
-}
-
-/* Same reveal rule as the toolbar: on hover where hovering exists, always on
-   touch, and whenever a button inside holds focus. */
-@media (hover: hover) {
-  .rich-text-editor .mermaid-diagram-zoom {
-    opacity: 0;
-  }
-
-  .rich-text-editor .mermaid-diagram:hover .mermaid-diagram-zoom,
-  .rich-text-editor .mermaid-diagram-zoom:focus-within {
-    opacity: 1;
-  }
 }
 
 .rich-text-editor .mermaid-diagram-zoom button {
@@ -240,7 +223,7 @@
   pointer-events: none;
 }
 
-/* Fixed width so the pill doesn't jitter as the digits change. */
+/* Fixed width so the controls stay still as the digits change. */
 .rich-text-editor .mermaid-diagram-zoom span {
   width: 2.75rem;
   color: var(--muted-foreground);
@@ -253,15 +236,9 @@
 /* Inside the standalone toolbar: a plain group, separated from copy/expand
    by a hairline. The toolbar owns the pill, the reveal and the hover. */
 .rich-text-editor .mermaid-diagram-toolbar .mermaid-diagram-zoom {
-  position: static;
-  padding: 0 0.25rem 0 0;
+  padding-right: 0.25rem;
   margin-right: 0.25rem;
-  background: none;
-  border: 0;
   border-right: 1px solid color-mix(in srgb, white 20%, transparent);
-  border-radius: 0;
-  box-shadow: none;
-  opacity: 1;
 }
 
 .rich-text-editor .mermaid-diagram-toolbar .mermaid-diagram-zoom button,

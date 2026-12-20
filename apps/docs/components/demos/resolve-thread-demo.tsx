@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Fil ouvert", "Résoudre", "Résumé replié"],
     caption: "Résoudre un fil replie l'échange en une ligne tout en gardant l'historique consultable à tout moment.",
   },
+  "pt-BR": {
+    title: "Resolver uma thread de comentários",
+    chapters: ["Thread aberta", "Resolver thread", "Resumo recolhido"],
+    caption: "Ao resolver uma thread, os comentários são recolhidos em uma única linha. Clique nela para expandir o histórico completo.",
+  },
 };
 
 export function ResolveThreadDemo() {

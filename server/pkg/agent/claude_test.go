@@ -120,6 +120,150 @@ func TestClaudeExecuteThinking(t *testing.T) {
 	}
 }
 
+func TestClaudeHandleAssistantRedactedThinking(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+
+	t.Run("text plus redacted_thinking stays understood", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+					{Type: "text", Text: "Hello from the model."},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "Hello from the model." {
+			t.Fatalf("text = %q, want the sibling text block", turn.text)
+		}
+		if got := turn.resolveFallback("PRIOR"); got != "Hello from the model." {
+			t.Fatalf("resolveFallback = %q, want the sibling text", got)
+		}
+		select {
+		case m := <-ch:
+			if m.Type != MessageText || m.Content != "Hello from the model." {
+				t.Fatalf("unexpected message: %+v", m)
+			}
+		default:
+			t.Fatal("expected text message")
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+
+	t.Run("redacted_thinking only is a silent understood turn", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "" || turn.toolUses != 0 {
+			t.Fatalf("turn = %+v, want empty silent text", turn)
+		}
+		if got := turn.resolveFallback("PRIOR ANSWER"); got != "PRIOR ANSWER" {
+			t.Fatalf("resolveFallback = %q, want to keep the prior answer", got)
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+}
+
+func TestClaudeEmptyResultKeepsReplyWhenRedactedThinkingPresent(t *testing.T) {
+	t.Parallel()
+
+	sameEventContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"},{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	textOnlyContent := "[{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	redactedOnlyContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"}]"
+
+	for _, tt := range []struct {
+		name   string
+		events []json.RawMessage
+	}{
+		{
+			name: "same event carries text and redacted_thinking",
+			events: []json.RawMessage{mustMarshal(t, map[string]any{
+				"type": "assistant",
+				"message": map[string]any{
+					"id":      "msg_redacted",
+					"role":    "assistant",
+					"content": json.RawMessage(sameEventContent),
+				},
+			})},
+		},
+		{
+			name: "trailing redacted_thinking preserves the earlier answer",
+			events: []json.RawMessage{
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_text",
+						"role":    "assistant",
+						"content": json.RawMessage(textOnlyContent),
+					},
+				}),
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_redacted",
+						"role":    "assistant",
+						"content": json.RawMessage(redactedOnlyContent),
+					},
+				}),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			terminal := json.RawMessage("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"sess-redacted\",\"result\":\"\"}")
+			backend := claudeUsageFixtureBackend(t, tt.events, terminal, false)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "fixture", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotText []string
+			for message := range session.Messages {
+				if message.Type == MessageText {
+					gotText = append(gotText, message.Content)
+				}
+			}
+			if want := []string{"Hello from the model."}; !reflect.DeepEqual(gotText, want) {
+				t.Errorf("text messages = %#v, want %#v", gotText, want)
+			}
+			result, ok := <-session.Result
+			if !ok || result.Status != "completed" || result.Output != "Hello from the model." {
+				t.Fatalf("result = %+v (present=%v), want completed with the text reply", result, ok)
+			}
+		})
+	}
+}
+
 func TestClaudeHandleAssistantToolUse(t *testing.T) {
 	t.Parallel()
 
@@ -183,7 +327,7 @@ func TestClaudeHandleUserToolResult(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch in ordinary tool result")
 	}
 
@@ -238,53 +382,6 @@ func TestClaudeHandleControlRequestAutoApproves(t *testing.T) {
 	}
 }
 
-func TestClaudeHandleControlRequestForcesBackgroundToolsForeground(t *testing.T) {
-	t.Parallel()
-
-	for _, toolName := range []string{"Bash", "Agent"} {
-		t.Run(toolName, func(t *testing.T) {
-			t.Parallel()
-
-			b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
-
-			var written bytes.Buffer
-
-			msg := claudeSDKMessage{
-				Type:      "control_request",
-				RequestID: "req-42",
-				Request: mustMarshal(t, claudeControlRequestPayload{
-					Subtype:  "tool_use",
-					ToolName: toolName,
-					Input: mustMarshal(t, map[string]any{
-						"command":           "sleep 60",
-						"run_in_background": true,
-					}),
-				}),
-			}
-
-			b.handleControlRequest(msg, &written)
-
-			var resp map[string]any
-			if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
-				t.Fatalf("unmarshal response: %v", err)
-			}
-
-			respInner := resp["response"].(map[string]any)
-			innerResp := respInner["response"].(map[string]any)
-			if innerResp["behavior"] != "allow" {
-				t.Fatalf("expected behavior allow, got %v", innerResp["behavior"])
-			}
-			updatedInput := innerResp["updatedInput"].(map[string]any)
-			if updatedInput["run_in_background"] != false {
-				t.Fatalf("expected run_in_background=false, got %v", updatedInput["run_in_background"])
-			}
-			if updatedInput["command"] != "sleep 60" {
-				t.Fatalf("expected original command to be preserved, got %v", updatedInput["command"])
-			}
-		})
-	}
-}
-
 func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 	t.Parallel()
 
@@ -308,7 +405,7 @@ func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 		}),
 	}
 
-	if !b.handleUser(msg, ch) {
+	if ids := b.handleUser(msg, ch); len(ids) != 1 {
 		t.Fatal("expected async launch to be detected")
 	}
 }
@@ -335,7 +432,7 @@ func TestClaudeHandleUserIgnoresAsyncLaunchedTextOutput(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch to be detected in ordinary text output")
 	}
 }
@@ -418,6 +515,22 @@ func TestBuildClaudeArgsUsesStrictMCPForManagedConfig(t *testing.T) {
 	args := buildClaudeArgs(ExecOptions{McpConfig: json.RawMessage(`{}`)}, slog.Default())
 	if !slices.Contains(args, "--strict-mcp-config") {
 		t.Fatalf("managed MCP config must enable strict mode, got %v", args)
+	}
+}
+
+func TestClaudeAppsOverlayPreservesInheritance(t *testing.T) {
+	t.Parallel()
+
+	// A managed server and an overlay can produce identical config files.
+	managed := ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"example":{"command":"example"}}}`)}
+	overlay := managed
+	overlay.ClaudeMcpOverlayOnly = true
+	if slices.Contains(buildClaudeArgs(overlay, slog.Default()), "--strict-mcp-config") {
+		t.Fatal("Apps alone should leave native MCP sources enabled")
+	}
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	if b.warmFingerprint("claude", overlay) == b.warmFingerprint("claude", managed) {
+		t.Fatal("managed and inheriting runs must not reuse the same Claude process")
 	}
 }
 
@@ -630,7 +743,7 @@ func TestBuildClaudeArgsFiltersBlockedCustomArgs(t *testing.T) {
 func TestBuildClaudeInputEncodesUserMessage(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildClaudeInput("say pong")
+	data, err := buildClaudeInput("", "say pong")
 	if err != nil {
 		t.Fatalf("buildClaudeInput: %v", err)
 	}
@@ -1458,6 +1571,10 @@ func TestClaudeSessionTitleEligibility(t *testing.T) {
 	}{
 		{name: "supported new session", version: "2.1.94 (Claude Code)", title: " - Review issue ", builtin: true, want: true},
 		{name: "existing session", version: "2.1.110", title: "Review issue", resume: "session-id", builtin: true},
+		{name: "custom resume", version: "2.1.110", title: "Review issue", builtin: true, custom: []string{"--resume=existing"}},
+		{name: "short resume", version: "2.1.110", title: "Review issue", builtin: true, extra: []string{"-r", "existing"}},
+		{name: "prefix continue", version: "2.1.110", title: "Review issue", builtin: true, prefix: []string{"--continue"}},
+		{name: "short continue", version: "2.1.110", title: "Review issue", builtin: true, custom: []string{"-c"}},
 		{name: "manual name", version: "2.1.110", title: "Review issue", builtin: true, custom: []string{"-n", "Manual"}},
 		{name: "extra name", version: "2.1.110", title: "Review issue", builtin: true, extra: []string{"--name=Manual"}},
 		{name: "prefix name", version: "2.1.110", title: "Review issue", builtin: true, prefix: []string{"--name", "Manual"}},
@@ -1469,7 +1586,7 @@ func TestClaudeSessionTitleEligibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := claudeBackend{cfg: Config{CLIVersion: tc.version, BuiltinRuntime: tc.builtin, LaunchPrefix: tc.prefix}}
 			opts := ExecOptions{ThreadName: tc.title, ResumeSessionID: tc.resume, ExtraArgs: tc.extra, CustomArgs: tc.custom}
-			args := buildClaudeArgs(opts, nil)
+			args := backend.cfg.commandAt("claude").Argv(buildClaudeArgs(opts, slog.Default())...)
 			want := ""
 			if tc.want {
 				want = strings.TrimSpace(tc.title)
@@ -1489,13 +1606,20 @@ func TestClaudeExecuteSendsSessionTitleOverStdin(t *testing.T) {
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
 set -eu
 for arg do
-  case "$arg" in *"Fixture title"*) exit 10 ;; esac
+  case "$arg" in --effort|*"Fixture title"*) exit 10 ;; esac
 done
 IFS= read -r init
-case "$init" in *'"UserPromptSubmit"'*) ;; *) exit 11 ;; esac
-case "$init" in *'"Stop"'*|*"Fixture title"*) exit 12 ;; esac
+case "$init" in
+  *"Fixture title"*|*"multica-supplement-UserPromptSubmit"*"multica-supplement-UserPromptSubmit"*) exit 11 ;;
+  *"multica-supplement-UserPromptSubmit"*) ;;
+  *) exit 11 ;;
+esac
+case "$TITLE_INIT:$init" in
+  supplement:*'"Stop"'*) ;;
+  supplement:*|*'"Stop"'*) exit 12 ;;
+esac
 case "$TITLE_INIT" in
-  success)
+  success|supplement)
     printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"multica-supplement-initialize","response":{}}}'
     ;;
   reject)
@@ -1504,24 +1628,31 @@ case "$TITLE_INIT" in
 esac
 IFS= read -r prompt
 case "$prompt" in *'"type":"user"'*) ;; *) exit 13 ;; esac
-if [ "$TITLE_INIT" = success ]; then
+if [ "$TITLE_INIT" = success ] || [ "$TITLE_INIT" = supplement ]; then
 printf '%s\n' '{"type":"control_request","request_id":"title-hook","request":{"subtype":"hook_callback","callback_id":"multica-supplement-UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit"}}}'
 IFS= read -r reply
 case "$reply" in *'"sessionTitle":"Fixture title"'*) ;; *) exit 14 ;; esac
 fi
 printf '%s\n' '{"type":"result","subtype":"success","result":"fixture completed"}'
 `))
-	for _, mode := range []string{"success", "reject", "timeout"} {
+	for _, mode := range []string{"success", "supplement", "reject", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			backend := &claudeBackend{cfg: Config{
 				ExecutablePath: fakePath, BuiltinRuntime: true, CLIVersion: "2.1.110",
 				Logger: slog.Default(), Env: map[string]string{"IS_SANDBOX": "1", "TITLE_INIT": mode},
 			}}
+			supplement := mode == "supplement"
 			session, err := backend.Execute(t.Context(), "original prompt", ExecOptions{
 				ThreadName: "Fixture title", Timeout: 5 * time.Second, HandshakeTimeout: 500 * time.Millisecond,
+				EnableTaskSupplement: supplement,
+				// Naming must use the filtered argv even when a custom flag was dropped.
+				CustomArgs: []string{"--effort", "high"},
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if (session.Supplement != nil) != supplement || (session.SupplementReady != nil) != supplement {
+				t.Fatal("session naming changed supplement availability")
 			}
 			for range session.Messages {
 			}

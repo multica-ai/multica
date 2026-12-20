@@ -194,6 +194,31 @@ func TestAcquireLocalDirectoryLockSkipsSquadLeaderTasks(t *testing.T) {
 		t.Fatalf("holder after leader skip = %q, want empty", got)
 	}
 
+	// Quick-create tasks only file a new issue and must also skip
+	// local_directory binding and lock acquisition (MUL-11485).
+	quickCreate := Task{
+		ID:                "quick-create-task",
+		QuickCreatePrompt: "fix the login button",
+		ProjectResources:  resources,
+	}
+	qcAssignment, err := localDirectoryAssignmentForTask(quickCreate, daemonID)
+	if err != nil {
+		t.Fatalf("quick-create assignment: %v", err)
+	}
+	if qcAssignment != nil {
+		t.Fatalf("quick-create assignment = %+v, want nil", qcAssignment)
+	}
+	qcRelease, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), quickCreate, slog.Default(), newTestTaskSlot(0))
+	if abort {
+		t.Fatal("quick-create lock acquisition aborted")
+	}
+	if qcRelease != nil {
+		t.Fatal("quick-create lock acquisition returned a release callback")
+	}
+	if got := d.localPathLocks.Holder(assignment.RealPath); got != "" {
+		t.Fatalf("holder after quick-create skip = %q, want empty", got)
+	}
+
 	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), worker, slog.Default(), newTestTaskSlot(0))
 	if abort {
 		t.Fatal("worker lock acquisition aborted")
@@ -489,6 +514,30 @@ func TestLocalPathLockerCtxCancel(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want DeadlineExceeded", err)
 	}
+}
+
+func TestLocalPathLockerRejectsCancelledAcquireOnFreePath(t *testing.T) {
+	locker := NewLocalPathLocker()
+	path := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	release, err := locker.Acquire(ctx, path, "cancelled-task", nil)
+	if release != nil {
+		defer release()
+		t.Fatal("cancelled task acquired the lock")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire error = %v, want context.Canceled", err)
+	}
+
+	nextCtx, cancelNext := context.WithTimeout(t.Context(), time.Second)
+	defer cancelNext()
+	release, err = locker.Acquire(nextCtx, path, "next-task", nil)
+	if err != nil {
+		t.Fatalf("acquire for next task: %v", err)
+	}
+	defer release()
 }
 
 func TestLocalPathLockerDistinctPathsParallel(t *testing.T) {

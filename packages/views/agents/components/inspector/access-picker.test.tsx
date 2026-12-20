@@ -248,7 +248,7 @@ describe("AccessPicker on a plan without member access (MUL-9491)", () => {
       invocationTargets: [{ target_type: "member", target_id: "u1" }],
       membersAccess: { canAdd: false, state: "read_only" },
     });
-    expect(screen.getByText("Read-only. Upgrade to edit.")).toBeInTheDocument();
+    expect(screen.getByText("You can still remove, but adding needs an upgrade.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: BADGE })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /^Specific people/i })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Alice/i })).toBeChecked();

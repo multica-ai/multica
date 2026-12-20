@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -220,7 +221,8 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 	// while every title test stays green. lark and telegram are today's only
 	// enriching adapters and both comply: lark maps the decoder's
 	// pre-enrichment CommandBody, telegram the cleaned instruction captured
-	// before enrichWithQuotedMessage.
+	// before enrichWithQuotedMessage (or the file's placeholder when it came
+	// without a caption).
 	if msg.CommandText == "" {
 		msg.CommandText = msg.Text
 	}
@@ -389,6 +391,16 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		}
 	}
 
+	// 4a. Instance access gate: enforce temporary account disables and
+	//     ACCESS_ALLOWED_EMAILS before invoke permission, /help, /issue,
+	//     session creation, media resolution, or task enqueue.
+	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), ""); err != nil {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonAccessNotAllowed), finalizeMark, nil
+		}
+		return Result{}, finalizeRelease, fmt.Errorf("check user access: %w", err)
+	}
+
 	// 4b. Invoke permission (MUL-3963): the same verdict the web chat applies
 	//     before it opens a session. It judges the SENDER, never the installer
 	//     who owns a group's route, and it runs before anything is stored — so
@@ -461,15 +473,21 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
 				prepared, prepareErr := r.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, identity.UserID)
-				if prepareErr != nil {
+				switch {
+				case errors.Is(prepareErr, service.ErrChatTaskAgentNoRuntime), errors.Is(prepareErr, service.ErrChatTaskAgentArchived):
+					// Not a failure: redelivering the message cannot help. Start the
+					// Chat without a task and let the debounced trigger below tell the
+					// sender, as for any other message to an unavailable agent.
+				case prepareErr != nil:
 					return Result{}, finalizeRelease, fmt.Errorf("prepare started chat task: %w", prepareErr)
-				}
-				beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
-					var enqueueErr error
-					startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
-						ctx, tx, session, identity.UserID, false, 1, prepared,
-					)
-					return enqueueErr
+				default:
+					beforeCommit = func(ctx context.Context, tx pgx.Tx, session db.ChatSession) error {
+						var enqueueErr error
+						startedTask, enqueueErr = r.tasks.EnqueuePreparedChannelChatTaskInTx(
+							ctx, tx, session, identity.UserID, false, 1, prepared,
+						)
+						return enqueueErr
+					}
 				}
 			}
 			started, err = set.Session.StartSession(ctx, StartSessionParams{
@@ -903,6 +921,7 @@ func (r *Router) resolveAndBindMedia(set ResolverSet, inst ResolvedInstallation,
 		IssueCommandText:     issueCommandText,
 		Body:                 resolved.Text,
 		MediaRefs:            resolved.MediaRefs,
+		PersistBody:          resolveRemote && resolved.Text != msg.Text,
 	})
 	if bindErr == nil && bindRes.InitialTitle != "" && r.lifecycle != nil {
 		creatorID := identity.UserID

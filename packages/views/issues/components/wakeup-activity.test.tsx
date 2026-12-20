@@ -74,6 +74,15 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
     );
+    expect(read(entry("wakeup_disabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "停用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_deleted", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "删除了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
   });
 
   it("does not repeat \"wake\" when a time rule is added", () => {
@@ -91,6 +100,10 @@ describe("wakeup timeline entries", () => {
     expect(chip(entry("wakeup_triggered", { rule: "child_done" }))).toBe("系统规则");
     expect(chip(entry("wakeup_triggered", { wakeup: reply }))).toBe("Jiayuan 创建");
     expect(chip(entry("wakeup_triggered", { wakeup: { ...reply, created_by_agent_id: "a" } }))).toBe("Emacs 创建");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化" }))).toBe("当此任务有新评论时（由 Jiayuan 触发）");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化", triggered_by_type: "member", triggered_by_id: "u" }))).toBe(
+      "Jiayuan 立即唤醒 · 当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(chip(entry("wakeup_created", { wakeup: reply }))).toBeNull();
   });
 

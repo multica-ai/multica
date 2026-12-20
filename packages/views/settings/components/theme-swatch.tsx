@@ -21,15 +21,11 @@ export function useAppliedMode(): PreviewMode {
   return resolvedTheme === "dark" ? "dark" : "light";
 }
 
-/** A theme's name; the built-in ones that have a translated name use it. */
+/** A theme's name; Default uses its translated label. */
 export function useThemeLabel() {
   const { t } = useT("settings");
   return (theme: Theme) =>
-    theme.id === "default"
-      ? t(($) => $.appearance.theme.default)
-      : theme.id === "pop"
-        ? t(($) => $.appearance.theme.pop)
-        : theme.name;
+    theme.id === "default" ? t(($) => $.appearance.theme.default) : theme.name;
 }
 
 /**

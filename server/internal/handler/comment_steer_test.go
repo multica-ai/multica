@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -87,6 +88,38 @@ func TestCreateCommentSteersTheThreadAgentsRunningTurn(t *testing.T) {
 				t.Fatalf("completion replayed a steered comment into %d runs", n)
 			}
 		})
+	}
+}
+
+// steer=true (all recipients) discovers each agent's own running turn. A turn
+// that cannot take additional input (no negotiated supplement capability) must
+// not be discovered at all: the comment keeps its deferred trigger instead of
+// resolving a turn the bind would only reject.
+func TestSteerAllSkipsATurnThatCannotTakeInput(t *testing.T) {
+	f := newSupplementFixture(t, "codex", "running", false)
+	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
+		agentMention("Supplement", f.agentID)+" original objective")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	var created CommentResponse
+	body := map[string]any{"content": agentMention("Supplement", f.agentID) + " only fix web", "steer": true}
+	testutil.Call(t, testHandler.CreateComment, withURLParam(
+		newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body), "id", f.issueID),
+	).Want(http.StatusCreated).JSON(&created)
+	if len(created.Supplements) != 0 {
+		t.Fatalf("bound an un-negotiated turn: %+v", created.Supplements)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE comment_id = $1`, created.ID); n != 0 {
+		t.Fatalf("stored %d receipts", n)
+	}
+	// The comment keeps its deferred trigger and becomes the follow-up.
+	completeTaskViaDaemon(t, f.taskID)
+	var trigger string
+	dbfx.QueryRow(t, `SELECT trigger_comment_id FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`,
+		f.issueID, f.taskID).Scan(&trigger)
+	if trigger != created.ID {
+		t.Fatalf("follow-up trigger = %s, want the unsteered comment %s", trigger, created.ID)
 	}
 }
 
@@ -335,5 +368,100 @@ func TestCreateCommentSteerKeepsSkillCapsuleCommentsAsOwnTurns(t *testing.T) {
 		f.issueID, f.taskID).Scan(&trigger)
 	if trigger != created.ID {
 		t.Fatalf("follow-up trigger = %s, want the skill-capsule comment %s", trigger, created.ID)
+	}
+}
+
+// steerMemberAttachment inserts an attachment row owned by the steering member
+// so LinkAttachmentsToComment accepts the bind.
+func steerMemberAttachment(t *testing.T, issueID, uploaderID, filename string) string {
+	t.Helper()
+	return dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id": testWorkspaceID, "issue_id": issueID,
+		"uploader_type": "member", "uploader_id": uploaderID,
+		"filename": filename, "url": "https://example.test/" + filename,
+		"content_type": "image/png", "size_bytes": 7,
+	})
+}
+
+// A comment carrying attachments steers the running turn instead of being
+// forced into a follow-up. The claim hands the daemon the attachment
+// metadata, and content that does not already name an attachment gains the
+// inline reference — the composer and the CLI inline it themselves; this is
+// the fallback that keeps reference-blind API callers (and daemons predating
+// the metadata field, which read only the content) working.
+func TestCreateCommentSteersWithAttachments(t *testing.T) {
+	f := newSupplementFixture(t, "codex", "running", true)
+	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
+		agentMention("Supplement", f.agentID)+" original objective")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	referenced := steerMemberAttachment(t, f.issueID, testUserID, "referenced.png")
+	unreferenced := steerMemberAttachment(t, f.issueID, testUserID, "unreferenced.png")
+	content := agentMention("Supplement", f.agentID) + " see ![shot](/api/attachments/" + referenced + "/download)"
+	body := map[string]any{
+		"content":        content,
+		"attachment_ids": []string{referenced, unreferenced},
+		"steer_task_ids": []string{f.taskID},
+	}
+	var created CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(
+		newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body), "id", f.issueID),
+	).Want(http.StatusCreated).JSON(&created)
+	if len(created.Supplements) != 1 || created.Supplements[0].TaskID != f.taskID || created.Supplements[0].Status != "pending" {
+		t.Fatalf("receipts = %+v, want pending for the steered running turn", created.Supplements)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, f.issueID); n != 1 {
+		t.Fatalf("steering created %d runs, want the running turn only", n)
+	}
+
+	var claimed struct {
+		CommentID   string `json:"comment_id"`
+		Content     string `json:"content"`
+		Attachments []struct {
+			ID          string `json:"id"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			SizeBytes   int64  `json:"size_bytes"`
+		} `json:"attachments"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskSupplement, withURLParam(
+		newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", f.taskID)).Want(http.StatusOK).JSON(&claimed)
+	if claimed.CommentID != created.ID {
+		t.Fatalf("claim comment = %s, want %s", claimed.CommentID, created.ID)
+	}
+	if len(claimed.Attachments) != 2 {
+		t.Fatalf("claim attachments = %+v, want both", claimed.Attachments)
+	}
+	ids := map[string]string{}
+	for _, a := range claimed.Attachments {
+		ids[a.ID] = a.Filename
+	}
+	if ids[referenced] != "referenced.png" || ids[unreferenced] != "unreferenced.png" {
+		t.Fatalf("claim attachment ids = %v, want the posted pair", ids)
+	}
+	if got := strings.Count(claimed.Content, "/api/attachments/"+referenced+"/download"); got != 1 {
+		t.Fatalf("referenced attachment appears %d times in the claim content, want the composer's one reference", got)
+	}
+	if !strings.Contains(claimed.Content, "![](/api/attachments/"+unreferenced+"/download)") {
+		t.Fatalf("unreferenced attachment gained no inline reference: %q", claimed.Content)
+	}
+
+	// The receipt update re-broadcasts the whole comment; clients replace their
+	// cached copy with it, so it must keep the comment's attachments.
+	rec := newCommentEventRecorder()
+	testutil.Call(t, rec.h.AckTaskSupplement, withURLParams(
+		newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}),
+		"taskId", f.taskID, "commentId", created.ID)).Want(http.StatusOK)
+	if len(rec.events) != 1 || rec.events[0].Type != protocol.EventCommentUpdated {
+		t.Fatalf("ack events = %+v, want one comment:updated", rec.events)
+	}
+	broadcast := rec.events[0].Payload.(map[string]any)["comment"].(CommentResponse)
+	got := map[string]bool{}
+	for _, a := range broadcast.Attachments {
+		got[a.ID] = true
+	}
+	if len(broadcast.Attachments) != 2 || !got[referenced] || !got[unreferenced] {
+		t.Fatalf("comment:updated attachments = %+v, want the posted pair", broadcast.Attachments)
 	}
 }

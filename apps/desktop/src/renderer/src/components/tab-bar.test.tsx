@@ -238,13 +238,105 @@ describe("TabBar hover action buttons", () => {
     // In full screen on a secondary display, Electron fires an offset
     // pointermove right after pointerdown (electron/electron#55100), which
     // drops :hover before mouseup. :active survives it.
-    const { getAllByLabelText } = render(<TabBar />);
+    const { container, getAllByLabelText } = render(<TabBar />);
+    const actionClusters = container.querySelectorAll("[data-tab-actions]");
+    expect(actionClusters).toHaveLength(2);
+    for (const cluster of actionClusters) {
+      expect(cluster).toHaveClass(
+        "opacity-0",
+        "group-hover:opacity-100",
+        "group-active:opacity-100",
+      );
+    }
     for (const button of [
       ...getAllByLabelText("Pin tab"),
       ...getAllByLabelText("Close tab"),
     ]) {
-      expect(button).toHaveClass("opacity-0", "group-hover:opacity-100", "group-active:opacity-100");
+      expect(button).toHaveClass(
+        "pointer-events-none",
+        "group-hover:pointer-events-auto",
+        "group-active:pointer-events-auto",
+      );
     }
+  });
+
+  it("stages title clearance around action visibility and resyncs when Close mounts", () => {
+    state.byWorkspace.acme.tabs = [
+      { id: "tA", url: "/acme/issues", title: "Pinned Tab", pinned: true },
+      { id: "tB", url: "/acme/projects", title: "Active Tab", pinned: false },
+      { id: "tC", url: "/acme/agents", title: "Inactive Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tB";
+    const { getByLabelText, unmount } = render(<TabBar />);
+
+    const pinnedTab = getByLabelText("Pinned Tab (pinned)");
+    const activeTab = getByLabelText("Active Tab");
+    const inactiveTab = getByLabelText("Inactive Tab");
+
+    expect(pinnedTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-3",
+      "group-active:pr-3",
+      "motion-reduce:transition-none",
+    );
+    expect(activeTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-7",
+      "group-active:pr-7",
+      "motion-reduce:transition-none",
+    );
+    expect(inactiveTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-7",
+      "group-active:pr-7",
+      "motion-reduce:transition-none",
+    );
+
+    // Actions wait for title clearance on hover-in, exit before title restores,
+    // and paint no background-color gradient scrim over the title text.
+    for (const tab of [pinnedTab, activeTab, inactiveTab]) {
+      const actionCluster = tab.querySelector("[data-tab-actions]");
+      expect(actionCluster).toBeTruthy();
+      expect(actionCluster).toHaveClass(
+        "delay-0",
+        "group-hover:delay-75",
+        "group-active:delay-75",
+        "motion-reduce:transition-none",
+      );
+      expect(actionCluster).not.toHaveClass("bg-gradient-to-l");
+    }
+    unmount();
+
+    // Sole unpinned tab -> adding a second tab mounts Close and remounts both
+    // the title slot and action cluster together so pr-7/opacity stay in sync
+    // whether the tab is still hovered or mid-hover-out toward the New Tab button.
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tSolo";
+    const solo = render(<TabBar />);
+    const soloTabBefore = solo.getByLabelText("Solo Tab");
+    const soloSlotBefore = soloTabBefore.querySelector("[data-tab-title-slot]");
+    const soloActionsBefore = soloTabBefore.querySelector("[data-tab-actions]");
+    expect(soloSlotBefore).toHaveClass("group-hover:pr-3", "group-active:pr-3");
+
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+      { id: "tSecond", url: "/acme/projects", title: "Second Tab", pinned: false },
+    ];
+    solo.rerender(englishTabBar());
+    const soloTabAfter = solo.getByLabelText("Solo Tab");
+    const soloSlotAfter = soloTabAfter.querySelector("[data-tab-title-slot]");
+    const soloActionsAfter = soloTabAfter.querySelector("[data-tab-actions]");
+    expect(soloSlotAfter).toHaveClass("group-hover:pr-7", "group-active:pr-7");
+    expect(soloSlotAfter).not.toBe(soloSlotBefore);
+    expect(soloActionsAfter).not.toBe(soloActionsBefore);
   });
 
   it("keeps the full title visible on a pinned tab (no icon-only collapse)", () => {
@@ -389,7 +481,7 @@ describe("TabBar pill chrome", () => {
     expect(pillOf("Issues", getByLabelText)).toHaveClass(
       "bg-page-canvas",
       "ring-surface-border",
-      "shadow-[var(--surface-shadow)]",
+      "shadow-surface",
     );
   });
 
@@ -609,6 +701,45 @@ describe("TabBar overflow", () => {
   });
 });
 
+describe("TabBar reordering", () => {
+  it("lets a tab cross its neighbor and drop in the new position", async () => {
+    const { container, getByLabelText } = render(<TabBar />);
+    const tabStrip = container.querySelector("[data-tab-scroll-container]")!;
+    // jsdom has no layout. Give the strip and each tab's subtree the
+    // geometry of two adjacent tabs so dnd-kit's real collision logic runs.
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === tabStrip) return new DOMRect(0, 0, 300, 40);
+        const tab = this.closest("[data-tab-id]");
+        if (tab) {
+          const left = tab.getAttribute("data-tab-id") === "tA" ? 0 : 146;
+          return new DOMRect(left, 0, 140, 40);
+        }
+        return new DOMRect();
+      });
+
+    try {
+      fireEvent.pointerDown(getByLabelText("Issues"), {
+        button: 0,
+        pointerType: "mouse",
+        isPrimary: true,
+        clientX: 45,
+        clientY: 20,
+      });
+      fireEvent.pointerMove(document, { clientX: 55, clientY: 20 });
+      fireEvent.pointerMove(document, { clientX: 191, clientY: 20 });
+      fireEvent.pointerUp(document, { clientX: 191, clientY: 20 });
+
+      expect(state.moveTab).toHaveBeenCalledWith(0, 1);
+    } finally {
+      rectSpy.mockRestore();
+      // dnd-kit keeps its document-level click blocker for 50ms after a drop.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  });
+});
+
 describe("TabBar click activation", () => {
   // electron/electron#55100: in macOS native full screen on a secondary
   // display, a press near the top of the window is followed by one pointermove
@@ -771,6 +902,15 @@ describe("TabBar locale", () => {
       openWindow: "Открыть в новом окне",
       newTab: "Новая вкладка",
       pinned: "Issues (закреплено)",
+    },
+    "pt-BR": {
+      pin: "Fixar aba",
+      unpin: "Desafixar aba",
+      close: "Fechar aba",
+      closeOthers: "Fechar outras abas",
+      openWindow: "Abrir em nova janela",
+      newTab: "Nova aba",
+      pinned: "Issues (fixada)",
     },
   } as const satisfies Record<
     Exclude<SupportedLocale, "en">,

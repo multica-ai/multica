@@ -27,6 +27,9 @@ type Ticket struct {
 	Actor       Actor
 	ReadOnly    bool
 	ExpiresAt   time.Time
+	// IssuedAt lets the service refuse a ticket minted before a revocation
+	// (RevalidateRequest.NotBefore). Zero means now.
+	IssuedAt time.Time
 }
 
 type ticketPayload struct {
@@ -37,13 +40,20 @@ type ticketPayload struct {
 	N   string `json:"n"`
 	RO  bool   `json:"ro"`
 	Exp int64  `json:"exp"`
+	// Iat is in milliseconds, unlike Exp: a revocation and a ticket minted
+	// right after it often fall in the same second.
+	Iat int64 `json:"iat"`
 }
 
 // SignTicket returns `<base64url JSON payload>.<base64url HMAC-SHA256>`.
 func SignTicket(secret string, t Ticket) string {
+	issued := t.IssuedAt
+	if issued.IsZero() {
+		issued = time.Now()
+	}
 	raw, _ := json.Marshal(ticketPayload{
 		D: t.Document, W: t.WorkspaceID, T: t.Actor.Type, I: t.Actor.ID, N: t.Actor.Name,
-		RO: t.ReadOnly, Exp: t.ExpiresAt.Unix(),
+		RO: t.ReadOnly, Exp: t.ExpiresAt.Unix(), Iat: issued.UnixMilli(),
 	})
 	payload := base64.RawURLEncoding.EncodeToString(raw)
 	mac := hmac.New(sha256.New, []byte(secret))

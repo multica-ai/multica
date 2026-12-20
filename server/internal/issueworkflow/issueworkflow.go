@@ -87,10 +87,11 @@ func IsFixed(key string) bool {
 }
 
 // AcceptsHandoff reports whether entering the status can hand an issue off.
-// Parking, finishing and cancelling an issue never reassign it.
+// Finishing and cancelling an issue never reassign it. Parked statuses are
+// rejected against the workspace catalog in Validate.
 func AcceptsHandoff(key string) bool {
 	switch key {
-	case issuestatus.Backlog, issuestatus.Done, issuestatus.Cancelled:
+	case issuestatus.Done, issuestatus.Cancelled:
 		return false
 	}
 	return true
@@ -158,6 +159,10 @@ type Step struct {
 	Instructions  string  `json:"instructions"`
 	NextStatusKey string  `json:"next_status_key,omitempty"`
 	BackStatusKey string  `json:"back_status_key,omitempty"`
+	// RouteByInstructions leaves where the issue goes next to the handler,
+	// reading the step's instructions: the step names no next or send-back
+	// status, and nothing defaults to the next column (MUL-11131).
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Definition is a decoded workflow.
@@ -177,6 +182,12 @@ func (s Step) HandsOff() bool {
 	return false
 }
 
+// RoutesWork reports whether the step's handler runs and so picks where the
+// issue goes next: an agent, or a squad's leader.
+func (s Step) RoutesWork() bool {
+	return s.Handler.Type == HandlerAgent || s.Handler.Type == HandlerSquad
+}
+
 // storedStep is a step as the workflow row stores it; a step without a
 // handoff is just its status key.
 type storedStep struct {
@@ -185,6 +196,8 @@ type storedStep struct {
 	Instructions  string   `json:"instructions,omitempty"`
 	NextStatusKey string   `json:"next_status_key,omitempty"`
 	BackStatusKey string   `json:"back_status_key,omitempty"`
+	// RouteByInstructions is stored only with a handoff that runs an agent.
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Decode parses a stored workflow row.
@@ -209,11 +222,12 @@ func DecodeSteps(raw []byte) ([]Step, error) {
 	steps := make([]Step, len(stored))
 	for i, s := range stored {
 		steps[i] = Step{
-			StatusKey:     s.StatusKey,
-			Handler:       Handler{Type: HandlerNone},
-			Instructions:  s.Instructions,
-			NextStatusKey: s.NextStatusKey,
-			BackStatusKey: s.BackStatusKey,
+			StatusKey:           s.StatusKey,
+			Handler:             Handler{Type: HandlerNone},
+			Instructions:        s.Instructions,
+			NextStatusKey:       s.NextStatusKey,
+			BackStatusKey:       s.BackStatusKey,
+			RouteByInstructions: s.RouteByInstructions,
 		}
 		if s.Handler != nil && s.Handler.Type != "" {
 			steps[i].Handler = *s.Handler
@@ -240,6 +254,7 @@ func EncodeSteps(steps []Step) ([]byte, error) {
 			h := s.Handler
 			stored[i].Handler = &h
 			stored[i].Instructions = s.Instructions
+			stored[i].RouteByInstructions = s.RouteByInstructions
 		}
 	}
 	return json.Marshal(stored)
@@ -298,7 +313,8 @@ func (d Definition) HandsOffAnywhere() bool {
 }
 
 // NextStatus is where a step's handler moves the issue when done: the step's
-// own choice, or else the next status on the board that is not blocked.
+// own choice, or else the next status on the board that is not blocked. A
+// step that routes by its instructions names none.
 func (d Definition) NextStatus(key string) string {
 	return d.nextStatus(key, nil)
 }
@@ -315,6 +331,9 @@ func (d Definition) nextStatus(key string, effective func(string) string) string
 	}
 	if step.NextStatusKey != "" {
 		return step.NextStatusKey
+	}
+	if step.RouteByInstructions && step.RoutesWork() {
+		return ""
 	}
 	for i, s := range d.Steps {
 		if s.StatusKey != key {
@@ -416,10 +435,11 @@ func (d Definition) handlerlessSpan(key string, effective func(string) string) h
 
 // CatalogEntry is the slice of an issue_status row validation needs.
 type CatalogEntry struct {
-	Key      string
-	Name     string
-	Category string
-	Archived bool
+	Key        string
+	Name       string
+	Category   string
+	Archived   bool
+	ParksAgent bool
 }
 
 // Normalize trims free text and handoffs and puts the steps in board order.
@@ -444,6 +464,15 @@ func invalid(format string, args ...any) error {
 // catalog. The Default workflow keeps its reserved name. Handler ids are
 // checked by the caller, which owns the workspace lookups.
 func Validate(name, description string, steps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
+	return ValidateUpdate(name, description, steps, nil, isDefault, catalog)
+}
+
+// ValidateUpdate validates a workflow update against the status catalog while
+// keeping pre-existing unchanged handoffs on custom terminal statuses valid so
+// legacy workflows can still be renamed, edited on other steps, or have that
+// legacy handoff cleared. Adding or modifying any handoff on a parked or
+// terminal status is rejected.
+func ValidateUpdate(name, description string, steps, prevSteps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
 	if !isDefault {
 		if name == "" || utf8.RuneCountInString(name) > MaxNameRunes {
 			return invalid("name must be 1-%d characters", MaxNameRunes)
@@ -472,13 +501,25 @@ func Validate(name, description string, steps []Step, isDefault bool, catalog ma
 		}
 		seen[key] = true
 	}
+	prevByKey := make(map[string]Step, len(prevSteps))
+	for _, p := range prevSteps {
+		prevByKey[p.StatusKey] = NormalizeHandoff(p)
+	}
 	def := Definition{Steps: steps}
 	for _, s := range steps {
-		if err := ValidateHandoff(s, def); err != nil {
+		if err := validateHandoffStep(s, def, catalog, prevByKey); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func sameHandoff(a, b Step) bool {
+	return a.Handler == b.Handler &&
+		a.Instructions == b.Instructions &&
+		a.NextStatusKey == b.NextStatusKey &&
+		a.BackStatusKey == b.BackStatusKey &&
+		a.RouteByInstructions == b.RouteByInstructions
 }
 
 // NormalizeHandoff trims a handoff and drops fields its handler type does
@@ -503,12 +544,35 @@ func NormalizeHandoff(s Step) Step {
 	}
 	s.NextStatusKey = strings.TrimSpace(s.NextStatusKey)
 	s.BackStatusKey = strings.TrimSpace(s.BackStatusKey)
+	switch {
+	case !s.RoutesWork():
+		s.RouteByInstructions = false
+	case s.RouteByInstructions:
+		// The instructions say where the work goes; a next or send-back
+		// status beside them would be a second, conflicting answer.
+		s.NextStatusKey = ""
+		s.BackStatusKey = ""
+	}
 	return s
 }
 
-// ValidateHandoff checks one normalized handoff against its workflow.
-// Handler ids are checked by the caller, which owns the workspace lookups.
+// ValidateHandoff checks one normalized handoff against its workflow without
+// catalog context. Callers that hold the workspace status catalog should call
+// ValidateHandoffWithCatalog so parked and custom terminal statuses are
+// enforced consistently across all write endpoints.
 func ValidateHandoff(s Step, def Definition) error {
+	return validateHandoffStep(s, def, nil, nil)
+}
+
+// ValidateHandoffWithCatalog checks one normalized handoff against both its
+// workflow and the workspace status catalog. Clearing an existing handoff
+// (HandlerNone) is always allowed; setting a handoff on a parked or terminal
+// status is rejected.
+func ValidateHandoffWithCatalog(s Step, def Definition, catalog map[string]CatalogEntry) error {
+	return validateHandoffStep(s, def, catalog, nil)
+}
+
+func validateHandoffStep(s Step, def Definition, catalog map[string]CatalogEntry, prevByKey map[string]Step) error {
 	if !def.Has(s.StatusKey) {
 		return invalid("status %q is not part of this workflow", s.StatusKey)
 	}
@@ -523,8 +587,30 @@ func ValidateHandoff(s Step, def Definition) error {
 	default:
 		return invalid("unknown handler type %q", s.Handler.Type)
 	}
-	if s.HandsOff() && !AcceptsHandoff(s.StatusKey) {
-		return invalid("issues entering %q cannot be handed off", s.StatusKey)
+	if s.HandsOff() {
+		if !AcceptsHandoff(s.StatusKey) {
+			return invalid("issues entering %q cannot be handed off", s.StatusKey)
+		}
+		if catalog != nil {
+			entry, ok := catalog[s.StatusKey]
+			isCustomTerminal := ok && !issuestatus.IsBuiltIn(s.StatusKey) &&
+				(entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed)
+			if isCustomTerminal {
+				// Preserve legacy unchanged custom-terminal handoffs on whole-workflow
+				// updates so admins can still rename workflows or clear them, while
+				// blocking any newly added or modified handoff on a terminal status.
+				prev, existed := prevByKey[s.StatusKey]
+				if !(existed && prev.HandsOff() && sameHandoff(prev, s)) {
+					return invalid("issues entering %q cannot be handed off", s.StatusKey)
+				}
+			} else if ok && (entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed) {
+				return invalid("issues entering %q cannot be handed off", s.StatusKey)
+			}
+			parked := (ok && entry.ParksAgent) || (!ok && s.StatusKey == issuestatus.Backlog)
+			if parked {
+				return invalid("parked status %q cannot have a workflow handoff; enable auto-start for it first", s.StatusKey)
+			}
+		}
 	}
 	if utf8.RuneCountInString(s.Instructions) > MaxInstructionsRunes {
 		return invalid("instructions must be at most %d characters", MaxInstructionsRunes)
@@ -532,6 +618,13 @@ func ValidateHandoff(s Step, def Definition) error {
 	for _, ref := range []string{s.NextStatusKey, s.BackStatusKey} {
 		if ref != "" && (ref == s.StatusKey || !def.Has(ref)) {
 			return invalid("%q is not another status of this workflow", ref)
+		}
+	}
+	// A reference to a status the workflow does not list would send the
+	// agent somewhere it cannot go; the editor marks it for the author to fix.
+	for _, ref := range StepRefs(s.Instructions) {
+		if !def.Has(ref) {
+			return invalid("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref)
 		}
 	}
 	return nil
@@ -845,7 +938,7 @@ func Brief(in BriefInput) string {
 		} else {
 			fmt.Fprintf(&b, "You are handling the %q step of %s.\n", name(in.StatusKey), in.IssueIdentifier)
 		}
-		writeStepInstructions(&b, step)
+		writeStepInstructions(&b, in, step)
 	}
 	b.WriteString("\nStatuses in this workflow:\n")
 	for _, s := range in.Workflow.Steps {
@@ -890,8 +983,11 @@ func Brief(in BriefInput) string {
 		if !terminal {
 			next = in.Workflow.nextStatus(in.StatusKey, in.EffectiveStatus)
 		}
-		if next != "" {
+		switch {
+		case next != "":
 			fmt.Fprintf(&b, "Step done      → multica issue status %s %s%s\n", in.IssueIdentifier, next, handsOffTo(next))
+		case !terminal && step.RouteByInstructions && step.RoutesWork():
+			fmt.Fprintf(&b, "Step done      → multica issue status %s <status>. %s\n", in.IssueIdentifier, routeByInstructionsRule)
 		}
 	}
 	if step.BackStatusKey != "" {
@@ -950,8 +1046,8 @@ func writeTerminalIntro(b *strings.Builder, in BriefInput) {
 		in.IssueIdentifier, statusLabel(in.statusName(in.StatusKey), in.StatusKey))
 }
 
-func writeStepInstructions(b *strings.Builder, step Step) {
-	instructions := briefText(step.Instructions)
+func writeStepInstructions(b *strings.Builder, in BriefInput, step Step) {
+	instructions := briefText(in.resolveStepRefs(step.Instructions))
 	if instructions == "" {
 		return
 	}

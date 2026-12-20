@@ -43,7 +43,10 @@ type codexTurnHooks struct {
 	onAgentMessageChunk      func(text string) bool
 	onAgentMessage           func(text, phase string)
 	onFinalAnswer            func(text string)
+	onToolActivity           func(callID string, started bool)
+	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
+	onReconnect              func(reason string)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
@@ -62,7 +65,11 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.onAgentMessageChunk = h.onAgentMessageChunk
 	c.onAgentMessage = h.onAgentMessage
 	c.onFinalAnswer = h.onFinalAnswer
+	c.onToolActivity = h.onToolActivity
+	c.legacyTurnID = ""
+	c.sleep = h.sleep
 	c.onSemanticActivity = h.onSemanticActivity
+	c.onReconnect = h.onReconnect
 	c.onTurnDone = h.onTurnDone
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
@@ -70,7 +77,12 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
+	clear(c.openCommands)
+	c.turnUsedSubagents = false
 	c.turnCompleted = false
+	c.turnQuotaRefused = false
+	c.turnMayHaveModelWork = false
+	c.quotaRefusedBeforeWork.Store(false)
 	c.setActiveTurnID("")
 
 	c.turnErrorMu.Lock()
@@ -97,7 +109,11 @@ func (c *codexClient) detachTurnHooks() {
 	c.onAgentMessageChunk = nil
 	c.onAgentMessage = nil
 	c.onFinalAnswer = nil
+	c.onToolActivity = nil
+	c.legacyTurnID = ""
+	c.sleep = nil
 	c.onSemanticActivity = nil
+	c.onReconnect = nil
 	c.onTurnDone = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil
@@ -127,21 +143,22 @@ func (c *codexClient) turnUsage() TokenUsage {
 // A one-shot process inherits the task env directly and is reaped with its
 // turn.
 type codexProcess struct {
-	pooled        bool
-	fingerprint   string
-	threadID      string
-	cmd           *exec.Cmd
-	stdin         *codexSyncWriter
-	stdout        io.ReadCloser
-	stderrBuf     *stderrTail
-	client        *codexClient
-	stopProcess   context.CancelFunc
-	readerDone    chan struct{}
-	sessionDir    string
-	taskEnvFile   string
-	attempt       int
-	launchStarted time.Time
-	logger        *slog.Logger
+	pooled            bool
+	fingerprint       string
+	threadID          string
+	hookCheckReusable bool // valid only for this loaded thread and fingerprint
+	cmd               *exec.Cmd
+	stdin             *codexSyncWriter
+	stdout            io.ReadCloser
+	stderrBuf         *stderrTail
+	client            *codexClient
+	stopProcess       context.CancelFunc
+	readerDone        chan struct{}
+	sessionDir        string
+	taskEnvFile       string
+	attempt           int
+	launchStarted     time.Time
+	logger            *slog.Logger
 
 	closed           atomic.Bool
 	closeOnce        sync.Once
@@ -313,21 +330,10 @@ func (b *codexBackend) spawnCodexProcess(
 	childEnv := b.cfg.Env
 	if pooled {
 		var err error
-		sessionDir, err = os.MkdirTemp("", "multica-codex-warm-*")
+		sessionDir, taskEnvFile, childEnv, err = prepareWarmSessionDir("codex", b.cfg.Env)
 		if err != nil {
-			return nil, fmt.Errorf("create warm codex session dir: %w", err)
+			return nil, err
 		}
-		sessionTempDir := filepath.Join(sessionDir, "tmp")
-		if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, fmt.Errorf("create warm codex temp dir: %w", err)
-		}
-		taskEnvFile = filepath.Join(sessionDir, "task-env.json")
-		if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, fmt.Errorf("write warm codex task env overlay: %w", err)
-		}
-		childEnv = PreparePooledChildEnv(b.cfg.Env, taskEnvFile, sessionTempDir)
 	}
 	cleanupOnErr := func() {
 		if sessionDir != "" {
@@ -492,7 +498,10 @@ func (p *codexProcess) readStdout() {
 func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, codexArgs []string, opts ExecOptions) string {
 	var configFiles []string
 	if codexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"]); codexHome != "" {
-		configFiles = append(configFiles, filepath.Join(codexHome, "config.toml"))
+		configFiles = append(configFiles,
+			filepath.Join(codexHome, "config.toml"),
+			filepath.Join(codexHome, "hooks.json"),
+		)
 	}
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
 		Provider:      "codex",

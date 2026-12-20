@@ -6,6 +6,7 @@ import {runtimeModelsOptions} from "@multica/core/runtimes";
 import {findModelCapabilityEntry,thinkingLevelRequiredForProvider} from "../components/inspector/model-capability";
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
+  agentDescriptionLength,
   applyDraftModelChange,
   applyDraftRuntimeChange,
   type AgentDraft,
@@ -129,12 +130,12 @@ export function AgentConfigurationPanel({
             <div className={cn(!compact && "sm:flex sm:justify-end")}>
               <AvatarUploadControl
                 variant="agent"
-                value={draft.avatarUrl}
+                value={draft.avatarUrl ?? draft.defaultAvatarUrl ?? null}
                 name={draft.name}
                 size={compact ? 52 : 56}
                 onUploaded={(url) => set("avatarUrl", url)}
                 onEmojiSelected={(value) => set("avatarUrl", value)}
-                onClear={() => set("avatarUrl", null)}
+                onClear={draft.avatarUrl ? () => set("avatarUrl", null) : undefined}
               />
             </div>
           </DraftFieldRow>
@@ -160,14 +161,14 @@ export function AgentConfigurationPanel({
                 onChange={(event) => set("description", event.target.value)}
                 placeholder={t(($) => $.create_dialog.description_placeholder)}
                 rows={compact ? 3 : 4}
-                // The create API rejects >255 characters with a 400. Cap the
-                // input and show the counter so the limit is visible before
-                // submitting, matching the settings page.
-                maxLength={AGENT_DESCRIPTION_MAX_LENGTH}
+                // The create API rejects >255 code points with a 400. No
+                // maxLength (UTF-16 units, wrong for emoji): the counter shows
+                // the limit and Create stays disabled past it, matching the
+                // settings page.
                 className="resize-y"
               />
               <CharCounter
-                length={[...draft.description].length}
+                length={agentDescriptionLength(draft.description)}
                 max={AGENT_DESCRIPTION_MAX_LENGTH}
               />
             </div>
@@ -358,7 +359,7 @@ export function AgentConfigurationPanel({
             })}
           </div>
           {invocationMembers.state === "unavailable" ? (
-            <PaidFeatureNotice state="unavailable" className="px-5 pb-3" />
+            <PaidFeatureNotice state="unavailable" feature="agent_invocation_members" workspaceId={wsId} className="px-5 pb-3" />
           ) : null}
           {draft.permissionScope === "members" ? (
             <div className="max-h-48 overflow-y-auto p-2">

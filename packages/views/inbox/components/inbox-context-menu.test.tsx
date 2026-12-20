@@ -15,6 +15,8 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
     statuses: [],
     activeStatuses: [],
     categoryOf: (key: string) => key,
+    colorOf: () => null,
+    iconOf: () => null,
     labelOf: (key: string) => key,
     entryOf: () => undefined,
     inCategory: () => [],
@@ -156,6 +158,30 @@ describe("inbox row context menu", () => {
     fireEvent.click(await screen.findByText("Archive"));
 
     expect(onAction).toHaveBeenCalledWith("inbox-3");
+  });
+
+  it("offers mark as done & archive on rows the page accepts", async () => {
+    const onMarkDone = vi.fn();
+    const { row } = renderRow({
+      entry: item({ id: "inbox-5", issue_status: "in_review" }),
+      actions: { onMarkDone, canMarkDone: () => true },
+    });
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByText("Mark as done & archive"));
+
+    expect(onMarkDone).toHaveBeenCalledWith("inbox-5");
+  });
+
+  it("omits mark as done & archive when ineligible or in the archived view", async () => {
+    const { row } = renderRow({
+      entry: item({ archived: true }),
+      view: "archived",
+      actions: { onMarkDone: vi.fn(), canMarkDone: () => true },
+    });
+    fireEvent.contextMenu(row);
+    expect(await screen.findByText("Unarchive")).toBeInTheDocument();
+    expect(screen.queryByText("Mark as done & archive")).toBeNull();
   });
 
   it("offers unsubscribe & archive on rows the page accepts", async () => {

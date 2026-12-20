@@ -18,12 +18,28 @@ import (
 // hiddenProjects returns the private projects (MUL-8472) this request may not
 // see. A member request is bounded by the member; an agent request by the
 // run's originator and the agent's owner together (projectaccess.RunPrincipals).
+//
+// A request that keeps requestReads resolves it once; a failed lookup is not
+// kept.
 func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectaccess.Hidden, error) {
-	ctx := r.Context()
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
+	reads := requestReadsFrom(r.Context()).hidden()
+	if hidden, ok := reads.get(wsUUID); ok {
+		return hidden, nil
+	}
+	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	if err != nil {
+		return projectaccess.Hidden{}, err
+	}
+	reads.set(wsUUID, hidden)
+	return hidden, nil
+}
+
+func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+	ctx := r.Context()
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType == "agent" {
@@ -71,14 +87,20 @@ func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgt
 func (h *Handler) requestHiddenProjects(w http.ResponseWriter, r *http.Request, workspaceID string) (projectaccess.Hidden, bool) {
 	hidden, err := h.hiddenProjects(r, workspaceID)
 	if err != nil {
-		if writeQueryCancellation(w, r, err) {
-			return projectaccess.Hidden{}, false
-		}
-		slog.Warn("resolve project access failed", append(logger.RequestAttrs(r), "workspace_id", workspaceID, "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+		writeProjectAccessError(w, r, workspaceID, err)
 		return projectaccess.Hidden{}, false
 	}
 	return hidden, true
+}
+
+// writeProjectAccessError answers a failed project access lookup: nothing for
+// a request the client already cancelled, otherwise a logged 500.
+func writeProjectAccessError(w http.ResponseWriter, r *http.Request, workspaceID string, err error) {
+	if writeQueryCancellation(w, r, err) {
+		return
+	}
+	slog.Warn("resolve project access failed", append(logger.RequestAttrs(r), "workspace_id", workspaceID, "error", err)...)
+	writeError(w, http.StatusInternalServerError, "failed to resolve project access")
 }
 
 // requireProjectVisible writes status with notFoundMsg when projectID is a

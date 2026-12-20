@@ -39,11 +39,23 @@ export const PEEKED_ROW_CLASS =
  */
 export type IssuePeekColumns = readonly (readonly string[])[];
 
+/** Where on screen a peek was asked for, in viewport pixels. */
+export type IssuePeekOrigin = Pick<DOMRect, "left" | "top" | "width" | "height">;
+
+export interface IssuePeekOpenOptions {
+  /**
+   * The element the peek grows out of (an issue mention's hover card, the
+   * mention itself). Only an opening peek uses it; one already open swaps its
+   * content in place.
+   */
+  origin?: IssuePeekOrigin;
+}
+
 export interface IssuePeekActions {
   /** Open the peek on `issueId`, replacing whatever is peeked. */
-  open: (issueId: string) => void;
+  open: (issueId: string, options?: IssuePeekOpenOptions) => void;
   /** Open on `issueId`, or close when it is already the peeked issue. */
-  toggle: (issueId: string) => void;
+  toggle: (issueId: string, options?: IssuePeekOpenOptions) => void;
   close: () => void;
   /**
    * The view's current order, used to step with J / K (within a column) and
@@ -126,6 +138,7 @@ export function resolveIssueClick(
 export const IssuePeekActionsContext = createContext<IssuePeekActions | null>(null);
 export const IssuePeekIdContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
+export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
 
 /** `null` outside a surface that hosts a peek (e.g. a board inside a dialog). */
 export function useIssuePeekActions() {
@@ -141,12 +154,13 @@ export function useIsIssuePeeked(issueId: string) {
   return useContext(IssuePeekIdContext) === issueId;
 }
 
-export function useIssuePeekOpen() {
-  return useContext(IssuePeekIdContext) !== null;
-}
-
 export function useIssuePeekPosition() {
   return useContext(IssuePeekPositionContext);
+}
+
+/** The current view's published order (see `publishColumns`). */
+export function useIssuePeekColumns() {
+  return useContext(IssuePeekColumnsContext);
 }
 
 type PeekIssue = Pick<Issue, "id" | "identifier">;
