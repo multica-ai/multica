@@ -319,5 +319,32 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "commit_changes": {
+    "repositories": "{{total}} 件のリポジトリ",
+    "new_repository": "新規リポジトリ",
+    "no_baseline": "実行開始後に検出されたリポジトリです。開始時の状態がないため比較できません。",
+    "scan_failed": "一部のリポジトリを確認できませんでした。",
+    "branch_changed": "Git ブランチが切り替わったか、分離状態の HEAD が別のコミットに移動しました。差分には以前の変更が含まれる場合があります。",
+    "repository_missing": "リポジトリを利用できません",
+    "heading": "この実行のファイル変更",
+    "files": "変更されたファイル",
+    "incomplete": "記録の上限により、一部の変更は省略されています。",
+    "unavailable": "このファイルの差分を完全に記録できませんでした。リポジトリで確認してください。",
+    "no_text": "表示できるテキスト差分はありません。",
+    "loading": "ファイルの変更を読み込み中…",
+    "retry": "変更を再読み込み",
+    "empty": "この実行には利用できるファイル変更記録がありません。古い実行や送信の失敗により、記録がない場合があります。",
+    "worktree": "作業ツリー：実行の前後",
+    "commits": "コミット範囲",
+    "draft": "保存した下書き",
+    "recorded_files_other": "{{count}} ファイル",
+    "incomplete_record": "記録が不完全",
+    "repositories_omitted": "記録対象は先頭の 8 件のリポジトリです。それ以外の変更は表示されない場合があります。",
+    "worktree_unavailable": "作業ツリーの変更を記録できませんでした。",
+    "commits_unavailable": "コミット範囲の差分を記録できませんでした。",
+    "draft_unavailable": "保存した下書きの差分を記録できませんでした。",
+    "worktree_unchanged": "実行前後の作業ツリーに差分はありません。",
+    "comparison_unchanged": "この比較範囲にファイルの変更はありません。"
   }
 }

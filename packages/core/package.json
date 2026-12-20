@@ -94,6 +94,7 @@
     "./notification-preferences/auto-archive-presets": "./notification-preferences/auto-archive-presets.ts",
     "./chat": "./chat/index.ts",
     "./chat/queries": "./chat/queries.ts",
+    "./chat/commit-diff": "./chat/commit-diff.ts",
     "./chat/mutations": "./chat/mutations.ts",
     "./chat/pending": "./chat/pending.ts",
     "./chat/session-list": "./chat/session-list.ts",

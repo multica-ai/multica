@@ -324,5 +324,33 @@
     },
     "queue_label": "Retomada: {{title}}",
     "queue_fallback": "Retomada"
+  },
+  "commit_changes": {
+    "repositories": "{{total}} repositórios",
+    "new_repository": "Novo repositório",
+    "no_baseline": "Este repositório foi detectado após o início da execução. Não há estado inicial para comparar.",
+    "scan_failed": "Não foi possível verificar todos os repositórios.",
+    "branch_changed": "A branch mudou ou o HEAD destacado avançou para outro commit. A comparação pode incluir alterações anteriores.",
+    "repository_missing": "Repositório indisponível",
+    "heading": "Alterações da execução",
+    "files": "Arquivos alterados",
+    "incomplete": "Algumas alterações foram omitidas devido aos limites de registro.",
+    "unavailable": "Não foi possível registrar toda a diferença. Confira o arquivo no repositório.",
+    "no_text": "Nenhuma diferença de texto disponível.",
+    "loading": "Carregando alterações...",
+    "retry": "Tentar carregar alterações novamente",
+    "empty": "Nenhum registro de alterações disponível para esta execução.",
+    "worktree": "Árvore de trabalho, do início ao fim",
+    "commits": "Commits",
+    "draft": "Rascunho salvo",
+    "recorded_files_one": "{{count}} arquivo",
+    "recorded_files_other": "{{count}} arquivos",
+    "incomplete_record": "Registro incompleto",
+    "repositories_omitted": "Somente os primeiros 8 repositórios são registrados. Alterações em outros repositórios podem não aparecer.",
+    "worktree_unavailable": "Não foi possível registrar as alterações na árvore de trabalho.",
+    "commits_unavailable": "Não foi possível registrar as alterações nos commits.",
+    "draft_unavailable": "Não foi possível registrar as alterações no rascunho.",
+    "worktree_unchanged": "Nenhuma alteração líquida na árvore de trabalho.",
+    "comparison_unchanged": "Nenhum arquivo alterado nesta comparação."
   }
 }
