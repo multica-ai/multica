@@ -906,8 +906,10 @@ function replayableSubscriptions(ws: WSClient) {
   };
 }
 
+// task:dispatch stays a run-count trigger: quick-create and autopilot run_only
+// enqueue without broadcasting task:queued, so the claim is the first event
+// that tells this client a new task exists.
 const NON_RUN_COUNT_TASK_EVENTS = new Set([
-  "task:dispatch",
   "task:running",
   "task:waiting_local_directory",
   "task:coalesced",
@@ -1485,7 +1487,8 @@ export function useRealtimeSync(
           // GetWorkspaceAgentActivity30d filters on `completed_at IS NOT NULL`,
           // so only terminal transitions shift it. GetWorkspaceAgentRunCounts
           // counts tasks created in the trailing 30d, so it shifts on
-          // task:queued (plus terminal fallback if queued was missed).
+          // task:queued, or task:dispatch for paths that never send queued
+          // (plus terminal fallback if both were missed).
           const aggregateFilters: QueryFilters[] = [];
           if (!NON_ACTIVITY_TASK_EVENTS.has(msg.type)) {
             aggregateFilters.push({ queryKey: agentActivityKeys.last30d(wsId) });
