@@ -44,7 +44,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"issues/{id}":                      func(f *privateRouteFixture, _ string) string { return f.issue() },
 	"comments/{commentId}":             func(f *privateRouteFixture, _ string) string { return f.comment() },
 	"supplements/{commentId}":          func(f *privateRouteFixture, _ string) string { return f.supplement() },
-	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment() },
+	"attachments/{id}":                 func(f *privateRouteFixture, _ string) string { return f.attachment(f.issue()) },
 	"wakeups/{wakeupID}":               func(f *privateRouteFixture, _ string) string { return f.issueWakeup() },
 	"environments/{environmentId}":     func(f *privateRouteFixture, _ string) string { return f.environment() },
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
@@ -166,6 +166,16 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"DELETE /api/docs/attachments/{id}": {params: map[string]privateRouteResolver{
+		"attachments/{id}": func(f *privateRouteFixture, caller string) string {
+			// Probe the private issue as usual. Only an unbound upload can
+			// serve as the positive control for discarding a draft.
+			if caller == f.shared.insiderID {
+				return f.attachment("")
+			}
+			return f.attachment(f.issue())
+		},
+	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
@@ -243,11 +253,10 @@ func (f *privateRouteFixture) supplement() string {
 	})
 }
 
-// attachment is a file on the private issue, stored in the test's own upload
-// directory: the member's download reads it and the member's delete removes
-// only it.
-func (f *privateRouteFixture) attachment() string {
-	return f.once("attachment", func() string {
+// attachment stores a private issue file or an unbound draft in the test's
+// own upload directory so the member can download or delete it.
+func (f *privateRouteFixture) attachment(issueID string) string {
+	return f.once("attachment:"+issueID, func() string {
 		const body = "probe"
 		key := "workspaces/" + f.fx.WorkspaceID + "/" + uuid.NewString() + ".txt"
 		path := filepath.Join(f.shared.uploadDir, filepath.FromSlash(key))
@@ -257,11 +266,15 @@ func (f *privateRouteFixture) attachment() string {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			f.t.Fatal(err)
 		}
-		return f.fx.Insert(f.t, "attachment", dbfx.Cols{
-			"workspace_id": f.fx.WorkspaceID, "issue_id": f.issue(), "uploader_type": "member",
+		cols := dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID, "uploader_type": "member",
 			"uploader_id": f.shared.insiderID, "filename": "probe.txt", "url": "/uploads/" + key,
 			"content_type": "text/plain", "size_bytes": len(body),
-		})
+		}
+		if issueID != "" {
+			cols["issue_id"] = issueID
+		}
+		return f.fx.Insert(f.t, "attachment", cols)
 	})
 }
 
