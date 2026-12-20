@@ -1600,6 +1600,16 @@ export function useRealtimeSync(
           projectChanged: payload.project_changed,
           parentChanged: payload.parent_changed,
           prevParentIssueId: payload.prev_parent_issue_id,
+          titleChanged: payload.title_changed,
+          priorityChanged: payload.priority_changed,
+          startDateChanged: payload.start_date_changed,
+          dueDateChanged: payload.due_date_changed,
+          // Known only when the server sent both ends of the mark.
+          duplicateMarkChanged:
+            payload.duplicate_of_issue_id === undefined ||
+            payload.prev_duplicate_of_issue_id === undefined
+              ? undefined
+              : payload.duplicate_of_issue_id !== payload.prev_duplicate_of_issue_id,
         });
         onIssueDuplicateMarkChanged(
           qc,

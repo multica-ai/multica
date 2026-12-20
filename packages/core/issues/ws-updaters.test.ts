@@ -787,6 +787,49 @@ describe("project progress invalidation", () => {
     expect(qc.getQueryState(projectKeys.progress(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
   });
 
+  it("refreshes the feed on a title change this tab already wrote optimistically", async () => {
+    // The local mutation already put the new title in the cache.
+    const projectIssue: Issue = { ...baseIssue, project_id: PROJECT_ID, title: "Renamed", revision: 1 };
+    const feedKey = [...projectKeys.activity(WS_ID, PROJECT_ID), 30];
+    qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
+    qc.setQueryData(feedKey, { pages: [], pageParams: [] });
+
+    onIssueUpdated(
+      qc,
+      WS_ID,
+      { ...projectIssue, revision: 2 },
+      { assigneeChanged: false, statusChanged: false, projectChanged: false, titleChanged: true },
+    );
+    await flushCoalescedRefresh(qc, WS_ID);
+
+    expectInvalidated(qc, feedKey);
+  });
+
+  it("leaves the feed alone for an autosave of an uncached issue when every flag is false", async () => {
+    const feedKey = [...projectKeys.activity(WS_ID, PROJECT_ID), 30];
+    qc.setQueryData(feedKey, { pages: [], pageParams: [] });
+
+    onIssueUpdated(
+      qc,
+      WS_ID,
+      { ...baseIssue, project_id: PROJECT_ID, description: "Autosaved body", revision: 2 },
+      {
+        assigneeChanged: false,
+        statusChanged: false,
+        projectChanged: false,
+        titleChanged: false,
+        priorityChanged: false,
+        startDateChanged: false,
+        dueDateChanged: false,
+        duplicateMarkChanged: false,
+      },
+    );
+    await flushCoalescedRefresh(qc, WS_ID);
+
+    expect(qc.getQueryState(feedKey)?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
+  });
+
   it("refreshes every project when a move's source project is no longer in the cache", async () => {
     // The detail refetch already landed the post-move snapshot at this revision.
     const moved: Issue = { ...baseIssue, project_id: null, revision: 2 };

@@ -520,10 +520,6 @@ function projectDetailFilter(
   };
 }
 
-/** Issue fields a project's activity feed records (server
- *  `projectActivityActions`); status and assignee are handled separately. */
-const PROJECT_FEED_FIELDS = ["title", "priority", "start_date", "due_date", "duplicate_of"] as const;
-
 function sameIssueField(field: keyof Issue, a: unknown, b: unknown): boolean {
   if (field === "duplicate_of") {
     return ((a as Issue["duplicate_of"])?.id ?? null) === ((b as Issue["duplicate_of"])?.id ?? null);
@@ -630,6 +626,12 @@ export function onIssueUpdated(
     projectChanged?: boolean;
     parentChanged?: boolean;
     prevParentIssueId?: string | null;
+    // Fields the project activity feed records.
+    titleChanged?: boolean;
+    priorityChanged?: boolean;
+    startDateChanged?: boolean;
+    dueDateChanged?: boolean;
+    duplicateMarkChanged?: boolean;
   } = {},
 ) {
   // Look up the OLD parent + cached entity before mutating cache state, so we
@@ -713,7 +715,14 @@ export function onIssueUpdated(
     assignee:
       aggregateFieldChanged("assignee_id", meta.assigneeChanged) ||
       aggregateFieldChanged("assignee_type", meta.assigneeChanged),
-    feed: PROJECT_FEED_FIELDS.some((field) => aggregateFieldChanged(field)),
+    // The changes a project's activity feed records (server
+    // projectActivityActions) besides status and assignee.
+    feed:
+      aggregateFieldChanged("title", meta.titleChanged) ||
+      aggregateFieldChanged("priority", meta.priorityChanged) ||
+      aggregateFieldChanged("start_date", meta.startDateChanged) ||
+      aggregateFieldChanged("due_date", meta.dueDateChanged) ||
+      aggregateFieldChanged("duplicate_of", meta.duplicateMarkChanged),
   };
 
   // The coordinator applies the same rules table the local mutations use:
