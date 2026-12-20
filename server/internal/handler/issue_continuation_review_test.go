@@ -245,18 +245,18 @@ func installMirrorWriteFailure(t *testing.T, ctx context.Context, workspaceID st
 	fn := fmt.Sprintf("reviewwatch_fail_mirror_%d", n)
 	trg := fmt.Sprintf("reviewwatch_fail_mirror_trg_%d", n)
 	drop := func() {
-		testPool.Exec(ctx, `DROP TRIGGER IF EXISTS `+trg+` ON issue_wakeup`)
-		testPool.Exec(ctx, `DROP FUNCTION IF EXISTS `+fn)
+		if err := testutil.ExecDDL(ctx, testPool,
+			`DROP TRIGGER IF EXISTS `+trg+` ON issue_wakeup; DROP FUNCTION IF EXISTS `+fn); err != nil {
+			t.Errorf("drop mirror fault: %v", err)
+		}
 	}
-	if _, err := testPool.Exec(ctx, `CREATE OR REPLACE FUNCTION `+fn+` () RETURNS trigger AS $f$
+	if err := testutil.ExecDDL(ctx, testPool, `CREATE FUNCTION `+fn+` () RETURNS trigger AS $f$
 		BEGIN RAISE EXCEPTION 'injected mirror write failure'; END
-		$f$ LANGUAGE plpgsql`); err != nil {
-		t.Fatalf("create fault function: %v", err)
-	}
-	if _, err := testPool.Exec(ctx, `CREATE TRIGGER `+trg+` BEFORE INSERT OR UPDATE ON issue_wakeup
+		$f$ LANGUAGE plpgsql;
+		CREATE TRIGGER `+trg+` BEFORE INSERT OR UPDATE ON issue_wakeup
 		FOR EACH ROW WHEN (NEW.review_watch = 'mirror' AND NEW.workspace_id = '`+workspaceID+`'::uuid)
 		EXECUTE FUNCTION `+fn+`()`); err != nil {
-		t.Fatalf("create fault trigger: %v", err)
+		t.Fatalf("install mirror fault: %v", err)
 	}
 	t.Cleanup(drop)
 	return drop
