@@ -232,15 +232,16 @@ describe("AppearanceTab", () => {
     expect(screen.getByRole("combobox", { name: "Code font" })).toHaveTextContent("Geist Mono");
   });
 
-  it("picks the density and contrast, and has no accent colour of its own", async () => {
+  it("picks the page width, density and contrast, and has no accent colour of its own", async () => {
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });
     expect(screen.queryByRole("radiogroup", { name: "Accent color" })).not.toBeInTheDocument();
 
+    await user.click(within(group("Page width")).getByRole("button", { name: "Wide" }));
     await user.click(within(group("Density")).getByRole("button", { name: "Compact" }));
     await user.click(screen.getByRole("switch", { name: "Increase contrast" }));
 
-    expect(state()).toMatchObject({ density: "compact", highContrast: true });
+    expect(state()).toMatchObject({ contentWidth: "wide", density: "compact", highContrast: true });
   });
 
   it("imports a theme file after confirmation, and removes it again", async () => {

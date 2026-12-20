@@ -383,7 +383,7 @@ describe("buildBuiltinCommandItems", () => {
     ]);
   });
 
-  it("merges matching quick actions, skills, and /note for a nonempty query", () => {
+  it("keeps / strictly to quick actions and built-in commands (skills moved to $)", () => {
     expect(buildBuiltinCommandItems(
       "no",
       [
@@ -393,35 +393,18 @@ describe("buildBuiltinCommandItems", () => {
       [{ id: "skill-1", name: "note-deploy", description: "Ship changes" }],
     )).toEqual([
       { id: "quick-action:qa-1", label: "notify", description: "Notify the team" },
-      { id: "skill:skill-1", label: "note-deploy", description: "Ship changes" },
       BUILTIN_COMMANDS[0],
     ]);
   });
 
-  it("ranks Issue skills by name and description within the shared item cap", () => {
-    const skills = [
-      ...Array.from({ length: 25 }, (_, index) => ({
-        id: `description-${index}`,
-        name: `skill-${index}`,
-        description: "Build a throwaway prototype",
-      })),
-      { id: "named", name: "wayfinder", description: "" },
-    ];
-    const result = buildBuiltinCommandItems("wa", [], skills);
-
-    expect(result).toHaveLength(20);
-    expect(result[0]?.id).toBe("skill:named");
-    expect(result.every((item) => item.id.startsWith("skill:"))).toBe(true);
-  });
-
-  it.each(["n", "no"])("reserves /note for query %j with 25 matching skills", (query) => {
-    const skills = Array.from({ length: 25 }, (_, index) => ({
-      id: `skill-${index}`,
-      name: `skill-${index}`,
-      description: "note",
+  it("reserves /note when quick actions exceed the shared item cap", () => {
+    const actions = Array.from({ length: 25 }, (_, index) => ({
+      id: `qa-${index}`,
+      name: `notify-${index}`,
+      description: "Send update",
     }));
 
-    const result = buildBuiltinCommandItems(query, [], skills);
+    const result = buildBuiltinCommandItems("no", actions);
     expect(result).toHaveLength(20);
     expect(result.at(-1)?.id).toBe("note");
   });

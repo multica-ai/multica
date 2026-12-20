@@ -35,6 +35,7 @@ import {
   useWindowChrome,
 } from "@/hooks/use-window-chrome";
 import { browsingHistoryKeyForUrl } from "@/stores/tab-store";
+import { useUpdatePromptSafe } from "./update-notification";
 
 export { TRAFFIC_LIGHT_CLEARANCE, WINDOW_TOOLBAR_CLEARANCE };
 const LONG_PRESS_DURATION_MS = 500;
@@ -178,6 +179,7 @@ export function WindowToolbar() {
   const { t } = useT("layout");
   const shell = useAppShell();
   const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
+  const { isDeferred: hasDeferredUpdate } = useUpdatePromptSafe();
   const {
     canGoBack,
     canGoForward,
@@ -358,19 +360,28 @@ export function WindowToolbar() {
             <span className="text-muted-foreground">{t(($) => $.window.hold_for_history)}</span>
           </TooltipContent>
         </Tooltip>
-        <SidebarTrigger
-          className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-          onClick={
-            shell
-              ? (event) => {
-                  event.preventDefault();
-                  shell.toggleNav();
-                }
-              : undefined
-          }
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        />
+        <span className="relative inline-flex">
+          <SidebarTrigger
+            className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          />
+          {hasDeferredUpdate && (
+            <span
+              aria-hidden="true"
+              data-slot="compact-update-ready-dot"
+              className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-success ring-2 ring-app-shell md:hidden"
+            />
+          )}
+        </span>
       </div>
 
       <DropdownMenu

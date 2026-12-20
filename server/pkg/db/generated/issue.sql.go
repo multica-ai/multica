@@ -224,10 +224,17 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, properties, last_activity_at, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, COALESCE($17::jsonb, '{}'::jsonb), now(), COALESCE($18::uuid, gen_random_uuid())
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueParams struct {
@@ -251,6 +258,14 @@ type CreateIssueParams struct {
 	ID            pgtype.UUID `json:"id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+// has no foreign key to lean on either (MUL-11572): the statement also takes
+// the FOR KEY SHARE lock on the project that the key used to take, after the
+// workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
+// The same goes for a parent (MUL-11573): an issue delete holds its issue FOR
+// UPDATE while it detaches the children, so a sub-issue created under a parent
+// that is being deleted waits for the delete and then is not created rather
+// than pointing at a deleted parent.
 func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssue,
 		arg.WorkspaceID,
@@ -316,10 +331,17 @@ INSERT INTO issue (
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     $16, $17, $18, COALESCE($19::jsonb, '{}'::jsonb), now(), COALESCE($20::uuid, gen_random_uuid()), $21
-) RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
 `
 
 type CreateIssueWithOriginParams struct {
@@ -346,6 +368,8 @@ type CreateIssueWithOriginParams struct {
 	RequesterUserID pgtype.UUID `json:"requester_user_id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete) and locks the
+// project and the parent as CreateIssue does.
 func (q *Queries) CreateIssueWithOrigin(ctx context.Context, arg CreateIssueWithOriginParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, createIssueWithOrigin,
 		arg.WorkspaceID,
@@ -412,17 +436,14 @@ const deleteIssue = `-- name: DeleteIssue :exec
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
 ),
-cleared_wakeup_receipts AS (
- DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target))
-),
-cleared_wakeups AS (
- DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
-),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),
-cleared_child_events AS (
- DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target) OR child_id IN (SELECT target.id FROM target)
+cleared_child_events_as_parent AS (
+ DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target)
+),
+cleared_child_events_as_child AS (
+ DELETE FROM issue_child_event WHERE child_id IN (SELECT target.id FROM target)
 ),
 cleared_task_supplements AS (
  DELETE FROM task_supplement WHERE issue_id IN (SELECT target.id FROM target)
@@ -477,6 +498,11 @@ type DeleteIssueParams struct {
 // but a future loader bypass or a new caller skipping the loader would be
 // silently catastrophic without this guard. See incident #1661.
 //
+// Rows that name the issue through a legacy foreign key are not left to it:
+// the caller deletes the issue's tasks and runs DeleteIssueDependents first,
+// in the same transaction (deleteIssueRows). That also clears the issue's
+// wakeups.
+//
 // issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 // are not cascaded away. Sweep them here so they go atomically with the issue.
 // The mirrored PR rows themselves belong to the connection, not the issue, so
@@ -487,10 +513,112 @@ type DeleteIssueParams struct {
 // when a caller passes a foreign issue_id with its own workspace_id (the issue
 // itself is correctly untouched, but the links are already gone) — the exact
 // cross-tenant leak the #1661 guard above exists to prevent.
-// task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
-// so their receipts are swept here by the issue_id copied onto each row.
+// The deletes below run while the caller holds the workspace's issue-blocker
+// graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
+// child events are cleared in two CTEs: an OR of the two subqueries cannot use
+// either index and scans the whole table.
+// task_context_receipt has no FK. The caller deletes the issue's tasks before
+// this, through DeleteTaskBatch, which sweeps their receipts by task_id; this
+// arm takes the rest by the issue_id copied onto each row.
 func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error {
 	_, err := q.db.Exec(ctx, deleteIssue, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const deleteIssueDependents = `-- name: DeleteIssueDependents :exec
+WITH target AS (
+    SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+cleared_wakeup_receipts AS (
+    DELETE FROM issue_wakeup_receipt
+    WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
+),
+cleared_wakeups AS (
+    DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
+),
+target_comments AS MATERIALIZED (
+    SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
+),
+deleted_comment_reactions AS (
+    DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_comment_attachments AS (
+    DELETE FROM attachment
+    WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+      AND attachment.issue_id IS DISTINCT FROM $1
+),
+detached_trigger_comments AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL
+    WHERE trigger_comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_attachments AS (
+    DELETE FROM attachment WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_activity AS (
+    DELETE FROM activity_log WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_inbox AS (
+    DELETE FROM inbox_item WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependencies AS (
+    DELETE FROM issue_dependency WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependents AS (
+    DELETE FROM issue_dependency
+    WHERE depends_on_issue_id IN (SELECT target.id FROM target)
+      AND issue_dependency.issue_id <> $1
+),
+deleted_pull_request_links AS (
+    DELETE FROM issue_pull_request WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_reactions AS (
+    DELETE FROM issue_reaction WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_subscribers AS (
+    DELETE FROM issue_subscriber WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_labels AS (
+    DELETE FROM issue_to_label WHERE issue_id IN (SELECT target.id FROM target)
+),
+detached_autopilot_runs AS (
+    UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+)
+DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments)
+`
+
+type DeleteIssueDependentsParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Does what the legacy foreign keys to the issue do when it is deleted
+// (MUL-11573), so the delete no longer depends on them: every row that names
+// the issue is deleted, except autopilot runs, which keep their history with
+// issue_id cleared. The issue's comments go with what hangs off them: their
+// reactions and attachments, and the trigger_comment_id of any task they
+// triggered. The issue's tasks are not here; the caller deletes them first, a
+// bounded page at a time (deleteOwnerTasks), because one issue can own more
+// task transcript than a single statement should delete.
+//
+// The caller holds the issue FOR UPDATE (LockIssueForDelete). Every writer of
+// these rows takes FOR KEY SHARE on the issue (or on the comment, for comment
+// reactions and attachments) in the writing statement or an earlier one of
+// its transaction, so a write that got in first has committed before this
+// statement reads and one that waits finds the issue gone and writes nothing.
+//
+// Same workspace-checked target as DeleteIssue. Every arm is an index lookup
+// on the child's issue or comment key: this runs once per deleted issue while
+// the workspace's issue-blocker graph lock is held (MUL-11359).
+//
+// The issue's wakeups go in this statement too. Deleting comments,
+// attachments, reactions and labels fires the wakeup capture triggers; they
+// are AFTER triggers, so they run once the whole statement is done, find no
+// wakeup left and record nothing for an issue that is going away.
+// A comment attachment normally carries the issue id too and goes with the
+// issue's attachments below; this arm takes the ones that do not.
+// Two arms, one per index: an OR of the two columns would scan the table.
+func (q *Queries) DeleteIssueDependents(ctx context.Context, arg DeleteIssueDependentsParams) error {
+	_, err := q.db.Exec(ctx, deleteIssueDependents, arg.ID, arg.WorkspaceID)
 	return err
 }
 
@@ -850,6 +978,99 @@ func (q *Queries) GetIssueByNumber(ctx context.Context, arg GetIssueByNumberPara
 	return i, err
 }
 
+const getIssueByNumberWithoutDescription = `-- name: GetIssueByNumberWithoutDescription :one
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE workspace_id = $1 AND number = $2
+`
+
+type GetIssueByNumberWithoutDescriptionParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Number      int32       `json:"number"`
+}
+
+type GetIssueByNumberWithoutDescriptionRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	Title               string             `json:"title"`
+	Description         pgtype.Text        `json:"description"`
+	Status              string             `json:"status"`
+	Priority            string             `json:"priority"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	CreatorType         string             `json:"creator_type"`
+	CreatorID           pgtype.UUID        `json:"creator_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	AcceptanceCriteria  []byte             `json:"acceptance_criteria"`
+	ContextRefs         []byte             `json:"context_refs"`
+	Position            float64            `json:"position"`
+	DueDate             pgtype.Date        `json:"due_date"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	Number              int32              `json:"number"`
+	ProjectID           pgtype.UUID        `json:"project_id"`
+	OriginType          pgtype.Text        `json:"origin_type"`
+	OriginID            pgtype.UUID        `json:"origin_id"`
+	FirstExecutedAt     pgtype.Timestamptz `json:"first_executed_at"`
+	StartDate           pgtype.Date        `json:"start_date"`
+	Metadata            []byte             `json:"metadata"`
+	Stage               pgtype.Int4        `json:"stage"`
+	Properties          []byte             `json:"properties"`
+	Revision            int64              `json:"revision"`
+	LastActivityAt      pgtype.Timestamptz `json:"last_activity_at"`
+	TriageState         pgtype.Text        `json:"triage_state"`
+	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
+	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
+	DescriptionRevision int64              `json:"description_revision"`
+}
+
+// GetIssueByNumber with the description column replaced by NULL (see
+// GetIssueInWorkspaceWithoutDescription).
+func (q *Queries) GetIssueByNumberWithoutDescription(ctx context.Context, arg GetIssueByNumberWithoutDescriptionParams) (GetIssueByNumberWithoutDescriptionRow, error) {
+	row := q.db.QueryRow(ctx, getIssueByNumberWithoutDescription, arg.WorkspaceID, arg.Number)
+	var i GetIssueByNumberWithoutDescriptionRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const getIssueByOrigin = `-- name: GetIssueByOrigin :one
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE workspace_id = $1
@@ -941,6 +1162,100 @@ type GetIssueInWorkspaceParams struct {
 func (q *Queries) GetIssueInWorkspace(ctx context.Context, arg GetIssueInWorkspaceParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, getIssueInWorkspace, arg.ID, arg.WorkspaceID)
 	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
+const getIssueInWorkspaceWithoutDescription = `-- name: GetIssueInWorkspaceWithoutDescription :one
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetIssueInWorkspaceWithoutDescriptionParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type GetIssueInWorkspaceWithoutDescriptionRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	Title               string             `json:"title"`
+	Description         pgtype.Text        `json:"description"`
+	Status              string             `json:"status"`
+	Priority            string             `json:"priority"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	CreatorType         string             `json:"creator_type"`
+	CreatorID           pgtype.UUID        `json:"creator_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	AcceptanceCriteria  []byte             `json:"acceptance_criteria"`
+	ContextRefs         []byte             `json:"context_refs"`
+	Position            float64            `json:"position"`
+	DueDate             pgtype.Date        `json:"due_date"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	Number              int32              `json:"number"`
+	ProjectID           pgtype.UUID        `json:"project_id"`
+	OriginType          pgtype.Text        `json:"origin_type"`
+	OriginID            pgtype.UUID        `json:"origin_id"`
+	FirstExecutedAt     pgtype.Timestamptz `json:"first_executed_at"`
+	StartDate           pgtype.Date        `json:"start_date"`
+	Metadata            []byte             `json:"metadata"`
+	Stage               pgtype.Int4        `json:"stage"`
+	Properties          []byte             `json:"properties"`
+	Revision            int64              `json:"revision"`
+	LastActivityAt      pgtype.Timestamptz `json:"last_activity_at"`
+	TriageState         pgtype.Text        `json:"triage_state"`
+	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
+	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
+	DescriptionRevision int64              `json:"description_revision"`
+}
+
+// GetIssueInWorkspace with the (up to 64k-char) description column replaced
+// by NULL. Used by detail reads that project description out, so the large
+// column is never read from storage.
+func (q *Queries) GetIssueInWorkspaceWithoutDescription(ctx context.Context, arg GetIssueInWorkspaceWithoutDescriptionParams) (GetIssueInWorkspaceWithoutDescriptionRow, error) {
+	row := q.db.QueryRow(ctx, getIssueInWorkspaceWithoutDescription, arg.ID, arg.WorkspaceID)
+	var i GetIssueInWorkspaceWithoutDescriptionRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
@@ -2267,6 +2582,26 @@ WHERE i.id = changed.id
   -- from the same snapshot; EvalPlanQual re-evaluates this target-row predicate
   -- after waiting for the first writer, leaving the stale writer with 0 rows.
   AND ($2::bigint IS NULL OR i.revision = $2::bigint)
+  -- project_id has no foreign key to lean on (MUL-11572): moving the issue
+  -- into a project takes the FOR KEY SHARE lock on it that the key used to
+  -- take, after the issue row (candidate), and writes nothing (pgx.ErrNoRows)
+  -- once the project is gone. Like the key, an unchanged project is not
+  -- checked.
+  AND (
+    changed.next_project_id IS NULL
+    OR changed.next_project_id IS NOT DISTINCT FROM changed.project_id
+    OR EXISTS (
+      SELECT 1 FROM project
+      WHERE project.id = changed.next_project_id AND project.workspace_id = changed.workspace_id
+      FOR KEY SHARE
+    )
+  )
+  -- A new parent takes the FOR KEY SHARE lock the issue.parent_issue_id
+  -- foreign key used to take (MUL-11573) the same way: moving an issue under a
+  -- parent that is being deleted waits for the delete and then writes nothing.
+  AND (changed.next_parent_issue_id IS NULL
+       OR changed.next_parent_issue_id IS NOT DISTINCT FROM changed.parent_issue_id
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = changed.next_parent_issue_id FOR KEY SHARE))
 RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 `
 

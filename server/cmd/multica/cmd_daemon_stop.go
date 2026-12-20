@@ -43,6 +43,8 @@ func waitDaemonStop(profile string, timeout time.Duration) (bool, error) {
 }
 
 func stopDaemonAndWait(profile string, port int, health map[string]any, grace, killWait time.Duration) error {
+	// The identity of the daemon to stop, kept to find its Agent records.
+	identity := health
 	if daemonAlive(health) {
 		if err := daemonIdentityMismatch(health, profile, port); err != nil {
 			return err
@@ -56,6 +58,9 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		return err
 	}
 	if stopped && !daemonAlive(health) {
+		// No daemon process now, but launchd may be between restart attempts
+		// of a job that keeps failing; release it so it does not start again.
+		preventSupervisorRestart(profile)
 		// No daemon was observed in this call. Preserve the idle no-op, but do
 		// not turn a previous failed cleanup into success on a repeated quit.
 		result, err := readDaemonShutdownResult(profile)
@@ -91,6 +96,7 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		if hostOS, _ := health["os"].(string); hostOS != "" && hostOS != runtime.GOOS {
 			return fmt.Errorf("refusing to terminate a daemon on %s", hostOS)
 		}
+		identity = health
 		value, _ := health["pid"].(float64)
 		pid = int(value)
 		if float64(pid) != value {
@@ -136,6 +142,8 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		return err
 	}
 	defer process.Release()
+	// A supervisor that restarts on a kill would undo this stop.
+	preventSupervisorRestart(profile)
 	if err := process.Kill(); err != nil {
 		if stopped, probeErr := daemonStopComplete(profile); probeErr == nil && stopped {
 			return confirmDaemonCleanup(profile, pidAtStop)
@@ -149,7 +157,7 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		// Killing the daemon bypasses its cancellation handlers. In particular,
 		// Unix Agent processes own independent process groups and can survive.
 		// Even an accepted shutdown request does not prove cleanup completed.
-		return fmt.Errorf("daemon was forcibly terminated; task cleanup could not be confirmed and background tasks may still be running")
+		return stopAgentsOfKilledDaemon(profile, pid, identity)
 	}
 	return fmt.Errorf("daemon profile %q is still locked after forced termination", profile)
 }

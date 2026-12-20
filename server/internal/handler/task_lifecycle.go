@@ -455,6 +455,9 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, service.ErrIssueInTriage):
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonIssueInTriage)
 		return
+	case errors.Is(err, service.ErrIssueAgentConsecutiveFailures):
+		h.writeDispatchBlocked(w, http.StatusConflict, ReasonIssueAgentConsecutiveFailures)
+		return
 	case errors.Is(err, service.ErrProjectAccessDenied):
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
 		return

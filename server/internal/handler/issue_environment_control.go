@@ -149,7 +149,9 @@ func issueEnvironmentCommandToResponse(c db.IssueEnvironmentCommand, now time.Ti
 // environmentControlChecker reports, per runtime, whether the caller may stop,
 // restart or start environments on it: a human member who may use the
 // machine. Private machines stay their owner's, as for running agents on them.
-func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) func(pgtype.UUID) bool {
+// known holds runtimes the caller already read, keyed by id; others are read
+// on first use.
+func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue, known map[string]db.AgentRuntime) func(pgtype.UUID) bool {
 	if isMachineCredentialActor(r) {
 		return func(pgtype.UUID) bool { return false }
 	}
@@ -166,7 +168,11 @@ func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) fun
 		if allowed, ok := memo[key]; ok {
 			return allowed
 		}
-		rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
+		rt, ok := known[key]
+		var err error
+		if !ok {
+			rt, err = h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
+		}
 		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && h.canUseRuntimeForAgent(r, member, rt)
 		memo[key] = allowed
 		return allowed

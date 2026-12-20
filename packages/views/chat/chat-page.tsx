@@ -47,6 +47,7 @@ import { RuntimeRequiredBanner } from "./components/runtime-required-banner";
 import { ChatAppRequests } from "../common/app-requests";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
+import { ImageReplyContext, ReplyComposer, useImageReply } from "../editor/image-reply";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
@@ -387,6 +388,8 @@ export function ChatPage() {
           ? "animate-chat-enter-prev"
           : "animate-chat-enter-fade"
       : undefined;
+  const reply = useImageReply();
+  const canSend = !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound;
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -490,39 +493,41 @@ export function ChatPage() {
         onClear={c.handleClearQueuedTasks}
       />
 
-      <ChatInput
-        onSend={c.handleSend}
-        restoreDraftRequest={c.restoreDraftRequest}
-        conversationStarterRequest={c.conversationStarterRequest}
-        onConversationStarterApplied={c.handleConversationStarterApplied}
-        draftInsertRequest={c.draftInsertRequest}
-        onDraftInsertApplied={c.handleDraftInsertApplied}
-        onRestoreDraftApplied={c.handleRestoreDraftApplied}
-        uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
-        onStop={c.handleStop}
-        isRunning={!!c.pendingTaskId}
-        allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
-        canSteerWhileRunning={c.pendingTask?.can_supplement}
-        disabled={
-          c.isSessionArchived ||
-          c.isAgentArchived ||
-          c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
-        }
-        noAgent={c.noAgent}
-        agentArchived={c.isAgentArchived}
-        agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
-        agentName={c.activeAgent?.name}
-        slashSkills={c.slashSkills}
-        projects={c.projects}
-        projectId={c.activeProjectId}
-        projectContextUnsupported={c.projectContextUnsupported}
-        onProjectChange={changeProjectContext}
-        isProjectUpdating={c.isProjectUpdating}
-        focusRequest={c.focusInputRequest}
-        annotations={annotations}
-      />
+      <ReplyComposer reply={reply}>
+        <ChatInput
+          onSend={async (...args) => {
+            const close = reply.dismiss.current;
+            const accepted = await c.handleSend(...args);
+            if (accepted) close?.();
+            return accepted;
+          }}
+          restoreDraftRequest={c.restoreDraftRequest}
+          conversationStarterRequest={c.conversationStarterRequest}
+          onConversationStarterApplied={c.handleConversationStarterApplied}
+          draftInsertRequest={c.draftInsertRequest}
+          onDraftInsertApplied={c.handleDraftInsertApplied}
+          onRestoreDraftApplied={c.handleRestoreDraftApplied}
+          uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
+          onStop={c.handleStop}
+          isRunning={!!c.pendingTaskId}
+          allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
+          canSteerWhileRunning={c.pendingTask?.can_supplement}
+          disabled={!canSend}
+          noAgent={c.noAgent}
+          agentArchived={c.isAgentArchived}
+          agentAccessRevoked={c.isAgentAccessRevoked}
+          agentRuntimeRequired={!c.isAgentRuntimeBound}
+          agentName={c.activeAgent?.name}
+          slashSkills={c.slashSkills}
+          projects={c.projects}
+          projectId={c.activeProjectId}
+          projectContextUnsupported={c.projectContextUnsupported}
+          onProjectChange={changeProjectContext}
+          isProjectUpdating={c.isProjectUpdating}
+          focusRequest={c.focusInputRequest}
+          annotations={annotations}
+        />
+      </ReplyComposer>
     </div>
   );
 
@@ -535,7 +540,9 @@ export function ChatPage() {
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
     >
       <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
-      {conversation}
+      <ImageReplyContext value={c.activeAgent && canSend ? { ...reply, agent: c.activeAgent.name } : null}>
+        {conversation}
+      </ImageReplyContext>
     </IssuePeekHost>
   );
 

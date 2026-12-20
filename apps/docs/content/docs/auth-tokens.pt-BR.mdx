@@ -73,6 +73,33 @@ curl https://api.multica.ai/api/issues \
 
 Em scripts, obtenha o token de um gerenciador de segredos ou de uma variável de ambiente protegida — nunca o fixe no código. Em instâncias self-hosted, substitua o domínio pelo endereço público da sua própria API.
 
+## Limites de taxa [#rate-limits]
+
+As requisições à API são limitadas por chamador com um balde furado (leaky bucket): cada balde comporta a cota de uma hora e se reabastece de forma uniforme ao longo da hora, então um cliente que distribui suas requisições não é recusado. Estes chamadores são contados separadamente:
+
+- **Tokens de acesso pessoal**: um balde por pessoa por espaço de trabalho, compartilhado por todos os tokens dessa pessoa. O espaço de trabalho é aquele ao qual o token está vinculado, ou o indicado pelo header `X-Workspace-ID` ou pelo parâmetro de consulta `workspace_id`. Requisições sem espaço de trabalho compartilham mais um balde por pessoa, assim como as que indicam o espaço de trabalho pelo slug ou indicam dois IDs diferentes.
+- **Sessões de login** na web, no Desktop e no celular, contadas à parte dos tokens, para que um script que esgote seu limite não bloqueie você no aplicativo.
+- **Execuções de agentes**: o token temporário de cada execução tem seu próprio balde.
+- **Falhas de autenticação**, por endereço IP.
+
+No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Redis e limitação de taxa](/environment-variables#redis-and-rate-limiting).
+
+Toda resposta contada traz estes headers:
+
+| Header | Significado |
+|---|---|
+| `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
+| `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
+| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
+
+Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma tarefa mudar, ou ouça o fluxo de eventos `/ws`.
+
 ## Sair da conta e revogação
 
 `multica auth logout` remove apenas o PAT salvo no perfil atual da CLI; sair na web remove apenas os cookies do navegador atual. Nenhuma dessas ações revoga o token de acesso pessoal no servidor.

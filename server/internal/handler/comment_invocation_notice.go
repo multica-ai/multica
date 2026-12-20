@@ -17,6 +17,22 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+// A handoff can be accepted before the third failure and refused on replay.
+// Limit the notice to the replayed targets, leaving other mentions alone.
+func (h *Handler) notePausedCommentReplay(ctx context.Context, issue db.Issue, comment db.Comment, targets []commentMentionTarget, results map[string]commentEnqueueResult) {
+	var paused []CommentTriggerOutcome
+	for _, target := range targets {
+		result := results[target.ExecAgentID]
+		if result.status == DispatchBlocked && result.reason == ReasonIssueAgentConsecutiveFailures {
+			paused = append(paused, CommentTriggerOutcome{
+				TargetType: target.TargetType, TargetID: target.TargetID,
+				Status: result.status, ReasonCode: result.reason,
+			})
+		}
+	}
+	h.noteCommentTriggerFailures(ctx, issue, comment, paused)
+}
+
 func (h *Handler) noteCommentTriggerFailures(ctx context.Context, issue db.Issue, comment db.Comment, outcomes []CommentTriggerOutcome) {
 	var blocked []CommentTriggerOutcome
 	for _, outcome := range outcomes {

@@ -140,6 +140,8 @@ func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 		return "the run couldn't be attributed to a responsible member"
 	case ReasonAlreadyActive:
 		return "a run is already active for this target"
+	case ReasonIssueAgentConsecutiveFailures:
+		return "automatic runs are paused after three consecutive failures. Complete a manual run successfully to resume"
 	case ReasonIssueInTriage:
 		return "the issue is in Triage and has no owner to run yet; accept it out of Triage first"
 	case ReasonProjectAccessBlocked:

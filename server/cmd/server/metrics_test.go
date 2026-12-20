@@ -49,7 +49,8 @@ func TestNilWecomMetricsBecomesANilInterface(t *testing.T) {
 }
 
 // A renamed route would silently drop out of the per-client split and be
-// counted as "other", so every allow-listed route must still be served.
+// counted as "other", or out of the per-daemon-version split altogether, so
+// every route either list names must still be served.
 func TestClientRouteAllowListMatchesRouter(t *testing.T) {
 	router := NewRouter(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil)
 
@@ -66,6 +67,11 @@ func TestClientRouteAllowListMatchesRouter(t *testing.T) {
 	for _, route := range obsmetrics.ClientRouteAllowList() {
 		if !served[route] {
 			t.Errorf("client route allow list names %q, which the router does not serve", route)
+		}
+	}
+	for _, route := range obsmetrics.DaemonVersionRoutes() {
+		if !served[route] {
+			t.Errorf("daemon version route list names %q, which the router does not serve", route)
 		}
 	}
 }

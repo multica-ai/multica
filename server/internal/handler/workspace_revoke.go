@@ -231,6 +231,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 
+	// skill.visible_to has no FK either: drop this member from every skill's
+	// list here, so a re-invited user does not regain restricted skills.
+	if err := qtx.RemoveUserFromSkillVisibleTo(ctx, db.RemoveUserFromSkillVisibleToParams{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	}); err != nil {
+		return empty, err
+	}
+
 	// A private quick action is visible and runnable ONLY by its creator
 	// (quick_action carries no FK, so nothing removes it implicitly). Once the
 	// creator is gone the row is unreachable by every remaining member while
@@ -401,8 +410,16 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if err := markSearchAccessChanged(ctx, qtx, workspaceID, userID); err != nil {
 			return empty, err
 		}
-	} else if err := qtx.DeleteMember(ctx, memberID); err != nil {
-		return empty, err
+	} else {
+		if err := qtx.DeleteMember(ctx, memberID); err != nil {
+			return empty, err
+		}
+		// No foreign key cascades from member any more (MUL-11572).
+		if err := qtx.DeleteLegacyLarkUserBindingsByMember(ctx, db.DeleteLegacyLarkUserBindingsByMemberParams{
+			UserID: userID, WorkspaceID: workspaceID,
+		}); err != nil {
+			return empty, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

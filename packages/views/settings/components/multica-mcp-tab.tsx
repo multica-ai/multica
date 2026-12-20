@@ -476,6 +476,7 @@ export function MulticaMcpTab() {
 
       {activeView === "logs" && workspace ? (
         <MulticaMcpLogs
+          key={workspace.id}
           focusedCommentId={focusedCommentId}
           onClearFocusedComment={clearFocusedComment}
         />

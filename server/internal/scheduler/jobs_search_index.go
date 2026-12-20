@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -48,6 +49,15 @@ func SearchIndexChangePruneJob(queries *db.Queries) JobSpec {
 
 func makeSearchIndexChangePruneHandler(queries *db.Queries) Handler {
 	return func(ctx context.Context, in HandlerInput) (HandlerResult, error) {
+		// After a logical dump is restored into a database with fewer xids
+		// used, the mark it carried rejects every cursor until it is reset.
+		reset, err := queries.ResetSearchIndexPruneMarkAhead(ctx)
+		if err != nil {
+			return HandlerResult{}, fmt.Errorf("reset search index prune mark: %w", err)
+		}
+		if reset > 0 {
+			slog.Warn("search index prune mark was ahead of this database's transaction ids, likely restored from a logical dump; reset it, so every local search copy rebuilds once")
+		}
 		cutoff := in.PlanTime.Add(-SearchIndexChangeRetention)
 		var total int64
 		for batch := 0; batch < searchIndexPruneMaxBatches; batch++ {

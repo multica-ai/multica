@@ -145,7 +145,8 @@ func (f *Fixture) User(t TB, name, email string, over ...Cols) string {
 	}, over))
 }
 
-// Workspace inserts a workspace row.
+// Workspace inserts a workspace row. Its cleanup is DeleteWorkspaceByID, so it
+// also clears the rows the workspace's dropped foreign keys used to cascade to.
 func (f *Fixture) Workspace(t TB, name, slug string, over ...Cols) string {
 	t.Helper()
 	return f.Insert(t, "workspace", merge(Cols{
@@ -301,9 +302,16 @@ func (f *Fixture) ChatSession(t TB, agentID string, over ...Cols) string {
 // ---- internals ------------------------------------------------------------
 
 func (f *Fixture) deleteOnCleanup(t TB, table, id string) {
+	sql := fmt.Sprintf("DELETE FROM %s WHERE id = $1", quoteIdent(table))
+	switch table {
+	case "workspace":
+		sql = DeleteWorkspaceByID
+	case "user":
+		// A user's rows no longer go with it (migrations 936-946).
+		sql = DeleteUserByID
+	}
 	t.Cleanup(func() {
-		_, _ = f.Pool.Exec(context.Background(),
-			fmt.Sprintf("DELETE FROM %s WHERE id = $1", quoteIdent(table)), id)
+		_, _ = f.Pool.Exec(context.Background(), sql, id)
 	})
 }
 

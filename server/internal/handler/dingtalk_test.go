@@ -53,7 +53,7 @@ INSERT INTO "user" (name, email) VALUES ('DingTalk non-member', $1) RETURNING id
 		t.Fatalf("create DingTalk non-member: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID
 }

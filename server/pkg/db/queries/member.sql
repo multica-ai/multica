@@ -96,6 +96,14 @@ FOR UPDATE;
 -- name: DeleteMember :exec
 DELETE FROM member WHERE id = $1;
 
+-- name: DeleteLegacyLarkUserBindingsByMember :exec
+-- Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,
+-- multica_user_id) key to member (MUL-11572). Nothing has written the table
+-- since migration 124 moved the data to channel_user_binding, so no write can
+-- race this; it only holds rows from before it.
+DELETE FROM lark_user_binding
+WHERE multica_user_id = @user_id AND workspace_id = @workspace_id;
+
 -- name: ListMembersWithUser :many
 SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at,
        u.name as user_name, u.email as user_email, u.avatar_url as user_avatar_url

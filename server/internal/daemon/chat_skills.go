@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -189,7 +191,16 @@ func chatRuntimePrompt(task Task, source memberSkillText, selected map[string]st
 	prefix, suffix := task.ChatMessage[:start], task.ChatMessage[start+len(skillMessage):]
 	user := replaceSelectedSkillLinks(skillMessage, source.matches, selected)
 	task.ChatMessage = prefix + user + suffix
-	invocation.UserMessage = task.ChatMessage
+	command := invocation.Skills[0].Name
+	// Claude's command already names the first selection; only a member text
+	// that opens the input may drop its leading link from the arguments.
+	arguments := func(body string, matches []slashSkillMatch) string {
+		if strings.TrimSpace(prefix) != "" {
+			return prefix + replaceSelectedSkillLinks(body, matches, selected) + suffix
+		}
+		return prefix + nativeCommandArguments(body, matches, selected, command) + suffix
+	}
+	invocation.UserMessage = arguments(skillMessage, source.matches)
 	// A resumed retry renders ChatResumeMessage instead of the full batch —
 	// the server already dropped guidance delivered to PriorSessionID there —
 	// and the trailing command block must not repeat it either. The member
@@ -201,9 +212,10 @@ func chatRuntimePrompt(task Task, source memberSkillText, selected map[string]st
 		resume := *task.ChatResumeMessage
 		if len(resume) >= len(prefix)+len(suffix) && strings.HasPrefix(resume, prefix) && strings.HasSuffix(resume, suffix) {
 			body := resume[len(prefix) : len(resume)-len(suffix)]
-			rewritten := prefix + replaceSelectedSkillLinks(body, activeSlashSkillMatches(body), selected) + suffix
+			matches := activeSlashSkillMatches(body)
+			rewritten := prefix + replaceSelectedSkillLinks(body, matches, selected) + suffix
 			task.ChatResumeMessage = &rewritten
-			invocation.UserMessage = rewritten
+			invocation.UserMessage = arguments(body, matches)
 		}
 	}
 	invocation.Prompt = BuildPrompt(task, provider, options...)
@@ -216,16 +228,13 @@ func chatRuntimePrompt(task Task, source memberSkillText, selected map[string]st
 // Hit links are replaced in the human member comments embedded in the
 // comment prompt, and UserMessage carries every member ask of the run —
 // including coalesced member comments that carried no skill link — for
-// Claude's trailing slash-command block. PlatformPrompt equals the complete
-// comment prompt: unlike chat there is no separate user-message section to
-// omit, and the issue context, thread metadata and --parent reply routing
-// must survive intact.
+// Claude's trailing slash-command block.
 func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]string, invocation *agent.SkillInvocation, provider string, options ...PromptOption) (string, *agent.SkillInvocation) {
 	// texts pairs every member comment of this run — coalesced comments
 	// oldest first, then the trigger comment — with the matches
 	// memberSkillTexts already found in it, so each comment is rewritten
 	// exactly once.
-	var user []string
+	user := make([]string, 0, len(texts))
 	next := 0
 	rewritten := func(content string) string {
 		var matches []slashSkillMatch
@@ -235,6 +244,11 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 		}
 		text := replaceSelectedSkillLinks(content, matches, selected)
 		if message := strings.TrimSpace(text); message != "" {
+			// Claude's command already names the first selection; only the
+			// ask that opens the arguments may drop its leading link.
+			if len(user) == 0 {
+				message = strings.TrimSpace(nativeCommandArguments(content, matches, selected, invocation.Skills[0].Name))
+			}
 			user = append(user, message)
 		}
 		return text
@@ -261,10 +275,59 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 		}
 		task.TriggerCommentContent = content
 	}
-	invocation.UserMessage = strings.Join(user, "\n\n")
 	invocation.Prompt = BuildPrompt(task, provider, options...)
 	invocation.PlatformPrompt = invocation.Prompt
+	if provider == "claude" && len(user) > 0 {
+		// The native command carries the requests. Replace only their quotes
+		// on the local task, keeping the complete prompt for capability fallback.
+		// Number multiple requests so each still maps to its original thread.
+		index := 0
+		reference := func(content string) string {
+			if strings.TrimSpace(content) == "" {
+				return content
+			}
+			if len(user) == 1 {
+				return "[see command]"
+			}
+			label := "[ask " + strconv.Itoa(index+1) + "]"
+			user[index] = label + " " + user[index]
+			index++
+			return label
+		}
+		for i, cc := range task.CoalescedComments {
+			if cc.AuthorType == "member" {
+				task.CoalescedComments[i].Content = reference(cc.Content)
+			}
+		}
+		if task.TriggerAuthorType == "member" {
+			task.TriggerCommentContent = reference(task.TriggerCommentContent)
+		}
+		options = append(options, func(o *promptOpts) { o.memberAsksInCommand = true })
+		invocation.PlatformPrompt = BuildPrompt(task, provider, options...)
+	}
+	invocation.UserMessage = strings.Join(user, "\n\n")
 	return invocation.FallbackPrompt(), invocation
+}
+
+// nativeCommandArguments renders a member text as the arguments of Claude's
+// native command for the first selected skill: selected links resolve exactly
+// as in the prompt copy, except that a leading link to that same skill is
+// dropped, because the command itself already names it. Only a verified
+// active link at the very start qualifies — whatever follows it, CJK text and
+// punctuation included — so a hand-typed "/name", a quoted link or a later
+// selection is never removed.
+func nativeCommandArguments(content string, matches []slashSkillMatch, selected map[string]string, command string) string {
+	if len(matches) == 0 || selected[matches[0].ref.ID] != command || strings.TrimSpace(content[:matches[0].start]) != "" {
+		return replaceSelectedSkillLinks(content, matches, selected)
+	}
+	cut := matches[0].end
+	rest := make([]slashSkillMatch, 0, len(matches)-1)
+	for _, match := range matches[1:] {
+		match.start -= cut
+		match.end -= cut
+		rest = append(rest, match)
+	}
+	return strings.TrimLeftFunc(replaceSelectedSkillLinks(content[cut:], rest, selected), unicode.IsSpace)
 }
 
 func replaceSelectedSkillLinks(message string, matches []slashSkillMatch, selected map[string]string) string {

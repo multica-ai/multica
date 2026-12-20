@@ -49,7 +49,7 @@ var childDoneCondition = json.RawMessage(`{"type":"children_done","each_stage":t
 // neither the issue nor the workspace sets an instruction. The trigger facts
 // say which stage closed, which one is next and how many were cancelled.
 const ChildDoneDefaultInstruction = "Sub-issues of this issue have closed; the trigger facts list each stage and which one is next. " +
-	"If a later stage is waiting, check that its dependencies are met, then move its sub-issues out of backlog so they start. " +
+	"If a later stage is waiting, check that its dependencies are met, then promote its sub-issues (move them out of any parked status or assign them) so they start. " +
 	"If a sub-issue in the closed stages was cancelled rather than finished, decide whether its work is still needed before advancing. " +
 	"When every sub-issue is closed, bring their results together on this issue and move it forward, or mark it ready for review when nothing remains."
 
@@ -485,8 +485,23 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		return err
 	}
 	// A parked parent holds: nothing fires and nothing is marked as seen, so
-	// a stage that closed meanwhile wakes the assignee once it leaves backlog.
-	if issue.TriageState.Valid || issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) == "backlog" || blocked {
+	// a stage that closed meanwhile wakes the assignee once it leaves the parked status.
+	// For blockers_done, an unblock that happened before the status's parks_agent
+	// flag was disabled is treated as parked so toggling auto-start never
+	// retroactively starts issues for pre-toggle unblocks.
+	staleBlockerUnblock := false
+	if w.SystemRule.String == SystemRuleBlockersDone && w.ConditionState == "" && !blocked {
+		if !w.NextFireAt.Valid {
+			staleBlockerUnblock = true
+		} else {
+			allowed, err := issuestatus.CanDispatchRecoverySignal(ctx, q, issue.WorkspaceID, issue.Status, w.NextFireAt.Time)
+			if err != nil {
+				return err
+			}
+			staleBlockerUnblock = !allowed
+		}
+	}
+	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) || blocked || staleBlockerUnblock {
 		if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}

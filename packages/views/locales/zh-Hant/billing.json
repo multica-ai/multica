@@ -129,7 +129,8 @@
         "business_autopilots": "自動化每人每月 3,000 次",
         "business_app_calls": "應用呼叫每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件儲存",
-        "business_dashboard": "365 天分析歷史記錄"
+        "business_dashboard": "365 天分析歷史記錄",
+        "business_secret_scanning": "留言敏感資訊掃描"
       }
     },
     "management": {
@@ -310,6 +311,10 @@
       "runtime_member_sharing": {
         "title": "與指定成員共用執行時是 Business 功能",
         "description": "\"私有\"和\"公開\"在所有套餐中都可以使用。"
+      },
+      "skill_access_members": {
+        "title": "限制技能的檢視範圍是 Business 功能",
+        "description": "\"所有人\"在所有套餐中都可以使用。"
       }
     }
   },
