@@ -21,6 +21,7 @@ type ModalType =
   | "inbox-snooze"
   | "issue-workflow-handoff"
   | "keyboard-shortcuts"
+  | "theme-store"
   | null;
 
 // Each reason is a Cloud-enforced limit whose recovery dialog offers billing

@@ -335,6 +335,7 @@ const createChatSession = `-- name: CreateChatSession :one
 INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
 SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
 `
 
@@ -350,6 +351,13 @@ type CreateChatSessionParams struct {
 
 // Callers take LockWorkspaceForChatSessionCreate first; the statement takes
 // the same workspace write fence (see LockWorkspaceForDelete) on its own too.
+//
+// agent_id has no foreign key to lean on (MUL-11575): the statement takes the
+// FOR KEY SHARE lock on the agent that the key used to take, after the
+// workspace, and writes no row once the agent is gone. An agent delete holds
+// it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
+// pointer, compared with a claiming task's runtime, so it takes no lock: a
+// deleted runtime's id matches no task, which reads the same as NULL.
 func (q *Queries) CreateChatSession(ctx context.Context, arg CreateChatSessionParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, createChatSession,
 		arg.WorkspaceID,
@@ -751,11 +759,10 @@ WHERE chat_session_id IN (
 )
 `
 
-// chat_session cascades from agent, so hard-deleting a runtime's system agents
-// silently drops their sessions — and, without an FK, would strand the pending
-// restores (which still hold the user's prompt text) forever. Prune them in the
-// same tx, BEFORE the agent rows go: the join below needs them. Mirrors
-// DeleteChannelInstallationsBySystemRuntimeAgents.
+// Hard-deleting a runtime's system agents deletes their sessions, and without
+// an FK a pending restore (which still holds the user's prompt text) would be
+// stranded forever. Prune them in the same tx, BEFORE the agent rows go: the
+// join below needs them. Mirrors DeleteChannelInstallationsBySystemRuntimeAgents.
 //
 // Only system agents are hard-deleted on runtime teardown since MUL-5559; user
 // agents (archived or not) are unbound and keep their sessions and restores.
@@ -2460,6 +2467,53 @@ func (q *Queries) ListChatSessionGCStatuses(ctx context.Context, arg ListChatSes
 	for rows.Next() {
 		var i ListChatSessionGCStatusesRow
 		if err := rows.Scan(&i.ID, &i.Status, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatSessionsByAgents = `-- name: ListChatSessionsByAgents :many
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+WHERE agent_id = ANY($1::uuid[])
+ORDER BY id
+`
+
+// The chat sessions of agents that are being deleted (deleteSystemAgents).
+// chat_session.agent_id was ON DELETE CASCADE (MUL-11575); each session now
+// goes through the chat session delete instead. Uses idx_chat_session_agent_id.
+func (q *Queries) ListChatSessionsByAgents(ctx context.Context, agentIds []pgtype.UUID) ([]ChatSession, error) {
+	rows, err := q.db.Query(ctx, listChatSessionsByAgents, agentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatSession{}
+	for rows.Next() {
+		var i ChatSession
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.AgentID,
+			&i.CreatorID,
+			&i.Title,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreadSince,
+			&i.RuntimeID,
+			&i.LastReadAt,
+			&i.IsAgentIntro,
+			&i.PinnedAt,
+			&i.ProjectID,
+			&i.ExplicitlyCreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

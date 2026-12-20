@@ -361,7 +361,7 @@ func TestCreateWebhookDelivery_TakesWorkspaceFenceBeforeTriggerLock(t *testing.T
 	if err := qtx.DeleteWorkspaceAutopilotChildren(ctx, ws); err != nil {
 		t.Fatalf("teardown deleting the triggers while a delivery waits: %v", err)
 	}
-	if _, err := teardown.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, ws); err != nil {
+	if _, err := teardown.Exec(ctx, testutil.DeleteWorkspaceByID, ws); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 	if err := teardown.Commit(ctx); err != nil {

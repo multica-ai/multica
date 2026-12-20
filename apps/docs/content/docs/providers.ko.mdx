@@ -80,7 +80,7 @@ Amp는 데몬 또는 에이전트 환경에 `AMP_API_KEY`도 필요하며, 저�
    ```
 
    Windows에서는 첫 줄을 `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`로 바꿉니다. 자체 호스팅 인스턴스는 [자체 호스팅 빠른 시작](/self-host-quickstart)의 명령을 사용합니다.
-3. **런타임** 페이지에서 그 컴퓨터 아래에 도구가 나타나는지 확인합니다. `multica runtime list`로도 확인할 수 있습니다. 나중에 다른 도구를 설치했다면 `multica daemon restart`를 실행하거나 데스크톱 앱을 다시 엽니다.
+3. **런타임** 페이지에서 그 컴퓨터 아래에 도구가 나타나는지 확인합니다. `multica runtime list`로도 확인할 수 있습니다. 실행 중인 데몬은 2분마다 새 도구를 확인합니다.
 4. 그 런타임에서 [에이전트를 만들고](/agents-create) 태스크를 할당합니다.
 
 데몬의 `PATH`가 닿지 않는 위치에 도구를 설치했다면 `MULTICA_<PREFIX>_PATH`로 그 위치를 지정합니다. [환경 변수](/environment-variables#데몬-설정)를 참고하세요. 컴퓨터 한 대에 여러 도구를 둘 수 있고 워크스페이스 하나에 여러 컴퓨터를 연결할 수 있으므로, 같은 보드에서 한 컴퓨터는 Claude Code를, 다른 컴퓨터는 Codex나 Kimi를 실행할 수 있습니다.

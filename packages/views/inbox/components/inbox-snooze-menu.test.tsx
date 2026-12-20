@@ -68,7 +68,7 @@ describe("InboxSnoozeMenu", () => {
 
   it("previews typed times and commits the displayed instant once with Enter", async () => {
     renderWithI18n(<Harness />);
-    const input = await screen.findByPlaceholderText("Try 4 pm, 2 days, in 5 weeks...");
+    const input = await screen.findByPlaceholderText("Try monday, fri 3pm, 2 days, dec 25...");
     fireEvent.change(input, { target: { value: "4 pm" } });
     expect(screen.getByText("Snooze until Mon, Nov 16, 4:00 PM")).toBeInTheDocument();
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
@@ -150,5 +150,69 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.click(screen.getByText("Open from outside"));
     expect(await screen.findByRole("textbox")).toHaveValue("");
     expect(onSnooze).not.toHaveBeenCalled();
+  });
+
+  it("parses natural weekdays and disambiguates Sunday 'next monday' into two choices", async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+
+    fireEvent.change(input, { target: { value: "monday" } });
+    expect(screen.getByText("Snooze until Mon, Dec 21, 9:00 AM")).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "false");
+
+    fireEvent.change(input, { target: { value: "next monday" } });
+    expect(screen.getByText("Tomorrow (start of next week)")).toBeInTheDocument();
+    expect(screen.getByText("Following Monday")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Following Monday"));
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 28, 9, 0));
+  });
+
+  it("filters matching presets on partial prefixes without flashing an error", async () => {
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "ev" } });
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByText("This evening")).toBeInTheDocument();
+    expect(screen.queryByText("Tomorrow")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 18, 0));
+  });
+
+  it("distinguishes past and over-limit errors when nothing matches", async () => {
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "yesterday" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Time is in the past. Enter a future time.");
+
+    fireEvent.change(input, { target: { value: "2028-01-01" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Exceeds the 1-year limit. Enter a time within a year.");
+  });
+
+  it("commits the second disambiguated Monday with ArrowDown + Enter", async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "next monday" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 28, 9, 0));
+  });
+
+  it("ranks word-start preset matches first on 'm' and suppresses errors on in-progress 'mond'", async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+
+    fireEvent.change(input, { target: { value: "mond" } });
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "m" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 20, 9, 0));
   });
 });

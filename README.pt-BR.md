@@ -101,7 +101,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 </p>
 
 - **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode e mais.
-- **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê a cada um um nome, um provedor e um runtime — eles aparecem no quadro como qualquer outra pessoa.
+- **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê um nome a cada agente e escolha um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
 - **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
 - **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** O daemon executa suas ferramentas no seu notebook ou servidor. Os logs de execução enviados ao Multica podem conter trechos de código.
@@ -153,7 +153,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 
 - **Nuvem** — crie sua conta em **[multica.ai](https://multica.ai)**. Não precisa de terminal.
 - **Desktop** — baixe o **[Multica Desktop](https://multica.ai/download)** para macOS, Windows ou
-  Linux. Ele conecta automaticamente o computador onde está rodando como um runtime.
+  Linux. Ao entrar, o Desktop conecta o computador e detecta as ferramentas de programação instaladas.
 - **Auto-hospedagem** — rode a stack completa na sua própria infraestrutura; veja abaixo.
 
 | | Nuvem | Desktop | Auto-hospedagem |
@@ -200,16 +200,14 @@ servidor de API para desativar — [veja o que é coletado](https://multica.ai/d
 
 ### Seu primeiro agente em cinco minutos
 
-**1. Conecte um computador.** Um *runtime* é qualquer máquina onde os agentes podem trabalhar — seu
-notebook ou um servidor na nuvem. O Desktop registra automaticamente o computador em que está rodando
-e detecta as CLIs de agentes instaladas lá. Na web — ou para adicionar outra máquina — abra
-**Equipe → Runtimes**, clique em **Adicionar runtime → Outra máquina ou servidor** e cole os dois
-comandos exibidos em um terminal naquela máquina.
+**1. Conecte um computador.** O Desktop inicia o daemon automaticamente. Na web, ou para
+adicionar outra máquina, abra **Equipe → Runtimes**, clique em **Adicionar runtime → Outra máquina ou servidor**
+e execute os dois comandos no terminal daquela máquina. O daemon registra um *runtime* para cada
+CLI compatível que detectar. Com Claude Code e Codex no mesmo notebook, você tem dois runtimes.
 
-**2. Crie um agente.** Abra **Equipe** na barra lateral e clique em **+** (**Novo agente**). Escolha
-o runtime que você acabou de conectar, selecione um provedor e dê um nome a ele — ou deixe
-**Criar com IA** gerar a configuração a partir de uma descrição. Esse nome é como ele aparece no
-quadro e nos comentários.
+**2. Crie um agente.** Abra **Equipe → Agentes** e clique em **Novo agente**. Escolha uma
+ferramenta online no computador conectado, dê um nome ao agente e clique em **Criar agente**.
+Para gerar um rascunho da configuração, clique em **Deixar a IA escrever** antes de criar o agente.
 
 **3. Atribua uma tarefa ao agente.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar
 a execução na sua máquina. Em novos espaços de trabalho, o **Backlog** também inicia execuções por

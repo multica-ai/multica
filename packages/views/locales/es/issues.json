@@ -741,6 +741,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} comprobación silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} comprobaciones silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "activación de {{name}}",
+    "wakeup_chip_manual": "{{name}} activó ahora · {{condition}}",
     "wakeup_chip_system": "Regla del sistema",
     "wakeup_created_scheduled": "añadió una activación para {{agent}}: {{condition}}",
     "environment_stopped": "detuvo el entorno {{name}}",
@@ -1654,7 +1655,9 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Elegir en el calendario"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

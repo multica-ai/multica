@@ -4631,7 +4631,7 @@ func TestMembershipCache_InvalidatedOnDeleteWorkspace(t *testing.T) {
 	ctx := context.Background()
 
 	const slug = "membership-cache-delete-ws"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
 		"name":         "Membership Cache Delete WS",
 		"slug":         slug,

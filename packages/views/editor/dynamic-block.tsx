@@ -26,7 +26,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { prefersReducedMotion } from "@multica/core/appearance";
+import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import {
   AppWindow,
   ChevronDown,
@@ -45,8 +45,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Spinner } from "@multica/ui/components/ui/spinner";
+import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { isImeComposing } from "@multica/core/utils";
+import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { CodeBlockStatic } from "./code-block-static";
@@ -58,6 +60,8 @@ export type DynamicBlockKind = "html" | "mermaid";
 export const DYNAMIC_BLOCK_COLLAPSE_AT_PX = 480;
 /** Floor for a preview body, so a loading or near-empty block keeps a shape. */
 export const DYNAMIC_BLOCK_MIN_BODY_PX = 120;
+/** Calm fixed height while a dynamic block is still streaming in Chat/Transcript. */
+export const DYNAMIC_BLOCK_GENERATING_BODY_PX = 156;
 /** Title bar (36px) plus the frame's top and bottom borders. */
 export const DYNAMIC_BLOCK_CHROME_PX = 38;
 
@@ -152,6 +156,19 @@ interface DynamicBlockProps {
    * for previews the frame must measure (mermaid).
    */
   bodyHeight?: number | null;
+  /**
+   * True while this block's fence is still open in a streaming response.
+   * Keeps the same DynamicBlock frame mounted in place with a quiet skeleton
+   * preview and optional Source peek, then transitions into the real preview
+   * once the closing fence arrives (MUL-11654).
+   */
+  generating?: boolean;
+  /**
+   * True once the rendered preview has measured its real height after a
+   * `generating` → preview handoff, allowing the frame to ease monotonically
+   * from the generating height to the finished size without intermediate jumps.
+   */
+  previewReady?: boolean;
   /** Set inside the editor. */
   editing?: DynamicBlockEditing;
   className?: string;
@@ -168,6 +185,8 @@ export function DynamicBlock({
   fullscreenButtonRef,
   preview,
   bodyHeight,
+  generating = false,
+  previewReady = true,
   editing,
   className,
 }: DynamicBlockProps) {
@@ -176,6 +195,8 @@ export function DynamicBlock({
   const view = editing?.view ?? ownView;
   usePreviewReady(view === "source" || !!error);
   const setView = editing?.onViewChange ?? setOwnView;
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
   const [copied, setCopied] = useState(false);
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -206,14 +227,15 @@ export function DynamicBlock({
   // its own box, while the in-place footprint keeps holding the clamp —
   // dropping the clip for the enlargement would re-expand the timeline for as
   // long as the dialog is open, the very height jump this frame prevents.
-  const collapsed = overflowing && !expanded;
+  const collapsed = !generating && overflowing && !expanded;
   const Icon = KIND_ICON[kind];
   const kindLabel = KIND_LABEL[kind];
   const trimmedTitle = title?.trim();
   // The actions stay up while they carry state the reader has to see: the
-  // source view (Preview is how to get back) and the copy confirmation. In the
-  // editor they also stay up on a node-selected block, which has no hover.
-  const actionsPinned = view === "source" || copied || !!editing?.selected;
+  // source view (Preview is how to get back), copy confirmation, and during
+  // live generation (so the Preview / Source peek toggle stays discoverable).
+  // In the editor they also stay up on a node-selected block, which has no hover.
+  const actionsPinned = generating || view === "source" || copied || !!editing?.selected;
   // Chrome inside a NodeView must not be editable text; the source must be.
   const chromeEditable = editing ? false : undefined;
 
@@ -229,6 +251,7 @@ export function DynamicBlock({
       value={view}
       onValueChange={(value) => setView(value as DynamicBlockView)}
       data-dynamic-block={kind}
+      data-dynamic-block-generating={generating ? "" : undefined}
       // Read by the editor's arrow keys (CodeBlockExtension).
       data-dynamic-block-view={editing ? view : undefined}
       // No outer margin: the lazy shell around the block owns that spacing.
@@ -285,7 +308,10 @@ export function DynamicBlock({
         >
           <TabsList
             aria-label={t(($) => $.dynamic_block.view)}
-            className="shrink-0 gap-0.5 rounded-md p-0.5 group-data-horizontal/tabs:h-[26px] @min-[500px]/dynamic:mr-1"
+            className={cn(
+              "shrink-0 gap-0.5 rounded-md p-0.5 group-data-horizontal/tabs:h-[26px]",
+              (!generating || (view === "source" && source.length > 0)) && "@min-[500px]/dynamic:mr-1",
+            )}
           >
             {(["preview", "source"] as const).map((value) => {
               const label = value === "preview"
@@ -313,7 +339,7 @@ export function DynamicBlock({
               );
             })}
           </TabsList>
-          {onReload && (
+          {!generating && onReload && (
             <IconButton
               type="button"
               variant="ghost"
@@ -332,7 +358,7 @@ export function DynamicBlock({
               />
             </IconButton>
           )}
-          {onFullscreen && (
+          {!generating && onFullscreen && (
             <IconButton
               ref={fullscreenButtonRef}
               type="button"
@@ -345,16 +371,18 @@ export function DynamicBlock({
               <Maximize2 />
             </IconButton>
           )}
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="text-muted-foreground @max-[500px]/dynamic:size-7"
-            onClick={handleCopy}
-            label={t(($) => $.dynamic_block.copy_source)}
-          >
-            <CopyCheckIcon copied={copied} />
-          </IconButton>
+          {(!generating || (view === "source" && source.length > 0)) && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground @max-[500px]/dynamic:size-7"
+              onClick={handleCopy}
+              label={t(($) => $.dynamic_block.copy_source)}
+            >
+              <CopyCheckIcon copied={copied} />
+            </IconButton>
+          )}
         </div>
       </div>
       <TabsContent
@@ -365,22 +393,33 @@ export function DynamicBlock({
         contentEditable={chromeEditable}
         suppressContentEditableWarning
       >
-        {error && view === "preview" && (
-          <DynamicBlockErrorPanel
-            kind={kind}
-            error={error}
-            onViewSource={() => setView("source")}
-          />
+        {generating ? (
+          <DynamicBlockGenerating kind={kind} />
+        ) : (
+          <>
+            {error && view === "preview" && (
+              <DynamicBlockErrorPanel
+                kind={kind}
+                error={error}
+                onViewSource={() => setView("source")}
+              />
+            )}
+            <div hidden={!!error && !fullscreen}>
+              <CollapsibleBody
+                collapsed={collapsed}
+                onExpand={() => setExpanded(true)}
+                measureRef={bodyHeight == null ? measuredBodyRef : undefined}
+                animateFromHeightPx={
+                  fromGenerating && view === "preview" && !error && previewReady
+                    ? DYNAMIC_BLOCK_GENERATING_BODY_PX
+                    : null
+                }
+              >
+                {preview({ active: view === "preview" && !error, collapsed })}
+              </CollapsibleBody>
+            </div>
+          </>
         )}
-        <div hidden={!!error && !fullscreen}>
-          <CollapsibleBody
-            collapsed={collapsed}
-            onExpand={() => setExpanded(true)}
-            measureRef={bodyHeight == null ? measuredBodyRef : undefined}
-          >
-            {preview({ active: view === "preview" && !error, collapsed })}
-          </CollapsibleBody>
-        </div>
       </TabsContent>
       {editing ? (
         // display:none rather than a 1px visually-hidden box, where the
@@ -534,15 +573,23 @@ function CollapsibleBody({
   collapsed,
   onExpand,
   measureRef,
+  animateFromHeightPx = null,
   children,
 }: {
   collapsed: boolean;
   onExpand: () => void;
   /** Overflow measurement target for previews the frame must measure itself. */
   measureRef?: Ref<HTMLDivElement>;
+  /**
+   * When set on the first settled render after a `generating` state, plays a
+   * single monotonic WAAPI height ease from this height to the measured preview
+   * height (skipped under reduced motion).
+   */
+  animateFromHeightPx?: number | null;
   children: ReactNode;
 }) {
   const { t } = useT("editor");
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const setInnerRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -553,9 +600,36 @@ function CollapsibleBody({
     [measureRef],
   );
   const expandProps = useSmoothExpandStyle(collapsed, innerRef);
+  const settledHandoffRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (animateFromHeightPx == null || settledHandoffRef.current) return;
+    settledHandoffRef.current = true;
+    if (prefersReducedMotion()) return;
+    const container = containerRef.current;
+    const inner = innerRef.current;
+    if (!container || !inner || typeof container.animate !== "function") return;
+    const rawTarget = inner.offsetHeight || inner.scrollHeight;
+    if (rawTarget <= 0) return;
+    const targetHeight = collapsed
+      ? Math.min(rawTarget, DYNAMIC_BLOCK_COLLAPSE_AT_PX)
+      : rawTarget;
+    if (Math.abs(targetHeight - animateFromHeightPx) < 1) return;
+    const anim = container.animate(
+      [{ height: `${animateFromHeightPx}px` }, { height: `${targetHeight}px` }],
+      {
+        duration: UI_MOTION_DURATION.standard * 1000,
+        easing: UI_EASE_OUT_CSS,
+      },
+    );
+    return () => {
+      anim.cancel();
+    };
+  }, [animateFromHeightPx, collapsed]);
 
   return (
     <div
+      ref={containerRef}
       className="relative overflow-hidden transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none"
       data-collapsed={collapsed ? "" : undefined}
       style={expandProps.style}
@@ -705,6 +779,35 @@ export function DynamicBlockSkeleton({ className }: { className?: string }) {
       <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <Spinner aria-hidden className="size-3.5" />
         {t(($) => $.dynamic_block.rendering)}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Generating state for a dynamic block whose fence is still open in a live
+ * stream: shares the exact skeleton geometry as `DynamicBlockSkeleton` at a
+ * calm fixed height so switching from generating → rendering → preview stays
+ * visually continuous (MUL-11654).
+ */
+function DynamicBlockGenerating({ kind }: { kind: DynamicBlockKind }) {
+  const { t } = useT("editor");
+  const reduceMotion = useReducedMotion();
+  const label =
+    kind === "html"
+      ? t(($) => $.dynamic_block.generating_html)
+      : t(($) => $.dynamic_block.generating_mermaid);
+  return (
+    <div
+      className="flex flex-col gap-3 px-5 py-[18px]"
+      style={{ height: DYNAMIC_BLOCK_GENERATING_BODY_PX }}
+      aria-live="polite"
+    >
+      <div className="h-3 w-[38%] rounded-sm bg-muted" />
+      <div className="min-h-3 flex-1 rounded-sm bg-muted" />
+      <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
+        <Spinner aria-hidden className="size-3.5" />
+        <ShimmerText active={!reduceMotion}>{label}</ShimmerText>
       </div>
     </div>
   );

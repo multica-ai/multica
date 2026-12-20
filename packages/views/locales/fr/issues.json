@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} vérification silencieuse · dernière : {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} vérifications silencieuses · dernière : {{note}}",
     "wakeup_chip_created_by": "Réveil de {{name}}",
+    "wakeup_chip_manual": "{{name}} a réveillé maintenant · {{condition}}",
     "wakeup_chip_system": "Règle système",
     "environment_stopped": "a arrêté l'environnement {{name}}",
     "environment_restarted": "a redémarré l'environnement {{name}}",
@@ -1743,7 +1744,9 @@
       "hourly": "Chaque heure",
       "every_hours": "Toutes les {{hours}} heures",
       "every_seconds": "Toutes les {{seconds}} secondes"
-    }
+    },
+    "custom_time_placeholder": "Essayez monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Choisir dans le calendrier"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",

@@ -144,5 +144,9 @@
     "unknown": "Este servidor no ha confirmado sus ajustes de conexión. Pide a tu administrador que actualice el servidor.",
     "incomplete": "Los ajustes de conexión están incompletos. Pide a tu administrador que configure las URL públicas de este servidor."
   },
-  "more_actions": "Más acciones"
+  "more_actions": "Más acciones",
+  "date_input": {
+    "placeholder": "Prueba fri, in 2 weeks, dec 25...",
+    "invalid": "Introduce una fecha como fri, in 2 weeks o dec 25."
+  }
 }

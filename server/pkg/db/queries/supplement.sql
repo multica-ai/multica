@@ -69,6 +69,12 @@ WITH locked_task AS MATERIALIZED (
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
     RETURNING *
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted_supplement AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -80,6 +86,7 @@ WITH locked_task AS MATERIALIZED (
     FROM locked_task t
     JOIN touched_issue i ON i.id = t.issue_id
     JOIN inserted_comment c ON c.issue_id = i.id
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING *
 )
 SELECT c.*, i.revision AS issue_revision,
@@ -142,6 +149,12 @@ WITH locked_task AS MATERIALIZED (
                  AND s.author_id = @author_id) < @max_bindings_per_agent::int
       ))
     FOR UPDATE OF t
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -150,6 +163,7 @@ WITH locked_task AS MATERIALIZED (
     SELECT t.id, @workspace_id, t.issue_id, @comment_id, @author_id,
            @client_request_id, 'pending'
     FROM locked_task t
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING *
 )
 SELECT inserted.*, locked_task.runtime_id
@@ -193,6 +207,12 @@ SELECT EXISTS (
     SELECT 1 FROM task_supplement
     WHERE comment_id = @comment_id AND workspace_id = @workspace_id
 ) AS bound;
+
+-- name: TaskHasSupplement :one
+SELECT EXISTS (
+    SELECT 1 FROM task_supplement
+    WHERE task_id = @task_id
+) AS has_supplement;
 
 -- name: GetTaskSupplementCapability :one
 SELECT * FROM task_supplement_capability WHERE task_id = @task_id;

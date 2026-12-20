@@ -341,6 +341,23 @@ UPDATE issue_wakeup_receipt SET task_id= @task_id WHERE id=ANY(@ids::uuid[]) AND
 -- name: ReleaseWakeupReceipts :exec
 UPDATE issue_wakeup_receipt SET task_id=NULL WHERE id=ANY(@ids::uuid[]) AND processed_at IS NULL;
 
+-- name: TaskHoldsPendingWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = @wakeup_id
+      AND revision = @revision
+      AND processed_at IS NULL
+      AND task_id = @task_id
+);
+
+-- name: TaskHasWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = @wakeup_id
+      AND revision = @revision
+      AND task_id = @task_id
+);
+
 -- name: SetClaimedTaskContext :one
 -- Only the claim being answered may change its task's context.
 UPDATE agent_task_queue SET context= @context::jsonb

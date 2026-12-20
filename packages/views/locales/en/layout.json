@@ -246,6 +246,7 @@
       "system": "System"
     },
     "mode": "Mode",
+    "get_more_themes": "Get more themes...",
     "appearance_settings": "Appearance settings",
     "language": "Language",
     "shortcuts": "Keyboard shortcuts"

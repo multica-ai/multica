@@ -135,13 +135,27 @@ With this configuration all browser traffic stays on the app domain, so cookies 
 
 Then set up DNS and proxy the local ports with Caddy. Caddy obtains TLS certificates and forwards WebSockets.
 
+In both examples the browser signs in on the app domain. For per-client sign-in limits, add this block inside `app.example.com` or `multica.example.com`, before the catch-all `handle`. It sends `POST /auth/*` straight to the backend and leaves `GET /auth/callback` on the frontend.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Also set [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) in `.env` to the trusted proxy address the backend sees (`/32` for one IPv4 address or `/128` for one IPv6 address). Otherwise clients behind the proxy share its limit, even without Redis. The examples route `/collab` to the backend for live editing in Docs.
+
 <Tabs items={["Two domains", "Single origin"]}>
 <Tab value="Two domains">
 
 ```text
 app.example.com {
     # Hand browser WebSockets straight to the backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +187,8 @@ multica.example.com {
     }
 
     # Browser realtime WebSocket — the web image cannot proxy WS upgrades
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }

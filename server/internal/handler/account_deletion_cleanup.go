@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/thumbnail"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -427,12 +428,12 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtyp
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
-	// deleteChatSessionRows locks the session before it reads the files: an
+	// DeleteChatSessionRows locks the session before it reads the files: an
 	// upload binding a file to it either committed already and is deleted
 	// with it, or waits on that lock and is refused once the session is gone
 	// (UploadFile then deletes the object it stored).
-	deleted, err := deleteChatSessionRows(ctx, qtx, session)
-	if errors.Is(err, errChatSessionGone) {
+	deleted, err := service.DeleteChatSessionRows(ctx, qtx, session)
+	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		return nil
 	}
 	if err != nil {

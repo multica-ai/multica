@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
+import { configStore } from "@multica/core/config";
+import { useModalStore } from "@multica/core/modals";
 import { renderWithI18n } from "../test/i18n";
 import { AccountMenu } from "./account-menu";
 
@@ -56,6 +58,8 @@ beforeEach(() => {
   theme.current = "light";
   useAppearanceStore.setState(DEFAULT_APPEARANCE);
   useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
+  configStore.getState().setThemeStoreEnabled(true);
+  useModalStore.getState().close();
 });
 
 afterEach(() => {
@@ -65,6 +69,11 @@ afterEach(() => {
 describe("AccountMenu theme submenu", () => {
   it("shows the mode and the active colour theme on the Theme row", () => {
     theme.current = "dark";
+    useInstalledThemesStore.setState({
+      themes: [{ apiVersion: 1, id: "github", name: "GitHub", css: "" }],
+      folders: {},
+      fromStore: { github: "1.0.0" },
+    });
     useAppearanceStore.setState({ theme: "github" });
     renderWithI18n(<AccountMenu />);
     fireEvent.click(screen.getByRole("button", { name: "Account" }));
@@ -88,7 +97,22 @@ describe("AccountMenu theme submenu", () => {
     expect(within(row).getByText(name)).toHaveClass("truncate");
   });
 
-  it("switches the colour theme and keeps the menu open to compare", async () => {
+  it("omits the single-item theme list when only Default exists and offers Get more themes", async () => {
+    openThemeMenu();
+
+    expect(await screen.findByRole("menuitem", { name: "Get more themes..." })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: "Default" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Get more themes..." }));
+    expect(useModalStore.getState().modal).toBe("theme-store");
+  });
+
+  it("switches the colour theme and keeps the menu open to compare when extra themes are installed", async () => {
+    useInstalledThemesStore.setState({
+      themes: [{ apiVersion: 1, id: "pop", name: "Pop", css: "" }],
+      folders: {},
+      fromStore: { pop: "1.0.0" },
+    });
     openThemeMenu();
 
     const pop = await screen.findByRole("menuitemradio", { name: "Pop" });
@@ -100,6 +124,11 @@ describe("AccountMenu theme submenu", () => {
   });
 
   it("switches between light, dark and system and closes like before", async () => {
+    useInstalledThemesStore.setState({
+      themes: [{ apiVersion: 1, id: "pop", name: "Pop", css: "" }],
+      folders: {},
+      fromStore: { pop: "1.0.0" },
+    });
     openThemeMenu();
 
     const mode = (await screen.findByText("Mode")).closest("[role=group]") as HTMLElement;

@@ -118,7 +118,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Escuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar loja de temas..."
   },
   "toast": {
     "link_copied": "Link copiado",
