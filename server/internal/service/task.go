@@ -5885,10 +5885,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				"task_id", util.UUIDToString(taskID), "error", perr)
 		} else if retryEligible(failureReason, parent) {
 			wantRetry = true
-			// Persist the reason-aware effective budget into the child so the
-			// retry chain self-describes (e.g. provider_network → max_attempts=3),
-			// rather than leaking a contradictory attempt=N/max_attempts=2 row.
-			retryMaxAttempts = pgtype.Int4{Int32: retryAttemptCeiling(failureReason, parent.MaxAttempts), Valid: true}
+			retryMaxAttempts = retryChildMaxAttempts(failureReason, parent)
 			// Defer this attempt when the reason's schedule calls for a backoff
 			// (provider_network's final attempt waits ~5s); a zero delay leaves
 			// fire_at NULL so the child is created immediately-claimable.
@@ -6313,8 +6310,8 @@ var retryableReasons = map[string]bool{
 // Transient provider stream cuts (provider_network) get a bespoke three-tier
 // schedule (MUL-4910): first run + immediate retry + one retry deferred ~5s.
 // A blip that survives the immediate retry gets a short cooldown before the
-// final attempt instead of firing back-to-back. Every other retryable reason
-// keeps the task's generic max_attempts ceiling and retries immediately.
+// final attempt instead of firing back-to-back. Missing Git prerequisites
+// get three delayed checks before the agent starts.
 const (
 	runtimeOfflineRetryDeferral   = time.Second
 	localWorktreeMaxAttempts      = 4
@@ -6329,10 +6326,7 @@ const (
 //
 // max_attempts <= 1 explicitly disables auto-retry (055_task_lease_and_retry.up
 // .sql: "1 disables retry"), so it is never overridden — a disabled task must
-// not be revived by a raised ceiling. Callers persist this value into the retry
-// child (CreateRetryTask's max_attempts) so the row stays self-consistent:
-// provider_network's chain records attempt=3, max_attempts=3, not a
-// contradictory attempt=3, max_attempts=2 (MUL-4910).
+// not be revived by a raised ceiling.
 func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
@@ -6346,11 +6340,21 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	return taskMaxAttempts
 }
 
+// Only grant the next worktree preparation attempt. A timeout after Git
+// recovers must not inherit unused retries reserved for missing prerequisites.
+func retryChildMaxAttempts(reason string, parent db.AgentTaskQueue) pgtype.Int4 {
+	limit := retryAttemptCeiling(reason, parent.MaxAttempts)
+	if reason == taskfailure.ReasonLocalWorktreePrerequisiteMissing.String() {
+		limit = max(parent.MaxAttempts, parent.Attempt+1)
+	}
+	return pgtype.Int4{Int32: limit, Valid: true}
+}
+
 // retryDelayForAttempt reports how long to defer the NEXT attempt after a
 // failure at failedAttempt. runtime_offline always gets a positive fire_at so
 // it waits for the health-gated promotion path. provider_network's final
-// attempt is deferred ~5s; every other retry remains immediate (zero delay →
-// the child is created 'queued', claimable at once). Callers pass the returned
+// attempt is deferred ~5s. Worktree checks wait 1, 5 and 15 minutes.
+// Other retries are queued immediately. Callers pass the returned
 // delay to CreateRetryTask via fire_at.
 func retryDelayForAttempt(reason string, failedAttempt int32) time.Duration {
 	if reason == string(taskfailure.ReasonRuntimeOffline) {
@@ -6595,7 +6599,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			NewTaskID:            dbid.NewV7(),
 			ID:                   parent.ID,
 			FireAt:               retryFireAt,
-			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
+			MaxAttempts:          retryChildMaxAttempts(reason, parent),
 			RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
 			RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		})

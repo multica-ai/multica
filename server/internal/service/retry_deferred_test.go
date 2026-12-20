@@ -367,12 +367,15 @@ func TestFailTaskDefersUnstartedWorktreePrerequisiteRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		attempt, maxAttempts int32
-		started              bool
+		started, recovery    bool
+		wantMax              int32
 		delay                time.Duration
 	}{
-		{name: "first retry", attempt: 1, maxAttempts: 2, delay: time.Minute},
-		{name: "second retry", attempt: 2, maxAttempts: 4, delay: 5 * time.Minute},
-		{name: "last retry", attempt: 3, maxAttempts: 4, delay: 15 * time.Minute},
+		{name: "first retry", attempt: 1, maxAttempts: 2, wantMax: 2, delay: time.Minute},
+		{name: "orphan recovery", attempt: 1, maxAttempts: 2, wantMax: 2, delay: time.Minute, recovery: true},
+		{name: "second retry", attempt: 2, maxAttempts: 2, wantMax: 3, delay: 5 * time.Minute},
+		{name: "last retry", attempt: 3, maxAttempts: 3, wantMax: 4, delay: 15 * time.Minute},
+		{name: "larger configured budget", attempt: 2, maxAttempts: 5, wantMax: 5, delay: 5 * time.Minute},
 		{name: "exhausted", attempt: 4, maxAttempts: 4},
 		{name: "disabled", attempt: 1, maxAttempts: 1},
 		{name: "already started", attempt: 1, maxAttempts: 2, started: true},
@@ -387,16 +390,25 @@ func TestFailTaskDefersUnstartedWorktreePrerequisiteRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				pool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE parent_task_id=$1 OR id=$1", id)
+				pool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2", issueID, agentID)
 			})
 			before := time.Now()
 			reason := taskfailure.ReasonLocalWorktreePrerequisiteMissing.String()
-			if _, err := svc.FailTask(ctx, id, "no commit to branch from", "", "", "", reason, false, "", ""); err != nil {
+			if tc.recovery {
+				if _, err := pool.Exec(ctx, "UPDATE agent_task_queue SET status='failed', failure_reason=$2 WHERE id=$1", id, reason); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := svc.FailTask(ctx, id, "no commit to branch from", "", "", "", reason, false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			parent, err := svc.Queries.GetAgentTask(ctx, id)
 			if err != nil || parent.Status != "failed" || parent.FailureReason.String != reason {
 				t.Fatalf("parent status=%q reason=%q error=%v", parent.Status, parent.FailureReason.String, err)
+			}
+			if tc.recovery {
+				if _, err := svc.MaybeRetryFailedTask(ctx, parent); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var childID pgtype.UUID
 			var status string
@@ -410,7 +422,7 @@ func TestFailTaskDefersUnstartedWorktreePrerequisiteRetry(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || status != "deferred" || attempt != tc.attempt+1 || maxAttempts != 4 {
+			if err != nil || status != "deferred" || attempt != tc.attempt+1 {
 				t.Fatalf("retry status=%q attempt=%d max=%d error=%v", status, attempt, maxAttempts, err)
 			}
 			if fireAt.Before(before.Add(tc.delay-time.Second)) || fireAt.After(time.Now().Add(tc.delay+time.Second)) {
@@ -432,6 +444,25 @@ func TestFailTaskDefersUnstartedWorktreePrerequisiteRetry(t *testing.T) {
 				if err != nil || claimed == nil || claimed.ID != childID || claimed.ParentTaskID != id {
 					t.Fatalf("claim after retry is due: got %v, err=%v", claimed, err)
 				}
+
+				// Git is ready. A timeout after startup must not spend the extra
+				// retries reserved for worktree preparation.
+				if _, err := svc.StartTask(ctx, childID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := svc.FailTask(ctx, childID, "timed out", "", "", "", taskfailure.ReasonTimeout.String(), false, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				var extra bool
+				if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE parent_task_id=$1)", childID).Scan(&extra); err != nil {
+					t.Fatal(err)
+				}
+				if extra {
+					t.Fatal("unexpected retry after timeout on attempt 2 of 2")
+				}
+			}
+			if maxAttempts != tc.wantMax {
+				t.Fatalf("attempt %d has max_attempts=%d, want %d", attempt, maxAttempts, tc.wantMax)
 			}
 		})
 	}

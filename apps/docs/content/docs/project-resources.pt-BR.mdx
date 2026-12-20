@@ -113,6 +113,8 @@ Cada execução recebe seu próprio [git worktree](https://git-scm.com/docs/git-
 
 O diretório precisa ser um repositório git com pelo menos um commit; se não for, as execuções falham com um erro explícito em vez de recuarem silenciosamente para execução serial.
 
+Para execuções de tarefas elegíveis, o Multica tenta preparar o worktree novamente até três vezes, após intervalos de 1, 5 e 15 minutos. O agente só inicia quando o worktree está pronto.
+
 O runtime naquela máquina também precisa implementar esse modo. Ele declara isso ao se conectar, e o Multica valida a declaração em vez de um número de versão: uma build de desenvolvimento pode ter uma versão aparentemente recente sem conter a implementação. A declaração é verificada duas vezes. Salvar o recurso é recusado, com orientação para atualizar o app naquela máquina, enquanto o runtime dela não declarar a capacidade; e cada execução é verificada novamente no runtime que realmente a assume, de modo que uma máquina que sofreu downgrade depois de o recurso ser salvo tem suas execuções canceladas com justificativa em vez de executá-las silenciosamente no diretório original. Pedir `worktree` é pedir isolamento; o Multica nunca recorre silenciosamente à edição da sua cópia de trabalho.
 
 O que o agente vê e o que você recebe de volta:
