@@ -201,19 +201,29 @@ func ClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
 func extractIP(r *http.Request, trustedProxies []*net.IPNet) string {
 	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		remoteHost = r.RemoteAddr
+		remoteHost = strings.Trim(r.RemoteAddr, "[]")
 	}
 
 	if len(trustedProxies) > 0 {
 		remoteIP := net.ParseIP(remoteHost)
 		if remoteIP != nil && isTrustedProxy(remoteIP, trustedProxies) {
-			if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-				// Walk right-to-left: the rightmost non-trusted entry is
-				// the last hop before the trusted proxy chain.
-				parts := strings.Split(xff, ",")
+			// Walk all X-Forwarded-For header lines right-to-left (RFC 9110 §5.3:
+			// multiple field lines are equivalent to joining them in order).
+			// Stop on the first unparseable entry so a malformed hop cannot be
+			// skipped to trust an earlier client-supplied value.
+			xffHeaders := r.Header.Values("X-Forwarded-For")
+			xffWalk:
+			for h := len(xffHeaders) - 1; h >= 0; h-- {
+				if strings.TrimSpace(xffHeaders[h]) == "" {
+					continue
+				}
+				parts := strings.Split(xffHeaders[h], ",")
 				for i := len(parts) - 1; i >= 0; i-- {
 					candidate := net.ParseIP(strings.TrimSpace(parts[i]))
-					if candidate != nil && !isTrustedProxy(candidate, trustedProxies) {
+					if candidate == nil {
+						break xffWalk
+					}
+					if !isTrustedProxy(candidate, trustedProxies) {
 						return normalizeRateLimitIP(candidate)
 					}
 				}

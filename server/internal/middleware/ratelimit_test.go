@@ -366,3 +366,119 @@ func TestMemoryRateLimit_EnforcesLimitAndIPv6Slash64(t *testing.T) {
 		t.Fatalf("different /64: expected 200, got %d", otherRec.Code)
 	}
 }
+
+func TestExtractIP_MultipleXFFHeaders_UsesRightmostUntrusted(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+
+	cases := []struct {
+		name       string
+		remoteAddr string
+		xffHeaders []string
+		want       string
+	}{
+		{
+			name:       "spoofed first header ignored when proxy appends second header",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1", "203.0.113.50"},
+			want:       "203.0.113.50",
+		},
+		{
+			name:       "spoofed first header with multi-hop second header",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1", "203.0.113.50, 10.0.0.5"},
+			want:       "203.0.113.50",
+		},
+		{
+			name:       "three headers with trusted proxy in last header",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1", "203.0.113.50", "10.0.0.5"},
+			want:       "203.0.113.50",
+		},
+		{
+			name:       "second header carries IPv6 client address",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1", "2001:db8:abcd:1::42"},
+			want:       "2001:db8:abcd:1::/64",
+		},
+		{
+			name:       "whitespace-only trailing XFF header is skipped",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"203.0.113.50", "   "},
+			want:       "203.0.113.50",
+		},
+		{
+			name:       "malformed rightmost untrusted entry stops walk instead of trusting earlier spoofed IP",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1, unknown, 10.0.0.5"},
+			want:       "10.0.0.1",
+		},
+		{
+			name:       "malformed entry in second header stops walk before spoofed first header",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1", "not-an-ip, 10.0.0.5"},
+			want:       "10.0.0.1",
+		},
+		{
+			name:       "empty entry before trusted hop stops walk before spoofed IP",
+			remoteAddr: "10.0.0.1:9000",
+			xffHeaders: []string{"198.51.100.1, , 10.0.0.5"},
+			want:       "10.0.0.1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+			req.RemoteAddr = tc.remoteAddr
+			for _, h := range tc.xffHeaders {
+				req.Header.Add("X-Forwarded-For", h)
+			}
+			got := extractIP(req, trusted)
+			if got != tc.want {
+				t.Fatalf("extractIP() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExtractIP_BracketedIPv6RemoteAddrWithoutPort(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("::1/128")}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	req.RemoteAddr = "[::1]"
+	req.Header.Add("X-Forwarded-For", "203.0.113.77")
+	if got := extractIP(req, trusted); got != "203.0.113.77" {
+		t.Fatalf("bracketed IPv6 trusted proxy without port: got %q, want 203.0.113.77", got)
+	}
+
+	untrusted := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	untrusted.RemoteAddr = "[2001:db8:1234:5678::1]"
+	if got := extractIP(untrusted, nil); got != "2001:db8:1234:5678::/64" {
+		t.Fatalf("bracketed IPv6 untrusted without port: got %q, want 2001:db8:1234:5678::/64", got)
+	}
+}
+
+func TestMemoryRateLimit_MultipleXFFHeadersCannotBypassLimit(t *testing.T) {
+	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	mw := MemoryRateLimit(2, time.Minute, trusted)
+	handler := mw(okHandler)
+
+	// Attacker rotates a forged first X-Forwarded-For header on every request,
+	// while the trusted proxy appends the real client IP as a second header.
+	for i, spoofed := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
+		req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+		req.RemoteAddr = "10.0.0.1:9000"
+		req.Header.Add("X-Forwarded-For", spoofed)
+		req.Header.Add("X-Forwarded-For", "203.0.113.50")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		wantCode := http.StatusOK
+		if i == 2 {
+			wantCode = http.StatusTooManyRequests
+		}
+		if rec.Code != wantCode {
+			t.Fatalf("request %d (spoofed=%s): got status %d, want %d", i+1, spoofed, rec.Code, wantCode)
+		}
+	}
+}
