@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -210,11 +211,8 @@ func (s *Service) DisconnectTeam(ctx context.Context, workspaceID, connectionID 
 	if row.Status == "revoked" {
 		return row, nil
 	}
-	if err := s.sdk.RevokeConnection(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return row, fmt.Errorf("composio: revoke connection: %w", err)
-	}
-	if err := s.sdk.DeleteConnectedAccount(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return row, fmt.Errorf("composio: delete connected account: %w", err)
+	if err := s.removeUpstream(ctx, row.ConnectedAccountID); err != nil {
+		return row, err
 	}
 	if err := store.SetWorkspaceComposioConnectionStatus(ctx, db.SetWorkspaceComposioConnectionStatusParams{
 		ID: row.ID, WorkspaceID: workspaceID, Status: "revoked",
@@ -225,11 +223,30 @@ func (s *Service) DisconnectTeam(ctx context.Context, workspaceID, connectionID 
 	return row, nil
 }
 
+// revokeUpstream is removeUpstream for an account Multica has already dropped,
+// where a failure has no caller to report to.
 func (s *Service) revokeUpstream(ctx context.Context, connectedAccountID string) {
-	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !isNotFound(err) {
-		return
+	if err := s.removeUpstream(ctx, connectedAccountID); err != nil {
+		slog.WarnContext(ctx, "composio: remove replaced connected account failed",
+			"connected_account_id", connectedAccountID, "error", err)
 	}
-	_ = s.sdk.DeleteConnectedAccount(ctx, connectedAccountID)
+}
+
+// removeUpstream deletes a connected account at Composio, revoking its
+// provider grant first. Revoke is best effort: Composio refuses it with 400
+// for every account that is not OAuth2 (API key, bearer token, Basic) and with
+// 409 for one that is no longer ACTIVE, and neither may leave the account
+// stuck as connected here. Delete is what removes Composio's copy of the
+// credential, so its failure is returned. 404 from either means already gone.
+func (s *Service) removeUpstream(ctx context.Context, connectedAccountID string) error {
+	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !isNotFound(err) {
+		slog.WarnContext(ctx, "composio: revoke connected account failed; deleting it anyway",
+			"connected_account_id", connectedAccountID, "error", err)
+	}
+	if err := s.sdk.DeleteConnectedAccount(ctx, connectedAccountID); err != nil && !isNotFound(err) {
+		return fmt.Errorf("composio: delete connected account: %w", err)
+	}
+	return nil
 }
 
 // customAuthCreator is the part of *sdk.Client that registers an auth config
