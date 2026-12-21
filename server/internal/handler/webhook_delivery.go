@@ -344,6 +344,7 @@ func (h *Handler) ReplayAutopilotDelivery(w http.ResponseWriter, r *http.Request
 		RawBody:                original.RawBody,
 		ReplayedFromDeliveryID: original.ID,
 		ReplayIdempotencyKey:   keyText,
+		AvailableAt:            webhookDispatchAt(slot.Delay),
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -362,9 +363,8 @@ func (h *Handler) ReplayAutopilotDelivery(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to create replay delivery")
 		return
 	}
-	replay = h.delayWebhookDelivery(r.Context(), replay, slot.Delay)
 
-	if h.WebhookDeliveryWorker != nil {
+	if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 		h.WebhookDeliveryWorker.Notify()
 	}
 	writeJSON(w, http.StatusAccepted, deliveryToResponse(replay, true))

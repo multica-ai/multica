@@ -927,7 +927,7 @@ func (raceFullScheduler) Reserve(context.Context, string) WebhookDispatchSlot {
 	return WebhookDispatchSlot{Full: true, RetryAfter: time.Second}
 }
 
-func TestWebhookHandler_QueueFilledAfterCheckRejectsDelivery(t *testing.T) {
+func TestWebhookHandler_QueueFilledAfterCheckWritesNothing(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookQueueRace Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
 	trig := createWebhookTriggerViaHandler(t, apID)
@@ -939,13 +939,12 @@ func TestWebhookHandler_QueueFilledAfterCheckRejectsDelivery(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("got %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
 	}
-	deliveries := listDeliveries(t, apID)
-	if len(deliveries) != 1 || deliveries[0]["status"] != deliveryStatusRejected {
-		t.Fatalf("delivery should be recorded as rejected: %#v", deliveries)
+	// The slot is reserved before the INSERT, so a refused delivery never
+	// exists as a claimable queued row a worker could dispatch before the
+	// 429 goes out.
+	if deliveries := listDeliveries(t, apID); len(deliveries) != 0 {
+		t.Fatalf("a refused delivery must not be persisted: %#v", deliveries)
 	}
-	// Rejected rows leave the dedupe index, so the sender's retry is accepted.
-	testHandler.WebhookDispatchScheduler = prev
-	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, map[string]string{"Idempotency-Key": "queue-race"}))
 }
 
 func TestRotateWebhookToken_ReplacesOldToken(t *testing.T) {
@@ -1241,3 +1240,40 @@ func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 // Queries interface to drive deterministically. We pin the behaviour
 // via code review rather than a brittle race test. See PR #2348 review
 // item under "Test coverage gaps."
+
+// workerDuringReserveScheduler drains the worker queue inside Reserve,
+// standing in for a worker that polls while ingress books the slot, then
+// hands out a slot an hour away.
+type workerDuringReserveScheduler struct{ t *testing.T }
+
+func (workerDuringReserveScheduler) Check(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{}
+}
+
+func (s workerDuringReserveScheduler) Reserve(ctx context.Context, _ string) WebhookDispatchSlot {
+	for range 20 {
+		worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(ctx)
+		if err != nil {
+			s.t.Errorf("worker during reserve: %v", err)
+		}
+		if !worked {
+			break
+		}
+	}
+	return WebhookDispatchSlot{Delay: time.Hour}
+}
+
+func TestWebhookHandler_DelayedDeliveryIsNotClaimableBeforeItsSlot(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookSlotRace Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = workerDuringReserveScheduler{t: t}
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+
+	id := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	delivery := requireDeliveryAvailableIn(t, id, time.Hour)
+	if delivery.Status != deliveryStatusQueued || delivery.DispatchAttempts != 0 {
+		t.Fatalf("delayed delivery was dispatched before its slot: status=%s attempts=%d", delivery.Status, delivery.DispatchAttempts)
+	}
+}
