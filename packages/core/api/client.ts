@@ -4922,6 +4922,7 @@ export class ApiClient {
       agent_id: string;
       title?: string;
       project_id?: string | null;
+      reuse_if_empty?: boolean;
     },
     workspace?: WorkspaceScope,
   ): Promise<ChatSession> {

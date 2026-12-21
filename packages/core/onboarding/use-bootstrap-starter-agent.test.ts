@@ -101,7 +101,7 @@ describe("bootstrapStarterAgent", () => {
       "acme",
     );
     expect(createChatSession).toHaveBeenCalledWith(
-      { agent_id: "agent-1" },
+      { agent_id: "agent-1", reuse_if_empty: true },
       "acme",
     );
     expect(result).toEqual({ agent: AGENT, chatSession: SESSION });
@@ -141,10 +141,53 @@ describe("bootstrapStarterAgent", () => {
 
     expect(createAgent).not.toHaveBeenCalled();
     expect(createChatSession).toHaveBeenCalledWith(
-      { agent_id: "agent-1" },
+      { agent_id: "agent-1", reuse_if_empty: true },
       "acme",
     );
     expect(result).toEqual({ agent: AGENT, chatSession: freshBlankSession });
+  });
+
+  it("does not reuse an empty active session bound to a project", async () => {
+    const projectBoundEmptySession: ChatSession = {
+      ...SESSION,
+      id: "session-project",
+      project_id: "project-1",
+      last_message: null,
+    };
+    const freshBlankSession: ChatSession = {
+      ...SESSION,
+      id: "session-fresh-no-project",
+      project_id: null,
+    };
+    listAgents.mockResolvedValue([AGENT]);
+    listChatSessions.mockResolvedValue([projectBoundEmptySession]);
+    createChatSession.mockResolvedValue(freshBlankSession);
+
+    const result = await bootstrapStarterAgent(INPUT);
+
+    expect(createAgent).not.toHaveBeenCalled();
+    expect(createChatSession).toHaveBeenCalledWith(
+      { agent_id: "agent-1", reuse_if_empty: true },
+      "acme",
+    );
+    expect(result).toEqual({ agent: AGENT, chatSession: freshBlankSession });
+  });
+
+  it("requests server-side atomic reuse when a second tab races before the first session commits", async () => {
+    listAgents.mockResolvedValueOnce([]).mockResolvedValueOnce([AGENT]);
+    createAgent.mockRejectedValue(
+      new ApiError("agent already exists", 409, "Conflict"),
+    );
+    listChatSessions.mockResolvedValue([]);
+    createChatSession.mockResolvedValue(SESSION);
+
+    const result = await bootstrapStarterAgent(INPUT);
+
+    expect(createChatSession).toHaveBeenCalledWith(
+      { agent_id: "agent-1", reuse_if_empty: true },
+      "acme",
+    );
+    expect(result).toEqual({ agent: AGENT, chatSession: SESSION });
   });
 
   it("ignores existing agents on another runtime and creates a starter agent on the selected runtime", async () => {

@@ -1149,6 +1149,7 @@ WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.agent_id = $3
   AND cs.status = 'active'
+  AND cs.project_id IS NULL
   AND cs.explicitly_created_at IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM chat_message AS m
@@ -1169,10 +1170,10 @@ type GetOldestEmptyActiveChatSessionForCreatorAgentParams struct {
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// Reuses only an active, explicitly-created direct session that has no visible
-// messages and no external channel binding, so retries of an onboarding
-// bootstrap converge on one blank session without ever taking over an existing
-// historical conversation.
+// Reuses only an active, explicitly-created direct session that has no project
+// context, no visible messages, and no external channel binding, so retries of
+// an onboarding bootstrap converge on one blank session without taking over a
+// historical conversation or an existing project-scoped chat.
 func (q *Queries) GetOldestEmptyActiveChatSessionForCreatorAgent(ctx context.Context, arg GetOldestEmptyActiveChatSessionForCreatorAgentParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, getOldestEmptyActiveChatSessionForCreatorAgent, arg.WorkspaceID, arg.CreatorID, arg.AgentID)
 	var i ChatSession
@@ -1920,7 +1921,9 @@ func (q *Queries) ListChatDraftRestoresBySession(ctx context.Context, chatSessio
 
 const listChatInputMessages = `-- name: ListChatInputMessages :many
 SELECT id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id FROM chat_message
-WHERE task_id = $1 AND role = 'user'
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind <> 'onboarding_kickoff'
 ORDER BY created_at ASC, id ASC
 `
 
@@ -1931,6 +1934,9 @@ ORDER BY created_at ASC, id ASC
 // the batch was sealed, no matter what the assistant wrote or when. Only used
 // for new task-owned direct-chat tasks; legacy/channel (chat_input_task_id
 // NULL) tasks keep using ListChatMessagesForLegacyTask + trailingUserMessages.
+// Excludes legacy hidden onboarding_kickoff rows so a task created by an older
+// server pod before LegacyMikaDrainJob finishes never delivers retired
+// onboarding prompts on claim or auto-retry.
 func (q *Queries) ListChatInputMessages(ctx context.Context, taskID pgtype.UUID) ([]ChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatInputMessages, taskID)
 	if err != nil {

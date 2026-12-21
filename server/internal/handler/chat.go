@@ -35,9 +35,14 @@ const chatSessionTitleMaxLen = 200
 // Chat Sessions
 
 type CreateChatSessionRequest struct {
-	AgentID   string  `json:"agent_id"`
-	Title     string  `json:"title"`
-	ProjectID *string `json:"project_id"`
+	AgentID      string  `json:"agent_id"`
+	Title        string  `json:"title"`
+	ProjectID    *string `json:"project_id"`
+	ReuseIfEmpty bool    `json:"reuse_if_empty,omitempty"`
+}
+
+func emptyChatSessionReuseLockKey(workspaceID, userID, agentID string) string {
+	return "chat-session-empty-reuse:" + workspaceID + ":" + userID + ":" + agentID
 }
 
 func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +78,10 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+	}
+	if req.ReuseIfEmpty && projectID.Valid {
+		writeError(w, http.StatusBadRequest, "reuse_if_empty cannot be combined with project_id")
+		return
 	}
 
 	// Verify agent exists in workspace.
@@ -113,6 +122,20 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if req.ReuseIfEmpty {
+		// Serialize concurrent onboarding/idempotent session opens for the same
+		// (workspace, creator, agent) so two tabs converge on one blank session,
+		// while ordinary "New Chat" requests omit reuse_if_empty and keep
+		// opening multiple sessions concurrently.
+		if _, err := tx.Exec(r.Context(),
+			"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+			emptyChatSessionReuseLockKey(workspaceID, userID, uuidToString(agentID)),
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock chat session create")
+			return
+		}
+	}
+
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), workspaceUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "workspace not found")
@@ -120,6 +143,25 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "failed to lock workspace")
 		return
+	}
+	if req.ReuseIfEmpty {
+		existing, lookupErr := qtx.GetOldestEmptyActiveChatSessionForCreatorAgent(r.Context(), db.GetOldestEmptyActiveChatSessionForCreatorAgentParams{
+			WorkspaceID: workspaceUUID,
+			CreatorID:   parseUUID(userID),
+			AgentID:     agentID,
+		})
+		if lookupErr == nil {
+			if err := tx.Commit(r.Context()); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to commit chat session lookup")
+				return
+			}
+			writeJSON(w, http.StatusOK, chatSessionToResponse(existing))
+			return
+		}
+		if !errors.Is(lookupErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to look up empty chat session")
+			return
+		}
 	}
 	if projectID.Valid {
 		if _, err := qtx.LockProjectForChatSessionCreate(r.Context(), db.LockProjectForChatSessionCreateParams{

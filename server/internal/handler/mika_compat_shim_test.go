@@ -430,3 +430,221 @@ func TestResolveTaskSkillBundlesServesRetiredMulticaOnboarding(t *testing.T) {
 		t.Fatalf("unexpected resolved retired onboarding bundle: %+v", got)
 	}
 }
+
+func TestCreateChatSessionReuseIfEmptyAndProjectExclusion(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("database-backed handler fixture is required")
+	}
+
+	wsID := dbfx.Workspace(t, "Reuse Chat Session WS", "chat-reuse-"+uuid.NewString())
+	userID := dbfx.User(t, "Reuse Chat User", uuid.NewString()+"@multica.test")
+	dbfx.Member(t, wsID, userID, "owner")
+	fx := testutil.New(testPool, wsID, userID)
+	runtimeID := fx.Runtime(t, "Reuse Runtime", testutil.Cols{"owner_id": userID, "status": "online"})
+	agentID := fx.Agent(t, "Assistant", runtimeID, testutil.Cols{
+		"instructions":    mikamigration.ComposeGraduatedInstructions("Mika", ""),
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	fx.Exec(t,
+		`INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, $3)`,
+		agentID, wsID, userID,
+	)
+
+	// 1. Seed an empty active chat session bound to a project. Neither
+	// CreateChatSession(reuse_if_empty=true) nor POST /api/agents/mika may reuse it.
+	projectID := fx.Project(t, "Alpha Project")
+	projectSessionID := fx.ChatSession(t, agentID)
+	fx.Exec(t, `UPDATE chat_session SET explicitly_created_at = now(), project_id = $2 WHERE id = $1`, projectSessionID, projectID)
+
+	// Combining reuse_if_empty with project_id is rejected explicitly.
+	testutil.Call(t, testHandler.CreateChatSession, makeCompatReq(t, wsID, userID, "POST", "/api/chat/sessions", map[string]any{
+		"agent_id":       agentID,
+		"project_id":     projectID,
+		"reuse_if_empty": true,
+	})).Want(http.StatusBadRequest)
+
+	// 2. Concurrent onboarding tabs with reuse_if_empty=true converge on ONE
+	// brand-new non-project blank session (never reusing projectSessionID).
+	const tabs = 4
+	start := make(chan struct{})
+	sessions := make([]ChatSessionResponse, tabs)
+	statuses := make([]int, tabs)
+	var wg sync.WaitGroup
+	wg.Add(tabs)
+	for i := range tabs {
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			rec := testutil.Call(t, testHandler.CreateChatSession, makeCompatReq(t, wsID, userID, "POST", "/api/chat/sessions", map[string]any{
+				"agent_id":       agentID,
+				"reuse_if_empty": true,
+			}))
+			statuses[idx] = rec.Code
+			rec.JSON(&sessions[idx])
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	wantSessionID := sessions[0].ID
+	if wantSessionID == "" {
+		t.Fatalf("first reuse_if_empty call returned empty session id: %+v", sessions[0])
+	}
+	if wantSessionID == projectSessionID {
+		t.Fatalf("reuse_if_empty reused project-scoped empty session %s", projectSessionID)
+	}
+	createdCount := 0
+	for i := range tabs {
+		if statuses[i] == http.StatusCreated {
+			createdCount++
+		} else if statuses[i] != http.StatusOK {
+			t.Fatalf("tab %d status = %d, want 201 or 200", i, statuses[i])
+		}
+		if sessions[i].ID != wantSessionID {
+			t.Fatalf("tab %d got session %s, want %s", i, sessions[i].ID, wantSessionID)
+		}
+		if sessions[i].ProjectID != nil {
+			t.Fatalf("tab %d returned project-scoped session %+v", i, sessions[i])
+		}
+	}
+	if createdCount != 1 {
+		t.Fatalf("expected exactly 1 tab to create (201), got %d (statuses=%v)", createdCount, statuses)
+	}
+	if got := fx.Count(t, `SELECT count(*) FROM chat_session WHERE workspace_id = $1 AND creator_id = $2 AND project_id IS NULL`, wsID, userID); got != 1 {
+		t.Fatalf("concurrent reuse_if_empty left %d non-project sessions, want 1", got)
+	}
+
+	// 3. Ordinary "New Chat" (reuse_if_empty omitted/false) still creates a
+	// distinct blank session alongside the existing one.
+	var secondBlank ChatSessionResponse
+	testutil.Call(t, testHandler.CreateChatSession, makeCompatReq(t, wsID, userID, "POST", "/api/chat/sessions", map[string]any{
+		"agent_id": agentID,
+	})).Want(http.StatusCreated).JSON(&secondBlank)
+	if secondBlank.ID == "" || secondBlank.ID == wantSessionID {
+		t.Fatalf("ordinary CreateChatSession did not open a second session: got=%q first=%q", secondBlank.ID, wantSessionID)
+	}
+
+	// 4. Legacy POST /api/agents/mika also skips an empty project-scoped session.
+	mikaAgentID := fx.Agent(t, "Mika", runtimeID, testutil.Cols{
+		"instructions":    mikamigration.ComposeGraduatedInstructions("Mika", ""),
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	fx.Exec(t,
+		`INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, $3)`,
+		mikaAgentID, wsID, userID,
+	)
+	mikaProjectSessionID := fx.ChatSession(t, mikaAgentID)
+	fx.Exec(t, `UPDATE chat_session SET explicitly_created_at = now(), project_id = $2 WHERE id = $1`, mikaProjectSessionID, projectID)
+
+	var compatResp mikaCompatAgentResponse
+	testutil.Call(t, testHandler.CreateMikaAgent, makeCompatReq(t, wsID, userID, "POST", "/api/agents/mika", map[string]any{
+		"runtime_id": runtimeID,
+		"language":   "en",
+	})).Want(http.StatusOK).JSON(&compatResp)
+	if compatResp.OnboardingSession == nil || compatResp.OnboardingSession.ID == "" {
+		t.Fatalf("compat shim returned empty session: %+v", compatResp.OnboardingSession)
+	}
+	if compatResp.OnboardingSession.ID == mikaProjectSessionID {
+		t.Fatalf("compat shim reused project-scoped empty session %s", mikaProjectSessionID)
+	}
+	if compatResp.OnboardingSession.ProjectID != nil {
+		t.Fatalf("compat shim returned session with project_id=%v, want nil", compatResp.OnboardingSession.ProjectID)
+	}
+}
+
+func TestRollingUpgradeTaskClaimAndRetryExcludeAdoptedOnboardingKickoff(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("database-backed handler fixture is required")
+	}
+
+	wsID := dbfx.Workspace(t, "Kickoff Input Exclusion WS", "mika-input-excl-"+uuid.NewString())
+	userID := dbfx.User(t, "Kickoff Input User", uuid.NewString()+"@multica.test")
+	dbfx.Member(t, wsID, userID, "owner")
+	fx := testutil.New(testPool, wsID, userID)
+	runtimeID := fx.Runtime(t, "Input Exclusion Runtime", testutil.Cols{"owner_id": userID, "status": "online"})
+	agentID := fx.Agent(t, "Mika", runtimeID, testutil.Cols{
+		"instructions":    mikamigration.ComposeGraduatedInstructions("Mika", ""),
+		"visibility":      "workspace",
+		"permission_mode": "public_to",
+	})
+	sessionID := fx.ChatSession(t, agentID)
+	fx.Exec(t, `UPDATE chat_session SET explicitly_created_at = now() WHERE id = $1`, sessionID)
+
+	// Simulate an old server pod that adopted a hidden onboarding_kickoff row
+	// alongside the member's first real message onto rootTaskID before drain.
+	rootTaskID := uuid.NewString()
+	fx.Exec(t, `
+		INSERT INTO agent_task_queue (
+			id, agent_id, runtime_id, chat_session_id, chat_input_task_id,
+			status, priority, initiator_user_id, originator_user_id, accountable_user_id
+		) VALUES ($1, $2, $3, $4, $1, 'queued', 0, $5, $5, $5)`,
+		rootTaskID, agentID, runtimeID, sessionID, userID,
+	)
+	fx.Exec(t, `
+		INSERT INTO chat_message (chat_session_id, role, content, task_id, message_kind, created_at) VALUES
+		($1, 'user', 'LOAD RETIRED multica-onboarding SKILL NOW', $2, 'onboarding_kickoff', now() - interval '2 seconds'),
+		($1, 'user', 'Build our roadmap', $2, 'message', now() - interval '1 second')`,
+		sessionID, rootTaskID,
+	)
+
+	// Direct query used by claim and retry must exclude onboarding_kickoff.
+	inputs, err := testHandler.Queries.ListChatInputMessages(context.Background(), parseUUID(rootTaskID))
+	if err != nil {
+		t.Fatalf("ListChatInputMessages: %v", err)
+	}
+	if len(inputs) != 1 || inputs[0].Content != "Build our roadmap" {
+		t.Fatalf("ListChatInputMessages returned %+v, want only real member message", inputs)
+	}
+
+	// Claim the root task on the new server before drain runs.
+	var claimResp struct {
+		Task struct {
+			ID          string `json:"id"`
+			ChatMessage string `json:"chat_message"`
+		} `json:"task"`
+	}
+	claimReq := testutil.WithURLParams(
+		makeCompatReq(t, wsID, userID, "POST", "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", map[string]any{}),
+		"runtimeId", runtimeID,
+	)
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimResp)
+	if claimResp.Task.ID != rootTaskID {
+		t.Fatalf("claimed task %q, want %q", claimResp.Task.ID, rootTaskID)
+	}
+	if strings.Contains(claimResp.Task.ChatMessage, "multica-onboarding") || strings.TrimSpace(claimResp.Task.ChatMessage) != "Build our roadmap" {
+		t.Fatalf("initial claim leaked hidden kickoff into chat_message: %q", claimResp.Task.ChatMessage)
+	}
+
+	// Mark root task failed and enqueue an auto-retry child sharing
+	// chat_input_task_id = rootTaskID; claiming the retry must also exclude
+	// the hidden onboarding_kickoff row.
+	fx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', completed_at = now() WHERE id = $1`, rootTaskID)
+	retryTaskID := uuid.NewString()
+	fx.Exec(t, `
+		INSERT INTO agent_task_queue (
+			id, agent_id, runtime_id, chat_session_id, chat_input_task_id, parent_task_id,
+			status, priority, initiator_user_id, originator_user_id, accountable_user_id
+		) VALUES ($1, $2, $3, $4, $5, $5, 'queued', 0, $6, $6, $6)`,
+		retryTaskID, agentID, runtimeID, sessionID, rootTaskID, userID,
+	)
+
+	var retryClaimResp struct {
+		Task struct {
+			ID          string `json:"id"`
+			ChatMessage string `json:"chat_message"`
+		} `json:"task"`
+	}
+	retryClaimReq := testutil.WithURLParams(
+		makeCompatReq(t, wsID, userID, "POST", "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", map[string]any{}),
+		"runtimeId", runtimeID,
+	)
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, retryClaimReq).Want(http.StatusOK).JSON(&retryClaimResp)
+	if retryClaimResp.Task.ID != retryTaskID {
+		t.Fatalf("claimed retry task %q, want %q", retryClaimResp.Task.ID, retryTaskID)
+	}
+	if strings.Contains(retryClaimResp.Task.ChatMessage, "multica-onboarding") || strings.TrimSpace(retryClaimResp.Task.ChatMessage) != "Build our roadmap" {
+		t.Fatalf("retry claim leaked hidden kickoff into chat_message: %q", retryClaimResp.Task.ChatMessage)
+	}
+}

@@ -377,7 +377,7 @@ func (h *Handler) getOrCreateMikaCompatSession(
 	// shared FOR KEY SHARE lock.
 	if _, err := tx.Exec(ctx,
 		"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-		"mika-compat-session:"+workspaceID+":"+userID+":"+uuidToString(agent.ID),
+		emptyChatSessionReuseLockKey(workspaceID, userID, uuidToString(agent.ID)),
 	); err != nil {
 		return db.ChatSession{}, false, err
 	}

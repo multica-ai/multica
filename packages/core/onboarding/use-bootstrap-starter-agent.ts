@@ -55,6 +55,7 @@ const StarterChatSessionSchema = z
   .object({
     id: NonEmptyIdSchema,
     agent_id: z.string().default(""),
+    project_id: z.string().nullable().optional(),
     status: z.enum(["active", "archived"]).catch("active"),
     last_message: z.unknown().nullable().optional(),
     has_unread: z.boolean().optional(),
@@ -136,13 +137,19 @@ function matchesStarterAgent(
 function isBlankDirectSession(
   session: Pick<
     ChatSession,
-    "agent_id" | "status" | "last_message" | "channel_source" | "has_unread"
+    | "agent_id"
+    | "project_id"
+    | "status"
+    | "last_message"
+    | "channel_source"
+    | "has_unread"
   >,
   agentId: string,
 ): boolean {
   return (
     session.agent_id === agentId &&
     session.status === "active" &&
+    !session.project_id &&
     !session.last_message &&
     !session.channel_source &&
     !session.has_unread
@@ -264,7 +271,7 @@ export async function bootstrapStarterAgent(
 
   if (!chatSession) {
     const rawSession: unknown = await api.createChatSession(
-      { agent_id: agent.id },
+      { agent_id: agent.id, reuse_if_empty: true },
       input.workspaceSlug,
     );
     const parsedSession = parseWithFallback<ParsedStarterChatSession | null>(
