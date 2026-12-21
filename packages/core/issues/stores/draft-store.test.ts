@@ -325,6 +325,200 @@ describe("issue draft store — legacy rehydrate", () => {
     expect(draft.status).toBe("todo");
   });
 
+  it("restores extended agent prompt and squad when user switched Manual -> Agent and appended requirements", async () => {
+    localStorage.setItem(
+      "multica_issue_draft:both-agent",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { projectId: "proj-1", priority: "high", dueDate: null, attachments: [] },
+            manual: {
+              title: "Fix login contrast",
+              description: "Footer text is unreadable in dark mode.",
+              status: "todo",
+              assigneeType: "member",
+              assigneeId: "alice",
+              assigneePick: { type: "member", id: "alice" },
+              startDate: null,
+              labelIds: ["lbl-1"],
+              propertyValues: {},
+            },
+            agent: {
+              prompt:
+                "Fix login contrast\n\nFooter text is unreadable in dark mode.\n\nAlso verify mobile narrow viewport.",
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-agent", "ws_ba");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.title).toBe("");
+    expect(draft.description).toBe(
+      "Fix login contrast\n\nFooter text is unreadable in dark mode.\n\nAlso verify mobile narrow viewport.",
+    );
+    expect(draft.assigneeType).toBe("squad");
+    expect(draft.assigneeId).toBe("jsquad");
+    // Stale manual hand-pick must not leak onto the migrated squad assignee.
+    expect(draft.assigneePick).toBeUndefined();
+    expect(draft.projectId).toBe("proj-1");
+    expect(draft.labelIds).toEqual(["lbl-1"]);
+  });
+
+  it("preserves unique text and attachment references from both slots when activeMode is agent", async () => {
+    const attA = "https://app.example.test/api/attachments/aaaaaaaa-1111-2222-3333-444444444444/download";
+    const attB = "https://app.example.test/api/attachments/bbbbbbbb-1111-2222-3333-444444444444/download";
+    localStorage.setItem(
+      "multica_issue_draft:both-divergent-agent",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: {
+              attachments: [
+                {
+                  clientUploadId: "a",
+                  status: "uploaded",
+                  filename: "a.png",
+                  size: 10,
+                  attachment: { id: "aaaaaaaa-1111-2222-3333-444444444444", filename: "a.png", url: attA, markdown_url: attA },
+                },
+                {
+                  clientUploadId: "b",
+                  status: "uploaded",
+                  filename: "b.png",
+                  size: 20,
+                  attachment: { id: "bbbbbbbb-1111-2222-3333-444444444444", filename: "b.png", url: attB, markdown_url: attB },
+                },
+              ],
+            },
+            manual: {
+              title: "Manual title only",
+              description: `Manual notes ![a.png](${attA})`,
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: `Agent prompt ![b.png](${attB})`,
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-divergent-agent", "ws_bda");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.assigneeType).toBe("squad");
+    expect(draft.assigneeId).toBe("jsquad");
+    expect(draft.title).toBe("Manual title only");
+    expect(draft.description).toBe(`Agent prompt ![b.png](${attB})\n\n---\n\nManual notes ![a.png](${attA})`);
+    expect(draft.attachments).toHaveLength(2);
+  });
+
+  it("preserves unique agent prompt and attachment references when activeMode is manual, without duplicating unchanged assist-init copies", async () => {
+    const attA = "https://app.example.test/api/attachments/aaaaaaaa-1111-2222-3333-444444444444/download";
+    const attB = "https://app.example.test/api/attachments/bbbbbbbb-1111-2222-3333-444444444444/download";
+    localStorage.setItem(
+      "multica_issue_draft:both-divergent-manual",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: {
+              attachments: [
+                {
+                  clientUploadId: "a",
+                  status: "uploaded",
+                  filename: "a.png",
+                  size: 10,
+                  attachment: { id: "aaaaaaaa-1111-2222-3333-444444444444", filename: "a.png", url: attA, markdown_url: attA },
+                },
+                {
+                  clientUploadId: "b",
+                  status: "uploaded",
+                  filename: "b.png",
+                  size: 20,
+                  attachment: { id: "bbbbbbbb-1111-2222-3333-444444444444", filename: "b.png", url: attB, markdown_url: attB },
+                },
+              ],
+            },
+            manual: {
+              title: "Manual title",
+              description: `Manual body ![a.png](${attA})`,
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: `Separate agent note ![b.png](${attB})`,
+              actorType: "agent",
+              actorId: "bot-1",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("both-divergent-manual", "ws_bdm");
+    await flush();
+    await flush();
+
+    const divergent = useIssueDraftStore.getState().draft;
+    expect(divergent.assigneeType).toBe("member");
+    expect(divergent.assigneeId).toBe("alice");
+    expect(divergent.title).toBe("Manual title");
+    expect(divergent.description).toBe(`Manual body ![a.png](${attA})\n\n---\n\nSeparate agent note ![b.png](${attB})`);
+    expect(divergent.attachments).toHaveLength(2);
+
+    // Unchanged assist-init round-trip (Manual -> Agent -> Manual) must not duplicate.
+    localStorage.setItem(
+      "multica_issue_draft:roundtrip-manual",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { attachments: [] },
+            manual: {
+              title: "Roundtrip title",
+              description: "Roundtrip body",
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: "Roundtrip title\n\nRoundtrip body",
+              actorType: "agent",
+              actorId: "bot-1",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+    setCurrentWorkspace("roundtrip-manual", "ws_rm");
+    await flush();
+    await flush();
+
+    const roundtrip = useIssueDraftStore.getState().draft;
+    expect(roundtrip.title).toBe("Roundtrip title");
+    expect(roundtrip.description).toBe("Roundtrip body");
+    expect(roundtrip.assigneeType).toBe("member");
+    expect(roundtrip.assigneeId).toBe("alice");
+  });
+
   it("normalizes pre-L2 nested attachments and drops stale uploading placeholders", async () => {
     localStorage.setItem(
       "multica_issue_draft:gamma",

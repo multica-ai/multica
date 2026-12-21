@@ -1774,6 +1774,7 @@ describe("SearchCommand", () => {
         project_id: "proj-1",
         parent_issue_id: "issue-9",
         parent_issue_identifier: "MUL-9",
+        isolated_draft: true,
       });
       expect(useSearchStore.getState().open).toBe(false);
       expect(api("quickCreateIssue")).not.toHaveBeenCalled();
@@ -1788,7 +1789,7 @@ describe("SearchCommand", () => {
       expect(screen.getByText("No results found.")).toBeInTheDocument();
       fireEvent.keyDown(input(), { key: "Enter" });
 
-      expect(mockOpenModal).toHaveBeenCalledWith("create-issue", { prompt });
+      expect(mockOpenModal).toHaveBeenCalledWith("create-issue", { prompt, isolated_draft: true });
       expect(api("quickCreateIssue")).not.toHaveBeenCalled();
     });
 

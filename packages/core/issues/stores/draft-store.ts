@@ -99,31 +99,90 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
     const manualDesc = typeof manual.description === "string" ? manual.description : "";
     const agentPrompt = typeof agent.prompt === "string" ? agent.prompt : "";
 
-    const preferAgent = activeMode === "agent" && agentPrompt.trim() !== "" && manualTitle.trim() === "";
-    const description = preferAgent ? agentPrompt : (manualDesc || agentPrompt);
+    const hasManualTitle = manualTitle.trim() !== "";
+    const hasManualDesc = manualDesc.trim() !== "";
+    const hasAgentPrompt = agentPrompt.trim() !== "";
+
+    let title: string;
+    let description: string;
+    if (!hasAgentPrompt) {
+      title = manualTitle;
+      description = manualDesc;
+    } else if (!hasManualTitle && !hasManualDesc) {
+      title = "";
+      description = agentPrompt;
+    } else if (activeMode === "agent") {
+      // User last edited agent mode: prioritize agent.prompt, and keep any
+      // unique manual title/description (including attachment links) not
+      // already carried into agent.prompt so nothing is silently dropped.
+      title = hasManualTitle && !agentPrompt.includes(manualTitle.trim()) ? manualTitle : "";
+      const uniqueManualDesc =
+        hasManualDesc && !agentPrompt.includes(manualDesc.trim()) ? manualDesc : "";
+      description = uniqueManualDesc ? `${agentPrompt}\n\n---\n\n${uniqueManualDesc}` : agentPrompt;
+    } else {
+      // User last edited manual mode: prioritize manual fields, and append any
+      // unique agent.prompt not already represented in manual (skipping the
+      // auto-concatenation created when switching Manual -> Agent).
+      title = manualTitle;
+      const combinedManual = [manualTitle.trim(), manualDesc.trim()].filter(Boolean).join("\n\n");
+      const trimmedAgent = agentPrompt.trim();
+      const agentAlreadyCovered =
+        trimmedAgent === combinedManual ||
+        (hasManualDesc && manualDesc.includes(trimmedAgent)) ||
+        (hasManualTitle && manualTitle.includes(trimmedAgent));
+      description = agentAlreadyCovered
+        ? manualDesc
+        : hasManualDesc
+          ? `${manualDesc}\n\n---\n\n${agentPrompt}`
+          : agentPrompt;
+    }
 
     const manualAssigneeType = manual.assigneeType as IssueAssigneeType | undefined;
     const manualAssigneeId = manual.assigneeId as string | undefined;
     const agentActorType = agent.actorType as IssueAssigneeType | undefined;
     const agentActorId = agent.actorId as string | undefined;
 
-    const useAgentActor =
-      (preferAgent || !manualAssigneeId) &&
+    const hasValidManualAssignee =
+      (manualAssigneeType === "member" ||
+        manualAssigneeType === "agent" ||
+        manualAssigneeType === "squad") &&
+      typeof manualAssigneeId === "string" &&
+      manualAssigneeId !== "";
+    const hasValidAgentActor =
       (agentActorType === "agent" || agentActorType === "squad") &&
       typeof agentActorId === "string" &&
       agentActorId !== "";
 
+    const useAgentActor =
+      hasValidAgentActor && (activeMode === "agent" || !hasValidManualAssignee);
+    const assigneeType = useAgentActor
+      ? agentActorType
+      : hasValidManualAssignee
+        ? manualAssigneeType
+        : undefined;
+    const assigneeId = useAgentActor
+      ? agentActorId
+      : hasValidManualAssignee
+        ? manualAssigneeId
+        : undefined;
+
+    const rawPick = manual.assigneePick as IssueCreateDraft["assigneePick"];
+    const assigneePick =
+      rawPick && rawPick.type === assigneeType && rawPick.id === assigneeId
+        ? rawPick
+        : undefined;
+
     return {
       ...emptyDraft(),
-      title: manualTitle,
+      title,
       description,
       status: (manual.status as IssueStatus) ?? "todo",
       priority: (shared.priority as IssuePriority) ?? "none",
       startDate: (manual.startDate as string | null) ?? null,
       dueDate: (shared.dueDate as string | null) ?? null,
-      assigneeType: useAgentActor ? agentActorType : manualAssigneeType,
-      assigneeId: useAgentActor ? agentActorId : manualAssigneeId,
-      assigneePick: manual.assigneePick as IssueCreateDraft["assigneePick"],
+      assigneeType,
+      assigneeId,
+      assigneePick,
       projectId: shared.projectId as string | undefined,
       labelIds: Array.isArray(manual.labelIds) ? (manual.labelIds as string[]) : [],
       propertyValues:

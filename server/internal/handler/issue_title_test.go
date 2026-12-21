@@ -306,19 +306,54 @@ func TestCreateIssueAutoTitle_ShedsAtConcurrencyCeiling(t *testing.T) {
 	}
 }
 
+func TestFormatIssueTitleSourceContext_SanitizesTitleAndComment(t *testing.T) {
+	snap := &service.SourceContextSnapshot{
+		AnchorCommentID: "c-1",
+		SourceIssue: service.SourceContextIssueSnapshot{
+			Title: "Checkout payment flow https://app.multica.ai/api/attachments/11111111-2222-3333-4444-555555555555/download [@Bob](mention://member/00000000-0000-0000-0000-0000000000bb)",
+		},
+		CommentThread: []service.SourceContextCommentSnapshot{
+			{
+				ID:      "c-1",
+				Content: "See ![err.png](https://cdn.example.com/e.png?Signature=topsecret) and /api/attachments/22222222-3333-4444-5555-666666666666/download for Stripe timeouts",
+			},
+		},
+	}
+
+	got := formatIssueTitleSourceContext(snap)
+	for _, forbidden := range []string{
+		"/api/attachments/",
+		"11111111-2222-3333-4444-555555555555",
+		"22222222-3333-4444-5555-666666666666",
+		"Signature=",
+		"topsecret",
+		"mention://",
+		"00000000-0000-0000-0000-0000000000bb",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("formatIssueTitleSourceContext leaked %q in %q", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "Checkout payment flow") || !strings.Contains(got, "@Bob") || !strings.Contains(got, "Stripe timeouts") {
+		t.Errorf("formatIssueTitleSourceContext dropped readable prose: %q", got)
+	}
+}
+
 func TestCommentSubIssueAutoTitle_UsesSourceContextBackground(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
-	sourceID := dbfx.Issue(t, "Checkout payment flow")
-	commentID := dbfx.Comment(t, sourceID, "Seeing occasional Stripe webhook timeout spikes under load.")
+	sourceID := dbfx.Issue(t, "Checkout payment flow https://app.multica.ai/api/attachments/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/download")
+	commentID := dbfx.Comment(t, sourceID, "Seeing occasional Stripe webhook timeout spikes under load. See https://cdn.example.com/trace.log?Signature=leakme")
 	var preview sourceContextPreviewResponse
 	testutil.Call(t, testHandler.PreviewCommentSubIssue, withURLParam(newRequest(http.MethodGet,
 		"/api/comments/"+commentID+"/sub-issue-preview", nil), "commentId", commentID)).Want(http.StatusOK).JSON(&preview)
 
+	var capturedRawBody string
 	var capturedUserPrompt string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		capturedRawBody = string(raw)
 		var req struct {
 			Messages []struct {
 				Role    string `json:"role"`
@@ -360,5 +395,10 @@ func TestCommentSubIssueAutoTitle_UsesSourceContextBackground(t *testing.T) {
 	}
 	if !strings.Contains(capturedUserPrompt, "Checkout payment flow") || !strings.Contains(capturedUserPrompt, "Stripe webhook timeout spikes") {
 		t.Fatalf("expected source context background in LLM prompt, got %q", capturedUserPrompt)
+	}
+	for _, forbidden := range []string{"/api/attachments/", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "Signature=", "leakme"} {
+		if strings.Contains(capturedRawBody, forbidden) {
+			t.Fatalf("LLM request body leaked %q: %s", forbidden, capturedRawBody)
+		}
 	}
 }

@@ -236,9 +236,11 @@ export function CreateIssuePanel({
 
   const sendShortcut = useShortcut("send");
 
-  // Non-isolated openers (e.g. ⌘K "Hand to agent") may pass a prompt/description
-  // seed that is fresher than any unfinished draft. Isolated sessions already
-  // seeded the draft before mount inside CreateIssueDialog.
+  // Isolated sessions (⌘K seed, comment sub-issue, doc selection, inbox
+  // recovery) already seeded the isolated draft inside CreateIssueDialog before
+  // mount. Direct standalone callers (e.g. CreateIssueModal in tests) may still
+  // pass initial_title / initial_description / prompt without mutating the
+  // ordinary draft store on mount.
   const seedTitle =
     data?.isolated_draft !== true && typeof data?.initial_title === "string" && data.initial_title.trim()
       ? data.initial_title
@@ -256,15 +258,6 @@ export function CreateIssuePanel({
 
   const initialTitle = seedTitle ?? draft.title;
   const initialDescription = seedDescription ?? draft.description;
-
-  useEffect(() => {
-    if (seedTitle || seedDescription) {
-      setDraft({
-        ...(seedTitle ? { title: seedTitle } : {}),
-        ...(seedDescription ? { description: seedDescription } : {}),
-      });
-    }
-  }, [seedTitle, seedDescription, setDraft]);
 
   const titleRef = useRef(initialTitle);
   const [hasTitle, setHasTitle] = useState(() => initialTitle.trim() !== "");

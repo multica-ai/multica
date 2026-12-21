@@ -39,10 +39,19 @@ function normalizeCreateIssueData(
   return out;
 }
 
+function hasSeededDraftContent(data?: Record<string, unknown> | null): boolean {
+  if (!data) return false;
+  return (
+    (typeof data.initial_title === "string" && data.initial_title.trim().length > 0) ||
+    (typeof data.initial_description === "string" && data.initial_description.trim().length > 0)
+  );
+}
+
 /**
  * Unified Create Issue dialog shell (MUL-11737). Owns the `<Dialog>` and
- * `<DialogContent>`, draft isolation for comment sub-issues and inbox recovery,
- * and the persisted expand/compact dialog size preference.
+ * `<DialogContent>`, draft isolation for comment sub-issues, ⌘K quick-create
+ * seeds, and inbox recovery, and the persisted expand/compact dialog size
+ * preference.
  */
 export function CreateIssueDialog({
   open = true,
@@ -69,13 +78,13 @@ export function CreateIssueDialog({
       />
     );
   }
-  if (data?.isolated_draft === true) {
+  if (data?.isolated_draft === true || hasSeededDraftContent(data)) {
     return (
       <IsolatedDraftCreateIssueDialog
         open={open}
         onClose={onClose}
         onOpenChangeComplete={onOpenChangeComplete}
-        data={data}
+        data={{ ...(data ?? {}), isolated_draft: true }}
       />
     );
   }

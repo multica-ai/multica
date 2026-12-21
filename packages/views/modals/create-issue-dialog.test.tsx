@@ -132,17 +132,21 @@ describe("CreateIssueDialog", () => {
     expect(mockSetExpanded).toHaveBeenCalledWith(true);
   });
 
-  it("normalizes legacy agent_id, squad_id, and prompt payloads", () => {
-    const { rerender } = render(
+  it("normalizes legacy agent_id, squad_id, and prompt payloads and isolates prompt-seeded sessions", () => {
+    const view = render(
       <CreateIssueDialog
         onClose={vi.fn()}
         data={{ agent_id: "agent-1", prompt: "Fix login contrast" }}
       />,
     );
+    expect(mockBeginIsolatedDraft).toHaveBeenCalledTimes(1);
+    expect(mockSetDraft).toHaveBeenCalledWith({ description: "Fix login contrast" });
     expect(screen.getByTestId("panel-assignee")).toHaveTextContent("agent:agent-1");
     expect(screen.getByTestId("panel-desc")).toHaveTextContent("Fix login contrast");
+    view.unmount();
+    expect(mockEndIsolatedDraft).toHaveBeenCalledTimes(1);
 
-    rerender(<CreateIssueDialog onClose={vi.fn()} data={{ squad_id: "squad-9" }} />);
+    render(<CreateIssueDialog onClose={vi.fn()} data={{ squad_id: "squad-9" }} />);
     expect(screen.getByTestId("panel-assignee")).toHaveTextContent("squad:squad-9");
   });
 

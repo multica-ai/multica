@@ -206,7 +206,7 @@ func formatIssueTitleSourceContext(snap *service.SourceContextSnapshot) string {
 		return ""
 	}
 	var parts []string
-	if title := strings.TrimSpace(snap.SourceIssue.Title); title != "" {
+	if title := strings.Join(strings.Fields(sanitizeDescriptionForLLM(snap.SourceIssue.Title)), " "); title != "" {
 		parts = append(parts, fmt.Sprintf("Source issue: %s", title))
 	}
 	anchorContent := ""
@@ -347,7 +347,7 @@ func fallbackIssueTitle(rawDescription string, sourceContext *service.SourceCont
 
 	// Comment-sourced sub-issue with attachment-only instruction: derive from source issue title.
 	if sourceContext != nil {
-		if srcTitle := strings.TrimSpace(sourceContext.SourceIssue.Title); srcTitle != "" {
+		if srcTitle := strings.Join(strings.Fields(sanitizeDescriptionForLLM(sourceContext.SourceIssue.Title)), " "); srcTitle != "" {
 			if cleaned := sanitizeIssueTitle(truncateIssueTitleWithEllipsis(srcTitle, issueTitleFallbackMaxRunes)); cleaned != "" {
 				return cleaned
 			}

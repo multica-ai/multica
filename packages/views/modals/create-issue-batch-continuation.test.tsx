@@ -178,7 +178,9 @@ vi.mock("@multica/core/api", async () => {
       listMembers: async () => [{ user_id: "user-1", name: "Alice", role: "admin" }],
       listSquads: async () => [],
       listRuntimes: async () => [{ id: "runtime-1", metadata: { cli_version: "1.2.3" } }],
-      listProjects: async () => ({ projects: [] }),
+      listProjects: async () => ({
+        projects: [{ id: "proj-1", title: "Web", archived_at: null }],
+      }),
       uploadFile: vi.fn(),
     },
     ApiError,
@@ -613,5 +615,106 @@ describe("description edits still inside the debounce window on close", () => {
     expect(draftState().draft.description).toBe("Second body");
     expect(draftState().draft.status).toBe("in_progress");
     expect(draftState().batchContinuationBaseline).toBeUndefined();
+  });
+});
+
+describe("command palette prompt seed preserves existing ordinary draft", () => {
+  const existingAttachment = {
+    clientUploadId: "11111111-2222-3333-4444-555555555555",
+    status: "uploaded" as const,
+    filename: "spec.png",
+    size: 42,
+    contentType: "image/png",
+    attachment: {
+      id: "11111111-2222-3333-4444-555555555555",
+      workspace_id: "ws-test",
+      issue_id: null,
+      comment_id: null,
+      chat_session_id: null,
+      chat_message_id: null,
+      uploader_type: "member",
+      uploader_id: "user-1",
+      filename: "spec.png",
+      url: "https://cdn.example.test/spec.png",
+      download_url: "",
+      markdown_url: "https://app.example.test/api/attachments/11111111-2222-3333-4444-555555555555/download",
+      content_type: "image/png",
+      size_bytes: 42,
+      created_at: "2026-06-12T00:00:00Z",
+    },
+  };
+
+  function seedOrdinaryDraftWithAttachment() {
+    useIssueDraftStore.setState({
+      draft: {
+        ...emptyDraft(),
+        title: "Existing ordinary title",
+        description: `Existing body ![spec.png](${existingAttachment.attachment.markdown_url})`,
+        assigneeType: "member",
+        assigneeId: "user-1",
+        attachments: [existingAttachment],
+      },
+      isolatedDraftBackup: undefined,
+      batchContinuationBaseline: undefined,
+    });
+  }
+
+  it("keeps ordinary title, description, and attachments intact when closing a ⌘K seeded dialog without submitting", async () => {
+    seedOrdinaryDraftWithAttachment();
+    const expectedDraft = structuredClone(draftState().draft);
+
+    const modal = renderUi(
+      <CreateIssueDialog
+        onClose={vi.fn()}
+        data={{ prompt: "Search query from palette", isolated_draft: true }}
+      />,
+    );
+
+    expect(await screen.findByPlaceholderText("Issue title")).toHaveValue("");
+    expect(screen.getByPlaceholderText("Add description...")).toHaveValue(
+      "Search query from palette",
+    );
+
+    modal.unmount();
+
+    expect(draftState().isolatedDraftBackup).toBeUndefined();
+    expect(draftState().draft).toEqual(expectedDraft);
+  });
+
+  it("keeps ordinary title, description, and attachments intact after submitting a ⌘K seeded dialog", async () => {
+    const user = userEvent.setup();
+    configStore.getState().setIssueAutoTitleConfig({ supported: true, llmEnabled: true });
+    seedOrdinaryDraftWithAttachment();
+    const expectedDraft = structuredClone(draftState().draft);
+    const onClose = vi.fn();
+
+    const modal = renderUi(
+      <CreateIssueDialog
+        onClose={onClose}
+        data={{ prompt: "Search query from palette", project_id: "proj-1", isolated_draft: true }}
+      />,
+    );
+
+    expect(await screen.findByPlaceholderText("Add description...")).toHaveValue(
+      "Search query from palette",
+    );
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "",
+          auto_title: true,
+          description: "Search query from palette",
+          project_id: "proj-1",
+        }),
+      ),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    modal.unmount();
+
+    expect(draftState().isolatedDraftBackup).toBeUndefined();
+    expect(draftState().draft).toEqual(expectedDraft);
   });
 });
