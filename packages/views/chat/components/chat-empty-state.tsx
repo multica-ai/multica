@@ -41,7 +41,7 @@ export function EmptyState({
           />
         )}
         <div className="space-y-1.5">
-          <h3 className="text-title-md font-semibold tracking-tight text-foreground">
+          <h3 className="text-title font-semibold tracking-tight text-foreground">
             {agent
               ? t(($) => $.empty_state.chat_with_named, { name: agent.name })
               : t(($) => $.empty_state.first_time_title)}

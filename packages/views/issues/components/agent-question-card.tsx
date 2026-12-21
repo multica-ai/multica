@@ -276,7 +276,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
                   }}
                   placeholder={t(($) => $.comment.question.other_placeholder)}
                   aria-label={t(($) => $.comment.question.other_placeholder)}
-                  className="mt-1.5 h-8 w-full rounded-md border border-input bg-background px-2.5 text-body outline-none placeholder:text-faint-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="mt-1.5 h-8 w-full rounded-md border border-input bg-background px-2.5 text-body outline-none placeholder:text-faint-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
                 />
               )}
             </OptionRow>
@@ -382,7 +382,7 @@ function OptionRow(props: {
         }
       }}
       className={cn(
-        "group/opt flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        "group/opt flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
         selected ? "bg-brand/7 dark:bg-brand/12" : "hover:bg-muted",
         props.disabled && "cursor-default opacity-70",
       )}
