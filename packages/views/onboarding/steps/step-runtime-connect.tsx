@@ -211,6 +211,9 @@ function FancyView({
     setSubmitting(true);
     try {
       await onNext(selected, model);
+    } catch {
+      // OnboardingFlow surfaces the error toast; keep the step mounted and
+      // re-enable Continue in finally so the member can retry.
     } finally {
       setSubmitting(false);
     }

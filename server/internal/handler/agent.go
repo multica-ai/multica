@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/mikamigration"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -79,10 +80,10 @@ type AgentResponse struct {
 	// empty list tells clients to render their localized fallback prompts.
 	ConversationStarters []AgentConversationStarter `json:"conversation_starters"`
 	AvatarURL            *string                    `json:"avatar_url"`
-	RuntimeMode        string          `json:"runtime_mode"`
-	RuntimeConfig      any             `json:"runtime_config"`
-	CustomArgs         []string        `json:"custom_args"`
-	McpConfig          json.RawMessage `json:"mcp_config"`
+	RuntimeMode          string                     `json:"runtime_mode"`
+	RuntimeConfig        any                        `json:"runtime_config"`
+	CustomArgs           []string                   `json:"custom_args"`
+	McpConfig            json.RawMessage            `json:"mcp_config"`
 	// custom_env is intentionally NOT serialized on agent resources. The
 	// agent_list/get/create/update/archive/restore responses and WS events
 	// only expose coarse metadata (has_custom_env, custom_env_key_count) so
@@ -195,6 +196,14 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// owner-only gate below can decide.
 	composioAllowlist := a.ComposioToolkitAllowlist
 
+	instructions := a.Instructions
+	if a.Kind == "user" && a.SystemKey.String == mikamigration.LegacyMikaSystemKey {
+		// Rolling-upgrade read isolation: an old pod may create a legacy Mika
+		// row after 954 ran and before LegacyMikaDrainJob sweeps it. Serve the
+		// full graduated instructions instead of a blank string.
+		instructions = mikamigration.ComposeGraduatedInstructions(a.Name, a.Instructions)
+	}
+
 	return AgentResponse{
 		ID:                       uuidToString(a.ID),
 		WorkspaceID:              uuidToString(a.WorkspaceID),
@@ -202,7 +211,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		RuntimeBound:             a.RuntimeID.Valid,
 		Name:                     a.Name,
 		Description:              a.Description,
-		Instructions:             a.Instructions,
+		Instructions:             instructions,
 		ConversationStarters:     conversationStarters,
 		AvatarURL:                h.resolveAvatarURLPtr(textToPtr(a.AvatarUrl)),
 		RuntimeMode:              a.RuntimeMode,
@@ -445,39 +454,39 @@ type AgentTaskResponse struct {
 	ParkedStatusKeys *[]string `json:"parked_status_keys,omitempty"`
 	// ProjectWorkflow is the issue's project workflow, when it has one other
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
-	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
-	ThreadName         string                   `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
-	Status             string                   `json:"status"`
-	Priority           int32                    `json:"priority"`
-	DispatchedAt       *string                  `json:"dispatched_at"`
-	StartedAt          *string                  `json:"started_at"`
-	CompletedAt        *string                  `json:"completed_at"`
-	TranscriptPurgedAt *string                  `json:"transcript_purged_at,omitempty"`
-	TranscriptPurgedBy string                   `json:"transcript_purged_by,omitempty"`
-	Result             any                      `json:"result"`
-	Error              *string                  `json:"error"`
-	FailureReason      string                   `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
-	Attempt            int32                    `json:"attempt"`
-	MaxAttempts        int32                    `json:"max_attempts"`
-	ParentTaskID       *string                  `json:"parent_task_id,omitempty"`
-	IsLeaderTask       bool                     `json:"is_leader_task,omitempty"`
-	LeaderRoleResolved bool                     `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
-	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
-	AgentQuestionsEnabled bool `json:"agent_questions_enabled,omitempty"` // always true: the agent can ask a structured question with `multica issue question ask` (MUL-7067). The daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
-	Agent              *TaskAgentData           `json:"agent,omitempty"`
-	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
+	ProjectWorkflow       *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
+	ThreadName            string                   `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
+	Status                string                   `json:"status"`
+	Priority              int32                    `json:"priority"`
+	DispatchedAt          *string                  `json:"dispatched_at"`
+	StartedAt             *string                  `json:"started_at"`
+	CompletedAt           *string                  `json:"completed_at"`
+	TranscriptPurgedAt    *string                  `json:"transcript_purged_at,omitempty"`
+	TranscriptPurgedBy    string                   `json:"transcript_purged_by,omitempty"`
+	Result                any                      `json:"result"`
+	Error                 *string                  `json:"error"`
+	FailureReason         string                   `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
+	Attempt               int32                    `json:"attempt"`
+	MaxAttempts           int32                    `json:"max_attempts"`
+	ParentTaskID          *string                  `json:"parent_task_id,omitempty"`
+	IsLeaderTask          bool                     `json:"is_leader_task,omitempty"`
+	LeaderRoleResolved    bool                     `json:"leader_role_resolved,omitempty"`    // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
+	DocsEnabled           bool                     `json:"docs_enabled,omitempty"`            // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
+	AgentQuestionsEnabled bool                     `json:"agent_questions_enabled,omitempty"` // always true: the agent can ask a structured question with `multica issue question ask` (MUL-7067). The daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
+	Agent                 *TaskAgentData           `json:"agent,omitempty"`
+	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
 	// (Provider == "multica_cli") needs a daemon-managed local auth sidecar.
-	AppsGatewayToken   string                   `json:"apps_gateway_token,omitempty"`
-	Repos              []RepoData               `json:"repos,omitempty"`
-	ProjectID          string                   `json:"project_id,omitempty"`          // issue's project, when present
-	ProjectTitle       string                   `json:"project_title,omitempty"`       // for surfacing in agent context
-	ProjectDescription string                   `json:"project_description,omitempty"` // durable project-level context injected into the brief
-	ProjectArchived    bool                     `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
-	ProjectResources   []ProjectResourceData    `json:"project_resources,omitempty"`   // resources attached to the project
-	CreatedAt          string                   `json:"created_at"`
-	PriorSessionID     string                   `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
-	PriorWorkDir       string                   `json:"prior_work_dir,omitempty"`   // work_dir from a previous task on same issue
+	AppsGatewayToken   string                `json:"apps_gateway_token,omitempty"`
+	Repos              []RepoData            `json:"repos,omitempty"`
+	ProjectID          string                `json:"project_id,omitempty"`          // issue's project, when present
+	ProjectTitle       string                `json:"project_title,omitempty"`       // for surfacing in agent context
+	ProjectDescription string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
+	ProjectArchived    bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
+	ProjectResources   []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
+	CreatedAt          string                `json:"created_at"`
+	PriorSessionID     string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	PriorWorkDir       string                `json:"prior_work_dir,omitempty"`   // work_dir from a previous task on same issue
 	// ModelOverride snapshots the agent's persistent OpenClaw model override at
 	// claim time. Later config edits affect subsequent claims, not this payload.
 	// Mirrors internal/daemon/types.go with the same JSON name; empty for other
@@ -560,11 +569,11 @@ type AgentTaskResponse struct {
 	// old server — and a daemon must then keep telling the agent to read the
 	// issue. An empty IssueChangedFields is only "unchanged" alongside this
 	// flag; on its own it is indistinguishable from "nobody looked" (MUL-7344).
-	IssueStateDeltaKnown     bool                 `json:"issue_state_delta_known,omitempty"`
-	IssueChangedFields       []string             `json:"issue_changed_fields,omitempty"`        // subset of title,description in that order; empty alongside IssueStateDeltaKnown means unchanged. Fields outside that set (status, assignee, priority, labels, parent, due date, stage, project, metadata) are NOT compared and must never be reported as checked. Status and assignee are out because IssueStatus / IssueAssigneeType / IssueAssigneeID ship their current values on every claim, so no comparison is needed to learn them; priority is out because it does not change what the agent does
-	IssueStatus              string               `json:"issue_status,omitempty"`                // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
-	IssueAssigneeType        string               `json:"issue_assignee_type,omitempty"`         // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
-	IssueAssigneeID          string               `json:"issue_assignee_id,omitempty"`           // assignee UUID at claim time; empty when unassigned
+	IssueStateDeltaKnown bool     `json:"issue_state_delta_known,omitempty"`
+	IssueChangedFields   []string `json:"issue_changed_fields,omitempty"` // subset of title,description in that order; empty alongside IssueStateDeltaKnown means unchanged. Fields outside that set (status, assignee, priority, labels, parent, due date, stage, project, metadata) are NOT compared and must never be reported as checked. Status and assignee are out because IssueStatus / IssueAssigneeType / IssueAssigneeID ship their current values on every claim, so no comparison is needed to learn them; priority is out because it does not change what the agent does
+	IssueStatus          string   `json:"issue_status,omitempty"`         // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
+	IssueAssigneeType    string   `json:"issue_assignee_type,omitempty"`  // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
+	IssueAssigneeID      string   `json:"issue_assignee_id,omitempty"`    // assignee UUID at claim time; empty when unassigned
 	// FirstTurnIssue answers workflow steps 1 and 2 for a run that starts
 	// cold on an issue (MUL-11514): it is the issue record as this run's agent
 	// would read it with `multica issue get <id> --compact --output json`, and

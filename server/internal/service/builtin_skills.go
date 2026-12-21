@@ -16,9 +16,17 @@ var builtinSkillsFS embed.FS
 //go:embed builtin_skills_legacy
 var legacyBuiltinSkillsFS embed.FS
 
+// Resolve-only stubs for retired built-in skills that new claims no longer
+// emit, kept resolvable during rolling upgrades so in-flight tasks claimed by
+// an older server do not 404 on a daemon skill-cache miss.
+//
+//go:embed builtin_skills_retired
+var retiredBuiltinSkillsFS embed.FS
+
 const (
-	builtinSkillsRoot       = "builtin_skills"
-	legacyBuiltinSkillsRoot = "builtin_skills_legacy"
+	builtinSkillsRoot        = "builtin_skills"
+	legacyBuiltinSkillsRoot  = "builtin_skills_legacy"
+	retiredBuiltinSkillsRoot = "builtin_skills_retired"
 )
 
 // PlatformSkillName is the built-in skill carrying Multica's platform
@@ -62,10 +70,19 @@ func legacyRedirectSkills() []AgentSkillData {
 	return loadSkillDirs(legacyBuiltinSkillsFS, legacyBuiltinSkillsRoot)
 }
 
+// retiredResolveOnlySkills loads retired built-ins that are never emitted on
+// new task claims (neither current nor pre-merge daemons), but remain
+// resolvable by LoadRequestedAgentSkillBundles so in-flight tasks claimed
+// before a rolling upgrade do not fail with 404 on cache miss.
+func retiredResolveOnlySkills() []AgentSkillData {
+	return loadSkillDirs(retiredBuiltinSkillsFS, retiredBuiltinSkillsRoot)
+}
+
 // AllBuiltinSkills returns every built-in skill including legacy redirect stubs
-// for the bundle-resolve path.
+// and retired resolve-only stubs for the bundle-resolve path.
 func (s *TaskService) AllBuiltinSkills() []AgentSkillData {
-	return append(loadBuiltinSkills(), legacyRedirectSkills()...)
+	skills := append(loadBuiltinSkills(), legacyRedirectSkills()...)
+	return append(skills, retiredResolveOnlySkills()...)
 }
 
 func loadBuiltinSkills() []AgentSkillData {

@@ -101,6 +101,9 @@ export function StepPlatformFork({
     try {
       await onNext(picker.selected, model || undefined);
       setDialog(null);
+    } catch {
+      // OnboardingFlow surfaces the error toast; keep the dialog open so the
+      // member can retry connecting without re-opening it.
     } finally {
       setConnecting(false);
     }

@@ -59,7 +59,7 @@ WHERE cs.id = $1
     EXISTS (
       SELECT 1 FROM chat_message AS public_message
       WHERE public_message.chat_session_id = cs.id
-        AND public_message.message_kind != 'channel_command'
+        AND public_message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
     )
   );
 
@@ -82,7 +82,7 @@ LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
    WHERE m.chat_session_id = cs.id
-     AND m.message_kind != 'channel_command'
+     AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
@@ -119,7 +119,7 @@ LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
    WHERE m.chat_session_id = cs.id
-     AND m.message_kind != 'channel_command'
+     AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
@@ -211,7 +211,7 @@ WHERE session.id = @id
     SELECT 1 FROM chat_message AS message
     WHERE message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
 RETURNING *;
 
@@ -228,7 +228,7 @@ WHERE session.id = @id
     SELECT 1 FROM chat_message AS message
     WHERE message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
 RETURNING *;
 
@@ -242,13 +242,13 @@ WHERE session.id = @id
     WHERE message.id = @message_id
       AND message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
   AND NOT EXISTS (
     SELECT 1 FROM chat_message AS other_message
     WHERE other_message.chat_session_id = session.id
       AND other_message.role = 'user'
-      AND other_message.message_kind != 'channel_command'
+      AND other_message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
       AND other_message.id != @message_id
   )
 RETURNING *;
@@ -716,7 +716,7 @@ SELECT channel_media_pending_until
 FROM chat_message
 WHERE chat_session_id = $1
   AND role = 'user'
-  AND message_kind != 'channel_command'
+  AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       sqlc.narg('channel_context_revision')::bigint IS NULL
       OR channel_context_revision = sqlc.narg('channel_context_revision')::bigint
@@ -777,7 +777,7 @@ WHERE message.chat_session_id = @chat_session_id
   AND task.id = @task_id
   AND message.role = 'user'
   AND message.task_id IS NULL
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       task.channel_context_revision IS NULL
       OR message.channel_context_revision = task.channel_context_revision
@@ -810,7 +810,7 @@ WITH pending AS (
     WHERE chat_session_id = $1
       AND role = 'user'
       AND task_id IS NULL
-      AND message_kind != 'channel_command'
+      AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
 )
 SELECT pending.context_revision, generation.initiator_user_id
 FROM pending
@@ -850,8 +850,9 @@ RETURNING task.*;
 SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
-  -- A wakeup turn's input is the platform's, never a draft to restore.
-  AND message.message_kind <> 'wakeup'
+  -- A legacy hidden onboarding kickoff or wakeup turn's input is the
+  -- platform's, never a draft to restore into the composer.
+  AND message.message_kind NOT IN ('onboarding_kickoff', 'wakeup')
   -- Guidance already accepted into a run is conversation history, not the
   -- original draft restored by Stop. A requeued message is editable normally.
   AND NOT EXISTS (
@@ -876,7 +877,7 @@ DELETE FROM chat_message WHERE id = ANY(@ids::uuid[]);
 -- claimed during the backoff and then becomes the visible claimed head.
 SELECT message.* FROM chat_message AS message
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -913,6 +914,7 @@ ORDER BY message.created_at ASC, message.id ASC;
 -- newer queued successor that is already bound to its own user message.
 SELECT message.* FROM chat_message AS message
 WHERE message.chat_session_id = $1
+  AND message.message_kind != 'onboarding_kickoff'
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -963,7 +965,7 @@ SELECT message.*
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = @chat_session_id
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       (
           message.role = 'user'
@@ -1059,6 +1061,7 @@ WITH latest_visible AS (
     WHERE claimed_input.task_id = @task_id
       AND claimed_input.role = 'user'
       AND NOT claimed_input.channel_ingested
+      AND claimed_input.message_kind <> 'onboarding_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -1084,6 +1087,7 @@ SET created_at = sqlc.arg('assistant_created_at')::timestamptz + interval '1 mic
 WHERE queued_input.chat_session_id = $1
   AND queued_input.role = 'user'
   AND NOT queued_input.channel_ingested
+  AND queued_input.message_kind <> 'onboarding_kickoff'
   AND queued_input.created_at <= sqlc.arg('assistant_created_at')::timestamptz
   AND EXISTS (
     SELECT 1
@@ -1115,7 +1119,7 @@ WHERE queued_input.chat_session_id = $1
 -- name: ListChatMessagesPage :many
 SELECT message.* FROM chat_message AS message
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -1586,7 +1590,7 @@ SELECT EXISTS (
     SELECT 1 FROM chat_message
     WHERE chat_session_id = $1
       AND role = 'user'
-      AND message_kind != 'channel_command'
+      AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
 ) AS has_public_user_message;
 
 -- name: CreateChatDraftRestore :one
@@ -1705,16 +1709,25 @@ WHERE id = (
 )
 RETURNING *;
 
--- name: GetOldestActiveChatSessionForCreatorAgent :one
--- Identity for "this member's conversation with this agent", independent of
--- the session title. Used by the M1 legacy desktop onboarding compatibility
--- shim so retries reuse the member's existing active session. Oldest wins so
--- the answer stays stable once a member has opened more than one session with
--- the same agent.
-SELECT * FROM chat_session
-WHERE workspace_id = $1
-  AND creator_id = $2
-  AND agent_id = $3
-  AND status = 'active'
-ORDER BY created_at ASC
+-- name: GetOldestEmptyActiveChatSessionForCreatorAgent :one
+-- Reuses only an active, explicitly-created direct session that has no visible
+-- messages and no external channel binding, so retries of an onboarding
+-- bootstrap converge on one blank session without ever taking over an existing
+-- historical conversation.
+SELECT cs.* FROM chat_session AS cs
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.agent_id = $3
+  AND cs.status = 'active'
+  AND cs.explicitly_created_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message AS m
+    WHERE m.chat_session_id = cs.id
+      AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding AS b
+    WHERE b.chat_session_id = cs.id
+  )
+ORDER BY cs.created_at ASC, cs.id ASC
 LIMIT 1;

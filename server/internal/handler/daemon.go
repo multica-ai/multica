@@ -33,6 +33,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/mikamigration"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -3774,6 +3775,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// affect payloads already delivered to the daemon.
 	if runtime.Provider == "openclaw" {
 		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
+	}
+	// Rolling-upgrade isolation: if a pre-upgrade pod created a legacy Mika
+	// row after migration 954 and before LegacyMikaDrainJob swept it, preserve
+	// its Chief of Staff instructions on claim so the task does not run blank.
+	if !isQuickCreateClaim && agent.Kind == "user" && agent.SystemKey.String == mikamigration.LegacyMikaSystemKey {
+		resp.Agent.Instructions = mikamigration.ComposeGraduatedInstructions(agent.Name, agent.Instructions)
 	}
 	if !isQuickCreateClaim {
 		if useSkillRefs {

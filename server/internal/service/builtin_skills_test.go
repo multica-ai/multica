@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/skillbundle"
 	"gopkg.in/yaml.v3"
 )
 
@@ -323,6 +325,42 @@ func TestLegacyRedirectsFollowTheDaemonsBrief(t *testing.T) {
 	// ref like any other built-in, and the resolve path is name-blind.
 	if !named(svc.AllBuiltinSkills(), legacy) {
 		t.Errorf("the unscoped set is missing %q; bundle resolution would 404 for a pre-merge daemon", legacy)
+	}
+}
+
+// TestRetiredMulticaOnboardingSkillIsResolveOnly pins the rolling-upgrade
+// contract for removing multica-onboarding: no new task claim (neither current
+// nor pre-merge daemons) ships the retired skill, while bundle resolution still
+// resolves its builtin ref so in-flight tasks claimed before deployment do not
+// 404 on a local skill cache miss.
+func TestRetiredMulticaOnboardingSkillIsResolveOnly(t *testing.T) {
+	const retired = "multica-onboarding"
+	svc := &TaskService{}
+
+	if named(svc.BuiltinSkills(false), retired) {
+		t.Errorf("current daemon claim must not emit retired skill %q", retired)
+	}
+	if named(svc.BuiltinSkills(true), retired) {
+		t.Errorf("pre-merge daemon claim must not emit retired skill %q", retired)
+	}
+	if !named(svc.AllBuiltinSkills(), retired) {
+		t.Fatalf("AllBuiltinSkills must include retired skill %q for resolve-only rolling upgrades", retired)
+	}
+
+	resolved, err := svc.LoadRequestedAgentSkillBundles(
+		t.Context(),
+		pgtype.UUID{},
+		[]AgentSkillBundleRef{{Source: skillbundle.SourceBuiltin, ID: BuiltinSkillID(retired)}},
+	)
+	if err != nil {
+		t.Fatalf("LoadRequestedAgentSkillBundles(%q): %v", retired, err)
+	}
+	bundle, ok := resolved[AgentSkillBundleKey(skillbundle.SourceBuiltin, BuiltinSkillID(retired))]
+	if !ok {
+		t.Fatalf("retired skill %q missing from resolved bundles", retired)
+	}
+	if bundle.Name != retired || bundle.Hash == "" || strings.TrimSpace(bundle.Content) == "" {
+		t.Fatalf("unexpected resolved retired bundle: %+v", bundle)
 	}
 }
 
@@ -1044,7 +1082,8 @@ func named(skills []AgentSkillData, name string) bool {
 // payload like any other built-in, so the template, frontmatter and
 // source-leak suites must hold for them as well.
 func allBuiltinSkillsForTest() []AgentSkillData {
-	return append(loadBuiltinSkills(), legacyRedirectSkills()...)
+	skills := append(loadBuiltinSkills(), legacyRedirectSkills()...)
+	return append(skills, retiredResolveOnlySkills()...)
 }
 
 func findSkill(t *testing.T, name string) (AgentSkillData, bool) {

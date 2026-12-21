@@ -223,6 +223,12 @@ UPDATE agent SET
     status = COALESCE(sqlc.narg('status'), status),
     max_concurrent_tasks = COALESCE(sqlc.narg('max_concurrent_tasks'), max_concurrent_tasks),
     instructions = COALESCE(sqlc.narg('instructions'), instructions),
+    -- Clear legacy system_key if a member edits instructions on an un-drained
+    -- Mika row during a rolling upgrade so the subsequent drain pass cannot
+    -- prepend the default Chief of Staff prompt a second time.
+    system_key = CASE WHEN sqlc.narg('instructions')::text IS NOT NULL AND kind = 'user' AND system_key = 'mika'
+                      THEN NULL
+                      ELSE system_key END,
     -- custom_env is written only by UpdateAgentCustomEnv, as a sealed pair.
     custom_args = COALESCE(sqlc.narg('custom_args'), custom_args),
     -- A custom_args write always replaces the sealed sibling too (NULL when

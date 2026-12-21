@@ -134,6 +134,7 @@ describe("OnboardingFlow — connected runtime starter agent", () => {
       workspaceSlug: "new-ws",
       runtimeId: "rt-1",
       model: "claude-sonnet-4-6",
+      ownerId: "u-1",
       name: "Assistant",
       description:
         "General-purpose workspace assistant. Turns goals into issues, coordinates work, and helps get things done.",
@@ -177,5 +178,51 @@ describe("OnboardingFlow — connected runtime starter agent", () => {
       });
     });
     expect(mockBootstrapMutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to complete onboarding and preserves retry when session id is missing", async () => {
+    mockBootstrapMutateAsync
+      .mockResolvedValueOnce({
+        agent: { id: "agent-1", name: "Assistant" },
+        chatSession: {},
+      })
+      .mockResolvedValueOnce({
+        agent: { id: "agent-1", name: "Assistant" },
+        chatSession: { id: "session-recovered" },
+      });
+
+    const onComplete = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <OnboardingFlow
+            mode="new_workspace"
+            onCancel={vi.fn()}
+            onComplete={onComplete}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "create workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "connect runtime" }));
+
+    await waitFor(() => {
+      expect(mockToastError).toHaveBeenCalled();
+    });
+    expect(mockCompleteOnboarding).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Retry button stays actionable and succeeds on the second attempt.
+    fireEvent.click(screen.getByRole("button", { name: "connect runtime" }));
+
+    await waitFor(() => {
+      expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
+        kind: "chat",
+        sessionId: "session-recovered",
+      });
+    });
+    expect(mockBootstrapMutateAsync).toHaveBeenCalledTimes(2);
+    expect(mockCompleteOnboarding).toHaveBeenCalledTimes(1);
   });
 });

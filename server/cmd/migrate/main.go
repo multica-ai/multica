@@ -534,6 +534,8 @@ var concurrentIndexCleanups = map[string]string{
 	"482_agent_task_queue_telemetry_started_index":              "idx_agent_task_queue_telemetry_started",
 	"484_issue_triage_state_index":                              "idx_issue_triage_state",
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
+	"952_chat_message_legacy_onboarding_idx":                    "idx_chat_message_legacy_onboarding",
+	"953_agent_legacy_mika_idx":                                 "idx_agent_legacy_mika",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction
@@ -602,7 +604,7 @@ var preMigrationHooks = func() map[string]preMigrationHook {
 		"103_drop_legacy_daily_rollups":                         runTaskUsageHourlyHook,
 		"198_agent_task_attribution_strict_constraint_validate": runAttributionStrictHook,
 		"431_chat_explicit_origin_backfill":                     runChatOriginBackfillHook,
-		"952_graduate_mika_agents":                              runGraduateMikaAgentsHook,
+		"954_graduate_mika_agents":                              runGraduateMikaAgentsHook,
 	}
 	for version, index := range concurrentIndexCleanups {
 		hooks[version] = cleanupInvalidConcurrentIndexHook(index)

@@ -2646,7 +2646,6 @@ type DirectChatSendResult struct {
 	InitialTitle       string
 }
 
-
 // SendDirectChatMessage atomically persists one web/mobile direct-chat turn:
 // the owning task (which claims its own input batch via chat_input_task_id), the
 // user message bound to that task, any attachment bindings, and the session

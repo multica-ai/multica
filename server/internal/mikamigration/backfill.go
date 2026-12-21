@@ -1,5 +1,5 @@
 // Package mikamigration graduates legacy built-in Mika agents into ordinary
-// user agents and normalizes their legacy onboarding chat messages in short,
+// user agents and normalizes legacy onboarding chat messages in short,
 // idempotent primary-key batches.
 package mikamigration
 
@@ -18,7 +18,9 @@ import (
 const DefaultBatchSize = 500
 
 const (
-	legacyMikaSystemKey   = "mika"
+	// LegacyMikaSystemKey is the legacy agent.system_key value written by
+	// pre-removal servers for workspace Mika agents.
+	LegacyMikaSystemKey   = "mika"
 	legacyMikaDefaultName = "Mika"
 	namePlaceholder       = "{{AGENT_NAME}}"
 )
@@ -78,12 +80,13 @@ func ComposeGraduatedInstructions(displayName, existingNotes string) string {
 	return base + "\n\n" + workspaceNotesSection + "\n\n" + notes
 }
 
-// Result reports what Hook modified across all batches.
+// Result reports what Hook modified across both passes.
 type Result struct {
 	AgentsGraduated   int64
 	KickoffsDeleted   int64
 	OpeningsConverted int64
 	Pages             int
+	MessagePages      int
 }
 
 // HookOptions has production-safe zero values. Table overrides exist only so
@@ -103,15 +106,30 @@ type legacyAgentRow struct {
 	instructions string
 }
 
-// Hook walks legacy Mika agents (kind='user', system_key='mika') in bounded
-// primary-key batches. Within each batch transaction it deletes hidden
-// onboarding_kickoff messages, converts onboarding_opening messages to ordinary
-// assistant messages, writes the materialized prompt to agent.instructions, and
-// clears system_key.
+type legacyMessageRow struct {
+	id          pgtype.UUID
+	messageKind string
+}
+
+// Hook runs two idempotent, bounded primary-key batch passes:
 //
-// Because system_key is cleared in the same transaction as the prompt backfill
-// and message cleanup, an interrupted run safely resumes on the remaining rows
-// without double-prepending instructions.
+//  1. Agent graduation: walks legacy Mika agents (kind='user', system_key='mika')
+//     using idx_agent_legacy_mika. Within each batch transaction it cleans that
+//     batch's legacy onboarding messages, materializes the Chief of Staff prompt
+//     into agent.instructions, and clears system_key = NULL.
+//  2. Independent message-kind drain: walks chat_message directly by
+//     message_kind IN ('onboarding_kickoff', 'onboarding_opening') using
+//     idx_chat_message_legacy_onboarding, deleting every onboarding_kickoff row
+//     and converting every onboarding_opening row to 'message' regardless of
+//     agent.system_key.
+//
+// Separating Pass 2 from agent.system_key guarantees that late-committing
+// pre-upgrade transactions (which commit onboarding messages after an agent's
+// system_key was already cleared) are still cleaned up when Hook re-runs, while
+// Pass 1 catches any brand-new legacy Mika rows created by old servers during
+// a rolling deploy. Neither pass carries a monotonic cursor across batches
+// because every processed row leaves its partial-index predicate in the same
+// transaction, so late commits with smaller UUIDs are also drained.
 func Hook(ctx context.Context, pool *pgxpool.Pool, opts HookOptions) (Result, error) {
 	log := opts.Logger
 	if log == nil {
@@ -134,24 +152,23 @@ func Hook(ctx context.Context, pool *pgxpool.Pool, opts HookOptions) (Result, er
 		messageTable = "chat_message"
 	}
 
-	selectBatchSQL := fmt.Sprintf(`
+	selectAgentBatchSQL := fmt.Sprintf(`
 SELECT id, name, instructions
 FROM %s
-WHERE ($1::uuid IS NULL OR id > $1::uuid)
-  AND kind = 'user'
-  AND system_key = $2
+WHERE kind = 'user'
+  AND system_key = 'mika'
 ORDER BY id
-LIMIT $3
+LIMIT $1
 FOR UPDATE`, agentTable)
 
-	deleteKickoffsSQL := fmt.Sprintf(`
+	deleteSessionKickoffsSQL := fmt.Sprintf(`
 DELETE FROM %s AS message
 USING %s AS session
 WHERE message.chat_session_id = session.id
   AND session.agent_id = ANY($1::uuid[])
   AND message.message_kind = 'onboarding_kickoff'`, messageTable, sessionTable)
 
-	convertOpeningsSQL := fmt.Sprintf(`
+	convertSessionOpeningsSQL := fmt.Sprintf(`
 UPDATE %s AS message
 SET message_kind = 'message'
 FROM %s AS session
@@ -167,18 +184,37 @@ SET instructions = v.instructions,
 FROM unnest($1::uuid[], $2::text[]) AS v(id, instructions)
 WHERE a.id = v.id
   AND a.kind = 'user'
-  AND a.system_key = $3`, agentTable)
+  AND a.system_key = 'mika'`, agentTable)
+
+	selectMessageBatchSQL := fmt.Sprintf(`
+SELECT id, message_kind
+FROM %s
+WHERE message_kind IN ('onboarding_kickoff', 'onboarding_opening')
+ORDER BY id
+LIMIT $1
+FOR UPDATE`, messageTable)
+
+	deleteKickoffBatchSQL := fmt.Sprintf(`
+DELETE FROM %s
+WHERE id = ANY($1::uuid[])
+  AND message_kind = 'onboarding_kickoff'`, messageTable)
+
+	convertOpeningBatchSQL := fmt.Sprintf(`
+UPDATE %s
+SET message_kind = 'message'
+WHERE id = ANY($1::uuid[])
+  AND message_kind = 'onboarding_opening'`, messageTable)
 
 	var result Result
-	var cursor any
 
+	// Pass 1: graduate legacy Mika agents and clean their sessions atomically.
 	for {
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return result, fmt.Errorf("begin mika graduation batch %d: %w", result.Pages+1, err)
 		}
 
-		rows, err := tx.Query(ctx, selectBatchSQL, cursor, legacyMikaSystemKey, batchSize)
+		rows, err := tx.Query(ctx, selectAgentBatchSQL, batchSize)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return result, fmt.Errorf("select mika graduation batch %d: %w", result.Pages+1, err)
@@ -213,17 +249,17 @@ WHERE a.id = v.id
 			graduatedInstructions[i] = ComposeGraduatedInstructions(row.name, row.instructions)
 		}
 
-		kickoffTag, err := tx.Exec(ctx, deleteKickoffsSQL, ids)
+		kickoffTag, err := tx.Exec(ctx, deleteSessionKickoffsSQL, ids)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return result, fmt.Errorf("delete onboarding kickoffs batch %d: %w", result.Pages+1, err)
 		}
-		openingTag, err := tx.Exec(ctx, convertOpeningsSQL, ids)
+		openingTag, err := tx.Exec(ctx, convertSessionOpeningsSQL, ids)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return result, fmt.Errorf("convert onboarding openings batch %d: %w", result.Pages+1, err)
 		}
-		agentTag, err := tx.Exec(ctx, graduateAgentsSQL, ids, graduatedInstructions, legacyMikaSystemKey)
+		agentTag, err := tx.Exec(ctx, graduateAgentsSQL, ids, graduatedInstructions)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return result, fmt.Errorf("graduate mika agents batch %d: %w", result.Pages+1, err)
@@ -237,18 +273,95 @@ WHERE a.id = v.id
 		result.AgentsGraduated += agentTag.RowsAffected()
 		result.KickoffsDeleted += kickoffTag.RowsAffected()
 		result.OpeningsConverted += openingTag.RowsAffected()
-		cursor = batch[len(batch)-1].id
 
-		if len(batch) < batchSize {
+		if agentTag.RowsAffected() == 0 {
 			break
 		}
 	}
 
-	log.Info("legacy mika graduation complete",
-		"pages", result.Pages,
-		"agents_graduated", result.AgentsGraduated,
-		"kickoffs_deleted", result.KickoffsDeleted,
-		"openings_converted", result.OpeningsConverted,
-	)
+	// Pass 2: independently drain any remaining legacy onboarding chat messages
+	// by message_kind, catching rows committed after an agent's system_key was
+	// already cleared (e.g. late-committing rolling-upgrade transactions).
+	for {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return result, fmt.Errorf("begin onboarding message drain batch %d: %w", result.MessagePages+1, err)
+		}
+
+		rows, err := tx.Query(ctx, selectMessageBatchSQL, batchSize)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return result, fmt.Errorf("select onboarding message drain batch %d: %w", result.MessagePages+1, err)
+		}
+
+		var kickoffIDs, openingIDs []pgtype.UUID
+		total := 0
+		for rows.Next() {
+			var r legacyMessageRow
+			if err := rows.Scan(&r.id, &r.messageKind); err != nil {
+				rows.Close()
+				_ = tx.Rollback(ctx)
+				return result, fmt.Errorf("scan onboarding message drain batch %d: %w", result.MessagePages+1, err)
+			}
+			total++
+			switch r.messageKind {
+			case "onboarding_kickoff":
+				kickoffIDs = append(kickoffIDs, r.id)
+			case "onboarding_opening":
+				openingIDs = append(openingIDs, r.id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			_ = tx.Rollback(ctx)
+			return result, fmt.Errorf("iterate onboarding message drain batch %d: %w", result.MessagePages+1, err)
+		}
+		rows.Close()
+
+		if total == 0 {
+			_ = tx.Rollback(ctx)
+			break
+		}
+
+		var deleted, converted int64
+		if len(kickoffIDs) > 0 {
+			tag, err := tx.Exec(ctx, deleteKickoffBatchSQL, kickoffIDs)
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return result, fmt.Errorf("delete residual onboarding kickoffs batch %d: %w", result.MessagePages+1, err)
+			}
+			deleted = tag.RowsAffected()
+		}
+		if len(openingIDs) > 0 {
+			tag, err := tx.Exec(ctx, convertOpeningBatchSQL, openingIDs)
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return result, fmt.Errorf("convert residual onboarding openings batch %d: %w", result.MessagePages+1, err)
+			}
+			converted = tag.RowsAffected()
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			return result, fmt.Errorf("commit onboarding message drain batch %d: %w", result.MessagePages+1, err)
+		}
+
+		result.MessagePages++
+		result.KickoffsDeleted += deleted
+		result.OpeningsConverted += converted
+
+		if deleted+converted == 0 {
+			break
+		}
+	}
+
+	if result.AgentsGraduated > 0 || result.KickoffsDeleted > 0 || result.OpeningsConverted > 0 {
+		log.Info("legacy mika graduation complete",
+			"pages", result.Pages,
+			"message_pages", result.MessagePages,
+			"agents_graduated", result.AgentsGraduated,
+			"kickoffs_deleted", result.KickoffsDeleted,
+			"openings_converted", result.OpeningsConverted,
+		)
+	}
 	return result, nil
 }

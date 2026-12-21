@@ -10709,6 +10709,12 @@ UPDATE agent SET
     status = COALESCE($10, status),
     max_concurrent_tasks = COALESCE($11, max_concurrent_tasks),
     instructions = COALESCE($12, instructions),
+    -- Clear legacy system_key if a member edits instructions on an un-drained
+    -- Mika row during a rolling upgrade so the subsequent drain pass cannot
+    -- prepend the default Chief of Staff prompt a second time.
+    system_key = CASE WHEN $12::text IS NOT NULL AND kind = 'user' AND system_key = 'mika'
+                      THEN NULL
+                      ELSE system_key END,
     -- custom_env is written only by UpdateAgentCustomEnv, as a sealed pair.
     custom_args = COALESCE($13, custom_args),
     -- A custom_args write always replaces the sealed sibling too (NULL when

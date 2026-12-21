@@ -2140,7 +2140,7 @@ func chatLastMessagePreview(content string) string {
 // buildChatLastMessage assembles the preview from list-row columns; returns nil
 // when there is no last message (the LEFT JOIN produced a NULL timestamp).
 func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure pgtype.Text, kind string) *ChatLastMessage {
-	if !at.Valid {
+	if !at.Valid || kind == "onboarding_kickoff" {
 		return nil
 	}
 	if kind == protocol.ChatMessageKindWakeup {

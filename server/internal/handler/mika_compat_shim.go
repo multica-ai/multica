@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -58,15 +60,69 @@ type startMikaCompatOnboardingResponse struct {
 	Started bool `json:"started"`
 }
 
+func isMikaCompatName(name string) bool {
+	if name == mikaCompatDefaultName {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(name, mikaCompatDefaultName+" ")
+	if !ok || suffix == "" {
+		return false
+	}
+	n, err := strconv.Atoi(suffix)
+	return err == nil && n >= 2
+}
+
+func nextAvailableMikaCompatName(existing []db.Agent) string {
+	taken := make(map[string]struct{}, len(existing))
+	for _, a := range existing {
+		if !a.ArchivedAt.Valid {
+			taken[a.Name] = struct{}{}
+		}
+	}
+	if _, exists := taken[mikaCompatDefaultName]; !exists {
+		return mikaCompatDefaultName
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s %d", mikaCompatDefaultName, i)
+		if _, exists := taken[candidate]; !exists {
+			return candidate
+		}
+	}
+}
+
+func isMikaCompatBootstrapAgent(a db.Agent, runtimeID pgtype.UUID, model string) bool {
+	if a.ArchivedAt.Valid || a.Kind != "user" {
+		return false
+	}
+	if !isMikaCompatName(a.Name) {
+		return false
+	}
+	if !a.RuntimeID.Valid || a.RuntimeID != runtimeID {
+		return false
+	}
+	if model != "" && a.Model.String != model {
+		return false
+	}
+	// Only match agents whose instructions came from the compat shim or a
+	// graduated Mika row — never hijack an unrelated custom agent that happens
+	// to share the name "Mika".
+	expectedHeader := fmt.Sprintf("You are %s, the Chief of Staff for a Multica workspace.", a.Name)
+	return strings.HasPrefix(a.Instructions, expectedHeader)
+}
+
 // CreateMikaAgent is the M1 compatibility shim for POST /api/agents/mika.
-// It creates (or reuses) a plain ordinary user agent with no system_key and
-// opens an ordinary blank chat session for the caller.
+// It enforces the same chat-owner gate as CreateChatSession, creates (or
+// reuses a matching) ordinary user agent with no system_key, and opens (or
+// reuses) a single blank chat session for the caller.
 func (h *Handler) CreateMikaAgent(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	var req createMikaCompatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -81,6 +137,25 @@ func (h *Handler) CreateMikaAgent(w http.ResponseWriter, r *http.Request) {
 	h.writeMikaCompatAgentResponse(w, r, agent, workspaceID, userID, req.SessionTitle, created)
 }
 
+func (h *Handler) findReusableMikaCompatAgent(
+	r *http.Request,
+	agents []db.Agent,
+	runtimeID pgtype.UUID,
+	model, userID, workspaceID string,
+) (db.Agent, bool) {
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	originator := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	for _, existing := range agents {
+		if !isMikaCompatBootstrapAgent(existing, runtimeID, model) {
+			continue
+		}
+		if h.canInvokeAgent(r.Context(), existing, actorType, actorID, originator, workspaceID) {
+			return existing, true
+		}
+	}
+	return db.Agent{}, false
+}
+
 func (h *Handler) resolveMikaCompatAgent(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -92,19 +167,16 @@ func (h *Handler) resolveMikaCompatAgent(
 		return db.Agent{}, false, false
 	}
 	wsUUID := parseUUID(workspaceID)
+	model := strings.TrimSpace(req.Model)
 
-	if existing, err := h.Queries.GetActiveUserAgentByNameInWorkspace(r.Context(), db.GetActiveUserAgentByNameInWorkspaceParams{
-		WorkspaceID: wsUUID,
-		Name:        mikaCompatDefaultName,
-	}); err == nil {
-		actorType, actorID := h.resolveActor(r, userID, workspaceID)
-		if !h.canInvokeAgent(r.Context(), existing, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
-			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
-			return db.Agent{}, false, false
+	// Fast path: reuse an existing workspace Mika compat/graduated agent on the
+	// requested runtime when the caller is allowed to invoke it.
+	if existingAgents, err := h.Queries.ListAgents(r.Context(), wsUUID); err == nil {
+		if match, found := h.findReusableMikaCompatAgent(r, existingAgents, runtimeID, model, userID, workspaceID); found {
+			return match, false, true
 		}
-		return existing, false, true
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusInternalServerError, "failed to look up workspace agent")
+	} else {
+		writeError(w, http.StatusInternalServerError, "failed to look up workspace agents")
 		return db.Agent{}, false, false
 	}
 
@@ -132,7 +204,25 @@ func (h *Handler) resolveMikaCompatAgent(
 	if !ok {
 		description = mikaCompatDescriptions["en"]
 	}
-	instructions := mikamigration.ComposeGraduatedInstructions(mikaCompatDefaultName, "")
+
+	createParams := db.CreateAgentParams{
+		WorkspaceID:          wsUUID,
+		Description:          description,
+		AvatarUrl:            avatarURL,
+		RuntimeMode:          runtime.RuntimeMode,
+		RuntimeConfig:        []byte("{}"),
+		RuntimeID:            runtime.ID,
+		Visibility:           "workspace",
+		PermissionMode:       pgtype.Text{String: permissionModePublicTo, Valid: true},
+		MaxConcurrentTasks:   mikaCompatMaxConcurrency,
+		OwnerID:              parseUUID(userID),
+		ConversationStarters: []byte("[]"),
+		Model:                pgtype.Text{String: model, Valid: model != ""},
+	}
+	if err := h.initEmptyAgentSecrets(wsUUID, &createParams); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+		return db.Agent{}, false, false
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -142,8 +232,16 @@ func (h *Handler) resolveMikaCompatAgent(
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	// Lock workspace before runtime to preserve global lock ordering against
+	// Serialize concurrent compat bootstrap creations per workspace, then lock
+	// workspace before runtime to preserve global lock ordering against
 	// workspace deletion and runtime access revocation.
+	if _, err := tx.Exec(r.Context(),
+		"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+		"mika-compat-agent:"+workspaceID,
+	); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock workspace agent bootstrap")
+		return db.Agent{}, false, false
+	}
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), wsUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "workspace not found")
@@ -162,40 +260,30 @@ func (h *Handler) resolveMikaCompatAgent(
 		return db.Agent{}, false, false
 	}
 
-	model := strings.TrimSpace(req.Model)
-	created, err := qtx.CreateAgent(r.Context(), db.CreateAgentParams{
-		WorkspaceID:          wsUUID,
-		Name:                 mikaCompatDefaultName,
-		Description:          description,
-		Instructions:         instructions,
-		AvatarUrl:            avatarURL,
-		RuntimeMode:          runtime.RuntimeMode,
-		RuntimeConfig:        []byte("{}"),
-		RuntimeID:            runtime.ID,
-		Visibility:           "workspace",
-		PermissionMode:       pgtype.Text{String: permissionModePublicTo, Valid: true},
-		MaxConcurrentTasks:   mikaCompatMaxConcurrency,
-		OwnerID:              parseUUID(userID),
-		CustomEnv:            []byte("{}"),
-		CustomArgs:           []byte("[]"),
-		ConversationStarters: []byte("[]"),
-		Model:                pgtype.Text{String: model, Valid: model != ""},
-	})
+	lockedAgents, err := qtx.ListAgents(r.Context(), wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to look up workspace agents")
+		return db.Agent{}, false, false
+	}
+	if match, found := h.findReusableMikaCompatAgent(r, lockedAgents, runtimeID, model, userID, workspaceID); found {
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to commit agent lookup")
+			return db.Agent{}, false, false
+		}
+		return match, false, true
+	}
+
+	agentName := nextAvailableMikaCompatName(lockedAgents)
+	createParams.Name = agentName
+	createParams.Instructions = mikamigration.ComposeGraduatedInstructions(agentName, "")
+	createParams.RuntimeMode = runtime.RuntimeMode
+	createParams.RuntimeID = runtime.ID
+
+	created, err := qtx.CreateAgent(r.Context(), createParams)
 	if err != nil {
 		if isAgentNameConflict(err) {
-			_ = tx.Rollback(r.Context())
-			existing, lookupErr := h.Queries.GetActiveUserAgentByNameInWorkspace(r.Context(), db.GetActiveUserAgentByNameInWorkspaceParams{
-				WorkspaceID: wsUUID,
-				Name:        mikaCompatDefaultName,
-			})
-			if lookupErr == nil {
-				actorType, actorID := h.resolveActor(r, userID, workspaceID)
-				if !h.canInvokeAgent(r.Context(), existing, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
-					h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
-					return db.Agent{}, false, false
-				}
-				return existing, false, true
-			}
+			writeError(w, http.StatusConflict, "agent name conflict")
+			return db.Agent{}, false, false
 		}
 		slog.Warn("legacy mika compat agent create failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to create workspace agent")
@@ -242,11 +330,21 @@ func (h *Handler) writeMikaCompatAgentResponse(
 		h.publish(protocol.EventAgentCreated, workspaceID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	}
 
-	session, err := h.getOrCreateMikaCompatSession(r.Context(), agent, workspaceID, userID, sessionTitle)
+	session, sessionCreated, err := h.getOrCreateMikaCompatSession(r.Context(), agent, workspaceID, userID, sessionTitle)
 	if err != nil {
 		slog.Warn("legacy mika compat: get-or-create session failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		writeError(w, http.StatusInternalServerError, "failed to open agent conversation")
 		return
+	}
+	if sessionCreated {
+		resolvedSessionID := uuidToString(session.ID)
+		h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionCreatedPayload{
+			WorkspaceID:   workspaceID,
+			ChatSessionID: resolvedSessionID,
+			AgentID:       uuidToString(session.AgentID),
+			CreatorID:     uuidToString(session.CreatorID),
+			Title:         session.Title,
+		})
 	}
 	sessionResp := chatSessionToResponse(session)
 	out := mikaCompatAgentResponse{AgentResponse: resp, OnboardingSession: &sessionResp}
@@ -262,31 +360,41 @@ func (h *Handler) getOrCreateMikaCompatSession(
 	ctx context.Context,
 	agent db.Agent,
 	workspaceID, userID, title string,
-) (db.ChatSession, error) {
+) (db.ChatSession, bool, error) {
 	wsUUID := parseUUID(workspaceID)
 	creatorUUID := parseUUID(userID)
 
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return db.ChatSession{}, err
+		return db.ChatSession{}, false, err
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
-	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, wsUUID); err != nil {
-		return db.ChatSession{}, err
+	// Serialize concurrent retries for the same (workspace, creator, agent) so
+	// two simultaneous requests converge on a single blank session instead of
+	// both passing the empty-session check under LockWorkspaceForChatSessionCreate's
+	// shared FOR KEY SHARE lock.
+	if _, err := tx.Exec(ctx,
+		"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+		"mika-compat-session:"+workspaceID+":"+userID+":"+uuidToString(agent.ID),
+	); err != nil {
+		return db.ChatSession{}, false, err
 	}
-	if existing, err := qtx.GetOldestActiveChatSessionForCreatorAgent(ctx, db.GetOldestActiveChatSessionForCreatorAgentParams{
+	if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, wsUUID); err != nil {
+		return db.ChatSession{}, false, err
+	}
+	if existing, err := qtx.GetOldestEmptyActiveChatSessionForCreatorAgent(ctx, db.GetOldestEmptyActiveChatSessionForCreatorAgentParams{
 		WorkspaceID: wsUUID,
 		CreatorID:   creatorUUID,
 		AgentID:     agent.ID,
 	}); err == nil {
 		if err := tx.Commit(ctx); err != nil {
-			return db.ChatSession{}, err
+			return db.ChatSession{}, false, err
 		}
-		return existing, nil
+		return existing, false, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return db.ChatSession{}, err
+		return db.ChatSession{}, false, err
 	}
 
 	created, err := qtx.CreateChatSession(ctx, db.CreateChatSessionParams{
@@ -297,16 +405,16 @@ func (h *Handler) getOrCreateMikaCompatSession(
 		Title:       strings.TrimSpace(title),
 	})
 	if err != nil {
-		return db.ChatSession{}, err
+		return db.ChatSession{}, false, err
 	}
 	created, err = qtx.MarkChatSessionExplicitlyCreated(ctx, created.ID)
 	if err != nil {
-		return db.ChatSession{}, err
+		return db.ChatSession{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return db.ChatSession{}, err
+		return db.ChatSession{}, false, err
 	}
-	return created, nil
+	return created, true, nil
 }
 
 // StartMikaOnboarding is the M1 compatibility shim for

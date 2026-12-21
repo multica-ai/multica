@@ -71,7 +71,7 @@ SELECT EXISTS (
     SELECT 1 FROM chat_message
     WHERE chat_session_id = $1
       AND role = 'user'
-      AND message_kind != 'channel_command'
+      AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
 ) AS has_public_user_message
 `
 
@@ -786,7 +786,7 @@ SELECT channel_media_pending_until
 FROM chat_message
 WHERE chat_session_id = $1
   AND role = 'user'
-  AND message_kind != 'channel_command'
+  AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       $2::bigint IS NULL
       OR channel_context_revision = $2::bigint
@@ -1143,29 +1143,38 @@ func (q *Queries) GetLatestAssistantChatMessageForSession(ctx context.Context, c
 	return i, err
 }
 
-const getOldestActiveChatSessionForCreatorAgent = `-- name: GetOldestActiveChatSessionForCreatorAgent :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
-WHERE workspace_id = $1
-  AND creator_id = $2
-  AND agent_id = $3
-  AND status = 'active'
-ORDER BY created_at ASC
+const getOldestEmptyActiveChatSessionForCreatorAgent = `-- name: GetOldestEmptyActiveChatSessionForCreatorAgent :one
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at FROM chat_session AS cs
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.agent_id = $3
+  AND cs.status = 'active'
+  AND cs.explicitly_created_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message AS m
+    WHERE m.chat_session_id = cs.id
+      AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding AS b
+    WHERE b.chat_session_id = cs.id
+  )
+ORDER BY cs.created_at ASC, cs.id ASC
 LIMIT 1
 `
 
-type GetOldestActiveChatSessionForCreatorAgentParams struct {
+type GetOldestEmptyActiveChatSessionForCreatorAgentParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	CreatorID   pgtype.UUID `json:"creator_id"`
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// Identity for "this member's conversation with this agent", independent of
-// the session title. Used by the M1 legacy desktop onboarding compatibility
-// shim so retries reuse the member's existing active session. Oldest wins so
-// the answer stays stable once a member has opened more than one session with
-// the same agent.
-func (q *Queries) GetOldestActiveChatSessionForCreatorAgent(ctx context.Context, arg GetOldestActiveChatSessionForCreatorAgentParams) (ChatSession, error) {
-	row := q.db.QueryRow(ctx, getOldestActiveChatSessionForCreatorAgent, arg.WorkspaceID, arg.CreatorID, arg.AgentID)
+// Reuses only an active, explicitly-created direct session that has no visible
+// messages and no external channel binding, so retries of an onboarding
+// bootstrap converge on one blank session without ever taking over an existing
+// historical conversation.
+func (q *Queries) GetOldestEmptyActiveChatSessionForCreatorAgent(ctx context.Context, arg GetOldestEmptyActiveChatSessionForCreatorAgentParams) (ChatSession, error) {
+	row := q.db.QueryRow(ctx, getOldestEmptyActiveChatSessionForCreatorAgent, arg.WorkspaceID, arg.CreatorID, arg.AgentID)
 	var i ChatSession
 	err := row.Scan(
 		&i.ID,
@@ -1228,7 +1237,7 @@ WHERE cs.id = $1
     EXISTS (
       SELECT 1 FROM chat_message AS public_message
       WHERE public_message.chat_session_id = cs.id
-        AND public_message.message_kind != 'channel_command'
+        AND public_message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
     )
   )
 `
@@ -1447,13 +1456,13 @@ WHERE session.id = $2
     WHERE message.id = $3
       AND message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
   AND NOT EXISTS (
     SELECT 1 FROM chat_message AS other_message
     WHERE other_message.chat_session_id = session.id
       AND other_message.role = 'user'
-      AND other_message.message_kind != 'channel_command'
+      AND other_message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
       AND other_message.id != $3
   )
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
@@ -1499,7 +1508,7 @@ WHERE session.id = $2
     SELECT 1 FROM chat_message AS message
     WHERE message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
 `
@@ -1542,7 +1551,7 @@ WHERE message.chat_session_id = $2
   AND task.id = $1
   AND message.role = 'user'
   AND message.task_id IS NULL
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       task.channel_context_revision IS NULL
       OR message.channel_context_revision = task.channel_context_revision
@@ -1724,7 +1733,7 @@ LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
    WHERE m.chat_session_id = cs.id
-     AND m.message_kind != 'channel_command'
+     AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
@@ -1965,7 +1974,7 @@ func (q *Queries) ListChatInputMessages(ctx context.Context, taskID pgtype.UUID)
 const listChatMessages = `-- name: ListChatMessages :many
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id FROM chat_message AS message
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -2051,6 +2060,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, chatSessionID pgtype.UUI
 const listChatMessagesForLegacyTask = `-- name: ListChatMessagesForLegacyTask :many
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id FROM chat_message AS message
 WHERE message.chat_session_id = $1
+  AND message.message_kind != 'onboarding_kickoff'
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -2126,7 +2136,7 @@ func (q *Queries) ListChatMessagesForLegacyTask(ctx context.Context, chatSession
 const listChatMessagesPage = `-- name: ListChatMessagesPage :many
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id FROM chat_message AS message
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND NOT (
     message.role = 'user'
     AND EXISTS (
@@ -2221,7 +2231,7 @@ SELECT message.id, message.chat_session_id, message.role, message.content, messa
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = $1
-  AND message.message_kind != 'channel_command'
+  AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   AND (
       (
           message.role = 'user'
@@ -2442,7 +2452,7 @@ LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
    WHERE m.chat_session_id = cs.id
-     AND m.message_kind != 'channel_command'
+     AND m.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
    ORDER BY m.created_at DESC
    LIMIT 1
 ) lm ON true
@@ -2687,7 +2697,7 @@ WITH pending AS (
     WHERE chat_session_id = $1
       AND role = 'user'
       AND task_id IS NULL
-      AND message_kind != 'channel_command'
+      AND message_kind NOT IN ('channel_command', 'onboarding_kickoff')
 )
 SELECT pending.context_revision, generation.initiator_user_id
 FROM pending
@@ -3043,8 +3053,9 @@ const lockUserChatInputByTask = `-- name: LockUserChatInputByTask :many
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
-  -- A wakeup turn's input is the platform's, never a draft to restore.
-  AND message.message_kind <> 'wakeup'
+  -- A legacy hidden onboarding kickoff or wakeup turn's input is the
+  -- platform's, never a draft to restore into the composer.
+  AND message.message_kind NOT IN ('onboarding_kickoff', 'wakeup')
   -- Guidance already accepted into a run is conversation history, not the
   -- original draft restored by Stop. A requeued message is editable normally.
   AND NOT EXISTS (
@@ -3364,6 +3375,7 @@ WITH latest_visible AS (
     WHERE claimed_input.task_id = $2
       AND claimed_input.role = 'user'
       AND NOT claimed_input.channel_ingested
+      AND claimed_input.message_kind <> 'onboarding_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -3415,6 +3427,7 @@ SET created_at = $2::timestamptz + interval '1 microsecond'
 WHERE queued_input.chat_session_id = $1
   AND queued_input.role = 'user'
   AND NOT queued_input.channel_ingested
+  AND queued_input.message_kind <> 'onboarding_kickoff'
   AND queued_input.created_at <= $2::timestamptz
   AND EXISTS (
     SELECT 1
@@ -3472,7 +3485,7 @@ WHERE session.id = $2
     SELECT 1 FROM chat_message AS message
     WHERE message.chat_session_id = session.id
       AND message.role = 'user'
-      AND message.message_kind != 'channel_command'
+      AND message.message_kind NOT IN ('channel_command', 'onboarding_kickoff')
   )
 RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
 `

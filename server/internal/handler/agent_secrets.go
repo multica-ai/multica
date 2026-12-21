@@ -142,6 +142,30 @@ func (h *Handler) sealWorkspaceMcpServerConfig(workspaceID pgtype.UUID, raw []by
 	return h.AgentSecrets.Write(agentsecret.FieldWorkspaceMcpServerConfig, workspaceID, raw, nil)
 }
 
+// initEmptyAgentSecrets populates empty secret columns through the codec so
+// callers outside the primary agent writer files never write raw secret fields.
+func (h *Handler) initEmptyAgentSecrets(workspaceID pgtype.UUID, params *db.CreateAgentParams) error {
+	ce, ceSealed, err := h.sealAgentCustomEnv(workspaceID, agentEnvPlaceholder)
+	if err != nil {
+		return err
+	}
+	ca, caSealed, err := h.sealAgentCustomArgs(workspaceID, agentArgsPlaceholder)
+	if err != nil {
+		return err
+	}
+	mc, mcSealed, err := h.sealAgentMcpConfig(workspaceID, nil)
+	if err != nil {
+		return err
+	}
+	params.CustomEnv = ce
+	params.CustomEnvSealed = ceSealed
+	params.CustomArgs = ca
+	params.CustomArgsSealed = caSealed
+	params.McpConfig = mc
+	params.McpConfigSealed = mcSealed
+	return nil
+}
+
 // taskRuntimeMcpOverlay opens a task's per-run MCP overlay.
 func (h *Handler) taskRuntimeMcpOverlay(task db.AgentTaskQueue, workspaceID pgtype.UUID) (json.RawMessage, error) {
 	raw, err := h.AgentSecrets.OpenJSON(agentsecret.FieldTaskRuntimeMcpOverlay, workspaceID, task.RuntimeMcpOverlay)

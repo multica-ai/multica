@@ -166,11 +166,15 @@ export function OnboardingFlow({
   // rail. Only the workspace step sets it today.
   const [stepBusy, setStepBusy] = useState(false);
   const bootstrapStarterAgent = useBootstrapStarterAgent(workspace?.id ?? "");
-  // Keyed by workspace so retrying after completeOnboarding failed reuses the
-  // already-created starter chat session or guide issue without duplicates.
-  const starterChatRef = useRef<{ workspaceId: string; sessionId: string } | null>(
-    null,
-  );
+  // Keyed by workspace + runtime + model so retrying after completeOnboarding
+  // failed reuses the already-created starter chat session without duplicates,
+  // while switching runtime or model starts fresh for the new selection.
+  const starterChatRef = useRef<{
+    workspaceId: string;
+    runtimeId: string;
+    model: string;
+    sessionId: string;
+  } | null>(null);
   const guideIssueRef = useRef<{ workspaceId: string; issueRef: IssueRouteRef } | null>(
     null,
   );
@@ -279,8 +283,11 @@ export function OnboardingFlow({
           // the latest snapshot before completing onboarding so analytics and
           // user profile data stay in sync.
           await saveQuestionnaire(answers);
+          const normalizedModel = model ?? "";
           let sessionId =
-            starterChatRef.current?.workspaceId === workspace.id
+            starterChatRef.current?.workspaceId === workspace.id &&
+            starterChatRef.current.runtimeId === rt.id &&
+            starterChatRef.current.model === normalizedModel
               ? starterChatRef.current.sessionId
               : null;
           if (!sessionId) {
@@ -289,12 +296,25 @@ export function OnboardingFlow({
               workspaceSlug: workspace.slug,
               runtimeId: rt.id,
               model,
+              ownerId: user.id,
               name: t(($) => $.starter_agent.name),
               description: t(($) => $.starter_agent.description),
               instructions: STARTER_AGENT_INSTRUCTIONS,
             });
-            sessionId = result.chatSession.id;
-            starterChatRef.current = { workspaceId: workspace.id, sessionId };
+            const resolvedSessionId =
+              typeof result?.chatSession?.id === "string"
+                ? result.chatSession.id.trim()
+                : "";
+            if (!resolvedSessionId) {
+              throw new Error(t(($) => $.errors.starter_agent_setup_failed));
+            }
+            sessionId = resolvedSessionId;
+            starterChatRef.current = {
+              workspaceId: workspace.id,
+              runtimeId: rt.id,
+              model: normalizedModel,
+              sessionId,
+            };
           }
           await completeOnboarding("full", workspace.id);
           onComplete(workspace, {
