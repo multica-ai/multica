@@ -8,6 +8,10 @@ import { ChatTurnMinimap } from "./chat-turn-minimap";
 import { InlineChatQueue } from "./chat-inline-queue";
 import { ChatWorkLog } from "./chat-worklog";
 import { resetChatViewMemory } from "./chat-view-memory";
+import {
+  dedupeOptimisticQueuedTasks,
+  mergeOptimisticMessages,
+} from "./use-chat-conversation";
 
 const RESOURCES = { en: { chat: enChat, agents: enAgents } };
 
@@ -65,7 +69,7 @@ describe("ChatTurnMinimap (O1 right-edge outline)", () => {
   });
 });
 
-describe("InlineChatQueue (U2 inline dashed bubbles)", () => {
+describe("InlineChatQueue (inline dashed bubbles & concurrency lock)", () => {
   it("renders dashed queued bubbles with direct controls and active-editing highlight", () => {
     const onSendNow = vi.fn();
     const onEdit = vi.fn();
@@ -110,13 +114,62 @@ describe("InlineChatQueue (U2 inline dashed bubbles)", () => {
     fireEvent.click(sendNowButtons[1]!);
     expect(onSendNow).toHaveBeenCalledWith("q-2");
   });
+
+  it("blocks overlapping same-tick clicks across queue actions with a synchronous lock", async () => {
+    let resolveFirst!: () => void;
+    const onSendNow = vi.fn(
+      () => new Promise<void>((resolve) => { resolveFirst = resolve; }),
+    );
+    const onRemove = vi.fn();
+    const onEdit = vi.fn();
+
+    render(
+      wrap(
+        <InlineChatQueue
+          tasks={[
+            {
+              task_id: "q-1",
+              status: "queued",
+              created_at: "2026-12-21T00:00:01Z",
+              content: "First",
+            },
+            {
+              task_id: "q-2",
+              status: "queued",
+              created_at: "2026-12-21T00:00:02Z",
+              content: "Second",
+            },
+          ]}
+          headStatus="running"
+          onSendNow={onSendNow}
+          onEdit={onEdit}
+          onRemove={onRemove}
+          onClear={vi.fn()}
+        />,
+      ),
+    );
+
+    const sendNowBtn = screen.getAllByRole("button", { name: enChat.queue.steer })[0]!;
+    const removeBtn = screen.getAllByRole("button", { name: enChat.queue.remove })[1]!;
+
+    // Fire two overlapping clicks before React re-renders disabled state.
+    fireEvent.click(sendNowBtn);
+    fireEvent.click(removeBtn);
+
+    expect(onSendNow).toHaveBeenCalledTimes(1);
+    expect(onRemove).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveFirst();
+    });
+  });
 });
 
-describe("ChatWorkLog (U4 / A4 temporal WorkLog + Thin Arc Spinner)", () => {
-  it("renders unbranded Thin Arc Spinner while streaming and preserves user-expanded fold across settle", () => {
+describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () => {
+  it("expands live thinking while active, auto-collapses when final answer starts, and preserves manual open", () => {
     resetChatViewMemory();
     const items = [
-      { seq: 1, type: "thinking" as const, content: "Inspecting chat pipeline" },
+      { seq: 1, type: "thinking" as const, content: "Inspecting chat pipeline in detail" },
       { seq: 2, type: "tool_use" as const, tool: "read_file", input: { file_path: "a.ts" } },
       { seq: 3, type: "tool_result" as const, tool: "read_file", output: "const x = 1;" },
     ];
@@ -128,18 +181,39 @@ describe("ChatWorkLog (U4 / A4 temporal WorkLog + Thin Arc Spinner)", () => {
           foldKey="task-wl-1"
           items={items}
           isStreaming
+          isActivePhase
         />,
       ),
     );
 
+    // Expanded by default during active thinking phase with full thinking text visible.
     expect(document.querySelector('[data-slot="thinking-spinner"]')).not.toBeNull();
-    const trigger = screen.getByRole("button");
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-
-    act(() => {
-      fireEvent.click(trigger);
-    });
+    const trigger = screen.getByRole("button", { name: /2 steps/i });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Inspecting chat pipeline in detail")).toBeInTheDocument();
+
+    // Auto-collapses the moment final answer starts streaming (`isActivePhase` flips false).
+    rerender(
+      wrap(
+        <ChatWorkLog
+          sessionId="sess-wl"
+          foldKey="task-wl-1"
+          items={items}
+          isStreaming
+          isActivePhase={false}
+          elapsedMs={12000}
+        />,
+      ),
+    );
+    expect(document.querySelector('[data-slot="thinking-spinner"]')).toBeNull();
+    expect(screen.getByText("Worked 12s · 2 steps")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "false");
+
+    // Explicit user click keeps it open across settle.
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /2 steps/i }));
+    });
+    expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "true");
 
     rerender(
       wrap(
@@ -148,12 +222,11 @@ describe("ChatWorkLog (U4 / A4 temporal WorkLog + Thin Arc Spinner)", () => {
           foldKey="task-wl-1"
           items={items}
           isStreaming={false}
+          isActivePhase={false}
           elapsedMs={12000}
         />,
       ),
     );
-    expect(document.querySelector('[data-slot="thinking-spinner"]')).toBeNull();
-    expect(screen.getByText("Worked 12s · 2 steps")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -173,5 +246,101 @@ describe("ChatWorkLog (U4 / A4 temporal WorkLog + Thin Arc Spinner)", () => {
       ),
     );
     expect(screen.getByRole("button", { name: /1 step/i })).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("Optimistic Steer/Queue deduplication (WS before HTTP race)", () => {
+  it("suppresses optimistic message once matching new server message arrives via WS while preserving repeated identical sends", () => {
+    const baseline = new Set(["m-old"]);
+    const opt1 = {
+      id: "optimistic:1",
+      chat_session_id: "s1",
+      role: "user" as const,
+      content: "ping",
+      task_id: null,
+      created_at: "2026-12-21T00:00:01Z",
+    };
+    const opt2 = {
+      id: "optimistic:2",
+      chat_session_id: "s1",
+      role: "user" as const,
+      content: "ping",
+      task_id: null,
+      created_at: "2026-12-21T00:00:02Z",
+    };
+    const baselineById = new Map<string, ReadonlySet<string>>([
+      ["optimistic:1", baseline],
+      ["optimistic:2", baseline],
+    ]);
+
+    const merged = mergeOptimisticMessages(
+      [
+        {
+          id: "m-old",
+          chat_session_id: "s1",
+          role: "user",
+          content: "ping",
+          task_id: "t-old",
+          created_at: "2026-12-21T00:00:00Z",
+        },
+        {
+          id: "m-new-1",
+          chat_session_id: "s1",
+          role: "user",
+          content: "ping",
+          task_id: "t-new-1",
+          created_at: "2026-12-21T00:00:01Z",
+        },
+      ],
+      [opt1, opt2],
+      { baselineById },
+    );
+
+    // m-old (baseline) + m-new-1 (matched opt1 1-to-1) + opt2 (still awaiting ack) = 3 total, no duplicate!
+    expect(merged.map((m) => m.id)).toEqual(["m-old", "m-new-1", "optimistic:2"]);
+  });
+
+  it("suppresses optimistic steer bubble when server WS falls back to a queued task", () => {
+    const baseline = new Set<string>();
+    const merged = mergeOptimisticMessages(
+      [],
+      [
+        {
+          id: "optimistic:steer-1",
+          chat_session_id: "s1",
+          role: "user",
+          content: "change direction",
+          task_id: null,
+          created_at: "2026-12-21T00:00:01Z",
+        },
+      ],
+      {
+        baselineById: new Map([["optimistic:steer-1", baseline]]),
+        serverQueuedTasks: [
+          {
+            task_id: "t-queued-1",
+            status: "queued",
+            created_at: "2026-12-21T00:00:01Z",
+            content: "change direction",
+          },
+        ],
+      },
+    );
+    expect(merged).toEqual([]);
+  });
+
+  it("deduplicates optimistic queued task against newly arrived server queued task 1-to-1", () => {
+    const baseline = new Set(["q-existing"]);
+    const result = dedupeOptimisticQueuedTasks(
+      [
+        { task_id: "q-existing", status: "queued", created_at: "2026-12-21T00:00:00Z", content: "follow up" },
+        { task_id: "q-new", status: "queued", created_at: "2026-12-21T00:00:01Z", content: "follow up" },
+      ],
+      [
+        { task_id: "optimistic:q1", status: "queued", created_at: "2026-12-21T00:00:01Z", content: "follow up" },
+      ],
+      new Map([["optimistic:q1", baseline]]),
+    );
+    expect(result.map((q) => q.task_id)).toEqual(["q-existing", "q-new"]);
   });
 });

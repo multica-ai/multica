@@ -69,6 +69,10 @@ export interface OptimisticChatEntry {
   kind: "message" | "queued";
   message: ChatMessage;
   createdAt: string;
+  preserveOrder?: boolean;
+  queueAfterTaskId?: string;
+  /** Server message / task IDs already present when this optimistic entry was created. */
+  baselineIds?: ReadonlySet<string>;
 }
 
 function preloadAttachmentImages(attachments: readonly Attachment[]): void {
@@ -82,15 +86,93 @@ function preloadAttachmentImages(attachments: readonly Attachment[]): void {
   }
 }
 
+/**
+ * Merge optimistic user messages onto server messages without ever producing
+ * duplicate bubbles when realtime WebSocket delivers the authoritative message
+ * (or a queued fallback) before the HTTP send response settles.
+ */
 export function mergeOptimisticMessages(
   messages: ChatMessage[],
   optimisticMessages: readonly ChatMessage[],
+  options?: {
+    baselineById?: ReadonlyMap<string, ReadonlySet<string>>;
+    serverQueuedTasks?: readonly ChatQueuedTask[];
+  },
 ): ChatMessage[] {
   if (optimisticMessages.length === 0) return messages;
   const existingIds = new Set(messages.map((m) => m.id));
-  const extra = optimisticMessages.filter((m) => !existingIds.has(m.id));
+  const baselineById = options?.baselineById;
+  const serverQueued = options?.serverQueuedTasks ?? EMPTY_QUEUED_TASKS;
+  // Consume matching server messages / queued tasks 1-to-1 so intentionally
+  // sending identical text twice in a row still renders both turns.
+  const consumedServerMsgIds = new Set<string>();
+  const consumedQueuedTaskIds = new Set<string>();
+  const extra: ChatMessage[] = [];
+
+  for (const opt of optimisticMessages) {
+    if (existingIds.has(opt.id)) continue;
+    const baseline = baselineById?.get(opt.id);
+    const trimmed = opt.content.trim();
+    if (baseline && trimmed) {
+      const matchedServerMsg = messages.find(
+        (m) =>
+          m.role === "user" &&
+          !baseline.has(m.id) &&
+          !consumedServerMsgIds.has(m.id) &&
+          m.content.trim() === trimmed,
+      );
+      if (matchedServerMsg) {
+        consumedServerMsgIds.add(matchedServerMsg.id);
+        continue;
+      }
+      const matchedServerQueued = serverQueued.find(
+        (q) =>
+          !q.task_id.startsWith("optimistic:") &&
+          !baseline.has(q.task_id) &&
+          !consumedQueuedTaskIds.has(q.task_id) &&
+          (q.content ?? "").trim() === trimmed,
+      );
+      if (matchedServerQueued) {
+        consumedQueuedTaskIds.add(matchedServerQueued.task_id);
+        continue;
+      }
+    }
+    extra.push(opt);
+  }
   if (extra.length === 0) return messages;
   return [...messages, ...extra];
+}
+
+/**
+ * Deduplicate optimistic queued tasks against newly arrived server queued tasks
+ * 1-to-1 using creation-time baseline IDs (clock-skew-proof).
+ */
+export function dedupeOptimisticQueuedTasks(
+  serverQueued: readonly ChatQueuedTask[],
+  optimisticQueued: readonly ChatQueuedTask[],
+  baselineById?: ReadonlyMap<string, ReadonlySet<string>>,
+): ChatQueuedTask[] {
+  if (optimisticQueued.length === 0) return [...serverQueued];
+  const consumedServerIds = new Set<string>();
+  const remaining: ChatQueuedTask[] = [];
+  for (const opt of optimisticQueued) {
+    const baseline = baselineById?.get(opt.task_id);
+    const trimmed = (opt.content ?? "").trim();
+    if (baseline && trimmed) {
+      const match = serverQueued.find(
+        (q) =>
+          !baseline.has(q.task_id) &&
+          !consumedServerIds.has(q.task_id) &&
+          (q.content ?? "").trim() === trimmed,
+      );
+      if (match) {
+        consumedServerIds.add(match.task_id);
+        continue;
+      }
+    }
+    remaining.push(opt);
+  }
+  return remaining.length === 0 ? [...serverQueued] : [...serverQueued, ...remaining];
 }
 
 export type ChatStatusBannerKind =
@@ -239,12 +321,14 @@ export function useChatSessionMessages({
   pendingTask,
   pendingTaskLoading = false,
   optimisticMessages = [],
+  optimisticBaselineById,
 }: {
   sessionId: string | null;
   enabled?: boolean;
   pendingTask: ChatPendingTask | null | undefined;
   pendingTaskLoading?: boolean;
   optimisticMessages?: readonly ChatMessage[];
+  optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
 }) {
   const {
     data: rawMessagePages,
@@ -275,8 +359,12 @@ export function useChatSessionMessages({
       mergeOptimisticMessages(
         hideQueuedChatMessages(allMessages, pendingTask ?? undefined),
         optimisticMessages,
+        {
+          baselineById: optimisticBaselineById,
+          serverQueuedTasks: pendingTask?.queued_tasks,
+        },
       ),
-    [allMessages, optimisticMessages, pendingTask],
+    [allMessages, optimisticBaselineById, optimisticMessages, pendingTask],
   );
   const visibleMessages = useMemo(
     () => messages.filter(isVisibleChatMessage),
@@ -415,11 +503,48 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   // hands off seamlessly to the server-acknowledged cache entry.
   const optimisticSeqRef = useRef(0);
   const [optimisticEntries, setOptimisticEntries] = useState<OptimisticChatEntry[]>([]);
+  const optimisticEntriesRef = useRef<OptimisticChatEntry[]>([]);
+  const rawPendingTaskRef = useRef(rawPendingTask);
+  rawPendingTaskRef.current = rawPendingTask;
+
+  // Per-session FIFO send chain & cancellation generations so rapid-fire
+  // concurrent Steer/Queue submits execute strictly in order and cleanly
+  // cancel on Stop / Clear all.
+  const sendChainsRef = useRef(new Map<string, Promise<void>>());
+  const createdSessionByOriginRef = useRef(new Map<string, string>());
+  const stopGenRef = useRef(new Map<string, number>());
+  const queueGenRef = useRef(new Map<string, number>());
+  // Synchronous queue mutation lock preventing overlapping Send-now / Edit /
+  // Remove / Clear / Alt+ArrowUp clicks in the same tick.
+  const queueActionLockRef = useRef(false);
+  // Tracks already-applied draft restore IDs so a realtime WS restore arriving
+  // before cancelChatTask resolves cannot deadlock queueEdit on sparse tasks.
+  const appliedRestoreIdsRef = useRef(new Set<string>());
+
+  const updateOptimisticEntries = useCallback(
+    (updater: (prev: OptimisticChatEntry[]) => OptimisticChatEntry[]) => {
+      const next = updater(optimisticEntriesRef.current);
+      optimisticEntriesRef.current = next;
+      setOptimisticEntries(next);
+    },
+    [],
+  );
+
   const [lastSentAnchor, setLastSentAnchor] = useState<{
     id: string;
     sessionKey: string;
   } | null>(null);
   const currentSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+
+  const optimisticBaselineById = useMemo(() => {
+    const map = new Map<string, ReadonlySet<string>>();
+    for (const entry of optimisticEntries) {
+      if (entry.sessionKey === currentSessionKey && entry.baselineIds) {
+        map.set(entry.id, entry.baselineIds);
+      }
+    }
+    return map;
+  }, [currentSessionKey, optimisticEntries]);
 
   const sessionOptimisticMessages = useMemo(() => {
     const matched = optimisticEntries.filter(
@@ -438,6 +563,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       created_at: entry.createdAt,
       message_id: entry.id,
       content: entry.message.content,
+      queue_after_task_id: entry.queueAfterTaskId,
     }));
   }, [currentSessionKey, optimisticEntries]);
 
@@ -449,7 +575,11 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       if (sessionOptimisticQueued.length === 0) return rawPendingTask;
       return {
         ...rawPendingTask,
-        queued_tasks: [...(rawPendingTask.queued_tasks ?? []), ...sessionOptimisticQueued],
+        queued_tasks: dedupeOptimisticQueuedTasks(
+          rawPendingTask.queued_tasks ?? [],
+          sessionOptimisticQueued,
+          optimisticBaselineById,
+        ),
       };
     }
     if (firstOptimisticMsg) {
@@ -458,11 +588,24 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         task_id: firstOptimisticMsg.id,
         status: "queued",
         created_at: firstOptimisticMsg.createdAt,
-        queued_tasks: sessionOptimisticQueued.length > 0 ? sessionOptimisticQueued : rawPendingTask?.queued_tasks,
+        queued_tasks:
+          sessionOptimisticQueued.length > 0
+            ? dedupeOptimisticQueuedTasks(
+                rawPendingTask?.queued_tasks ?? [],
+                sessionOptimisticQueued,
+                optimisticBaselineById,
+              )
+            : rawPendingTask?.queued_tasks,
       };
     }
     return rawPendingTask;
-  }, [currentSessionKey, optimisticEntries, rawPendingTask, sessionOptimisticQueued]);
+  }, [
+    currentSessionKey,
+    optimisticBaselineById,
+    optimisticEntries,
+    rawPendingTask,
+    sessionOptimisticQueued,
+  ]);
 
   const pendingTaskId = pendingTask?.task_id ?? null;
   const serverPendingTaskId = rawPendingTask?.task_id ?? null;
@@ -525,10 +668,20 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const {
     cancelChatTask,
     handleEditQueuedTask: rawEditQueuedTask,
-    handleRemoveQueuedTask,
+    handleRemoveQueuedTask: rawRemoveQueuedTask,
     handleClearQueuedTasks: rawClearQueuedTasks,
-    handleSendQueuedTaskNow,
+    handleSendQueuedTaskNow: rawSendQueuedTaskNow,
   } = useChatTaskActions(sessionId, enqueueLocalRestore);
+
+  const runLockedQueueAction = useCallback(async (action: () => Promise<void>) => {
+    if (queueActionLockRef.current) return;
+    queueActionLockRef.current = true;
+    try {
+      await action();
+    } finally {
+      queueActionLockRef.current = false;
+    }
+  }, []);
 
   // Composer imperative/one-shot request signals.
   const [focusInputRequest, setFocusInputRequest] = useState(0);
@@ -567,12 +720,29 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const handleDraftInsertApplied = useCallback(() => setDraftInsertRequest(null), []);
 
   const handleRestoreDraftApplied = useCallback(() => {
+    const appliedId = rawRestoreDraftRequest?.id;
+    if (appliedId) {
+      appliedRestoreIdsRef.current.add(appliedId);
+      if (appliedRestoreIdsRef.current.size > 64) {
+        const oldest = appliedRestoreIdsRef.current.values().next().value;
+        if (oldest) appliedRestoreIdsRef.current.delete(oldest);
+      }
+    }
     applyDraftRestore();
-    if (restoringEditId && rawRestoreDraftRequest?.id === restoringEditId) {
+    const sparseEditPending = Boolean(
+      activeQueueEdit && "task" in activeQueueEdit && !activeQueueEdit.task.message_id,
+    );
+    if ((restoringEditId && appliedId === restoringEditId) || sparseEditPending) {
       setQueueEdit(null);
       requestInputFocus();
     }
-  }, [applyDraftRestore, rawRestoreDraftRequest?.id, requestInputFocus, restoringEditId]);
+  }, [
+    activeQueueEdit,
+    applyDraftRestore,
+    rawRestoreDraftRequest?.id,
+    requestInputFocus,
+    restoringEditId,
+  ]);
 
   const rawQueuedTasks = pendingTask?.queued_tasks ?? EMPTY_QUEUED_TASKS;
   const queuedTasks = useMemo(
@@ -594,53 +764,65 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
   const handleEditQueuedTask = useCallback(
     async (taskId: string) => {
-      if (!sessionId || editingQueuedTask) return;
-      const item = queuedTasks.find((task) => task.task_id === taskId);
-      // When no composer handle is mounted (e.g. headless hook unit test) or
-      // the task is not in the visible queue snapshot, fall back directly to
-      // the task-action helper so callers remain compatible.
-      if (!item || !inputRef.current) {
-        await rawEditQueuedTask(taskId);
-        return;
-      }
-      if (confirmedQueueRestore || rawRestoreDraftRequest || inputRef.current.hasDraft()) {
-        toast.info(t(($) => $.queue.finish_draft));
-        return;
-      }
-      setQueueEdit({ sessionId, task: item });
-      const result = await cancelChatTask(taskId, sessionId, {
-        source: "queued-message-edit",
-        restoreDraftToInput: true,
-        queuedAction: "edit",
-      });
-      const restored = result?.cancelled_chat_message;
-      if (
-        !restored?.restore_to_input ||
-        restored.chat_session_id !== sessionId ||
-        (item.message_id && restored.message_id !== item.message_id)
-      ) {
+      if (!sessionId || editingQueuedTask || taskId.startsWith("optimistic:")) return;
+      await runLockedQueueAction(async () => {
+        const item = queuedTasks.find((task) => task.task_id === taskId);
+        // When no composer handle is mounted (e.g. headless hook unit test) or
+        // the task is not in the visible queue snapshot, fall back directly to
+        // the task-action helper so callers remain compatible.
+        if (!item || !inputRef.current) {
+          await rawEditQueuedTask(taskId);
+          return;
+        }
+        if (confirmedQueueRestore || rawRestoreDraftRequest || inputRef.current.hasDraft()) {
+          toast.info(t(($) => $.queue.finish_draft));
+          return;
+        }
+        setQueueEdit({ sessionId, task: item });
+        const result = await cancelChatTask(taskId, sessionId, {
+          source: "queued-message-edit",
+          restoreDraftToInput: true,
+          queuedAction: "edit",
+        });
+        const restored = result?.cancelled_chat_message;
+        if (
+          !restored?.restore_to_input ||
+          restored.chat_session_id !== sessionId ||
+          (item.message_id && restored.message_id !== item.message_id)
+        ) {
+          setQueueEdit((current) =>
+            current && current.sessionId === sessionId && "task" in current && current.task.task_id === taskId
+              ? null
+              : current,
+          );
+          toast.error(t(($) => $.queue.action_failed_toast));
+          return;
+        }
+        // If realtime WS already delivered & applied this restore before the
+        // HTTP cancel resolved (including for sparse task:queued entries),
+        // clear queueEdit cleanly instead of re-seeding a stale restore state.
+        if (appliedRestoreIdsRef.current.has(restored.message_id)) {
+          setQueueEdit((current) =>
+            current && current.sessionId === sessionId && "task" in current && current.task.task_id === taskId
+              ? null
+              : current,
+          );
+          return;
+        }
         setQueueEdit((current) =>
           current && current.sessionId === sessionId && "task" in current && current.task.task_id === taskId
-            ? null
+            ? {
+                sessionId,
+                restore: {
+                  id: restored.message_id,
+                  chat_session_id: sessionId,
+                  content: restored.content,
+                  attachments: restored.attachments,
+                },
+              }
             : current,
         );
-        toast.error(t(($) => $.queue.action_failed_toast));
-        return;
-      }
-      // The realtime restore may already have won the race.
-      setQueueEdit((current) =>
-        current && current.sessionId === sessionId && "task" in current && current.task.task_id === taskId
-          ? {
-              sessionId,
-              restore: {
-                id: restored.message_id,
-                chat_session_id: sessionId,
-                content: restored.content,
-                attachments: restored.attachments,
-              },
-            }
-          : current,
-      );
+      });
     },
     [
       cancelChatTask,
@@ -650,27 +832,65 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       queuedTasks,
       rawEditQueuedTask,
       rawRestoreDraftRequest,
+      runLockedQueueAction,
       sessionId,
       t,
     ],
   );
 
+  const handleRemoveQueuedTask = useCallback(
+    async (taskId: string) => {
+      if (!sessionId || taskId.startsWith("optimistic:")) return;
+      await runLockedQueueAction(() => rawRemoveQueuedTask(taskId));
+    },
+    [rawRemoveQueuedTask, runLockedQueueAction, sessionId],
+  );
+
+  const handleSendQueuedTaskNow = useCallback(
+    async (taskId: string) => {
+      if (!sessionId || taskId.startsWith("optimistic:")) return;
+      await runLockedQueueAction(async () => {
+        // Wait for any in-flight FIFO sends on this session before prioritizing
+        // so an active steer/queue POST cannot race the prioritize + cancel pair.
+        const pendingChain = sendChainsRef.current.get(currentSessionKey);
+        if (pendingChain) await pendingChain.catch(() => {});
+        await rawSendQueuedTaskNow(taskId);
+      });
+    },
+    [currentSessionKey, rawSendQueuedTaskNow, runLockedQueueAction, sessionId],
+  );
+
   const handleClearQueuedTasks = useCallback(async () => {
     if (!sessionId) return;
-    if (filterQueuedTask && queuedTasks.length < rawQueuedTasks.length) {
-      for (const item of queuedTasks) {
-        await handleRemoveQueuedTask(item.task_id);
+    await runLockedQueueAction(async () => {
+      queueGenRef.current.set(
+        currentSessionKey,
+        (queueGenRef.current.get(currentSessionKey) ?? 0) + 1,
+      );
+      updateOptimisticEntries((prev) =>
+        prev.filter(
+          (entry) => !(entry.sessionKey === currentSessionKey && entry.kind === "queued"),
+        ),
+      );
+      if (filterQueuedTask && queuedTasks.length < rawQueuedTasks.length) {
+        for (const item of queuedTasks) {
+          if (item.task_id.startsWith("optimistic:")) continue;
+          await rawRemoveQueuedTask(item.task_id);
+        }
+        return;
       }
-      return;
-    }
-    await rawClearQueuedTasks();
+      await rawClearQueuedTasks();
+    });
   }, [
+    currentSessionKey,
     filterQueuedTask,
-    handleRemoveQueuedTask,
     queuedTasks,
     rawClearQueuedTasks,
     rawQueuedTasks.length,
+    rawRemoveQueuedTask,
+    runLockedQueueAction,
     sessionId,
+    updateOptimisticEntries,
   ]);
 
   // A Stop pressed while a first-turn send still waits for its server task id.
@@ -724,7 +944,21 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         });
         return false;
       }
-      if (serverPendingTaskId && rawPendingTask?.supports_queue !== true) {
+      // Snapshot current live pending state (preferring rawPendingTaskRef and
+      // checking cache only when a chained FIFO send already updated it) so
+      // rapid back-to-back sends never act on stale render state.
+      const originSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+      const priorChain = sendChainsRef.current.get(originSessionKey);
+      const livePendingAtStart =
+        (priorChain && sessionId
+          ? qc.getQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId))
+          : undefined) ?? rawPendingTaskRef.current;
+      const liveServerPendingId = livePendingAtStart?.task_id ?? null;
+      const hasOptimisticPending = optimisticEntriesRef.current.some(
+        (entry) => entry.sessionKey === originSessionKey && entry.kind === "message",
+      );
+
+      if (liveServerPendingId && livePendingAtStart?.supports_queue !== true) {
         apiLogger.warn("sendChatMessage skipped: server does not support follow-up queues", {
           sessionId,
         });
@@ -746,7 +980,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
-      const isFirstTurnSend = !serverPendingTaskId || !isTaskMessageTaskId(serverPendingTaskId);
+      const isFirstTurnSend =
+        (!liveServerPendingId || !isTaskMessageTaskId(liveServerPendingId)) &&
+        !hasOptimisticPending;
       const sendAttempt: InFlightSendAttempt | null = isFirstTurnSend
         ? { sessionId, stopRequested: false }
         : null;
@@ -757,15 +993,55 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
       // 0ms optimistic render + attachment image preload (A1).
       preloadAttachmentImages(draftAttachments);
-      const originSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
       const optimisticId = `optimistic:${++optimisticSeqRef.current}:${Date.now()}`;
       const optimisticCreatedAt = new Date().toISOString();
-      const isOptimisticQueue = Boolean(serverPendingTaskId && sendOptions?.queue === true);
+
+      // Snapshot existing server message/task IDs for clock-skew-proof 1-to-1
+      // deduplication if realtime WS delivers this send before HTTP settles.
+      const baselineIds = new Set<string>();
+      if (sessionId) {
+        const pageData = qc.getQueryData<{ pages: ChatMessagesPage[] }>(
+          chatKeys.messagesPage(sessionId),
+        );
+        for (const page of pageData?.pages ?? []) {
+          for (const msg of page.messages) baselineIds.add(msg.id);
+        }
+      }
+      for (const q of livePendingAtStart?.queued_tasks ?? []) {
+        if (!q.task_id.startsWith("optimistic:")) baselineIds.add(q.task_id);
+      }
+
+      const hasPendingRun = Boolean(liveServerPendingId || hasOptimisticPending);
+      const hasOptimisticOrdered = optimisticEntriesRef.current.some(
+        (entry) =>
+          entry.sessionKey === originSessionKey &&
+          entry.kind === "queued" &&
+          Boolean(entry.queueAfterTaskId),
+      );
+      const willOptimisticallyQueue = Boolean(
+        hasPendingRun &&
+          (sendOptions?.queue === true ||
+            !liveServerPendingId ||
+            livePendingAtStart?.can_supplement !== true ||
+            (sendOptions?.preserveOrder &&
+              (computeHasOrderedFollowUps(livePendingAtStart) || hasOptimisticOrdered))),
+      );
+      const willOptimisticallySteer = hasPendingRun && !willOptimisticallyQueue;
+      if (willOptimisticallySteer) {
+        markSteeredMessageId(optimisticId);
+      }
+
       const optimisticEntry: OptimisticChatEntry = {
         id: optimisticId,
         sessionKey: originSessionKey,
-        kind: isOptimisticQueue ? "queued" : "message",
+        kind: willOptimisticallyQueue ? "queued" : "message",
         createdAt: optimisticCreatedAt,
+        preserveOrder: sendOptions?.preserveOrder,
+        queueAfterTaskId:
+          willOptimisticallyQueue && sendOptions?.preserveOrder && liveServerPendingId
+            ? liveServerPendingId
+            : undefined,
+        baselineIds,
         message: {
           id: optimisticId,
           chat_session_id: sessionId ?? "",
@@ -776,20 +1052,45 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           attachments: draftAttachments,
         },
       };
-      setOptimisticEntries((prev) => [...prev, optimisticEntry]);
-      if (!isOptimisticQueue) {
+      updateOptimisticEntries((prev) => [...prev, optimisticEntry]);
+      if (!willOptimisticallyQueue) {
         setLastSentAnchor({ id: optimisticId, sessionKey: originSessionKey });
       }
 
       const clearOptimistic = () => {
-        setOptimisticEntries((prev) => prev.filter((e) => e.id !== optimisticId));
+        updateOptimisticEntries((prev) => prev.filter((e) => e.id !== optimisticId));
       };
 
-      try {
-        let targetSessionId: string | null = sessionId;
-        if (ensureSession) {
+      const startStopGen = stopGenRef.current.get(originSessionKey) ?? 0;
+      const startQueueGen = queueGenRef.current.get(originSessionKey) ?? 0;
+
+      const executeSend = async (): Promise<boolean> => {
+        // Abort cleanly if Stop or Clear-all ran while this send waited in the
+        // client-side FIFO chain behind an earlier in-flight POST.
+        if (
+          priorChain &&
+          (stopGenRef.current.get(originSessionKey) ?? 0) !== startStopGen
+        ) {
+          clearOptimistic();
+          return false;
+        }
+        if (
+          priorChain &&
+          willOptimisticallyQueue &&
+          (queueGenRef.current.get(originSessionKey) ?? 0) !== startQueueGen
+        ) {
+          clearOptimistic();
+          return false;
+        }
+
+        let targetSessionId: string | null =
+          sessionId ?? createdSessionByOriginRef.current.get(originSessionKey) ?? null;
+        if (!targetSessionId && ensureSession) {
           try {
             targetSessionId = await ensureSession();
+            if (targetSessionId) {
+              createdSessionByOriginRef.current.set(originSessionKey, targetSessionId);
+            }
           } catch (err) {
             clearOptimistic();
             apiLogger.error("sendChatMessage.ensureSession.error", err);
@@ -817,6 +1118,25 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
             sessionId: targetSessionId,
           });
           return false;
+        }
+
+        // Re-check live cache right before dispatch when this send waited
+        // behind an earlier chained send, in case that earlier response
+        // revealed the server does not support follow-up queues.
+        if (priorChain) {
+          const latestCachedPending = qc.getQueryData<ChatPendingTask>(
+            chatKeys.pendingTask(targetSessionId),
+          );
+          if (
+            latestCachedPending?.task_id &&
+            latestCachedPending.supports_queue === false
+          ) {
+            clearOptimistic();
+            apiLogger.warn("sendChatMessage skipped after FIFO wait: queue unsupported", {
+              sessionId: targetSessionId,
+            });
+            return false;
+          }
         }
 
         let result;
@@ -873,7 +1193,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         }
         // Hand off seamlessly from optimistic bubble to authoritative row.
         clearOptimistic();
-        if (!isOptimisticQueue && result.queued !== true) {
+        if (!willOptimisticallyQueue && result.queued !== true) {
           setLastSentAnchor((prev) =>
             prev?.id === optimisticId
               ? { id: result.message_id, sessionKey: `${wsId}:${targetSessionId}` }
@@ -917,7 +1237,26 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
         qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
         return true;
+      };
+
+      // Serialize network dispatches per session in strict FIFO order so rapid
+      // concurrent Steer/Queue bursts never race on the wire or reorder turns.
+      const runPromise = priorChain
+        ? priorChain.catch(() => {}).then(executeSend)
+        : executeSend();
+      const tailPromise = runPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+      sendChainsRef.current.set(originSessionKey, tailPromise);
+
+      try {
+        return await runPromise;
       } finally {
+        if (sendChainsRef.current.get(originSessionKey) === tailPromise) {
+          sendChainsRef.current.delete(originSessionKey);
+          createdSessionByOriginRef.current.delete(originSessionKey);
+        }
         if (sendAttempt && sendAwaitingTaskRef.current === sendAttempt) {
           sendAwaitingTaskRef.current = null;
         }
@@ -938,15 +1277,18 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       isReadOnly,
       onSendAccepted,
       qc,
-      rawPendingTask?.supports_queue,
-      serverPendingTaskId,
       sessionId,
       t,
+      updateOptimisticEntries,
       wsId,
     ],
   );
 
   const handleStop = useCallback(() => {
+    stopGenRef.current.set(
+      currentSessionKey,
+      (stopGenRef.current.get(currentSessionKey) ?? 0) + 1,
+    );
     const inFlight = sendAwaitingTaskRef.current;
     if (inFlight && inFlight.sessionId === sessionId) {
       if (inFlight.stopRequested) return;
@@ -954,7 +1296,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       setInFlightSend((current) =>
         current?.attempt === inFlight ? { ...current, stopping: true } : current,
       );
-      setOptimisticEntries((prev) =>
+      updateOptimisticEntries((prev) =>
         prev.filter((entry) => entry.sessionKey !== currentSessionKey),
       );
       apiLogger.info("cancelTask.deferred until server task id", {
@@ -963,15 +1305,27 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       });
       return;
     }
-    if (!pendingTaskId || !sessionId || !isTaskMessageTaskId(pendingTaskId)) {
+    const cancellableTaskId =
+      (serverPendingTaskId && isTaskMessageTaskId(serverPendingTaskId)
+        ? serverPendingTaskId
+        : null) ??
+      (pendingTaskId && isTaskMessageTaskId(pendingTaskId) ? pendingTaskId : null);
+    if (!cancellableTaskId || !sessionId) {
       apiLogger.debug("cancelTask skipped: no cancellable pending task");
       return;
     }
-    void cancelChatTask(pendingTaskId, sessionId, {
+    void cancelChatTask(cancellableTaskId, sessionId, {
       restoreDraftToInput: true,
       source: "active-input",
     });
-  }, [cancelChatTask, currentSessionKey, pendingTaskId, sessionId]);
+  }, [
+    cancelChatTask,
+    currentSessionKey,
+    pendingTaskId,
+    serverPendingTaskId,
+    sessionId,
+    updateOptimisticEntries,
+  ]);
 
   return {
     wsId,
@@ -1009,6 +1363,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     editingQueuedTaskId: editingQueuedTask?.task_id ?? null,
     isRestoringQueuedEdit: Boolean(editingQueuedTask),
     optimisticMessages: sessionOptimisticMessages,
+    optimisticBaselineById,
     anchorMessageId:
       lastSentAnchor && lastSentAnchor.sessionKey === currentSessionKey
         ? lastSentAnchor.id
@@ -1051,6 +1406,7 @@ export function useChatConversation(options: UseChatConversationOptions) {
     pendingTask: core.pendingTask,
     pendingTaskLoading: core.pendingTaskLoading,
     optimisticMessages: core.optimisticMessages,
+    optimisticBaselineById: core.optimisticBaselineById,
   });
 
   return {

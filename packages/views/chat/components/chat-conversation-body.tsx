@@ -321,6 +321,7 @@ export function ChatConversationBody({
                 pendingTaskLoading={pendingTaskLoading}
                 availability={availability}
                 optimisticMessages={optimisticMessages}
+                optimisticBaselineById={conversation.optimisticBaselineById}
                 wakeups={wakeups}
                 onQuickAction={(action) => handleSend(action.prompt)}
                 onEditQuickAction={(action) => insertIntoDraft(action.prompt)}

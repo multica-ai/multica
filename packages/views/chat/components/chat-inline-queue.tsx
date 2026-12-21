@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CornerDownRight, Loader2, Pencil, Trash2 } from "@multica/ui/icons";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -25,9 +25,9 @@ export interface InlineChatQueueProps {
 
 /**
  * Inline dashed-border queued bubbles rendered at the tail of the message
- * timeline (U2), replacing the tucked rectangular box above the composer.
- * Mirrors user message bubble geometry while visually signaling "queued next"
- * and offering direct Send now / Edit / Remove controls.
+ * timeline, matching user bubble geometry and calm tucked footer actions.
+ * Uses a synchronous ref lock so rapid multi-button clicks cannot fire
+ * overlapping edit / steer / remove / clear mutations.
  */
 export function InlineChatQueue({
   tasks,
@@ -44,6 +44,7 @@ export function InlineChatQueue({
   const { t } = useT("chat");
   const reduceMotion = useReducedMotion();
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   if (tasks.length === 0) return null;
 
@@ -71,10 +72,13 @@ export function InlineChatQueue({
   };
 
   const run = async (key: string, action: () => Promise<void> | void) => {
+    if (busyRef.current || restoring) return;
+    busyRef.current = true;
     setBusyAction(key);
     try {
       await action();
     } finally {
+      busyRef.current = false;
       setBusyAction((current) => (current === key ? null : current));
     }
   };
@@ -85,7 +89,7 @@ export function InlineChatQueue({
       aria-label={t(($) => $.queue.title, { count: tasks.length })}
       aria-live="polite"
       aria-busy={busyAction !== null || restoring}
-      className="space-y-2 pt-2"
+      className="space-y-2.5 pt-2"
     >
       <AnimatePresence initial={false}>
         {tasks.map((task, idx) => {
@@ -116,9 +120,20 @@ export function InlineChatQueue({
                       transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
                     }
               }
-              className="flex flex-col items-end gap-1"
+              className="group/queue-msg flex flex-col items-end gap-1"
             >
-              <div className="flex items-center gap-2 text-micro text-muted-foreground">
+              <div
+                className={cn(
+                  "max-w-[82%] rounded-2xl border border-dashed px-3.5 py-2 text-body break-words whitespace-pre-wrap transition-colors duration-150 motion-reduce:transition-none",
+                  isEditing
+                    ? "border-brand/55 bg-brand/5 text-foreground"
+                    : "border-surface-border bg-surface/60 text-foreground/85",
+                )}
+              >
+                {queuedLabel(task)}
+              </div>
+
+              <div className="flex items-center gap-1.5 pr-1 text-micro text-muted-foreground">
                 <span>
                   {isEditing
                     ? t(($) => $.queue.editing_badge)
@@ -134,7 +149,7 @@ export function InlineChatQueue({
                         disabled={actionsDisabled || !canSendNow}
                         aria-label={sendNowLabel}
                         onClick={() => void run(sendNowKey, () => onSendNow(task.task_id))}
-                        className="inline-flex h-5 items-center gap-1 rounded-xs px-1.5 text-micro text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                        className="inline-flex h-5 items-center gap-1 rounded-xs px-1.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                       >
                         {busyAction === sendNowKey ? (
                           <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -151,7 +166,7 @@ export function InlineChatQueue({
                           disabled={actionsDisabled}
                           aria-label={t(($) => $.queue.edit)}
                           onClick={() => void run(editKey, () => onEdit(task.task_id))}
-                          className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                          className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                         >
                           {busyAction === editKey ? (
                             <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -179,24 +194,13 @@ export function InlineChatQueue({
                   </div>
                 )}
               </div>
-
-              <div
-                className={cn(
-                  "max-w-[80%] rounded-2xl border border-dashed px-3.5 py-2 text-body break-words whitespace-pre-wrap transition-colors duration-150 motion-reduce:transition-none",
-                  isEditing
-                    ? "border-brand/60 bg-brand/5 text-foreground"
-                    : "border-border/85 bg-muted/45 text-foreground/85",
-                )}
-              >
-                {queuedLabel(task)}
-              </div>
             </motion.div>
           );
         })}
       </AnimatePresence>
 
       {tasks.length > 1 && (
-        <div className="flex justify-end">
+        <div className="flex justify-end pr-1">
           <button
             type="button"
             disabled={busyAction !== null || restoring}

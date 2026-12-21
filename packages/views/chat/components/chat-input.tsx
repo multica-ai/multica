@@ -877,6 +877,38 @@ export function ChatInput({
       // RTT so typing a follow-up immediately never concatenates with the sent
       // message. If the send fails, roll back non-destructively below.
       stoppedDuringSendRef.current = false;
+      const handleRejectedSend = () => {
+        if (
+          !optimisticallyCleared ||
+          stoppedDuringSendRef.current ||
+          getCurrentWsId() !== workspaceIdAtSend
+        ) {
+          return;
+        }
+        const sameDraftSlot = editorDraftKeyRef.current === keyAtSend;
+        const composerStillEmpty = sameDraftSlot && !hasDraft();
+        if (composerStillEmpty) {
+          const restoredText = draftValueAtSend ?? content;
+          setInputDraft(keyAtSend, restoredText);
+          if (draftUploadsSnapshot.length > 0) {
+            setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
+          }
+          editorRef.current?.adoptContent(restoredText);
+          setIsEmpty(!restoredText.trim());
+          if (pageKeyAtSend) setAttachedPageKey(pageKeyAtSend);
+          editorRef.current?.focus("end");
+        } else {
+          toast.error(t(($) => $.input.send_failed_copy_hint), {
+            action: {
+              label: t(($) => $.message_list.copy_action),
+              onClick: () => {
+                void copyText(sent);
+              },
+            },
+          });
+        }
+      };
+
       if (optimisticClear) {
         commitInput({ clearEditor: true });
         optimisticallyCleared = true;
@@ -885,44 +917,39 @@ export function ChatInput({
         });
       }
 
-      const accepted = await onSend(...sendArgs, {
-        queue: !!queue,
-        preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
-      });
+      const sendPromise = Promise.resolve(
+        onSend(...sendArgs, {
+          queue: !!queue,
+          preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+        }),
+      );
+
+      // For rapid-fire follow-up Steer/Queue bursts while a run is already
+      // active, release useComposerSubmit immediately after 0ms optimistic
+      // clear so the user can type and fire the next follow-up without being
+      // locked behind the previous HTTP RTT. Ordering on the wire is enforced
+      // by useChatConversationCore's per-session FIFO send chain.
+      if (optimisticClear && isRunning && allowSubmitWhileRunning) {
+        void sendPromise.then(
+          (accepted) => {
+            if (accepted === false) handleRejectedSend();
+            else if (!committed) commitInput();
+          },
+          () => {
+            handleRejectedSend();
+          },
+        );
+        return true;
+      }
+
+      const accepted = await sendPromise;
       // Owner rejected the send (or threw, which useComposerSubmit also treats
       // as a rejection): the draft was never committed, so it stays put for
       // retry. If we already cleared optimistically and this was NOT an
       // explicit user Stop (which restores via the authoritative cancel/durable
       // restore pipeline), roll back without ever overwriting newer text.
       if (accepted === false) {
-        if (
-          optimisticallyCleared &&
-          !stoppedDuringSendRef.current &&
-          getCurrentWsId() === workspaceIdAtSend
-        ) {
-          const sameDraftSlot = editorDraftKeyRef.current === keyAtSend;
-          const composerStillEmpty = sameDraftSlot && !hasDraft();
-          if (composerStillEmpty) {
-            const restoredText = draftValueAtSend ?? content;
-            setInputDraft(keyAtSend, restoredText);
-            if (draftUploadsSnapshot.length > 0) {
-              setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
-            }
-            editorRef.current?.adoptContent(restoredText);
-            setIsEmpty(!restoredText.trim());
-            if (pageKeyAtSend) setAttachedPageKey(pageKeyAtSend);
-            editorRef.current?.focus("end");
-          } else {
-            toast.error(t(($) => $.input.send_failed_copy_hint), {
-              action: {
-                label: t(($) => $.message_list.copy_action),
-                onClick: () => {
-                  void copyText(sent);
-                },
-              },
-            });
-          }
-        }
+        handleRejectedSend();
         return false;
       }
       if (!committed) commitInput();
@@ -1064,10 +1091,15 @@ export function ChatInput({
     : null;
   const submitAlternate = useCallback(() => {
     if (!canChooseRunMode) return;
-    submitModeOverrideRef.current = primaryQueues ? "steer" : "after_run";
-    void submit().finally(() => {
+    const mode: RunningAgentReply = primaryQueues ? "steer" : "after_run";
+    submitModeOverrideRef.current = mode;
+    void submit();
+    // onSubmit consumes submitModeOverrideRef synchronously before any await;
+    // clear it right here in case submit() returned early (empty/blocked) so
+    // an unused override can never leak into a later normal submit.
+    if (submitModeOverrideRef.current === mode) {
       submitModeOverrideRef.current = null;
-    });
+    }
   }, [canChooseRunMode, primaryQueues, submit]);
   // The send button's context menu (right-click, Ctrl+click, touch long-press,
   // or the Menu key / Shift+F10 on the focused button) sends this one message
@@ -1127,7 +1159,7 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-2xl border border-border/75 bg-surface/92 shadow-floating backdrop-blur-md transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25 dark:bg-surface/88",
+          "relative flex min-h-16 max-h-96 flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead

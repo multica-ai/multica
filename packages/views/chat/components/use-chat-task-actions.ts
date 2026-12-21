@@ -211,7 +211,15 @@ export function useChatTaskActions(
             restoreDraftToInput: true,
             source: "queued-message-send-now",
           });
-          if (!cancelled) throw new Error("current task could not be stopped");
+          // If the active task already completed in the millisecond between
+          // prioritize and cancel, the prioritized task is already next to run.
+          if (!cancelled) {
+            apiLogger.info("sendQueuedTaskNow: active task already settled", {
+              taskId,
+              activeTaskId: result.active_task_id,
+              sessionId: activeSessionId,
+            });
+          }
         }
       } catch (err) {
         if (!prioritizeSucceeded) qc.setQueryData(pendingKey, pendingSnapshot);

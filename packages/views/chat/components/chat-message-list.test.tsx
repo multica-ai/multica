@@ -484,8 +484,9 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
     const answerBefore = await screen.findByText("Stable final answer");
     const streamingFold = screen.getByText("2 steps").closest("button");
+    // Once final answer text is streaming, thinking auto-folds cleanly.
     expect(streamingFold).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("Checking the result")).toBeInTheDocument();
+    expect(screen.queryByText("Checking the result")).not.toBeInTheDocument();
 
     rerender(view([{
       id: "persisted-answer",

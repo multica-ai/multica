@@ -28,6 +28,7 @@ export function ChatWindowMessages({
   pendingTaskLoading,
   availability,
   optimisticMessages = EMPTY_OPTIMISTIC,
+  optimisticBaselineById,
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled,
@@ -53,6 +54,7 @@ export function ChatWindowMessages({
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
   optimisticMessages?: readonly ChatMessage[];
+  optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
@@ -125,8 +127,12 @@ export function ChatWindowMessages({
           pendingTask ?? undefined,
         ),
         optimisticMessages,
+        {
+          baselineById: optimisticBaselineById,
+          serverQueuedTasks: pendingTask?.queued_tasks,
+        },
       ),
-    [optimisticMessages, pages, pendingTask],
+    [optimisticBaselineById, optimisticMessages, pages, pendingTask],
   );
   const promptHistory = useMemo(
     () =>

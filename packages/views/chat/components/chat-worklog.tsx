@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  Brain,
   ChevronRight,
   FilePen,
   FileText,
@@ -53,7 +52,7 @@ import { ThinkingSpinner } from "./thinking-spinner";
 import { getSavedWorkLogOpen, saveWorkLogOpen } from "./chat-view-memory";
 import { useT } from "../../i18n";
 
-type ProcessBadgeKind = "thinking" | "terminal" | "search" | "file" | "edit" | "tool";
+type ProcessBadgeKind = "terminal" | "search" | "file" | "edit" | "tool";
 
 function classifyStepBadge(step: TraceCallStep): ProcessBadgeKind {
   const input = step.call?.input;
@@ -73,8 +72,7 @@ function classifyStepBadge(step: TraceCallStep): ProcessBadgeKind {
   return "tool";
 }
 
-const BADGE_ICON: Record<ProcessBadgeKind, typeof Brain> = {
-  thinking: Brain,
+const BADGE_ICON: Record<ProcessBadgeKind, typeof Terminal> = {
   terminal: Terminal,
   search: Search,
   file: FileText,
@@ -112,6 +110,13 @@ export interface ChatWorkLogProps {
   foldKey: string;
   items: ChatTimelineItem[];
   isStreaming: boolean;
+  /**
+   * True while the agent is actively thinking or calling tools BEFORE final
+   * answer prose starts streaming. Expands live thinking/process by default
+   * and auto-collapses once the final answer begins (unless the user manually
+   * toggled the fold). Defaults to `isStreaming`.
+   */
+  isActivePhase?: boolean;
   attachments?: Attachment[];
   phase?: "streaming" | "settled";
   /** Server-persisted wall-clock duration on settled turns. */
@@ -126,17 +131,19 @@ export interface ChatWorkLogProps {
  * Temporal-compression WorkLog (U4 / A4):
  * - Reuses Multica's shared `buildSteps`, `groupSteps`, and `detail-surfaces`
  *   so tool call + result pair into one clean step with diffs/commands/images.
- * - Live state: single hairline activity header (Thin Arc Spinner + Shimmer +
- *   elapsed timer) and a clamped 2-line muted thinking preview when thinking.
- * - Settled state: crisp single-line hairline fold ("Worked Xs · N steps").
- * - Never force-collapses a fold the reader deliberately opened; remembers
- *   explicit fold toggles across session switches.
+ * - Active thinking/tool phase (`isActivePhase`): expanded by default so live
+ *   thinking prose and tool steps stream visibly under a single Thin Arc
+ *   Spinner header; auto-scrolls smoothly as thought text grows.
+ * - Final answer / settled phase: auto-collapses into one understated hairline
+ *   row ("Worked Xs · N steps >") matching Multica's calm visual language.
+ * - Always respects explicit user toggles and remembers them across switches.
  */
 export function ChatWorkLog({
   sessionId,
   foldKey,
   items,
   isStreaming,
+  isActivePhase = isStreaming,
   attachments,
   phase = "settled",
   elapsedMs,
@@ -146,26 +153,55 @@ export function ChatWorkLog({
   const { t } = useT("chat");
   const { t: tAgents } = useT("agents");
 
+  const hasLiveThinking = useMemo(
+    () =>
+      isActivePhase &&
+      items.some((item) => item.type === "thinking" && (item.content ?? "").trim().length > 0),
+    [isActivePhase, items],
+  );
+
   const [open, setOpen] = useState<boolean>(() => {
     const saved = getSavedWorkLogOpen(sessionId, foldKey);
     if (saved !== undefined) return saved;
-    return defaultExpanded;
+    if (defaultExpanded) return true;
+    return hasLiveThinking;
   });
 
-  // If a stopped turn becomes auto-expanded and the reader hasn't explicitly
-  // closed it, open it so they can immediately see where execution paused.
+  // Track whether the user manually toggled this fold so auto-expand /
+  // auto-collapse transitions never fight explicit reader intent.
   const userToggledRef = useRef(getSavedWorkLogOpen(sessionId, foldKey) !== undefined);
+  const prevLiveThinkingRef = useRef(hasLiveThinking);
   useEffect(() => {
-    if (defaultExpanded && !userToggledRef.current) {
+    const wasLiveThinking = prevLiveThinkingRef.current;
+    prevLiveThinkingRef.current = hasLiveThinking;
+    if (userToggledRef.current) return;
+    if (defaultExpanded) {
       setOpen(true);
+      return;
     }
-  }, [defaultExpanded]);
+    if (hasLiveThinking) {
+      setOpen(true);
+    } else if (wasLiveThinking) {
+      setOpen(false);
+    }
+  }, [defaultExpanded, hasLiveThinking]);
 
   const handleOpenChange = (next: boolean) => {
     userToggledRef.current = true;
     setOpen(next);
     saveWorkLogOpen(sessionId, foldKey, next);
   };
+
+  // Auto-scroll the live thinking container to follow incoming thought tokens
+  // unless the reader scrolled up to inspect earlier lines.
+  const liveBodyRef = useRef<HTMLDivElement>(null);
+  const liveBodyPinnedRef = useRef(true);
+  useEffect(() => {
+    if (!isActivePhase || !open) return;
+    const el = liveBodyRef.current;
+    if (!el || !liveBodyPinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [isActivePhase, open, items]);
 
   // Live monotonic elapsed timer anchored to startedAt / first item.
   const anchorRef = useRef<number | null>(null);
@@ -180,10 +216,10 @@ export function ChatWorkLog({
   }
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isActivePhase) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [isStreaming]);
+  }, [isActivePhase]);
   const liveElapsedSecs = Math.max(0, Math.floor((now - anchorRef.current) / 1000));
 
   const steps = useMemo(() => buildSteps(items), [items]);
@@ -202,23 +238,6 @@ export function ChatWorkLog({
       }
     }
     return Math.max(count, steps.length > 0 ? 1 : 0);
-  }, [steps]);
-
-  const badgeKinds = useMemo(() => {
-    const seen: ProcessBadgeKind[] = [];
-    for (const step of steps) {
-      const kind: ProcessBadgeKind | null =
-        step.kind === "thinking"
-          ? "thinking"
-          : step.kind === "call"
-            ? classifyStepBadge(step)
-            : null;
-      if (kind && !seen.includes(kind)) {
-        seen.push(kind);
-        if (seen.length === 3) break;
-      }
-    }
-    return seen;
   }, [steps]);
 
   const summaryLabels = useMemo(
@@ -256,18 +275,17 @@ export function ChatWorkLog({
     return "";
   }, [latestStep, summaryLabels]);
 
-  // Live clamped thinking snippet shown calmly under the live hairline when
-  // the agent is currently thinking and the WorkLog itself is collapsed.
-  const liveThinkingSnippet =
-    isStreaming && !open && latestStep?.kind === "thinking"
-      ? (latestStep.item.content ?? "").trim()
-      : "";
-
   const stepLabel = t(($) => $.message_list.process_steps, { count: stepCount });
-  const settledHeaderLabel =
+  const effectiveElapsedMs =
     elapsedMs != null && elapsedMs >= 1000
+      ? elapsedMs
+      : !isActivePhase && liveElapsedSecs >= 1
+        ? liveElapsedSecs * 1000
+        : null;
+  const settledHeaderLabel =
+    effectiveElapsedMs != null
       ? t(($) => $.message_list.worked_for_steps, {
-          elapsed: formatElapsedMs(elapsedMs),
+          elapsed: formatElapsedMs(effectiveElapsedMs),
           steps: stepLabel,
         })
       : stepLabel;
@@ -280,7 +298,7 @@ export function ChatWorkLog({
       ? t(($) => $.status_pill.stages.thinking)
       : t(($) => $.status_pill.tools.fallback);
 
-  const tooltip = isStreaming
+  const tooltip = isActivePhase
     ? liveHeadline
     : [settledHeaderLabel, latestToolName, latestSummary].filter(Boolean).join(" · ");
 
@@ -288,9 +306,9 @@ export function ChatWorkLog({
     <Collapsible open={open} onOpenChange={handleOpenChange} data-slot="chat-worklog">
       <TruncatedTooltip content={tooltip}>
         <CollapsibleTrigger
-          className="group/worklog flex max-w-full min-w-0 items-center gap-1.5 py-0.5 text-caption text-muted-foreground transition-colors duration-150 motion-reduce:transition-none hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-xs"
+          className="group/worklog flex max-w-full min-w-0 items-center gap-1.5 rounded-xs py-0.5 text-caption text-muted-foreground transition-colors duration-150 motion-reduce:transition-none hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          {isStreaming ? (
+          {isActivePhase ? (
             <>
               <ThinkingSpinner size={14} className="text-foreground/75" />
               <span className="min-w-0 truncate">
@@ -318,63 +336,44 @@ export function ChatWorkLog({
             </>
           ) : (
             <>
-              <ChevronRight
-                className={cn(
-                  "size-3 shrink-0 transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
-                  open && "rotate-90",
-                )}
-              />
-              {badgeKinds.length > 0 && (
-                <span
-                  aria-hidden="true"
-                  data-slot="process-badges"
-                  className="inline-flex shrink-0 items-center -space-x-1"
-                >
-                  {badgeKinds.map((kind) => {
-                    const Icon = BADGE_ICON[kind];
-                    return (
-                      <span
-                        key={kind}
-                        className="inline-flex size-4 items-center justify-center rounded-full bg-surface text-muted-foreground ring-1 ring-surface-border"
-                      >
-                        <Icon className="size-2.5" />
-                      </span>
-                    );
-                  })}
-                </span>
-              )}
               <span className="sr-only">{stepLabel}</span>
               <span aria-hidden="true" className="shrink-0">
-                {elapsedMs != null && elapsedMs >= 1000
+                {effectiveElapsedMs != null
                   ? settledHeaderLabel
                   : renderAnimatedStepLabel(stepLabel, stepCount)}
               </span>
+              <ChevronRight
+                className={cn(
+                  "size-3 shrink-0 text-faint-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none group-hover/worklog:text-muted-foreground",
+                  open && "rotate-90",
+                )}
+              />
             </>
           )}
         </CollapsibleTrigger>
       </TruncatedTooltip>
 
-      {liveThinkingSnippet && (
-        <div
-          data-slot="worklog-thinking-preview"
-          className="mt-1 ml-1.5 border-l border-border/50 pl-3 text-caption leading-relaxed text-muted-foreground/80 line-clamp-2"
-        >
-          {liveThinkingSnippet}
-        </div>
-      )}
-
       <CollapsibleContent>
-        {/* Borderless indented WorkLog (U4): whisper-thin left vertical rule instead
-            of a heavy bordered card box so steps read calmly inline with prose. */}
+        {/* Borderless indented WorkLog: whisper-thin vertical left rail so live
+            thinking prose and tool steps read calmly inline with the reply. */}
         <div
+          ref={liveBodyRef}
           data-slot="worklog-steps"
-          className="mt-1.5 ml-1.5 border-l border-border/50 pl-3 space-y-1 py-0.5"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            liveBodyPinnedRef.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+          }}
+          className={cn(
+            "mt-1.5 ml-1.5 space-y-1.5 border-l border-border/60 py-0.5 pl-3",
+            isActivePhase && "max-h-72 overflow-y-auto overscroll-contain",
+          )}
         >
           {rows.map((row) => (
             <div
               key={row.kind === "group" ? `g:${row.seq}` : `s:${row.seq}`}
               className={cn(
-                isStreaming &&
+                isActivePhase &&
                   "animate-in fade-in-0 duration-150 ease-ui-out motion-reduce:animate-none",
               )}
             >
@@ -382,7 +381,7 @@ export function ChatWorkLog({
                 row={row}
                 attachments={attachments}
                 phase={phase}
-                isStreaming={isStreaming}
+                isStreaming={isActivePhase}
                 summaryLabels={summaryLabels}
               />
             </div>
@@ -629,22 +628,15 @@ function WorkLogCallRow({
 }
 
 function WorkLogThinkingRow({ content }: { content: string }) {
-  const [open, setOpen] = useState(false);
   const trimmed = content.trim();
   if (!trimmed) return null;
-  const preview = trimmed.length > 140 ? `${trimmed.slice(0, 140)}…` : trimmed;
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="flex w-full min-w-0 items-start gap-1.5 rounded-xs py-0.5 text-left text-caption text-muted-foreground transition-colors hover:text-foreground">
-        <Brain className="mt-0.5 size-3 shrink-0 text-faint-foreground" />
-        <span className="min-w-0 flex-1 truncate italic">{preview}</span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="mt-1 ml-4 max-h-44 overflow-auto rounded-md bg-muted/30 p-2.5 font-sans text-caption leading-relaxed text-muted-foreground whitespace-pre-wrap break-words">
-          {trimmed}
-        </pre>
-      </CollapsibleContent>
-    </Collapsible>
+    <div
+      data-slot="worklog-thinking"
+      className="py-0.5 text-caption leading-relaxed text-muted-foreground whitespace-pre-wrap break-words"
+    >
+      {trimmed}
+    </div>
   );
 }

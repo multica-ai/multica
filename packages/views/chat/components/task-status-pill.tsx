@@ -269,7 +269,8 @@ export function TaskStatusPill({
             </ShimmerText>
           </motion.span>
         </AnimatePresence>
-        <span className="shrink-0 opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+        <span aria-hidden="true" className="mx-1 shrink-0 text-faint-foreground">·</span>
+        <span className="shrink-0 opacity-70 tabular-nums">{formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

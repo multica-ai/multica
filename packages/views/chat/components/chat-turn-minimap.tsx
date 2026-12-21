@@ -391,7 +391,7 @@ export function ChatTurnMinimap({
               }
               onPointerEnter={() => scheduleOpen()}
               onPointerLeave={scheduleClose}
-              className="pointer-events-auto absolute inset-y-0 right-7 my-auto h-fit max-h-[min(60vh,calc(100vh-10rem))] w-72 max-w-[calc(100vw-4rem)] origin-right overflow-y-auto overscroll-contain rounded-xl bg-popover/95 p-1.5 text-body text-popover-foreground shadow-floating backdrop-blur-md ring-1 ring-foreground/10"
+              className="pointer-events-auto absolute inset-y-0 right-7 my-auto h-fit max-h-[min(60vh,calc(100vh-10rem))] w-72 max-w-[calc(100vw-4rem)] origin-right overflow-y-auto overscroll-contain rounded-xl bg-popover p-1.5 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border"
             >
               <div className="px-2.5 py-1 text-micro font-medium text-muted-foreground">
                 {t(($) => $.minimap.heading, { count: turns.length })}

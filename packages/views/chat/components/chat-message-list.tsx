@@ -749,12 +749,6 @@ export function ChatMessageList({
     <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col">
     {annotations?.popup}
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-    {/* Soft top scroll fade (U1): replaces hard header divider so messages melt
-        calmly beneath the borderless header. */}
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-background via-background/65 to-transparent"
-    />
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root
@@ -1177,7 +1171,7 @@ function UserMessageBubble({
   );
 
   return (
-    <div className="group/user-msg flex flex-col items-end gap-0.5">
+    <div className="group/user-msg flex flex-col items-end gap-1">
       {isSteered && (
         <div
           data-slot="steer-intent-marker"
@@ -1187,54 +1181,51 @@ function UserMessageBubble({
           <span>{t(($) => $.input.steer)}</span>
         </div>
       )}
-      <div className="flex w-full items-end justify-end gap-2">
-        <div className="hidden @xl:flex">{actionsBar}</div>
+      <div
+        data-mc="chat-bubble"
+        className={cn(
+          "relative max-w-[82%] rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
+          prevIsUser && "rounded-tr-md",
+          nextIsUser && "rounded-br-md",
+        )}
+      >
         <div
-          data-mc="chat-bubble"
           className={cn(
-            "relative max-w-[82%] rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
-            prevIsUser && "rounded-tr-md",
-            nextIsUser && "rounded-br-md",
+            isLong &&
+              !expanded &&
+              "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_58%,transparent)]",
           )}
         >
-          <div
-            className={cn(
-              isLong &&
-                !expanded &&
-                "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_58%,transparent)]",
-            )}
-          >
-            {/* User messages are authored as markdown in ContentEditor, so they
-             * render through the SAME RichContent as assistant replies and as
-             * Issue/Comment — a Mermaid fence a user pastes is a diagram here
-             * too. `compact` trims the leading/trailing block margins so a
-             * single-line bubble stays as tight as the plain-text version. */}
-            <RichContent
-              content={message.content}
-              attachments={message.attachments}
-              density="compact"
-              phase="settled"
-            />
-          </div>
-          {isLong && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="mt-1 inline-flex items-center text-micro font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {expanded
-                ? t(($) => $.message_list.collapse_message)
-                : t(($) => $.message_list.expand_message)}
-            </button>
-          )}
-          <AttachmentList
-            attachments={message.attachments}
+          {/* User messages are authored as markdown in ContentEditor, so they
+           * render through the SAME RichContent as assistant replies and as
+           * Issue/Comment — a Mermaid fence a user pastes is a diagram here
+           * too. `compact` trims the leading/trailing block margins so a
+           * single-line bubble stays as tight as the plain-text version. */}
+          <RichContent
             content={message.content}
-            className="mt-1.5"
+            attachments={message.attachments}
+            density="compact"
+            phase="settled"
           />
         </div>
+        {isLong && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="mt-1 inline-flex items-center text-micro font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {expanded
+              ? t(($) => $.message_list.collapse_message)
+              : t(($) => $.message_list.expand_message)}
+          </button>
+        )}
+        <AttachmentList
+          attachments={message.attachments}
+          content={message.content}
+          className="mt-1.5"
+        />
       </div>
-      <div className="flex pr-1 @xl:hidden">{actionsBar}</div>
+      <div className="flex pr-1">{actionsBar}</div>
     </div>
   );
 }
@@ -1966,6 +1957,7 @@ function TimelineView({
             foldKey={foldKey}
             items={middle}
             isStreaming={false}
+            isActivePhase={false}
             attachments={attachments}
             phase="settled"
             elapsedMs={elapsedMs}
@@ -2027,6 +2019,7 @@ function TimelineView({
           foldKey={foldKey}
           items={fold}
           isStreaming={!!isStreaming}
+          isActivePhase={Boolean(isStreaming && !hasFinalText)}
           attachments={attachments}
           phase="settled"
           elapsedMs={elapsedMs}

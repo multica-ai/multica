@@ -304,7 +304,7 @@ export function ChatPage() {
         // Keep the 48px header band reserved while the active session row
         // resolves from the sessions query so the message area never drops
         // down when metadata lands.
-        <PageHeader leading={false} className="border-b-0 bg-background">
+        <PageHeader leading={false} className="bg-background">
           {null}
         </PageHeader>
       ) : null}

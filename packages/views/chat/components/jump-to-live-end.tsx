@@ -174,7 +174,7 @@ export function useJumpToLiveEnd(
 }
 
 const FLOATING =
-  "rounded-full border-border/70 bg-background/85 backdrop-blur-md shadow-floating hover:bg-background dark:bg-surface-raised/85 dark:hover:bg-surface-raised";
+  "rounded-full border-transparent bg-surface-raised text-foreground shadow-menu ring-1 ring-floating-border hover:bg-surface-hover";
 
 export function JumpToLiveEndButton({
   hasNewReply,
