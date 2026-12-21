@@ -467,6 +467,7 @@
     "start_trial_many": "Попробовать бесплатно {{count}} дней",
     "start_trial_other": "Попробовать бесплатно {{count}} дня",
     "trial_started_title": "Пробный период Business начался",
+    "space_available": "Для этого файла достаточно места",
     "trial_started_retry_body": "Файл {{filename}} ещё не загружен. Теперь его можно загрузить снова.",
     "trial_started_body": "Добавьте файл ещё раз, чтобы загрузить его.",
     "trial_started_copy_body": "Создайте подзадачу ещё раз, чтобы скопировать её вложения.",

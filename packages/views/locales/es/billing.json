@@ -433,6 +433,7 @@
     "start_trial_one": "Probar gratis {{count}} día",
     "start_trial_other": "Probar gratis {{count}} días",
     "trial_started_title": "Tu prueba de Business ha comenzado",
+    "space_available": "Hay espacio suficiente para este archivo",
     "trial_started_retry_body": "{{filename}} aún no se ha subido. Ya puedes subirlo de nuevo.",
     "trial_started_body": "Vuelve a añadir el archivo para subirlo.",
     "trial_started_copy_body": "Vuelve a crear la subincidencia para copiar sus adjuntos.",

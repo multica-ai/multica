@@ -416,6 +416,7 @@
     "trial_body_other": "免費試用 Business {{count}} 天可獲得更大的儲存空間，不需要綁卡。",
     "start_trial_other": "免費試用 {{count}} 天",
     "trial_started_title": "Business 試用已開始",
+    "space_available": "儲存空間已足夠上傳此檔案",
     "trial_started_retry_body": "{{filename}} 還沒有上傳，現在可以重新上傳。",
     "trial_started_body": "重新加入檔案即可上傳。",
     "trial_started_copy_body": "重新建立子任務即可複製附件。",

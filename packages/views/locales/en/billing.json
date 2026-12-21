@@ -433,6 +433,7 @@
     "start_trial_one": "Try free for {{count}} day",
     "start_trial_other": "Try free for {{count}} days",
     "trial_started_title": "Your Business trial has started",
+    "space_available": "You have enough storage for this file",
     "trial_started_retry_body": "{{filename}} isn't uploaded yet. You can upload it again now.",
     "trial_started_body": "Add the file again to upload it.",
     "trial_started_copy_body": "Create the sub-issue again to copy its attachments.",

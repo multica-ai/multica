@@ -962,8 +962,10 @@ export function MembersTab() {
       toast.error(problem);
       return;
     }
-    if (!(await startTrial())) return;
+    const result = await startTrial();
+    if (result === "failed") return;
     await qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
+    if (result !== "started") return;
     await inviteMember(email, inviteRole, { retryLimitRefusals: HELD_INVITE_RETRIES });
   };
 

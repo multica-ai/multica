@@ -433,6 +433,7 @@
     "start_trial_one": "Essayer gratuitement {{count}} jour",
     "start_trial_other": "Essayer gratuitement {{count}} jours",
     "trial_started_title": "Votre essai Business a commencé",
+    "space_available": "L’espace disponible suffit pour ce fichier",
     "trial_started_retry_body": "{{filename}} n'est pas encore importé. Vous pouvez l'importer à nouveau.",
     "trial_started_body": "Ajoutez à nouveau le fichier pour l'importer.",
     "trial_started_copy_body": "Créez à nouveau le sous-ticket pour copier ses pièces jointes.",
