@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -39,7 +39,7 @@ import {
   Terminal,
   Wrench,
 } from "@multica/ui/icons";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { TranscriptButton } from "../../common/task-transcript";
@@ -48,8 +48,9 @@ import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issu
 import { useT } from "../../i18n";
 import { groupExecutionTasksByActor, type GroupedExecutionActor } from "../surface/execution-actors";
 import { compareActiveIssueTasks } from "./active-task-order";
+import { TaskCommentCoverage } from "./execution-log-section";
 import {
-  deriveHeaderLiveSteps,
+  deriveHeaderLiveStepsFromTimeline,
   formatCompactClock,
   type HeaderLiveStep,
   type HeaderStepKind,
@@ -57,21 +58,22 @@ import {
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { useStatusLabel, useTriggerText } from "./task-run-labels";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { WakeupRunLabel } from "./wakeup-source-chip";
 
 // Per-issue live agent status pill in the issue detail header.
 //
 // Reads the same per-issue task list as the right-panel Execution log
 // (`issueKeys.tasks(issueId)`), so the header and the log always agree.
 //
-// Collapsed pill (right-anchored, fixed max width so step updates never shift
-// the breadcrumb or neighboring header buttons):
-//   - single running run → avatar + live step ticker + compact clock + spinner ring
+// Collapsed pill (right-anchored, fixed desktop width while running so step
+// updates never shift the breadcrumb or neighboring header buttons):
+//   - single running run → avatar + live step ticker + optional squad/round + clock + spinner ring
 //   - queued / waiting   → half-opacity avatar + "{name} is queued" + static clock icon
 //   - multi-agent/squad  → avatar stack + "{squad} is working" / "N active agents" + spinner ring
-//   - just completed     → transient 4s green check ("{name} finished"), clickable to jump
+//   - just completed     → transient 4s green check ("{name} finished") with fade-out, clickable to jump
 //
 // Expanded panel (hover or click, right-aligned):
-//   - single run         → recent 3 real steps + Jump / Full log / Stop (with confirm)
+//   - single run         → recent 3 real steps (sharing current step with pill) + Jump / Full log / Stop
 //   - multi-agent/squad  → grouped by squad/agent, each running row showing its live current step
 
 export const COMPLETED_LINGER_MS = 4000;
@@ -81,6 +83,16 @@ interface IssueAgentHeaderChipProps {
   onJumpToRun?: (taskId: string) => void;
   /** Squad handoff round of the agent the issue was last handed to. */
   handoffRound?: { agentId: string; round: number } | null;
+}
+
+/** True when a task covers more than one comment (matching TaskCommentCoverage). */
+function hasMultiCommentCoverage(task: AgentTask): boolean {
+  const planned = [task.trigger_comment_id, ...(task.coalesced_comment_ids ?? [])];
+  const ids =
+    task.status !== "queued" && task.delivered_comment_ids !== undefined
+      ? task.delivered_comment_ids
+      : planned;
+  return new Set(ids.filter((id): id is string => Boolean(id))).size > 1;
 }
 
 /** Crisp indeterminate ring rendered inside `Spinner`'s compositor-rotated wrapper. */
@@ -246,7 +258,7 @@ function useLiveNow(active: boolean): number {
   return now;
 }
 
-/** Subscribes to live task messages and derives compact steps for header UI. */
+/** Subscribes to live task messages and derives compact steps from one timeline build. */
 function useTaskHeaderSteps(task: AgentTask | null, enabled: boolean) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
@@ -261,12 +273,12 @@ function useTaskHeaderSteps(task: AgentTask | null, enabled: boolean) {
 
   return useMemo(
     () =>
-      deriveHeaderLiveSteps(messages, {
+      deriveHeaderLiveStepsFromTimeline(items, {
         thinking: thinkingLabel,
         error: errorLabel,
         formatText,
       }),
-    [messages, thinkingLabel, errorLabel, formatText],
+    [items, thinkingLabel, errorLabel, formatText],
   );
 }
 
@@ -333,9 +345,6 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
   };
 
   const hasActive = running.length > 0 || queued.length > 0;
-  if (!hasActive && !completedTask && !openedTranscriptTask && !confirmCancelTask) {
-    return null;
-  }
 
   return (
     <>
@@ -352,15 +361,22 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
             setOpenedTranscript(open ? { task, fromKeyboard } : null);
           }}
         />
-      ) : completedTask ? (
-        <CompletedTransientChip
-          task={completedTask}
-          onClick={() => {
-            dismissCompleted();
-            onJumpToRun?.(completedTask.id);
-          }}
-        />
       ) : null}
+
+      {/* Keep AnimatePresence mounted so the 4s completed pill fades out instead of hard-unmounting.
+          When idle it renders zero DOM nodes, preserving the parent header container's empty:hidden. */}
+      <AnimatePresence initial={false}>
+        {!hasActive && completedTask ? (
+          <CompletedTransientChip
+            key={`completed-${completedTask.id}`}
+            task={completedTask}
+            onClick={() => {
+              dismissCompleted();
+              onJumpToRun?.(completedTask.id);
+            }}
+          />
+        ) : null}
+      </AnimatePresence>
 
       {openedTranscriptTask ? (
         <TranscriptButton
@@ -377,20 +393,22 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
         />
       ) : null}
 
-      <TerminateTaskConfirmDialog
-        open={confirmCancelTask !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmCancelTask(null);
-        }}
-        showRunningNote={
-          confirmCancelTask?.status === "running" ||
-          confirmCancelTask?.status === "dispatched" ||
-          confirmCancelTask?.status === "waiting_local_directory"
-        }
-        onConfirm={() => {
-          if (confirmCancelTask) void handleConfirmCancel(confirmCancelTask);
-        }}
-      />
+      {confirmCancelTask ? (
+        <TerminateTaskConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirmCancelTask(null);
+          }}
+          showRunningNote={
+            confirmCancelTask.status === "running" ||
+            confirmCancelTask.status === "dispatched" ||
+            confirmCancelTask.status === "waiting_local_directory"
+          }
+          onConfirm={() => {
+            void handleConfirmCancel(confirmCancelTask);
+          }}
+        />
+      ) : null}
     </>
   );
 });
@@ -404,6 +422,7 @@ function CompletedTransientChip({
 }) {
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
+  const isPresent = useIsPresent();
   const { getActorName, getActorInitials, getActorAvatarUrl } = useActorName();
   const name = getActorName("agent", task.agent_id);
   const label = t(($) => $.agent_live.is_finished, { name });
@@ -414,10 +433,29 @@ function CompletedTransientChip({
       onClick={onClick}
       aria-label={label}
       data-testid="agent-completed-chip"
+      inert={!isPresent ? true : undefined}
       initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
-      className="flex h-9 min-w-9 max-w-[14rem] items-center justify-center gap-1.5 rounded-md border border-success/30 bg-success/8 px-2 text-foreground outline-none transition-colors hover:bg-success/12 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2"
+      animate={{
+        opacity: 1,
+        scale: 1,
+        transition: {
+          duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+          ease: UI_EASE_OUT,
+        },
+      }}
+      exit={
+        reduceMotion
+          ? undefined
+          : {
+              opacity: 0,
+              scale: 0.96,
+              transition: {
+                duration: UI_MOTION_DURATION.micro,
+                ease: UI_EASE_IN,
+              },
+            }
+      }
+      className="flex h-9 min-w-9 max-w-[14rem] shrink-0 items-center justify-center gap-1.5 rounded-md border border-success/30 bg-success/8 px-2 text-foreground outline-none transition-colors hover:bg-success/12 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2"
     >
       <ActorAvatarBase
         name={name}
@@ -499,6 +537,11 @@ function ActiveChip({
       )
     : "";
 
+  const singleSquadName =
+    isSingleActor && singleActor?.type === "squad"
+      ? getActorName("squad", singleActor.id)
+      : null;
+
   const baseSingleLabel =
     isSingleActor && singleActor
       ? t(
@@ -532,6 +575,9 @@ function ActiveChip({
   const liveHeadline = isSingleRunning ? singleSteps.current?.label ?? null : null;
   const visibleLabel = liveHeadline ?? fallbackLabel;
   const ariaLabel = liveHeadline ? `${fallbackLabel}: ${liveHeadline}` : fallbackLabel;
+  const showInlineSquadPrefix = Boolean(isSingleRunning && liveHeadline && singleSquadName);
+  const showInlineRoundBadge = Boolean(isSingleRunning && liveHeadline && round !== null);
+  const hasExtendedMeta = Boolean(singleSquadName || round !== null);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -543,10 +589,15 @@ function ActiveChip({
           <button
             type="button"
             aria-label={ariaLabel}
+            data-testid="agent-header-chip"
             className={cn(
-              "flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md border px-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2",
+              "flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2",
+              // Fixed desktop width while single-running keeps the chip and
+              // breadcrumb title rock-steady across short/long step updates.
               isSingleRunning
-                ? "md:max-w-[16rem]"
+                ? hasExtendedMeta
+                  ? "md:w-[18rem]"
+                  : "md:w-[16rem]"
                 : round !== null
                   ? "md:max-w-[15rem]"
                   : "md:max-w-[13.5rem]",
@@ -564,16 +615,25 @@ function ActiveChip({
           max={3}
           opacity={anyRunning ? "full" : "half"}
         />
+        {showInlineSquadPrefix && (
+          <span
+            data-testid="agent-chip-squad"
+            className="hidden max-w-20 shrink-0 truncate text-caption text-muted-foreground md:inline"
+          >
+            {singleSquadName}
+          </span>
+        )}
         <span className="hidden min-w-0 flex-1 overflow-hidden md:inline-flex md:items-center">
-          {isSingleRunning ? (
+          {isSingleRunning && !reduceMotion ? (
             <AnimatePresence mode="popLayout" initial={false}>
               <motion.span
                 key={visibleLabel}
-                initial={reduceMotion ? false : { opacity: 0, y: 5 }}
+                data-testid="agent-chip-step"
+                initial={{ opacity: 0, y: 5 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -5 }}
+                exit={{ opacity: 0, y: -5 }}
                 transition={{
-                  duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+                  duration: UI_MOTION_DURATION.fast,
                   ease: UI_EASE_OUT,
                 }}
                 className="block min-w-0 truncate text-caption font-medium text-foreground"
@@ -583,6 +643,7 @@ function ActiveChip({
             </AnimatePresence>
           ) : (
             <span
+              data-testid={isSingleRunning ? "agent-chip-step" : undefined}
               className={cn(
                 "block min-w-0 truncate text-caption",
                 anyRunning ? "font-medium text-foreground" : "text-muted-foreground",
@@ -592,6 +653,14 @@ function ActiveChip({
             </span>
           )}
         </span>
+        {showInlineRoundBadge && round !== null && (
+          <span
+            data-testid="agent-chip-round"
+            className="hidden shrink-0 whitespace-nowrap text-micro tabular-nums text-muted-foreground md:inline"
+          >
+            {t(($) => $.agent_live.round_badge, { round })}
+          </span>
+        )}
         {singleClock && (
           <span
             data-testid="agent-chip-clock"
@@ -618,6 +687,7 @@ function ActiveChip({
             actor={singleActor}
             round={round}
             clock={singleClock}
+            currentStepId={singleSteps.current?.id ?? null}
             recentSteps={singleSteps.recent}
             cancelling={cancellingIds.has(singleTask.id)}
             onJump={
@@ -672,6 +742,7 @@ function SingleRunPanel({
   actor,
   round,
   clock,
+  currentStepId,
   recentSteps,
   cancelling,
   onJump,
@@ -683,6 +754,7 @@ function SingleRunPanel({
   actor: GroupedExecutionActor | undefined;
   round: number | null;
   clock: string;
+  currentStepId: string | null;
   recentSteps: readonly HeaderLiveStep[];
   cancelling: boolean;
   onJump?: () => void;
@@ -697,11 +769,29 @@ function SingleRunPanel({
   const isQueued = task.status === "queued";
   const showTranscript =
     task.status !== "queued" && task.status !== "waiting_local_directory";
+  const showMetaSummary = Boolean(task.wakeup_id || hasMultiCommentCoverage(task));
 
   const actorType = actor?.type === "squad" ? "squad" : "agent";
   const actorId = actor?.type === "squad" ? actor.id : task.agent_id;
   const agentName = getActorName("agent", task.agent_id);
   const squadName = actorType === "squad" ? getActorName("squad", actorId) : null;
+
+  const renderTriggerLine = (className: string) =>
+    task.wakeup_id ? (
+      <WakeupRunLabel
+        task={task}
+        fallback={triggerText}
+        render={(label) => (
+          <span className={className} title={label}>
+            {label}
+          </span>
+        )}
+      />
+    ) : (
+      <span className={className} title={triggerText}>
+        {triggerText}
+      </span>
+    );
 
   return (
     <div className="flex flex-col" data-testid="single-run-island-panel">
@@ -732,20 +822,37 @@ function SingleRunPanel({
         <StatusGlyph mode={isRunning ? "working" : "queued"} />
       </div>
 
+      {/* Compact wakeup / coalesced-comment context when present */}
+      {isRunning && showMetaSummary && (
+        <div
+          data-testid="single-run-context"
+          className="mt-2 flex items-center gap-2 px-0.5 text-micro text-muted-foreground"
+        >
+          {task.wakeup_id ? renderTriggerLine("min-w-0 flex-1 truncate") : null}
+          <TaskCommentCoverage task={task} />
+        </div>
+      )}
+
       {/* Body: recent 3 real steps for running tasks, or wait context for queued/parked */}
       <div className="mt-3 border-t border-border/60 pt-2.5">
         {isRunning ? (
           recentSteps.length > 0 ? (
             <ol className="space-y-1" data-testid="island-steps-list">
-              {recentSteps.map((step, index) => {
-                const isActive = index === recentSteps.length - 1;
-                const detail = isActive
-                  ? step.detail ?? t(($) => $.agent_live.live_step)
-                  : step.detail;
+              {recentSteps.map((step) => {
+                // Share the exact current-step identity with the collapsed pill,
+                // and never mark an unfinished parallel call as completed.
+                const isActive = step.id === currentStepId;
+                const isDone = !isActive && !step.isPending;
+                const detail =
+                  isActive || step.isPending
+                    ? step.detail ?? t(($) => $.agent_live.live_step)
+                    : step.detail;
                 return (
                   <li
                     key={step.id}
+                    data-step-id={step.id}
                     data-active-step={isActive ? "true" : undefined}
+                    data-step-done={isDone ? "true" : undefined}
                     className={cn(
                       "flex h-7 items-center gap-2 rounded-md px-1.5 text-caption",
                       isActive
@@ -753,18 +860,22 @@ function SingleRunPanel({
                         : "text-muted-foreground",
                     )}
                   >
-                    {isActive ? (
+                    {isDone ? (
+                      <Check
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-faint-foreground"
+                      />
+                    ) : (
                       <StepKindIcon
                         kind={step.kind}
                         className={cn(
                           "size-3.5 shrink-0",
-                          step.kind === "error" ? "text-destructive" : "text-brand",
+                          step.kind === "error"
+                            ? "text-destructive"
+                            : isActive
+                              ? "text-brand"
+                              : "text-muted-foreground",
                         )}
-                      />
-                    ) : (
-                      <Check
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-faint-foreground"
                       />
                     )}
                     <span className="min-w-0 flex-1 truncate" title={step.label}>
@@ -789,7 +900,10 @@ function SingleRunPanel({
           )
         ) : (
           <div className="space-y-1 px-1 text-caption">
-            <p className="truncate font-medium text-foreground">{triggerText}</p>
+            <div className="flex items-center gap-2">
+              {renderTriggerLine("min-w-0 flex-1 truncate font-medium text-foreground")}
+              <TaskCommentCoverage task={task} />
+            </div>
             <p className="text-micro text-muted-foreground">
               {task.status === "waiting_local_directory"
                 ? t(($) => $.inline_run.waiting_directory)
@@ -922,11 +1036,17 @@ function MultiRunPanel({
         <StatusGlyph mode={anyRunning ? "working" : "queued"} />
       </div>
 
-      <div className="mt-2.5 flex max-h-72 flex-col gap-2 overflow-y-auto overscroll-contain">
+      {/* Block spacing (not flex-col) so group cards keep their natural height
+          and let this container scroll cleanly when a squad has many tasks. */}
+      <div
+        data-testid="multi-run-scroll-area"
+        className="mt-2.5 max-h-72 space-y-2 overflow-y-auto overscroll-contain"
+      >
         {groupedActors.map((group) =>
           group.type === "squad" ? (
             <div
               key={`squad:${group.id}`}
+              data-testid="squad-run-group"
               className="overflow-hidden rounded-xl border border-border/80 bg-surface"
             >
               <div className="flex items-center gap-2 border-b border-border/60 bg-muted/35 px-2.5 py-1.5">
@@ -1004,9 +1124,9 @@ function MultiRunRow({
       )
     : "";
 
-  const subtitle = isRunning
-    ? steps.current?.label ?? triggerText
-    : task.status === "waiting_local_directory"
+  const liveStep = isRunning ? steps.current : null;
+  const fallbackSubtitle =
+    task.status === "waiting_local_directory"
       ? t(($) => $.inline_run.waiting_directory)
       : triggerText;
 
@@ -1036,18 +1156,44 @@ function MultiRunRow({
               {statusLabel}
             </span>
           )}
+          <TaskCommentCoverage task={task} />
         </div>
         <div className="mt-0.5 flex items-center gap-1 text-micro text-muted-foreground">
-          {isRunning && steps.current ? (
-            <StepKindIcon
-              kind={steps.current.kind}
-              className="size-3 shrink-0 text-brand"
+          {liveStep ? (
+            <>
+              <StepKindIcon
+                kind={liveStep.kind}
+                className="size-3 shrink-0 text-brand"
+              />
+              <span className="min-w-0 truncate" title={liveStep.label}>
+                {liveStep.label}
+              </span>
+            </>
+          ) : task.wakeup_id ? (
+            <WakeupRunLabel
+              task={task}
+              fallback={fallbackSubtitle}
+              render={(label) => (
+                <span className="min-w-0 truncate" title={label}>
+                  {label}
+                </span>
+              )}
             />
-          ) : null}
-          <span className="min-w-0 truncate" title={subtitle}>
-            {subtitle}
-          </span>
+          ) : (
+            <span className="min-w-0 truncate" title={fallbackSubtitle}>
+              {fallbackSubtitle}
+            </span>
+          )}
         </div>
+        {liveStep && task.wakeup_id ? (
+          <div className="mt-0.5 truncate text-micro text-faint-foreground">
+            <WakeupRunLabel
+              task={task}
+              fallback={triggerText}
+              render={(label) => <span title={label}>{label}</span>}
+            />
+          </div>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
@@ -1075,10 +1221,10 @@ function MultiRunRow({
                 <button
                   type="button"
                   onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              onOpenTranscript(event.detail === 0);
-            }}
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onOpenTranscript(event.detail === 0);
+                  }}
                   aria-label={t(($) => $.execution_log.transcript_tooltip)}
                   className="inline-flex size-6 items-center justify-center rounded-md bg-muted/60 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                 >

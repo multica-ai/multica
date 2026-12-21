@@ -79,6 +79,17 @@ vi.mock("./switch-queued-agent-picker", () => ({
   ),
 }));
 
+vi.mock("./wakeup-source-chip", () => ({
+  WakeupRunLabel: ({
+    task,
+    render,
+  }: {
+    task: AgentTask;
+    fallback: string;
+    render: (label: string) => React.ReactNode;
+  }) => render(`Wakeup · ${task.wakeup_id ?? "rule"}`),
+}));
+
 vi.mock("@multica/ui/components/ui/popover", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
   return {
@@ -470,7 +481,7 @@ describe("IssueAgentHeaderChip", () => {
     expect(labelContainer?.className).toContain("md:inline-flex");
   });
 
-  it("does not render when the issue starts with only terminal tasks", () => {
+  it("does not render DOM nodes when the issue starts with only terminal tasks", () => {
     mockState.tasks = [
       makeTask({
         id: "task-done",
@@ -484,9 +495,130 @@ describe("IssueAgentHeaderChip", () => {
       }),
     ];
 
-    renderChip();
+    const { container } = renderChip();
 
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("highlights the same unfinished parallel call in both the pill and expanded steps without checking it off", () => {
+    const qc = newClient();
+    const parallelMessages: TaskMessagePayload[] = [
+      msg(1, {
+        tool: "run_command",
+        call_id: "call-test",
+        input: { command: "pnpm test" },
+        created_at: "2026-06-08T08:00:01Z",
+      }),
+      msg(2, {
+        tool: "read_file",
+        call_id: "call-read",
+        input: { path: "src/header.tsx" },
+        created_at: "2026-06-08T08:00:02Z",
+      }),
+      msg(3, {
+        type: "tool_result",
+        tool: "read_file",
+        call_id: "call-read",
+        output: "ok",
+        created_at: "2026-06-08T08:00:03Z",
+      }),
+    ];
+    mockState.tasks = [makeTask({ id: LIVE_TASK_ID })];
+    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), parallelMessages);
+    listTaskMessages.mockResolvedValue(parallelMessages);
+
+    renderChip({ qc });
+
+    // Pill headline shows the still-running test command.
+    expect(screen.getByRole("button", { name: /Walt is working: .*pnpm test/ })).toBeInTheDocument();
+
+    // Expanded panel marks the unfinished test command active (never done) and the finished read done (not active).
+    const items = Array.from(screen.getByTestId("island-steps-list").querySelectorAll("li"));
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveAttribute("data-active-step", "true");
+    expect(items[0]).not.toHaveAttribute("data-step-done");
+    expect(items[0]?.textContent).toContain("pnpm test");
+    expect(items[1]).toHaveAttribute("data-step-done", "true");
+    expect(items[1]).not.toHaveAttribute("data-active-step");
+    expect(items[1]?.textContent).toContain("src/header.tsx");
+  });
+
+  it("keeps fixed desktop width while running and preserves visible squad name and handoff round on live steps", () => {
+    const qc = newClient();
+    const steps: TaskMessagePayload[] = [
+      msg(1, { tool: "read_file", input: { path: "src/chip.tsx" } }),
+    ];
+    mockState.tasks = [
+      makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1", squad_id: "squad-1" }),
+    ];
+    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), steps);
+    listTaskMessages.mockResolvedValue(steps);
+
+    renderChip({
+      qc,
+      locale: "zh-Hans",
+      handoffRound: { agentId: "agent-1", round: 2 },
+    });
+
+    const trigger = screen.getByTestId("agent-header-chip");
+    expect(trigger.className).toContain("md:w-[18rem]");
+    expect(trigger.className).toContain("shrink-0");
+    expect(screen.getByTestId("agent-chip-squad")).toHaveTextContent("JSquad");
+    expect(screen.getByTestId("agent-chip-round")).toHaveTextContent("第 2 轮");
+    expect(screen.getByTestId("agent-chip-step")).toHaveTextContent("src/chip.tsx");
+  });
+
+  it("keeps squad group natural height inside the outer scroll area when 6 tasks are queued", () => {
+    mockState.tasks = Array.from({ length: 6 }, (_, i) =>
+      makeTask({
+        id: `queued-${i + 1}`,
+        agent_id: i % 2 === 0 ? "agent-1" : "agent-2",
+        squad_id: "squad-1",
+        status: "queued",
+        created_at: `2026-06-08T08:00:0${i}Z`,
+      }),
+    );
+
+    renderChip();
+
+    const scrollArea = screen.getByTestId("multi-run-scroll-area");
+    expect(scrollArea.className).toContain("overflow-y-auto");
+    expect(scrollArea.className).not.toContain("flex-col");
+    expect(screen.getAllByTestId("active-task-row")).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: "Cancel run" })).toHaveLength(6);
+  });
+
+  it("preserves coalesced comment coverage and wakeup rule condition in single and multi-run panels", () => {
+    const wakeupTask = makeTask({
+      id: "task-wakeup",
+      status: "queued",
+      wakeup_id: "ci-finished",
+      trigger_comment_id: "c1",
+      coalesced_comment_ids: ["c2", "c3"],
+    });
+    mockState.tasks = [wakeupTask];
+
+    const { unmount } = renderChip();
+    expect(screen.getByText("Wakeup · ci-finished")).toBeInTheDocument();
+    expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
+    unmount();
+
+    mockState.tasks = [
+      makeTask({
+        id: "task-run",
+        status: "running",
+        wakeup_id: "pr-checks",
+        trigger_comment_id: "c1",
+        delivered_comment_ids: ["c1", "c2"],
+      }),
+      wakeupTask,
+    ];
+    renderChip();
+    expect(screen.getByText("Wakeup · pr-checks")).toBeInTheDocument();
+    expect(screen.getByText("Includes 2 comments")).toBeInTheDocument();
+    expect(screen.getByText("Wakeup · ci-finished")).toBeInTheDocument();
+    expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
   });
 
   it("shows a transient completed pill for 4s when an active run finishes, then clears automatically", () => {

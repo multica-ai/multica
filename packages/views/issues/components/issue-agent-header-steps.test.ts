@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { describe, expect, it } from "vitest";
 import type { TaskMessagePayload } from "@multica/core/types";
 import {
@@ -106,6 +108,44 @@ describe("issue-agent-header-steps", () => {
     expect(recent[2]?.isPending).toBe(true);
     expect(current?.id).toBe(recent[2]?.id);
     expect(current?.label).toContain("pnpm test");
+  });
+
+  it("keeps an earlier unfinished parallel call as current when a later call finishes first", () => {
+    const messages: TaskMessagePayload[] = [
+      msg({
+        seq: 1,
+        type: "tool_use",
+        tool: "run_command",
+        call_id: "call-test",
+        input: { command: "pnpm test" },
+        created_at: "2026-06-08T08:00:01Z",
+      }),
+      msg({
+        seq: 2,
+        type: "tool_use",
+        tool: "read_file",
+        call_id: "call-read",
+        input: { path: "src/header.tsx" },
+        created_at: "2026-06-08T08:00:02Z",
+      }),
+      msg({
+        seq: 3,
+        type: "tool_result",
+        tool: "read_file",
+        call_id: "call-read",
+        output: "ok",
+        created_at: "2026-06-08T08:00:03Z",
+      }),
+    ];
+
+    const { current, recent } = deriveHeaderLiveSteps(messages, FALLBACKS);
+
+    expect(recent).toHaveLength(2);
+    expect(current?.id).toBe(recent[0]?.id);
+    expect(current?.label).toContain("pnpm test");
+    expect(recent[0]?.isPending).toBe(true);
+    expect(recent[1]?.isPending).toBe(false);
+    expect(recent[1]?.detail).toBe("1.0s");
   });
 
   it("redacts secrets in step summaries", () => {

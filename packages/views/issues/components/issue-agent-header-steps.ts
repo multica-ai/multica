@@ -1,6 +1,6 @@
 import type { TaskMessagePayload } from "@multica/core/types";
-import { buildSteps, isCallStep, type TraceCallStep, type TraceStep } from "../../common/task-transcript/build-steps";
-import { buildTimeline } from "../../common/task-transcript/build-timeline";
+import { buildSteps, isCallStep, type TraceStep } from "../../common/task-transcript/build-steps";
+import { buildTimeline, type TimelineItem } from "../../common/task-transcript/build-timeline";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 
@@ -135,24 +135,23 @@ function summarizeStep(step: TraceStep, fallbacks: HeaderStepFallbacks): HeaderL
 
 /**
  * Derives the recent steps (for the expanded panel) and the single headline
- * step (for the collapsed pill / multi-agent row) from a task's message stream.
- * Matches `InlineCommentRun` priority: an unfinished tool call wins over an
- * earlier completed step until new progress arrives.
+ * step (for the collapsed pill / multi-agent row) from an already-built
+ * timeline. Matches `InlineCommentRun` priority: an unfinished tool call wins
+ * over completed steps until it finishes.
  */
-export function deriveHeaderLiveSteps(
-  messages: TaskMessagePayload[] | undefined,
+export function deriveHeaderLiveStepsFromTimeline(
+  timeline: readonly TimelineItem[],
   fallbacks: HeaderStepFallbacks,
   maxRecent = 3,
 ): {
   current: HeaderLiveStep | null;
   recent: HeaderLiveStep[];
 } {
-  if (!messages || messages.length === 0) {
+  if (timeline.length === 0) {
     return { current: null, recent: [] };
   }
 
-  const timeline = buildTimeline(messages);
-  const rawSteps = buildSteps(timeline);
+  const rawSteps = buildSteps(timeline as TimelineItem[]);
   const steps: HeaderLiveStep[] = [];
   let pendingStep: HeaderLiveStep | null = null;
 
@@ -168,8 +167,6 @@ export function deriveHeaderLiveSteps(
   const latest = steps[steps.length - 1] ?? null;
   const current = pendingStep ?? latest;
   const recent = steps.slice(-maxRecent);
-  // Keep a still-running call visible in the recent slice if trailing thinking/text
-  // pushed it just out of view.
   if (
     pendingStep &&
     recent.length === maxRecent &&
@@ -180,6 +177,17 @@ export function deriveHeaderLiveSteps(
   return { current, recent };
 }
 
-export function hasPendingCall(steps: readonly TraceStep[]): TraceCallStep | undefined {
-  return steps.findLast((step): step is TraceCallStep => isCallStep(step) && !step.result);
+/** Convenience wrapper for callers starting from raw task message payloads. */
+export function deriveHeaderLiveSteps(
+  messages: TaskMessagePayload[] | undefined,
+  fallbacks: HeaderStepFallbacks,
+  maxRecent = 3,
+): {
+  current: HeaderLiveStep | null;
+  recent: HeaderLiveStep[];
+} {
+  if (!messages || messages.length === 0) {
+    return { current: null, recent: [] };
+  }
+  return deriveHeaderLiveStepsFromTimeline(buildTimeline(messages), fallbacks, maxRecent);
 }
