@@ -17,6 +17,9 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   toastError: vi.fn(),
   startTrial: vi.fn(),
+  usage: null as { usedBytes: number; limitBytes: number } | null,
+  usageUpdatedAt: null as number | null,
+  usageFetching: false,
 }));
 
 function summary() {
@@ -36,6 +39,9 @@ beforeEach(() => {
   h.canAddSeats = false;
   h.canStartTrial = false;
   h.startTrial.mockReset();
+  h.usage = null;
+  h.usageUpdatedAt = null;
+  h.usageFetching = false;
 });
 
 vi.mock("@multica/core/paths", async () => {
@@ -58,6 +64,14 @@ vi.mock("@tanstack/react-query", async () => {
     useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
       const key = options.queryKey;
       if (options.enabled === false) return { data: undefined };
+      if (key[0] === "workspace-storage-usage") {
+        return {
+          data: h.usage,
+          isSuccess: h.usage !== null,
+          isFetching: h.usageFetching,
+          dataUpdatedAt: h.usageUpdatedAt ?? Date.now(),
+        };
+      }
       if (key[0] === "workspaces" && key[2] === "members") {
         return { data: [{ user_id: "u1", role: h.role }] };
       }
@@ -170,7 +184,7 @@ describe("StorageLimitNotice", () => {
   });
 
   describe("when the workspace may still start its Business trial", () => {
-    const file = new File(["x"], "design-v3.fig");
+    const file = new File(["xx"], "design-v3.fig");
 
     beforeEach(() => {
       h.canStartTrial = true;
@@ -219,6 +233,86 @@ describe("StorageLimitNotice", () => {
       fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
       await screen.findByText("Add the file again to upload it.");
       expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+    });
+
+    it.each([
+      ["one byte short", { usedBytes: 999_999_999, limitBytes: 1_000_000_000 }],
+      ["unknown", null],
+    ] as const)("keeps the refusal after a trial conflict when storage is %s", async (_, usage) => {
+      h.startTrial.mockImplementation(async () => {
+        h.canStartTrial = false;
+        h.usage = usage;
+        throw new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" });
+      });
+      renderWithI18n(
+        <StorageLimitNotice refusal={{ ...refusal, file }} onDismiss={vi.fn()} onRetry={vi.fn()} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await screen.findByRole("button", { name: "Upgrade to Pro" });
+      expect(screen.queryByText("Your Business trial has started")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try free for 14 days" })).toBeNull();
+    });
+
+    it("does not repeat a refused offer while the subscription summary is stale", async () => {
+      h.startTrial.mockRejectedValue(new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }));
+      renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+
+      const plans = await screen.findByRole("button", { name: "View plans" });
+      expect(screen.queryByRole("button", { name: "Try free for 14 days" })).toBeNull();
+      fireEvent.click(plans);
+      expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&from=storage_limit");
+    });
+
+    it("allows a retry without claiming trial success when another plan now fits the file", async () => {
+      h.startTrial.mockImplementation(async () => {
+        h.plan = "pro";
+        h.canStartTrial = false;
+        h.usage = { usedBytes: 1_000_000_000, limitBytes: 1_000_000_002 };
+        throw new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" });
+      });
+      const retry = vi.fn();
+      renderWithI18n(
+        <StorageLimitNotice refusal={{ ...refusal, file }} onDismiss={vi.fn()} onRetry={retry} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      const button = await screen.findByRole("button", { name: "Upload again" });
+      expect(screen.queryByText("Your Business trial has started")).toBeNull();
+      expect(screen.queryByText(/storage is full/i)).toBeNull();
+      expect(screen.getByText("You have enough storage for this file")).toBeTruthy();
+      expect(retry).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(retry).toHaveBeenCalledWith(file);
+    });
+
+    it("ignores pre-conflict usage and keeps the confirmed retry during later refreshes", async () => {
+      h.startTrial.mockRejectedValue(new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }));
+      h.usage = { usedBytes: 0, limitBytes: 100 };
+      h.usageUpdatedAt = Date.now() - 60_000;
+      h.usageFetching = true;
+      const props = { refusal: { ...refusal, file }, onDismiss: vi.fn(), onRetry: vi.fn() };
+      const { rerender } = renderWithI18n(<StorageLimitNotice {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await screen.findByRole("button", { name: "View plans" });
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+
+      h.usageUpdatedAt = Date.now();
+      h.usageFetching = false;
+      rerender(<StorageLimitNotice {...props} />);
+      const retry = screen.getByRole("button", { name: "Upload again" });
+
+      h.usageFetching = true;
+      rerender(<StorageLimitNotice {...props} />);
+      expect(screen.getByRole("button", { name: "Upload again" })).toBe(retry);
+      expect(screen.queryByText(/storage is full/i)).toBeNull();
+
+      h.usage = { usedBytes: 100, limitBytes: 100 };
+      h.usageUpdatedAt = Date.now();
+      h.usageFetching = false;
+      rerender(<StorageLimitNotice {...props} />);
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+      expect(screen.getByText(/storage is full/i)).toBeTruthy();
     });
 
     it("keeps the refusal when the trial does not start", async () => {

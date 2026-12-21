@@ -486,6 +486,20 @@ describe("MembersTab", () => {
         expect(mockCreateMember).not.toHaveBeenCalled();
       });
 
+      it("does not send an invitation on a stale trial offer", async () => {
+        offerTrial();
+        mockStartTrial.mockRejectedValue(new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }));
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() => expect(toast).toHaveBeenCalledWith("This workspace can't start a trial", expect.anything()));
+        expect(mockCreateMember).not.toHaveBeenCalled();
+        expect(within(dialog).getByDisplayValue("sarah@acme.dev")).toBeInTheDocument();
+      });
+
       it("keeps the invitation when the trial does not start", async () => {
         offerTrial();
         mockStartTrial.mockRejectedValue(new Error("network"));

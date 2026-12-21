@@ -433,6 +433,7 @@
     "start_trial_one": "Testar grátis por {{count}} dia",
     "start_trial_other": "Testar grátis por {{count}} dias",
     "trial_started_title": "Seu teste do Business começou",
+    "space_available": "Há espaço suficiente para este arquivo",
     "trial_started_retry_body": "{{filename}} ainda não foi enviado. Você já pode enviá-lo de novo.",
     "trial_started_body": "Adicione o arquivo de novo para enviá-lo.",
     "trial_started_copy_body": "Crie a subtarefa de novo para copiar os anexos.",

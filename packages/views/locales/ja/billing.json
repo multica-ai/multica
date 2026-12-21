@@ -416,6 +416,7 @@
     "trial_body_other": "Business を {{count}} 日間無料で試すと保存容量が増えます。カード登録は不要です。",
     "start_trial_other": "{{count}} 日間無料で試す",
     "trial_started_title": "Business トライアルを開始しました",
+    "space_available": "このファイルをアップロードできる空き容量があります",
     "trial_started_retry_body": "{{filename}} はまだアップロードされていません。今すぐ再アップロードできます。",
     "trial_started_body": "ファイルをもう一度追加するとアップロードできます。",
     "trial_started_copy_body": "サブタスクをもう一度作成すると添付ファイルをコピーできます。",

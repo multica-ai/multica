@@ -14,6 +14,7 @@ import {
   capturePaywallSeen,
   formatStorageBytes,
   storageLimitReachedFromError,
+  storageUsageOptions,
   workspaceSubscriptionSummaryOptions,
   type StorageLimitReached,
 } from "@multica/core/billing";
@@ -201,16 +202,45 @@ export function StorageLimitNotice({
   const workspace = useCurrentWorkspace();
   const navigation = useOptionalNavigation();
   const describe = useStorageLimitCopy();
-  const action = useStorageLimitAction();
-  const { title, body, label, upgradeLabel, cleanupLabel } = describe(refusal, action);
+  const planAction = useStorageLimitAction();
   const trackedRef = useRef<StorageLimitRefusal | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const { start: startTrial, isPending: trialPending } = useStartTrialAction(
     workspace?.id ?? "",
     "storage_limit",
   );
-  // The refusal the trial was started for: a later refusal is a new notice.
-  const [trialStartedFor, setTrialStartedFor] = useState<StorageLimitRefusal | null>(null);
+  const [lastAttempt, setAttempt] = useState<{
+    refusal: StorageLimitRefusal;
+    result: "started" | "unavailable";
+    settledAt: number;
+  } | null>(null);
+  const attempt = lastAttempt?.refusal === refusal ? lastAttempt : null;
+  // Another admin may have changed plans. Check the actual upload budget
+  // before offering a retry, even if a previous usage read is cached.
+  const usage = useQuery({
+    ...storageUsageOptions(workspace?.id ?? ""),
+    enabled: attempt?.result === "unavailable" && !!workspace,
+    staleTime: 0,
+  });
+  // Ignore pre-conflict cache entries, but keep confirmed usage during background refreshes.
+  const current =
+    attempt?.result === "unavailable" && usage.isSuccess && usage.dataUpdatedAt >= attempt.settledAt
+      ? usage.data
+      : null;
+  const fileFits =
+    refusal.file !== undefined &&
+    current?.usedBytes != null &&
+    current.limitBytes != null &&
+    current.usedBytes + refusal.file.size <= current.limitBytes;
+  // Don't offer the refused trial again if the summary refresh fails.
+  const action: UpgradeAction | null =
+    attempt?.result === "unavailable" && planAction?.kind === "start_trial"
+      ? { kind: "view_plans", href: planAction.href }
+      : planAction;
+  const { title, body, label, upgradeLabel, cleanupLabel } = describe(
+    current ? { ...refusal, usedBytes: current.usedBytes, limitBytes: current.limitBytes } : refusal,
+    action,
+  );
 
   useEffect(() => {
     if (trackedRef.current === refusal) return;
@@ -237,7 +267,7 @@ export function StorageLimitNotice({
     </Button>
   );
 
-  if (trialStartedFor === refusal) {
+  if (attempt?.result === "started" || fileFits) {
     const retryFile = refusal.kind !== "copy" && onRetry ? refusal.file : undefined;
     return (
       <div
@@ -250,7 +280,9 @@ export function StorageLimitNotice({
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-medium text-foreground">
-            {t(($) => $.storage_limit.trial_started_title)}
+            {attempt?.result === "started"
+              ? t(($) => $.storage_limit.trial_started_title)
+              : t(($) => $.storage_limit.space_available)}
           </p>
           <p className="text-caption text-muted-foreground">
             {retryFile
@@ -287,7 +319,8 @@ export function StorageLimitNotice({
       ? {
           label,
           onClick: async () => {
-            if (await startTrial()) setTrialStartedFor(refusal);
+            const result = await startTrial();
+            if (result !== "failed") setAttempt({ refusal, result, settledAt: Date.now() });
           },
         }
       : action && label && navigation
