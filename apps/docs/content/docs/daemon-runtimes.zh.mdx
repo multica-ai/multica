@@ -143,7 +143,7 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在桌面网页端宽窗口和桌面端应用底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。在触控优先的移动端网页（手机、折叠屏、平板）中，底部状态栏会隐藏，请前往**团队 → 运行时**列表或各运行时详情页查看剩余额度。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 

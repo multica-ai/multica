@@ -184,7 +184,7 @@ func (h *Handler) handleGitHubBindExistingCallback(w http.ResponseWriter, r *htt
 			h.finishGitHubBindRedirect(w, r, settingsURL, connectionID, existingRows[0])
 			return
 		}
-		if slug := githubAppSlug(); slug != "" {
+		if slug := effectiveGitHubAppSlug(r.Context()); slug != "" {
 			if installState, signErr := signGitHubStateWithConnectionID(workspaceID, connectionID); signErr == nil {
 				installURL := fmt.Sprintf("https://github.com/apps/%s/installations/new?state=%s", url.PathEscape(slug), url.QueryEscape(installState))
 				http.Redirect(w, r, installURL, http.StatusFound)
@@ -227,7 +227,7 @@ func (h *Handler) handleGitHubBindExistingCallback(w http.ResponseWriter, r *htt
 		)
 	}
 	var installAnother string
-	if slug := githubAppSlug(); slug != "" {
+	if slug := effectiveGitHubAppSlug(r.Context()); slug != "" {
 		if installState, signErr := signGitHubStateWithConnectionID(workspaceID, connectionID); signErr == nil {
 			installURL := fmt.Sprintf("https://github.com/apps/%s/installations/new?state=%s", url.PathEscape(slug), url.QueryEscape(installState))
 			installAnother = fmt.Sprintf(`<p style="margin-top:20px"><a href="%s">Install on another account or organization</a></p>`, html.EscapeString(installURL))

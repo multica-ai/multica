@@ -508,7 +508,7 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
 		return
 	}
-	slug := githubAppSlug()
+	slug := effectiveGitHubAppSlug(r.Context())
 	state, err := signGitHubState(workspaceID, desktop)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
