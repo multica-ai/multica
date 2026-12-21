@@ -140,12 +140,20 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	return nil
 }
 
-// wakeupRuleAllowsCheckin reports whether a rule's configuration allows its
-// runs to end silently with a check-in: scheduled checks (every/cron) and
-// user-created continuous raw-event subscriptions. Once rules, system rules
-// (child_done, blockers_done) and platform-evaluated condition rules
-// (--until-*) always report.
+func oneShotWakeupSupportsCheckin(kind, mode string, condition json.RawMessage) bool {
+	return mode == "once" && (kind == "at" || (kind == "event" && hasWakeupCondition(condition)))
+}
+
+func wakeupOptedIntoCheckin(w db.IssueWakeup) bool {
+	return !w.SystemRule.Valid && w.AllowCheckin && oneShotWakeupSupportsCheckin(w.Kind, w.Mode, w.Condition)
+}
+
+// A rule may offer check-ins if a one-shot opted in, or if it is a
+// scheduled check or a user-created continuous raw-event rule.
 func wakeupRuleAllowsCheckin(w db.IssueWakeup) bool {
+	if wakeupOptedIntoCheckin(w) {
+		return true
+	}
 	if w.SystemRule.Valid || hasWakeupCondition(w.Condition) {
 		return false
 	}
@@ -153,8 +161,8 @@ func wakeupRuleAllowsCheckin(w db.IssueWakeup) bool {
 }
 
 // wakeupEvidenceForbidsCheckin reports whether a run's trigger facts include
-// an event that always requires a comment: a deadline timeout wake
-// (--on-timeout wake) or a satisfied platform condition.
+// an event that requires a comment unless the one-shot rule opted in: a
+// deadline timeout wake (--on-timeout wake) or a satisfied condition.
 func wakeupEvidenceForbidsCheckin(evidence wakeupEvidence) bool {
 	if strings.Contains(evidence.Legacy, wakeupTimeoutEventType) || strings.Contains(evidence.Legacy, wakeupConditionEventType) {
 		return true
@@ -171,16 +179,13 @@ func wakeupEvidenceForbidsCheckin(evidence wakeupEvidence) bool {
 // [WAKEUP] prompt header and CheckIn: a run may check in only when its rule
 // allows it and none of its trigger facts require a report.
 func wakeupAllowsCheckin(w db.IssueWakeup, evidence wakeupEvidence) bool {
-	return wakeupRuleAllowsCheckin(w) && !wakeupEvidenceForbidsCheckin(evidence)
+	return wakeupRuleAllowsCheckin(w) && (wakeupOptedIntoCheckin(w) || !wakeupEvidenceForbidsCheckin(evidence))
 }
 
-// CheckIn lets a run of a scheduled check or a repeating raw-event rule end
-// without a comment when it found nothing that needs a reply. The note is kept
-// on the run and shown with the rule; the run completion then skips the
-// synthesized fallback comment. This is the only exception to "every run
-// leaves a comment": it needs a running task started by the rule at its
-// current revision, no timeout/condition trigger fact, and no other wakeup
-// joined into the run.
+// CheckIn records a quiet outcome for an eligible wakeup run. The note is
+// shown with the rule and the task skips its fallback comment. The rule must
+// still be at the run's revision, and joined wakeups and follow-ups require
+// a comment.
 func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pgtype.UUID, agentID string, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" || utf8.RuneCountInString(note) > maxWakeupCheckinRunes {
@@ -220,10 +225,7 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	if taskCtx.WakeupRevision != w.Revision {
 		return fmt.Errorf("%w: wakeup changed after this run started; post a comment instead", ErrWakeupInput)
 	}
-	if !wakeupRuleAllowsCheckin(w) {
-		return fmt.Errorf("%w: check-ins are for scheduled checks and repeating event rules; post a comment instead", ErrWakeupInput)
-	}
-	if wakeupEvidenceForbidsCheckin(taskCtx.Evidence) {
+	if !wakeupAllowsCheckin(w, taskCtx.Evidence) {
 		return fmt.Errorf("%w: this run must report its result; post a comment instead", ErrWakeupInput)
 	}
 	if len(taskCtx.Joined) > 0 {
@@ -244,9 +246,10 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 		return err
 	}
 	checkin, _ := json.Marshal(map[string]any{
-		"note":    note,
-		"at":      now.UTC().Format(time.RFC3339),
-		"task_id": util.UUIDToString(taskID),
+		"note":            note,
+		"at":              now.UTC().Format(time.RFC3339),
+		"task_id":         util.UUIDToString(taskID),
+		"one_shot_opt_in": wakeupOptedIntoCheckin(w),
 	})
 	if _, err = tx.Exec(ctx, "UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb)||jsonb_build_object('wakeup_checkin',$2::jsonb) WHERE id=$1", taskID, checkin); err != nil {
 		return err
@@ -286,15 +289,16 @@ func wakeupManualTriggerActor(evidence wakeupEvidence) (string, string) {
 }
 
 // HasWakeupCheckin reports whether a completed run ended with a valid check-in
-// recorded for this specific task attempt (not carried over from a retry,
-// joined wakeup, or timeout/condition wake), in which case its completion posts
-// no fallback comment.
+// recorded for this specific task attempt. A quiet one-shot check-in records
+// the permission at acceptance, so completion does not depend on later edits
+// to the rule. The run skips its fallback comment only when eligible.
 func HasWakeupCheckin(task db.AgentTaskQueue) bool {
 	var ctx struct {
 		WakeupID string `json:"wakeup_id"`
 		Checkin  *struct {
-			Note   string `json:"note"`
-			TaskID string `json:"task_id"`
+			Note         string `json:"note"`
+			TaskID       string `json:"task_id"`
+			OneShotOptIn bool   `json:"one_shot_opt_in"`
 		} `json:"wakeup_checkin"`
 		Evidence            wakeupEvidence `json:"wakeup_evidence"`
 		Joined              []joinedWakeup `json:"wakeup_joined"`
@@ -303,11 +307,14 @@ func HasWakeupCheckin(task db.AgentTaskQueue) bool {
 	if json.Unmarshal(task.Context, &ctx) != nil || ctx.WakeupID == "" || ctx.Checkin == nil {
 		return false
 	}
-	if len(ctx.Joined) > 0 || ctx.SupplementInherited || wakeupEvidenceForbidsCheckin(ctx.Evidence) {
+	if len(ctx.Joined) > 0 || ctx.SupplementInherited {
 		return false
+	}
+	if ctx.Checkin.OneShotOptIn {
+		return ctx.Checkin.TaskID != "" && ctx.Checkin.TaskID == util.UUIDToString(task.ID)
 	}
 	if ctx.Checkin.TaskID != "" && ctx.Checkin.TaskID != util.UUIDToString(task.ID) {
 		return false
 	}
-	return true
+	return !wakeupEvidenceForbidsCheckin(ctx.Evidence)
 }

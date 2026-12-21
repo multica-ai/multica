@@ -42,7 +42,7 @@ func newIssueWakeupCommand() *cobra.Command {
 		case "checkin":
 			short = "End a scheduled check or repeating event wakeup silently"
 			c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
-			c.Long = "Run this from a run started by a scheduled check (every or cron) or a user-created continuous event rule, when the run found nothing that needs a reply. Once rules, condition rules (--until-*), system rules, timeout wakes (--on-timeout wake), and runs joined by another wakeup cannot check in. The note is shown on the rule and in the issue timeline, and the run then posts no comment. Anything else still ends with a comment."
+			c.Long = "Use this from a run whose [WAKEUP] prompt offers check-in, when it finds nothing that needs a reply. Scheduled checks, user-created continuous raw-event rules, and one-shot at or condition rules created with --allow-checkin can offer it. The opt-in also applies when a one-shot condition wakes on timeout. System rules and runs with joined wakeups or member follow-ups still require a comment. The note appears on the rule and in the issue timeline."
 			c.Flags().String("note", "", "What the check found, e.g. \"CI still running\" (up to 500 characters)")
 			wake.AddCommand(c)
 			continue
@@ -73,6 +73,7 @@ func newIssueWakeupCommand() *cobra.Command {
 			c.Flags().String("timezone", "UTC", "IANA timezone for cron")
 			c.Flags().String("expires-in", "", "End the rule after this wait, e.g. 72h; restarts when re-enabled (event, every, cron)")
 			c.Flags().String("expires-at", "", "End the rule at this RFC3339 time (event, every, cron)")
+			c.Flags().Bool("allow-checkin", false, "Let a one-shot at or condition wakeup end with a check-in when no reply is needed")
 			c.Flags().String("on-timeout", "", "At the deadline: end (default) or wake (event rules run the target once to handle it)")
 			c.Long += " Conditions let the platform check stored facts itself and wake the target only when they hold: use one --until-* flag instead of --event. A condition that already holds fires on the next check, except --until-pr checks, which waits for a newer finished result."
 			c.Flags().String("until-status", "", "Condition: this issue's status becomes KEY")
@@ -184,6 +185,9 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		}
 		if condition != nil {
 			body["condition"] = condition
+		}
+		if cmd.Flags().Changed("allow-checkin") {
+			body["allow_checkin"], _ = cmd.Flags().GetBool("allow-checkin")
 		}
 		if n, _ := cmd.Flags().GetInt32("max-fires"); n != 0 {
 			body["max_fires"] = n
