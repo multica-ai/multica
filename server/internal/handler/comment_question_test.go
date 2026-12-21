@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 func exportQuestionBody(parentID string) map[string]any {
@@ -451,4 +452,87 @@ func TestWithdrawQuestionAnswerKeepsAnAnswerAFinishedRunReceived(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
 		t.Fatal("the delivered answer must stay")
 	}
+}
+
+func dismissQuestion(t *testing.T, commentID string) *testutil.Response {
+	t.Helper()
+	req := newRequest(http.MethodPost, "/api/comments/"+commentID+"/question-dismiss", nil)
+	return testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", commentID))
+}
+
+// Dismissing closes the question without an answer (MUL-11760): nothing is
+// posted, the asking agent is not started, the reminder is retired, and the
+// question takes no answer afterwards. A reply under it is then ordinary
+// discussion with the agent that asked.
+func TestAgentQuestionDismissClosesWithoutStartingTheAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text))
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	var dismissed CommentResponse
+	dismissQuestion(t, question.ID).Want(http.StatusOK).JSON(&dismissed)
+	if !dismissed.QuestionDismissed || dismissed.QuestionAnsweredAt == nil || dismissed.QuestionAnswerCommentID != nil {
+		t.Fatalf("question should be closed with no answer: %+v", dismissed)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("dismissing must not post anything, got %d replies", n)
+	}
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+		t.Fatalf("dismissing must not start the agent, got %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
+		t.Fatalf("the question's reminder should be archived, %d still open", n)
+	}
+
+	// Closed for good: neither a second dismissal nor an answer lands.
+	dismissQuestion(t, question.ID).Want(http.StatusConflict)
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusConflict)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("an answer after dismissal must not post, got %d replies", n)
+	}
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "let's talk it over first",
+		"parent_id": question.ID,
+	})
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("a reply under a dismissed question should reach the agent that asked, got %d runs", n)
+	}
+}
+
+// Dismissing follows the answer's permission rule while the asking agent can
+// still act on the question, and opens up once it cannot.
+func TestAgentQuestionDismissNeedsPermissionWhileTheAgentCanContinue(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+
+	t.Run("an agent cannot dismiss", func(t *testing.T) {
+		req := agentRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-dismiss", nil, f.agentID, f.taskID)
+		testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", question.ID)).Want(http.StatusForbidden)
+	})
+
+	t.Run("a plain comment cannot be dismissed", func(t *testing.T) {
+		dismissQuestion(t, f.triggerID).Want(http.StatusBadRequest)
+	})
+
+	otherOwner := dbfx.User(t, "Question owner", "question-dismiss-owner@multica.test")
+	dbfx.Exec(t, `UPDATE agent SET permission_mode = 'private', owner_id = $2 WHERE id = $1`, f.agentID, otherOwner)
+	dismissQuestion(t, question.ID).Want(http.StatusForbidden)
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("a refused dismissal must leave the question open")
+	}
+
+	// Archived, the agent can no longer take an answer from anyone, so the
+	// question must not stay open for good.
+	dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.agentID)
+	dbfx.Cleanup(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentID)
+	dismissQuestion(t, question.ID).Want(http.StatusOK)
 }

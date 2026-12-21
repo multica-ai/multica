@@ -67,12 +67,15 @@ type CommentResponse struct {
 	// (MUL-7067); Content holds its Markdown rendering for clients that do not
 	// draw the card. QuestionAnswer is set on a member's answer to one.
 	// QuestionAnsweredAt / QuestionAnswerCommentID record the accepted answer
-	// on the question. Like QuickActionID, none of them is settable through a
-	// request field a member controls.
+	// on the question; QuestionDismissed marks a question a member closed
+	// without answering (MUL-11760), when QuestionAnsweredAt is when it was
+	// closed. Like QuickActionID, none of them is settable through a request
+	// field a member controls.
 	Question                json.RawMessage `json:"question,omitempty"`
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	// ActorSource records an unforgeable server-stamped write origin (e.g.
 	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
 	// external client name at write time (e.g. "Claude Code", "Codex").
@@ -169,6 +172,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
+		QuestionDismissed:       questionDismissed(c),
 		ActorSource:      textToPtr(c.ActorSource),
 		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 		Reactions:        reactions,

@@ -318,6 +318,152 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// questionDismissed reports a question a member closed without answering
+// (MUL-11760): closed like an answered one, but with no answer comment.
+func questionDismissed(c db.Comment) bool {
+	return c.Question != nil && c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid
+}
+
+// DismissCommentQuestion closes an open agent question without answering it
+// (MUL-11760), for when the people would rather keep discussing than pick an
+// option. Nothing is posted and no agent is started: the card collapses, the
+// header and inbox reminders go away, and the discussion carries on in
+// comments, which start agents the usual way.
+//
+// The same people who may answer may dismiss. When the asking agent is gone
+// or archived, nobody can answer and any member who can see the issue may
+// dismiss, so a question nobody can act on never stays open for good.
+func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
+	if !ok {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	question, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+		ID:          commentUUID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil || question.DeletedAt.Valid {
+		writeError(w, http.StatusNotFound, "comment not found")
+		return
+	}
+	if !h.requireIssueIDVisible(w, r, workspaceID, question.IssueID, http.StatusNotFound, "comment not found") {
+		return
+	}
+	issue, ok := h.loadIssueForUser(w, r, uuidToString(question.IssueID))
+	if !ok {
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if actorType != "member" {
+		writeError(w, http.StatusForbidden, "only a member can dismiss a question")
+		return
+	}
+	if question.Question == nil {
+		writeError(w, http.StatusBadRequest, "comment is not a question")
+		return
+	}
+	if question.QuestionAnsweredAt.Valid {
+		h.writeQuestionAlreadyAnswered(w, r, question)
+		return
+	}
+	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          question.AuthorID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	switch {
+	case err == nil:
+		if question.AuthorType == "agent" && !agent.ArchivedAt.Valid {
+			originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+			if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID) {
+				h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+				return
+			}
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		slog.Warn("dismiss question: load asking agent failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to dismiss question")
+		return
+	}
+
+	dismissed, err := h.Queries.DismissCommentQuestion(r.Context(), db.DismissCommentQuestionParams{
+		ID:          question.ID,
+		WorkspaceID: question.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Answered, dismissed or deleted between the read above and this write.
+		current, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+			ID:          question.ID,
+			WorkspaceID: question.WorkspaceID,
+		})
+		if getErr != nil || current.DeletedAt.Valid {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return
+		}
+		h.writeQuestionAlreadyAnswered(w, r, current)
+		return
+	}
+	if err != nil {
+		slog.Warn("dismiss question failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to dismiss question")
+		return
+	}
+
+	// The dismissal is committed; telling clients must finish even if the
+	// client goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
+	resp := h.questionCommentResponse(r.WithContext(ctx), dismissed)
+	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
+	h.archiveQuestionReminder(ctx, dismissed)
+
+	slog.Info("question dismissed", append(logger.RequestAttrs(r),
+		"question_comment_id", uuidToString(question.ID),
+		"issue_id", uuidToString(issue.ID),
+	)...)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// archiveQuestionReminder retires the "Waiting for your answer" inbox items of
+// a question that closed without an answer comment, which would otherwise
+// retire them as it is delivered.
+func (h *Handler) archiveQuestionReminder(ctx context.Context, question db.Comment) {
+	workspaceID := uuidToString(question.WorkspaceID)
+	issueID := uuidToString(question.IssueID)
+	rows, err := h.Queries.ArchiveInboxByIssueTypeAndComment(ctx, db.ArchiveInboxByIssueTypeAndCommentParams{
+		WorkspaceID: question.WorkspaceID,
+		IssueID:     question.IssueID,
+		Type:        "agent_question",
+		CommentID:   uuidToString(question.ID),
+	})
+	if err != nil {
+		slog.Warn("archive question reminder failed", "comment_id", uuidToString(question.ID), "error", err)
+		return
+	}
+	counts := map[string]int64{}
+	for _, row := range rows {
+		if row.RecipientType == "member" {
+			counts[uuidToString(row.RecipientID)]++
+		}
+	}
+	for recipientID, count := range counts {
+		h.publish(protocol.EventInboxBatchArchived, workspaceID, "member", recipientID, map[string]any{
+			"recipient_id": recipientID,
+			"count":        count,
+			"issue_id":     issueID,
+			"reason":       "actor_acted",
+		})
+	}
+}
+
 // questionStartTimeout bounds starting the asking agent after an answer
 // commits; questionFollowUpTimeout bounds what comes after: confirming the
 // start, taking the answer back, telling clients. Separate budgets, so a slow
