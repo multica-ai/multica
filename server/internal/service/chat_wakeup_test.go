@@ -189,13 +189,15 @@ func TestChatWakeupReminderStartsTurnInConversation(t *testing.T) {
 
 type singleChatWakeupDB struct {
 	db.DBTX
-	id pgtype.UUID
+	id  pgtype.UUID
+	hit *bool
 }
 
 func (q singleChatWakeupDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	// Restrict the due scan before LIMIT so the injected failure can only
 	// affect this fixture, even when other packages have due wakeups.
-	if strings.Contains(sql, "-- name: ListDueChatWakeup") {
+	if strings.Contains(sql, "-- name: ListDueChatWakeups :many") {
+		*q.hit = true
 		sql = "WITH chat_wakeup AS (SELECT * FROM chat_wakeup WHERE id = $2)\n" + sql
 		args = append(args, q.id)
 	}
@@ -232,12 +234,16 @@ func TestChatWakeupTickBackoff(t *testing.T) {
 				}
 			}
 			fault := &failNthBeginTxStarter{inner: starter, failOn: tc.failOn}
+			var scoped bool
 			tick := ChatWakeupService{
-				Tasks: &TaskService{Queries: db.New(singleChatWakeupDB{f.fx.Pool, w.ID}), TxStarter: fault},
+				Tasks: &TaskService{Queries: db.New(singleChatWakeupDB{f.fx.Pool, w.ID, &scoped}), TxStarter: fault},
 				now:   f.svc.now,
 			}
 			if err := tick.Tick(ctx); err != nil {
 				t.Fatal(err)
+			}
+			if !scoped {
+				t.Fatal("due scan was not scoped to this wakeup; was ListDueChatWakeups renamed?")
 			}
 			if fault.count != tc.failOn {
 				t.Fatalf("started %d transactions, want %d", fault.count, tc.failOn)

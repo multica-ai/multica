@@ -689,14 +689,14 @@ func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) (pgtype
 		return locked.UpdatedAt, s.fail(ctx, locked, "access_lost", err)
 	}
 	if errors.Is(err, errChatWakeupForbidden) {
-		return s.fail(ctx, locked, "permission_revoked", err)
+		return locked.UpdatedAt, s.fail(ctx, locked, "permission_revoked", err)
 	}
 	if errors.Is(err, ErrChatSessionArchived) {
 		_, endErr := s.end(ctx, locked.ChatSessionID, locked.ID, "cancelled", "session_archived")
-		return endErr
+		return locked.UpdatedAt, endErr
 	}
 	if errors.Is(err, errChatSessionGone) {
-		return s.Tasks.Queries.DeleteChatWakeup(ctx, locked.ID)
+		return locked.UpdatedAt, s.Tasks.Queries.DeleteChatWakeup(ctx, locked.ID)
 	}
 	if err != nil || decision == nil {
 		return locked.UpdatedAt, err
