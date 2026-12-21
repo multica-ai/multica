@@ -156,11 +156,77 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
   ),
 }));
 
-vi.mock("@multica/ui/components/ui/popover", () => ({
-  Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  PopoverTrigger: ({ render }: { render: React.ReactNode }) => <>{render}</>,
-  PopoverContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
+vi.mock("@multica/ui/components/ui/popover", () => {
+  const PopoverCtx = React.createContext<{
+    open: boolean;
+    setOpen: (next: boolean, reason?: string, event?: Event) => void;
+  }>({ open: false, setOpen: () => {} });
+
+  return {
+    Popover: ({
+      open,
+      onOpenChange,
+      children,
+    }: {
+      open?: boolean;
+      onOpenChange?: (
+        next: boolean,
+        details: { reason: string; event: Event; cancel: () => void },
+      ) => void;
+      children: React.ReactNode;
+    }) => {
+      const [internalOpen, setInternalOpen] = React.useState(false);
+      const isOpen = open ?? internalOpen;
+      const setOpen = (next: boolean, reason = "trigger-press", event = new Event("click")) => {
+        let cancelled = false;
+        onOpenChange?.(next, {
+          reason,
+          event,
+          cancel: () => {
+            cancelled = true;
+          },
+        });
+        if (!cancelled && open === undefined) setInternalOpen(next);
+      };
+      return (
+        <PopoverCtx.Provider value={{ open: isOpen, setOpen }}>
+          {children}
+        </PopoverCtx.Provider>
+      );
+    },
+    PopoverTrigger: ({ render }: { render: React.ReactElement<{ onClick?: React.MouseEventHandler }> }) => {
+      const { open, setOpen } = React.useContext(PopoverCtx);
+      return React.cloneElement(render, {
+        onClick: (e: React.MouseEvent) => {
+          render.props.onClick?.(e);
+          setOpen(!open, "trigger-press", e.nativeEvent);
+        },
+      });
+    },
+    PopoverContent: ({
+      children,
+      "data-testid": testId,
+    }: {
+      children: React.ReactNode;
+      "data-testid"?: string;
+    }) => {
+      const { open, setOpen } = React.useContext(PopoverCtx);
+      if (!open) return null;
+      return (
+        <div
+          data-testid={testId}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setOpen(false, "escape-key", e.nativeEvent);
+            }
+          }}
+        >
+          {children}
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("@multica/ui/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -361,5 +427,66 @@ describe("CreateProjectModal workbench flow", () => {
         workflow_id: "wf-custom",
       }),
     );
+  });
+
+  it("opens Lead Agent picker as an inline dropdown keeping title/goal visible, and supports multi-agent selection + Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderModal({ agents: [AGENT_1, AGENT_NEW], onClose });
+
+    const titleInput = screen.getByPlaceholderText(/project title/i);
+    const goalInput = screen.getByPlaceholderText(/add goal or initial context/i);
+    await user.type(titleInput, "Inline Picker Launch");
+    await user.type(goalInput, "Keep form visible while choosing Lead");
+
+    // Multi-agent workspaces require an intentional pick.
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+      "Choose a Lead Agent",
+    );
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    expect(screen.queryByTestId("create-project-lead-agent-popover")).toBeNull();
+
+    // Open inline dropdown: form inputs stay visible (no secondary page).
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    expect(screen.getByTestId("create-project-lead-agent-popover")).toBeTruthy();
+    expect(screen.queryByTestId("create-project-lead-picker-back")).toBeNull();
+    expect(titleInput).toHaveValue("Inline Picker Launch");
+    expect(goalInput).toHaveValue("Keep form visible while choosing Lead");
+
+    // Escape closes only the dropdown, never the outer dialog.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("create-project-lead-agent-popover")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Re-open, filter, select AGENT_NEW, and submit.
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.type(screen.getByTestId("lead-agent-picker-search"), "Brand New");
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_NEW.id}`));
+
+    expect(screen.queryByTestId("create-project-lead-agent-popover")).toBeNull();
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+      "Brand New Lead",
+    );
+    expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Inline Picker Launch",
+        description: "Keep form visible while choosing Lead",
+        lead_agent_id: AGENT_NEW.id,
+      }),
+    );
+  });
+
+  it("auto-preselects the sole active agent even if a stale archived agent id was in draft", async () => {
+    const user = userEvent.setup();
+    useProjectDraftStore.getState().setDraft({ leadAgentId: "archived-agent-id" });
+    renderModal({ agents: [AGENT_1] });
+
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+      "Alpha Lead",
+    );
+    await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
+    expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
   });
 });

@@ -1,11 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { isImeComposing } from "@multica/core/utils";
 import {
-  ArrowLeft,
   ChevronDown,
-  ChevronRight,
   Lock,
   MessageSquarePlus,
 } from "@multica/ui/icons";
@@ -43,7 +41,7 @@ interface ProjectWorkbenchLeadPickerProps {
 /**
  * Picks or hot-swaps a Project workbench's Lead Agent, and handles in-place
  * adoption ("Enable project chat") on legacy Projects with an explicit privacy
- * disclosure and 20-agent searchable selector.
+ * disclosure and inline dropdown searchable selector.
  */
 export function ProjectWorkbenchLeadPicker({
   leadAgentId,
@@ -62,7 +60,7 @@ export function ProjectWorkbenchLeadPicker({
   const options = useWorkbenchLeadAgents(wsId);
 
   const [open, setOpen] = useState(false);
-  const [pickingInAdopt, setPickingInAdopt] = useState(false);
+  const [adoptDropdownOpen, setAdoptDropdownOpen] = useState(false);
   const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
 
   const currentOption = useMemo(
@@ -72,20 +70,14 @@ export function ProjectWorkbenchLeadPicker({
 
   // Only seed on open. A presence update can re-order options during a
   // search and must not dismiss the picker or replace a deliberate choice.
-  const adoptTrigger = useRef<HTMLButtonElement>(null);
   function openAdoption(next: boolean) {
     setOpen(next);
+    setAdoptDropdownOpen(false);
     if (!next) return;
-    setPickingInAdopt(false);
     const recent = readRecentLeadAgentIds(wsId).find((id) =>
       options.some((item) => item.agent.id === id),
     );
     setDraftAgentId(currentOption?.agent.id ?? (options.length === 1 ? options[0]!.agent.id : recent ?? null));
-  }
-
-  function returnToAdoption() {
-    setPickingInAdopt(false);
-    requestAnimationFrame(() => adoptTrigger.current?.focus({ preventScroll: true }));
   }
 
   const selectedAdoptOption = useMemo(
@@ -96,6 +88,7 @@ export function ProjectWorkbenchLeadPicker({
   if (options.length === 0) return null;
 
   const handleCreateAgent = () => {
+    setAdoptDropdownOpen(false);
     setOpen(false);
     router.push(wsPaths.newAgent());
   };
@@ -117,141 +110,151 @@ export function ProjectWorkbenchLeadPicker({
           align="end"
           sideOffset={6}
           data-testid="adopt-project-workbench-popover"
-          onKeyDownCapture={(event) => {
-            if (!pickingInAdopt || event.key !== "Escape" || isImeComposing(event)) return;
-            event.preventDefault();
-            event.stopPropagation();
-            returnToAdoption();
-          }}
           className="w-[360px] gap-0 overflow-hidden p-0"
         >
-          {pickingInAdopt ? (
-            <>
-              <div className="flex items-center gap-2 border-b border-border/70 px-4 py-2.5">
-                <button
-                  type="button"
-                  data-testid="adopt-lead-picker-back"
-                  onClick={returnToAdoption}
-                  aria-label={t(($) => $.workbench.lead_picker_back)}
-                  className="-ml-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
-                >
-                  <ArrowLeft className="size-3.5" />
-                </button>
-                <span className="text-label font-medium text-foreground">
-                  {t(($) => $.workbench.lead_picker_choose_title)}
-                </span>
-              </div>
-              <LeadAgentSelectorList
-                wsId={wsId}
-                options={options}
-                selectedId={draftAgentId}
-                autoFocusSearch
-                listMaxHeightClassName="max-h-[240px]"
-                onSelect={(id) => {
-                  setDraftAgentId(id);
-                  returnToAdoption();
-                }}
-                onCreateAgent={handleCreateAgent}
-              />
-            </>
-          ) : (
-            <div className="p-4 space-y-3.5">
-              <div className="text-label font-semibold text-foreground">
-                {projectTitle
-                  ? t(($) => $.workbench.adopt_title, { title: projectTitle })
-                  : t(($) => $.workbench.adopt_title_fallback)}
-              </div>
+          <div className="p-4 space-y-3.5">
+            <div className="text-label font-semibold text-foreground">
+              {projectTitle
+                ? t(($) => $.workbench.adopt_title, { title: projectTitle })
+                : t(($) => $.workbench.adopt_title_fallback)}
+            </div>
 
-              <button
-                type="button"
-                ref={adoptTrigger}
-                data-testid="adopt-select-agent-row"
-                onClick={() => setPickingInAdopt(true)}
-                className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer"
-              >
-                {selectedAdoptOption ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <ActorAvatar
-                      actorType="agent"
-                      actorId={selectedAdoptOption.agent.id}
-                      size="sm"
-                      showStatusDot={false}
-                    />
-                    <span className="truncate text-label font-medium text-foreground">
-                      {selectedAdoptOption.agent.name}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-label text-muted-foreground">
-                    {t(($) => $.workbench.lead_picker_placeholder)}
-                  </span>
-                )}
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {selectedAdoptOption && (
-                    <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
-                      <span
+            <Popover
+              open={adoptDropdownOpen}
+              onOpenChange={(next, details) => {
+                if (
+                  !next &&
+                  details.reason === "escape-key" &&
+                  details.event instanceof KeyboardEvent &&
+                  isImeComposing(details.event)
+                ) {
+                  details.cancel();
+                  return;
+                }
+                setAdoptDropdownOpen(next);
+              }}
+            >
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-testid="adopt-select-agent-row"
+                    aria-expanded={adoptDropdownOpen}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
+                      adoptDropdownOpen && "border-foreground/25 bg-surface-hover",
+                    )}
+                  >
+                    {selectedAdoptOption ? (
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <ActorAvatar
+                          actorType="agent"
+                          actorId={selectedAdoptOption.agent.id}
+                          size="sm"
+                          showStatusDot={false}
+                        />
+                        <span className="truncate text-label font-medium text-foreground">
+                          {selectedAdoptOption.agent.name}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-label text-muted-foreground">
+                        {t(($) => $.workbench.lead_picker_placeholder)}
+                      </span>
+                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {selectedAdoptOption && (
+                        <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
+                          <span
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              selectedAdoptOption.isOnline
+                                ? "bg-success"
+                                : "bg-muted-foreground/40",
+                            )}
+                          />
+                          <span>
+                            {selectedAdoptOption.isOnline
+                              ? t(($) => $.workbench.agent_online)
+                              : t(($) => $.workbench.agent_offline)}
+                          </span>
+                        </span>
+                      )}
+                      <ChevronDown
                         className={cn(
-                          "size-1.5 rounded-full",
-                          selectedAdoptOption.isOnline
-                            ? "bg-success"
-                            : "bg-muted-foreground/40",
+                          "size-3.5 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                          adoptDropdownOpen && "rotate-180",
                         )}
                       />
-                      <span>
-                        {selectedAdoptOption.isOnline
-                          ? t(($) => $.workbench.agent_online)
-                          : t(($) => $.workbench.agent_offline)}
-                      </span>
-                    </span>
-                  )}
-                  <ChevronRight className="size-3.5 text-faint-foreground" />
-                </div>
-              </button>
-
-              <p className="text-caption leading-relaxed text-muted-foreground">
-                {selectedAdoptOption
-                  ? issueCount > 0
-                    ? t(($) => $.workbench.adopt_summary_issues, {
-                        name: selectedAdoptOption.agent.name,
-                        count: issueCount,
-                      })
-                    : t(($) => $.workbench.adopt_summary_empty, {
-                        name: selectedAdoptOption.agent.name,
-                      })
-                  : t(($) => $.workbench.adopt_summary_generic)}
-              </p>
-
-              <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
-                <Lock className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-                <span>{t(($) => $.workbench.adopt_private_note)}</span>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setOpen(false)}
-                >
-                  {t(($) => $.delete_dialog.cancel)}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  data-testid="adopt-confirm-btn"
-                  disabled={!selectedAdoptOption}
-                  onClick={() => {
-                    if (!selectedAdoptOption) return;
-                    recordRecentLeadAgentId(wsId, selectedAdoptOption.agent.id);
-                    setOpen(false);
-                    onSelect(selectedAdoptOption.agent.id);
+                    </div>
+                  </button>
+                }
+              />
+              <PopoverContent
+                side="bottom"
+                align="start"
+                sideOffset={6}
+                data-testid="adopt-lead-agent-dropdown"
+                className="w-(--anchor-width) max-h-[min(340px,var(--available-height))] gap-0 overflow-hidden p-0"
+              >
+                <LeadAgentSelectorList
+                  wsId={wsId}
+                  options={options}
+                  selectedId={draftAgentId}
+                  autoFocusSearch
+                  listMaxHeightClassName="max-h-[220px]"
+                  onSelect={(id) => {
+                    setDraftAgentId(id);
+                    setAdoptDropdownOpen(false);
                   }}
-                >
-                  {t(($) => $.workbench.adopt_confirm)}
-                </Button>
-              </div>
+                  onCreateAgent={handleCreateAgent}
+                />
+              </PopoverContent>
+            </Popover>
+
+            <p className="text-caption leading-relaxed text-muted-foreground">
+              {selectedAdoptOption
+                ? issueCount > 0
+                  ? t(($) => $.workbench.adopt_summary_issues, {
+                      name: selectedAdoptOption.agent.name,
+                      count: issueCount,
+                    })
+                  : t(($) => $.workbench.adopt_summary_empty, {
+                      name: selectedAdoptOption.agent.name,
+                    })
+                : t(($) => $.workbench.adopt_summary_generic)}
+            </p>
+
+            <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
+              <Lock className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
+              <span>{t(($) => $.workbench.adopt_private_note)}</span>
             </div>
-          )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => openAdoption(false)}
+              >
+                {t(($) => $.delete_dialog.cancel)}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="adopt-confirm-btn"
+                disabled={!selectedAdoptOption}
+                onClick={() => {
+                  if (!selectedAdoptOption) return;
+                  recordRecentLeadAgentId(wsId, selectedAdoptOption.agent.id);
+                  openAdoption(false);
+                  onSelect(selectedAdoptOption.agent.id);
+                }}
+              >
+                {t(($) => $.workbench.adopt_confirm)}
+              </Button>
+            </div>
+          </div>
         </PopoverContent>
       </Popover>
     );
@@ -259,7 +262,21 @@ export function ProjectWorkbenchLeadPicker({
 
   // "swap" variant in the workbench chat header
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        if (
+          !next &&
+          details.reason === "escape-key" &&
+          details.event instanceof KeyboardEvent &&
+          isImeComposing(details.event)
+        ) {
+          details.cancel();
+          return;
+        }
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         disabled={disabled}
         data-testid="project-lead-agent-trigger"
@@ -294,15 +311,15 @@ export function ProjectWorkbenchLeadPicker({
         )}
         <ChevronDown className="size-3 text-faint-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[320px] gap-0 overflow-hidden p-0">
-        <div className="border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
+      <PopoverContent align="end" sideOffset={6} className="w-[320px] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
+        <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
           {t(($) => $.workbench.lead_swap_hint)}
         </div>
         <LeadAgentSelectorList
           wsId={wsId}
           options={options}
           selectedId={leadAgentId}
-          autoFocusSearch={options.length > 6}
+          autoFocusSearch
           listMaxHeightClassName="max-h-[240px]"
           onSelect={(id) => {
             setOpen(false);

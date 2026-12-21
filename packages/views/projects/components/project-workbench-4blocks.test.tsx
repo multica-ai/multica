@@ -165,7 +165,7 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it("Block 2: legacy adoption popover discloses privacy, drills into selector, and confirms", () => {
+  it("Block 2: legacy adoption popover discloses privacy, uses inline dropdown without a secondary page, and confirms", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const agents = [makeAgent(1), makeAgent(2)];
     qc.setQueryData(agentListOptions("ws-1").queryKey, agents);
@@ -196,8 +196,12 @@ describe("Project Workbench 4-block redesign", () => {
     // No agent selected yet when 2+ agents exist and no recent pick
     expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(true);
 
-    // Drill into searchable list and pick Agent 1
+    // Open inline dropdown: adoption popover & trigger stay visible (no secondary page)
     fireEvent.click(screen.getByTestId("adopt-select-agent-row"));
+    expect(screen.getByTestId("adopt-lead-agent-dropdown")).toBeTruthy();
+    expect(screen.queryByTestId("adopt-lead-picker-back")).toBeNull();
+    expect(screen.getByTestId("adopt-confirm-btn")).toBeTruthy();
+
     fireEvent.click(screen.getByTestId("lead-agent-option-agent-1"));
 
     expect(
@@ -209,6 +213,34 @@ describe("Project Workbench 4-block redesign", () => {
     fireEvent.keyDown(screen.getByTestId("lead-agent-picker-search"), { key: "Escape" });
     expect(screen.getByTestId("adopt-select-agent-row").textContent).toContain("Agent 1");
 
+    fireEvent.click(screen.getByTestId("adopt-confirm-btn"));
+    expect(onSelect).toHaveBeenCalledWith("agent-1");
+  });
+
+  it("Block 2: legacy adoption popover auto-preselects when only one workspace agent exists", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(agentListOptions("ws-1").queryKey, [makeAgent(1)]);
+    qc.setQueryData(runtimeListOptions("ws-1").queryKey, [
+      { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
+    ]);
+    const onSelect = vi.fn();
+
+    render(
+      wrap(
+        <ProjectWorkbenchLeadPicker
+          variant="activate"
+          leadAgentId={null}
+          projectTitle="Solo Legacy"
+          issueCount={3}
+          onSelect={onSelect}
+        />,
+        qc,
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("activate-project-workbench-btn"));
+    expect(screen.getByTestId("adopt-select-agent-row").textContent).toContain("Agent 1");
+    expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId("adopt-confirm-btn"));
     expect(onSelect).toHaveBeenCalledWith("agent-1");
   });
