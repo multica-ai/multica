@@ -13,6 +13,8 @@ interface TeamStatus {
 const h = vi.hoisted(() => ({
   chat: { floatingChatEnabled: true },
   isMobile: false,
+  isTouchWeb: false,
+  isDesktopApp: false,
   workspace: { id: "ws-test" } as { id: string } | null,
   team: { working: [], stuck: [], byAgent: new Map() } as TeamStatus,
 }));
@@ -31,7 +33,11 @@ vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => h.workspace,
   useWorkspacePaths: () => ({ chat: () => "/acme/chat", agents: () => "/acme/agents" }),
 }));
-vi.mock("@multica/ui/hooks/use-mobile", () => ({ useIsMobile: () => h.isMobile }));
+vi.mock("@multica/ui/hooks/use-mobile", () => ({
+  useIsMobile: () => h.isMobile,
+  useIsTouchWeb: () => h.isTouchWeb,
+  isDesktopApp: () => h.isDesktopApp,
+}));
 vi.mock("./panels/team-status", () => ({ useTeamAgentStatus: () => h.team }));
 vi.mock("./app-shell-context", () => ({ useAppShell: () => null }));
 vi.mock("../chat/components/chat-bar", () => ({ ChatBar: () => <div data-testid="chat-bar" /> }));
@@ -58,6 +64,8 @@ function renderBar(pathname = "/acme/issues") {
 beforeEach(() => {
   h.chat.floatingChatEnabled = true;
   h.isMobile = false;
+  h.isTouchWeb = false;
+  h.isDesktopApp = false;
   h.workspace = { id: "ws-test" };
   h.team = { working: [], stuck: [], byAgent: new Map() };
 });
@@ -106,12 +114,37 @@ describe("AppBottomBar", () => {
     expect(screen.queryByTestId("chat-bar")).not.toBeInTheDocument();
   });
 
-  it("renders nothing on a narrow window or without a workspace", () => {
+  it("renders nothing on a narrow window, on touch-primary web devices, or without a workspace", () => {
     h.isMobile = true;
     expect(renderBar().container).toBeEmptyDOMElement();
 
     h.isMobile = false;
+    h.isTouchWeb = true;
+    expect(renderBar().container).toBeEmptyDOMElement();
+
+    h.isTouchWeb = false;
     h.workspace = null;
     expect(renderBar().container).toBeEmptyDOMElement();
+  });
+
+  it("carries the CSS coarse-pointer hide rule on Web so SSR first paint never flashes on touch screens", () => {
+    renderBar();
+
+    expect(screen.getByRole("contentinfo", { name: "Status bar" })).toHaveClass(
+      "hidden",
+      "md:flex",
+      "pointer-coarse:hidden",
+    );
+  });
+
+  it("keeps the bottom bar visible without pointer-coarse:hidden in the Electron Desktop app", () => {
+    h.isDesktopApp = true;
+    h.isTouchWeb = false;
+    renderBar();
+
+    const footer = screen.getByRole("contentinfo", { name: "Status bar" });
+    expect(footer).toHaveClass("hidden", "md:flex");
+    expect(footer).not.toHaveClass("pointer-coarse:hidden");
+    expect(screen.getByTestId("chat-bar")).toBeInTheDocument();
   });
 });

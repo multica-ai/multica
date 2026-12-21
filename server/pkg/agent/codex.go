@@ -1195,6 +1195,22 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		proc = b.acquireWarmProcess(opts.ResumeSessionID, fingerprint)
 	}
 	warmHit := proc != nil
+	var mcpBinding *SessionMCPBinding
+	if warmHit && opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(true)
+		if bindErr != nil {
+			b.cfg.Logger.Info("codex warm MCP slot unavailable; spawning a fresh process",
+				"thread_id", proc.threadID,
+				"error", bindErr,
+			)
+			proc.endTurn()
+			proc.Close()
+			proc = nil
+			warmHit = false
+		} else {
+			mcpBinding = binding
+		}
+	}
 	var activeLaunches int64
 	if warmHit {
 		activeLaunches = activeCodexLaunches.Load()
@@ -1203,9 +1219,42 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		proc.client.attempt = attempt
 		proc.client.activeLaunches = activeLaunches
 	} else {
+		if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(false)
+			if bindErr != nil {
+				cancel()
+				return nil, bindErr
+			}
+			mcpBinding = binding
+			opts.McpConfig = binding.McpConfig
+			if codexHome != "" {
+				if err := ensureCodexMcpConfig(filepath.Join(codexHome, "config.toml"), opts.McpConfig, b.cfg.Logger); err != nil {
+					if mcpBinding.Unbind != nil {
+						mcpBinding.Unbind()
+					}
+					if mcpBinding.Finish != nil {
+						mcpBinding.Finish(false, "")
+					}
+					cancel()
+					return nil, fmt.Errorf("apply fresh codex mcp_config: %w", err)
+				}
+			}
+			codexArgs = buildCodexArgs(opts, b.cfg.Logger)
+			if pooled {
+				fingerprint = b.warmFingerprint(execPath, runtimeCmd, codexArgs, opts)
+			}
+		}
 		var err error
 		proc, err = b.spawnCodexProcess(runtimeCmd, codexArgs, opts, pooled, fingerprint, handshakeTimeout, threadHandshakeTimeout, attempt)
 		if err != nil {
+			if mcpBinding != nil {
+				if mcpBinding.Unbind != nil {
+					mcpBinding.Unbind()
+				}
+				if mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
 			cancel()
 			return nil, err
 		}
@@ -1350,7 +1399,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		closeProc := func() bool {
 			proc.endTurn()
-			return proc.Close()
+			if mcpBinding != nil && mcpBinding.Unbind != nil {
+				mcpBinding.Unbind()
+			}
+			reaped := proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
+			return reaped
 		}
 
 		if warmHit {
@@ -1505,10 +1561,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// Whether that notice asks the agent to tell the USER is the caller's
 		// call, not ours: it depends on whether this surface's conversation is
 		// still readable, which this package cannot see (MUL-5722).
-		turnPrompt := b.skillTurnPrompt(runCtx, c, prompt, opts)
+		selectedPrompt := prompt
+		if opts.ResumeExpected && !resumed && opts.FreshFallbackPrompt != "" {
+			selectedPrompt = opts.FreshFallbackPrompt
+		}
+		turnPrompt := b.skillTurnPrompt(runCtx, c, selectedPrompt, opts)
 		turnParams := map[string]any{
 			"threadId": threadID,
-			"input":    codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
+			"input":    codexTurnInputWithFallback(turnPrompt, "", opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
 		}
 		// Per-turn reasoning override. Mirrors the per-thread injection in
 		// startOrResumeThread; keeping both in sync is enforced by the
@@ -1738,6 +1798,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		proc.endTurn()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		// After hook detachment, leave unfinished work to Close before returning.
 		parked := proc.pooled &&
 			!c.hasUnfinishedBackgroundWork() &&
@@ -1756,7 +1819,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// resets it.
 			u = c.turnUsage()
 			proc.threadID = threadID
-			b.cfg.WarmPool.Park("codex", threadID, proc)
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, threadID)
+			}
+			parked = b.cfg.WarmPool.Park("codex", threadID, proc)
+			if !parked && mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		} else {
 			// Close handles the graceful-then-cancel pattern in two bounded
 			// phases: wait for the reader, then wait for cmd.Wait(), force-
@@ -1764,6 +1833,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// lets codex flush OTEL telemetry; a stuck process is killed via the
 			// process-group SIGKILL.
 			cleanupConfirmed = proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 			u = c.turnUsage()
 		}
 
@@ -1870,6 +1942,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
 			QuotaRefusedModel:            quotaRefusedModel,
+			Parked:                       parked,
+			ContextCompacted:             c.contextCompacted.Load(),
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
@@ -1934,9 +2008,16 @@ func resolveCodexHandshakeTimeouts(opts ExecOptions) (time.Duration, time.Durati
 // itself, so this must add nothing — that is the whole guard against a turn
 // carrying the same paragraph twice.
 func codexTurnInput(prompt string, resumeExpected, resumed bool, notice string) []map[string]any {
+	return codexTurnInputWithFallback(prompt, "", resumeExpected, resumed, notice)
+}
+
+func codexTurnInputWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumed bool, notice string) []map[string]any {
 	text := prompt
 	if resumeExpected && !resumed {
-		text = notice + prompt
+		if freshFallbackPrompt != "" {
+			text = freshFallbackPrompt
+		}
+		text = notice + text
 	}
 	return []map[string]any{{"type": "text", "text": text}}
 }
@@ -2618,6 +2699,7 @@ type codexClient struct {
 	turnQuotaRefused       bool
 	turnMayHaveModelWork   bool
 	quotaRefusedBeforeWork atomic.Bool
+	contextCompacted       atomic.Bool
 
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
@@ -3722,6 +3804,8 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 				Output: codexPatchResultOutput(codexNormalizePatchStatus(status), changes, stdout, stderr),
 			})
 		}
+	case "context_compacted":
+		c.contextCompacted.Store(true)
 	case "task_complete":
 		// Extract usage from legacy task_complete if present.
 		c.extractUsageFromMap(msg)
@@ -3765,6 +3849,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		c.updateThreadTokenUsage(params)
 	case "thread/compacted":
 		c.turnMayHaveModelWork = true
+		c.contextCompacted.Store(true)
 
 	case "turn/started":
 		if turnID := extractNestedString(params, "turn", "id"); turnID != "" {
@@ -4067,6 +4152,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		// v1 collab tools report collabAgentToolCall; multi-agent v2 reports
 		// spawn/message/interrupt/completion as subAgentActivity.
 		c.turnUsedSubagents = true
+
+	case itemType == "contextCompaction":
+		c.contextCompacted.Store(true)
 
 	case method == "item/started" && itemType == "commandExecution":
 		c.markCommandOpen(itemID)

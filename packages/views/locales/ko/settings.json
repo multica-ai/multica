@@ -1298,7 +1298,7 @@
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
       "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
     },
-    "feature_co_author_bot_description": "관리형 Bot 모드에서는 에이전트가 주 작성자가 되며 트리거한 사용자를 Co-authored-by로 추가합니다(미연결 또는 자동 실행 시 생략)."
+    "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",

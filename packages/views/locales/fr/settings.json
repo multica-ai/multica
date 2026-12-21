@@ -1308,7 +1308,7 @@
       "verification_failed": "Impossible de vérifier votre accès à l’installation GitHub. Réessayez ; si cela se répète, demandez à votre opérateur Multica de vérifier la configuration de la GitHub App.",
       "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica."
     },
-    "feature_co_author_bot_description": "En mode Bot géré, l'agent est auteur principal du commit et ajoute le déclencheur en Co-authored-by (omis si non lié ou en exécution autonome)."
+    "feature_co_author_bot_description": "En mode Bot géré, ce réglage s'applique uniquement aux dépôts non gérés (non connectés ou Git auto-hébergé). Les dépôts GitHub connectés attribuent indépendamment le déclencheur depuis Paramètres → Profil."
   },
   "vcs": {
     "section_title": "Git auto-hébergé",

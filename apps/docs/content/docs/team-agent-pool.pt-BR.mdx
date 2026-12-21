@@ -7,7 +7,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Este guia é voltado para equipes com vários desenvolvedores que querem compartilhar agentes de código com IA em vez de cada pessoa rodar o seu em um terminal isolado. Ele conecta recursos documentados em páginas separadas: [funções](/members-roles), [Acesso](/agents#permissions-and-access) de agentes, [compartilhamento de runtimes](/daemon-runtimes#private-and-public-runtimes), [squads](/squads) e [fluxos de trabalho](/workflows).
 
-Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tarefas. Qualquer tarefa pode ser atribuída a uma pessoa, a um agente ou a um squad; os agentes publicam o progresso em comentários, movem a tarefa para `in_review` quando concluem a entrega, e cada execução fica registrada na tarefa.
+Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tarefas. Qualquer tarefa pode ser atribuída a uma pessoa, a um agente ou a um squad. Cada execução fica registrada na tarefa. Acompanhe o progresso no [log de execução](/tasks) e consulte o resultado nos comentários.
 
 ## O que cada peça faz
 
@@ -62,7 +62,7 @@ Projetos privados adicionam uma segunda camada de proteção. Um projeto privado
 
 Atribuições e comentários conduzem a passagem de trabalho, e a tarefa preserva o contexto entre as etapas:
 
-1. **O agente escreve o código.** Atribua a tarefa a um agente. Ele muda o status para `in_progress` ao começar, comenta durante o andamento e altera para `in_review` quando entrega, normalmente com um pull request.
+1. **O agente escreve o código.** Atribua a tarefa a um agente. Por padrão, ele muda o status para `in_progress` ao começar. Ao entregar, publica o resultado em um comentário, geralmente com o link do pull request, e muda o status para `in_review`.
 2. **Um colega revisa.** O revisor lê o registro de execução e o PR vinculado na tarefa. Com a [integração com o GitHub](/github-integration), a tarefa mostra o estado do PR, resultados de CI e conflitos.
 3. **Um agente corrige os comentários da revisão.** O revisor responde na tarefa e menciona o agente com `@` — ou outro agente — indicando o que ajustar. O agente mencionado assume a mesma tarefa com toda a discussão. Se ele ainda estiver trabalhando, a resposta pode [entrar na execução atual](/mentioning-agents#steer-a-running-agent).
 4. **O trabalho é encerrado.** Por padrão, agentes param em `in_review`; o status `done` fica a cargo de uma pessoa ou da integração com o GitHub, que por padrão move a tarefa para `done` assim que todos os PRs vinculados são mesclados.

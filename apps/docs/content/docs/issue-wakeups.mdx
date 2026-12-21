@@ -74,8 +74,10 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 
 ## After the wakeup fires [#after-wake]
 
-- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and ends with one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
-- When a regular check, or a repeating event rule, finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry. Once rules, platform conditions, system rules, timeout wakes, and runs joined by another wakeup still post a comment.
+- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and normally posts one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
+- When a scheduled check or repeating event rule finds nothing that needs a reply, the agent can leave a **silent check**. The note appears in the rule’s history and replaces the trigger and empty run in the timeline once the run finishes without a comment.
+- For the same agent and rule, consecutive silent checks share one row with the latest note. **Wake now** stays separate and names the person who triggered it.
+- One-time rules, platform conditions, system rules and timeout wakes require a comment. So does a run that another wakeup joined or that received a comment via **Add to current run**.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
 
@@ -173,7 +175,7 @@ To manage existing rules:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Turn it off and withdraw runs that have not started |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Wake the agent once now |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Delete the rule and withdraw runs that have not started |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | End a regular check or repeating raw-event wakeup silently when it found nothing that needs a reply; only an unjoined, non-timeout run that this rule started can call it |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Record a silent check with a note of 1–500 characters. Only an eligible run started by this rule can check in. Replacing the rule with `update` invalidates that option for the earlier run. |
 
 `list`, `get`, and `runs` print a table with `--output table`. For other commands, see [Using the CLI](/cli).
 

@@ -439,7 +439,7 @@ Duplicating on Desktop writes the copy straight into this folder and
 opens it. A symlinked folder works too, so a theme can live in its own git
 repository. If a file stops passing its checks, the last version that did
 stays in use and the Appearance page lists the problem. To remove a theme
-from the folder, delete its folder. The folder wins over an imported theme
+from the folder, move its directory or `.zip` elsewhere. The folder wins over an imported theme
 with the same id whenever it is read: on a change and at every start.
 
 ### On the web
@@ -530,7 +530,7 @@ Popover lists (property pickers, search, editor suggestions) highlight the
 selected and hovered row with `--accent` on `--popover`. When the two are
 closer than 1.05:1, the check warns with
 `Popover highlight, dark mode: …`: the selected row would look like every
-other row. The built-in themes keep `--accent` one step off `--popover`,
+other row. The built-in Default theme keeps `--accent` one step off `--popover`,
 with `--surface-hover` set to the same value.
 
 Rules on a slot are applied by specificity, then order, as the browser
@@ -574,11 +574,14 @@ sanitizer as an imported theme.
 
 Each store card shows how many times the theme was downloaded from the
 Multica server it lists on: every install and every update counts once.
-Themes not yet installed are listed most downloaded first. A self-hosted
-server counts its own downloads.
+The store sorts installed and available themes together by download count.
+A self-hosted server counts its own downloads.
 
 A self-hosted server reads the official registry by default.
-`MULTICA_THEME_REGISTRY_URL` points it at another registry's `index.json`.
+Set `MULTICA_THEME_REGISTRY_URL` to the absolute HTTP or HTTPS URL of another
+registry's `index.json` to override it. If the URL is malformed, the server
+starts with the store disabled and logs `theme store: turned off`. Correct
+or clear the variable and restart the server with the new configuration.
 
 ## Variable reference
 

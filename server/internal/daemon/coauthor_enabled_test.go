@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -614,5 +616,150 @@ func TestPersistCoAuthoredByStateReconcilesLegacyEnvRoots(t *testing.T) {
 		if _, ok := reconciled[forbidden]; ok {
 			t.Errorf("reconciled a checkout this workspace cannot claim: %s", forbidden)
 		}
+	}
+}
+
+// TestRefreshWorkspaceReposPausesAndResumesManagedBotCoAuthor reproduces the
+// end-to-end daemon flow for Must-Fix #1 (MUL-11664): with a real repocache
+// holding both a linked worktree and an isolated checkout in Managed Bot mode,
+// pausing GitHub (`github_enabled: false`) via refreshWorkspaceRepos stops
+// personal Co-authored-by attribution on the next commit in both checkouts, and
+// resuming (`github_enabled: true`, keeping `co_authored_by_enabled: false`)
+// restores it without a fresh checkout.
+func TestRefreshWorkspaceReposPausesAndResumesManagedBotCoAuthor(t *testing.T) {
+	t.Parallel()
+
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	sourceRepo := t.TempDir()
+	runGit("init", "-q", sourceRepo)
+	runGit("-C", sourceRepo, "-c", "user.name=Init", "-c", "user.email=init@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "initial")
+
+	const workspaceID = "01a05b87-a8f3-7eea-8c17-61070ea7e849"
+	wsRoot := t.TempDir()
+	cache := repocache.New(filepath.Join(wsRoot, ".repos"), discardLogger())
+	if err := cache.Sync(workspaceID, []repocache.RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("cache.Sync: %v", err)
+	}
+
+	var mu sync.Mutex
+	settings := `{"agent_git_identity_mode":"bot","github_enabled":true,"co_authored_by_enabled":false}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/daemon/workspaces/"+workspaceID+"/repos" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		cur := settings
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(WorkspaceReposResponse{
+			WorkspaceID:  workspaceID,
+			Repos:        []RepoData{{URL: sourceRepo}},
+			ReposVersion: "v1",
+			Settings:     json.RawMessage(cur),
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		cfg:        Config{CLIVersion: "v1.0.0", WorkspacesRoot: wsRoot},
+		client:     NewClient(srv.URL),
+		repoCache:  cache,
+		workspaces: map[string]*workspaceState{workspaceID: newWorkspaceState(workspaceID, nil, "", nil, json.RawMessage(settings))},
+		logger:     discardLogger(),
+	}
+	d.persistCoAuthoredByState(workspaceID)
+
+	gitID := &repocache.GitIdentityConfig{
+		AuthorName:      "Lambda (Multica)",
+		AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+		CommitterName:   "multica-team[bot]",
+		CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+		DisableSigning:  true,
+		CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+	}
+
+	linkedWT, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID:         workspaceID,
+		RepoURL:             sourceRepo,
+		WorkDir:             filepath.Join(wsRoot, workspaceID, "env-linked", "workdir"),
+		AgentName:           "Lambda",
+		TaskID:              "11111111-1111-1111-1111-111111111111",
+		CoAuthoredByEnabled: false,
+		GitIdentity:         gitID,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree linked: %v", err)
+	}
+
+	isoEnvRoot := filepath.Join(wsRoot, workspaceID, "env-isolated")
+	if err := os.MkdirAll(isoEnvRoot, 0o755); err != nil {
+		t.Fatalf("mkdir isoEnvRoot: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(isoEnvRoot, ".task_owner"), []byte(workspaceAwareOwner(workspaceID)), 0o644); err != nil {
+		t.Fatalf("write .task_owner: %v", err)
+	}
+	isoWT, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID:         workspaceID,
+		RepoURL:             sourceRepo,
+		WorkDir:             filepath.Join(isoEnvRoot, "workdir"),
+		AgentName:           "Lambda",
+		TaskID:              "22222222-2222-2222-2222-222222222222",
+		CoAuthoredByEnabled: false,
+		IsolatedGitMetadata: true,
+		GitIdentity:         gitID,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree isolated: %v", err)
+	}
+
+	commitBody := func(repoPath, msg string) string {
+		t.Helper()
+		runGit("-C", repoPath, "commit", "--allow-empty", "-m", msg)
+		return runGit("-C", repoPath, "log", "-1", "--format=%B")
+	}
+
+	// Active (github_enabled=true, co_authored_by_enabled=false): both credit Alice.
+	if got := commitBody(linkedWT.Path, "active linked"); !strings.Contains(got, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("active linked missing Alice:\n%s", got)
+	}
+	if got := commitBody(isoWT.Path, "active isolated"); !strings.Contains(got, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("active isolated missing Alice:\n%s", got)
+	}
+
+	// Pause GitHub and refresh workspace settings via daemon: both must stop crediting Alice.
+	mu.Lock()
+	settings = `{"agent_git_identity_mode":"bot","github_enabled":false,"co_authored_by_enabled":false}`
+	mu.Unlock()
+	if _, err := d.refreshWorkspaceRepos(context.Background(), workspaceID); err != nil {
+		t.Fatalf("refreshWorkspaceRepos(pause): %v", err)
+	}
+	if got := commitBody(linkedWT.Path, "paused linked"); strings.Contains(got, "Co-authored-by:") {
+		t.Fatalf("paused linked still wrote Co-authored-by:\n%s", got)
+	}
+	if got := commitBody(isoWT.Path, "paused isolated"); strings.Contains(got, "Co-authored-by:") {
+		t.Fatalf("paused isolated still wrote Co-authored-by:\n%s", got)
+	}
+
+	// Resume GitHub (still keeping co_authored_by_enabled=false): both must restore Alice.
+	mu.Lock()
+	settings = `{"agent_git_identity_mode":"bot","github_enabled":true,"co_authored_by_enabled":false}`
+	mu.Unlock()
+	if _, err := d.refreshWorkspaceRepos(context.Background(), workspaceID); err != nil {
+		t.Fatalf("refreshWorkspaceRepos(resume): %v", err)
+	}
+	if got := commitBody(linkedWT.Path, "resumed linked"); !strings.Contains(got, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("resumed linked failed to restore Alice:\n%s", got)
+	}
+	if got := commitBody(isoWT.Path, "resumed isolated"); !strings.Contains(got, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("resumed isolated failed to restore Alice:\n%s", got)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -65,6 +66,7 @@ func init() {
 	quickActionCmd.GroupID = groupCore
 	viewCmd.GroupID = groupCore
 	agentCmd.GroupID = groupCore
+	appCmd.GroupID = groupCore
 	autopilotCmd.GroupID = groupCore
 	workspaceCmd.GroupID = groupCore
 	repoCmd.GroupID = groupCore
@@ -99,6 +101,8 @@ func init() {
 	rootCmd.AddCommand(quickActionCmd)
 	rootCmd.AddCommand(viewCmd)
 	rootCmd.AddCommand(agentCmd)
+	rootCmd.AddCommand(appCmd)
+	rootCmd.AddCommand(ghCmd)
 	rootCmd.AddCommand(autopilotCmd)
 	rootCmd.AddCommand(workspaceCmd)
 	rootCmd.AddCommand(repoCmd)
@@ -155,8 +159,15 @@ func main() {
 		agent.RunAntigravityHookRelay(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {
+		os.Exit(agent.RunGHRelay(os.Args[2:]))
+	}
 	cli.CleanupStaleUpdateArtifacts()
 	if err := rootCmd.Execute(); err != nil {
+		var childExit *childExitError
+		if errors.As(err, &childExit) {
+			os.Exit(childExit.code)
+		}
 		if err != errSilent {
 			fmt.Fprintln(os.Stderr, cli.FormatError(err, debugFlag))
 		}
