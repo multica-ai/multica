@@ -178,4 +178,10 @@ describe("getDefaultCommandForFamily", () => {
       expect(getDefaultCommandForFamily(type)).toBe(DEFAULT_COMMAND_NAMES[type]);
     }
   });
+
+  it("prefills a nonempty command for every selectable runtime type", () => {
+    for (const type of RUNTIME_TYPES) {
+      expect(DEFAULT_COMMAND_NAMES[type].trim(), `runtime type ${type}`).not.toBe("");
+    }
+  });
 });

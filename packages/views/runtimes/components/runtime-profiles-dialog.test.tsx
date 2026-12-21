@@ -382,7 +382,7 @@ describe("RuntimeProfilesDialog", () => {
     renderDialog({ intent: "create" });
 
     // Select Cursor family (known provider with cursor-agent command)
-    fireEvent.click(screen.getByRole("button", { name: "Cursor" }));
+    fireEvent.click(screen.getByRole("button", { name: /^cursor$/i }));
 
     // Command field should be prefilled with cursor-agent
     expect(screen.getByLabelText("Command")).toHaveValue("cursor-agent");
@@ -392,10 +392,20 @@ describe("RuntimeProfilesDialog", () => {
     renderDialog({ intent: "create" });
 
     // Select OpenCode family
-    fireEvent.click(screen.getByRole("button", { name: "OpenCode" }));
+    fireEvent.click(screen.getByRole("button", { name: /^opencode$/i }));
 
     // Command field should be prefilled with opencode
     expect(screen.getByLabelText("Command")).toHaveValue("opencode");
+  });
+
+  it("prefills the omp command for the Oh-My-Pi target", async () => {
+    renderDialog({ intent: "create" });
+
+    // Select the Oh-My-Pi target
+    fireEvent.click(screen.getByRole("button", { name: "Oh-My-Pi" }));
+
+    // Command field should be prefilled with the omp executable
+    expect(screen.getByLabelText("Command")).toHaveValue("omp");
   });
 
   it("does not prefill when editing an existing profile", () => {
