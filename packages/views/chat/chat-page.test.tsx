@@ -65,6 +65,9 @@ vi.mock("./components/chat-message-list", () => ({
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
+vi.mock("./components/use-chat-context-items", () => ({
+  useChatContextItems: () => [],
+}));
 vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
     activeSessionId,

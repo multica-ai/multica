@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -181,7 +181,8 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const qc = new QueryClient();
     renderList(qc);
 
-    const foldTrigger = await screen.findByText("2 steps");
+    // Paired tool_use + tool_result count as 1 step (buildSteps).
+    const foldTrigger = await screen.findByText("1 step");
     const footerBefore = foldTrigger.closest("div");
 
     pushTaskMessage(
@@ -190,24 +191,24 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // The fold re-renders in place: same DOM node, updated count.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("div")).toBe(footerBefore);
     expect(document.contains(foldTrigger)).toBe(true);
   });
 
-  it("keeps a manually expanded streaming fold open across messages and collapses it on settle", async () => {
+  it("keeps a manually expanded streaming fold open across messages and across settle", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), INITIAL_MESSAGES);
     const view = sessionView(qc);
     const { rerender } = render(view([], { task_id: TASK_ID, status: "running" }));
 
-    const foldTrigger = await screen.findByText("2 steps");
+    const foldTrigger = await screen.findByText("1 step");
     expect(foldTrigger.closest("button")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Bash result: ok")).not.toBeInTheDocument();
+    expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
     act(() => {
       foldTrigger.click();
     });
-    expect(screen.getByText("Bash result: ok")).toBeInTheDocument();
+    expect(screen.getByText("go test ./...")).toBeInTheDocument();
 
     pushTaskMessage(
       qc,
@@ -215,11 +216,11 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // A streamed message must not reset the user's expanded state.
-    const updatedTrigger = await screen.findByText("3 steps");
+    const updatedTrigger = await screen.findByText("2 steps");
     expect(updatedTrigger.closest("button")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Bash result: ok")).toBeInTheDocument();
+    expect(screen.getByText("go test ./...")).toBeInTheDocument();
 
-    // Settling collapses the fold again.
+    // Settling preserves the fold the reader explicitly opened (U4).
     rerender(view([{
       id: "persisted-answer",
       chat_session_id: "session-1",
@@ -228,9 +229,9 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       task_id: TASK_ID,
       created_at: "2026-09-17T00:00:00Z",
     }], null));
-    const settledTrigger = await screen.findByText("3 steps");
-    expect(settledTrigger.closest("button")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Bash result: ok")).not.toBeInTheDocument();
+    const settledTrigger = await screen.findByText("2 steps");
+    expect(settledTrigger.closest("button")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("go test ./...")).toBeInTheDocument();
   });
 
   it("keeps the tool summary in the fold header after an unnamed empty result", async () => {
@@ -242,7 +243,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     }));
     pushTaskMessage(qc, taskMsg(4, "tool_result", { output: "" }));
 
-    const fold = (await screen.findByText("4 steps")).closest("button");
+    const fold = (await screen.findByText("2 steps")).closest("button");
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent(/exec_command.*git diff --quiet/);
     expect(fold).not.toHaveTextContent("Result");
@@ -260,7 +261,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     render(sessionView(qc)([], { task_id: TASK_ID, status: "running" }));
 
     // One collapsed fold with the running step in its header; latest narration below.
-    const fold = (await screen.findByText("4 steps")).closest("button")!;
+    const fold = (await screen.findByText("3 steps")).closest("button")!;
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent(/Bash.*pnpm run synthetic-check/);
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
@@ -278,7 +279,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ).not.toBeInTheDocument();
 
     // Expanding the fold keeps both earlier narrations readable as history.
-    fireEvent.click(await screen.findByText("5 steps"));
+    fireEvent.click(await screen.findByText("3 steps"));
     expect(
       screen.getByText("Let me check the workspace configuration first."),
     ).toBeInTheDocument();
@@ -428,7 +429,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
   });
 
-  it("renders the canonical settled answer while retaining process narration", async () => {
+  it("renders the canonical settled answer while preserving preface prose outside the WorkLog", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
       taskMsg(0, "text", { content: "first timeline fragment" }),
@@ -458,11 +459,12 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     expect(await screen.findByText("Complete canonical answer")).toBeInTheDocument();
     expect(screen.getAllByText("Complete canonical answer")).toHaveLength(1);
     const foldTrigger = screen.getByText("1 step");
-    expect(screen.queryByText("first timeline fragment")).not.toBeInTheDocument();
+    // Preface stays visible above the settled WorkLog rather than being swallowed (U4).
+    expect(screen.getByText("first timeline fragment")).toBeInTheDocument();
     expect(screen.queryByText("second timeline fragment")).not.toBeInTheDocument();
 
     fireEvent.click(foldTrigger);
-    expect(screen.getByText("first timeline fragment")).toBeInTheDocument();
+    expect(screen.getByText("checking")).toBeInTheDocument();
     expect(screen.queryByText("second timeline fragment")).not.toBeInTheDocument();
     expect(screen.getAllByText("Complete canonical answer")).toHaveLength(1);
   });
@@ -481,9 +483,9 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       view([], { task_id: TASK_ID, status: "running" }),
     );
     const answerBefore = await screen.findByText("Stable final answer");
-    const streamingFold = screen.getByText("3 steps").closest("button");
+    const streamingFold = screen.getByText("2 steps").closest("button");
     expect(streamingFold).toHaveAttribute("aria-expanded", "false");
-    expect(streamingFold).toHaveTextContent("Checking the result");
+    expect(screen.getByText("Checking the result")).toBeInTheDocument();
 
     rerender(view([{
       id: "persisted-answer",
@@ -495,7 +497,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     }], null));
 
     expect(await screen.findByText("Stable final answer")).toBe(answerBefore);
-    expect(screen.getByText("3 steps")).toBeInTheDocument();
+    expect(screen.getByText("2 steps")).toBeInTheDocument();
     expect(screen.queryByText("Intermediate narration")).not.toBeInTheDocument();
   });
 
@@ -587,7 +589,7 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("3 steps"));
+    fireEvent.click(await screen.findByText("2 steps"));
 
     expect(screen.getByText("mcp__treg__call")).toBeInTheDocument();
     expect(screen.getByText("zerobounce.people.email.verify")).toBeInTheDocument();
@@ -623,7 +625,7 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("src/a.go，另有 1 个文件")).toBeInTheDocument();
+    expect((await screen.findAllByText(/src\/a\.go，另有 1 个文件/)).length).toBeGreaterThan(0);
   });
 });
 
@@ -644,7 +646,10 @@ describe("ChatMessageList command tool rows", () => {
       </TooltipProvider>,
     );
     fireEvent.click(await screen.findByText("1 step"));
-    const trigger = screen.getByRole("button", { name: /^mcp__company-knowledge-base__search_documents_with_filters/ });
+    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='worklog-steps']")!;
+    const trigger = within(stepsContainer).getByRole("button", {
+      name: /^mcp__company-knowledge-base__search_documents_with_filters/,
+    });
     const label = trigger.querySelector<HTMLElement>("span.font-medium")!;
     label.style.overflowX = "hidden";
     Object.defineProperties(label, {
@@ -711,18 +716,17 @@ describe("ChatMessageList command tool rows", () => {
     );
 
     fireEvent.click(await screen.findByText("1 step"));
-    fireEvent.click(screen.getByRole("button", { name: /^Bash/ }));
+    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='worklog-steps']")!;
+    fireEvent.click(within(stepsContainer).getByRole("button", { name: /^Bash/ }));
 
-    // Match the raw text: the default matcher collapses the newline that this
-    // test is about.
-    const command = Array.from(document.querySelectorAll("pre > div")).find(
-      (line) => line.textContent === "pnpm test\npnpm lint",
-    );
-    expect(command).toHaveClass("text-foreground");
-    // Same capped, scrolling box as the panel's other inputs and results.
-    expect(command?.parentElement).toHaveClass("max-h-32", "overflow-auto");
+    // CommandDetailSurface renders command verbatim in a foreground <pre> and
+    // extra params separately underneath without JSON-escaping the command.
+    const pres = Array.from(stepsContainer.querySelectorAll("pre"));
+    const commandPre = pres.find((pre) => pre.textContent === "pnpm test\npnpm lint");
+    expect(commandPre).toBeDefined();
+    expect(commandPre).toHaveClass("text-foreground");
     expect(screen.queryByText(/"command":/)).not.toBeInTheDocument();
-    expect(command?.nextElementSibling?.textContent).toContain('"description": "Run checks"');
+    expect(pres.some((pre) => pre.textContent?.includes('"description": "Run checks"'))).toBe(true);
   });
 });
 

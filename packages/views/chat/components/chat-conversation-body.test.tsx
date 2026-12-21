@@ -187,7 +187,7 @@ describe("ChatConversationBody", () => {
     expect(screen.getByTestId("app-requests")).toHaveAttribute("data-session-id", "sess-1");
     expect(captured.imageReplyAgent).toBe("Lambda");
     expect(captured.chatMessageListProps?.annotations).toBeTruthy();
-    expect(captured.chatQueueProps?.restoring).toBe(true);
+    expect((captured.chatMessageListProps?.queue as Record<string, unknown> | undefined)?.restoring).toBe(true);
     expect(captured.chatInputProps?.hasOrderedFollowUps).toBe(true);
     expect(captured.chatInputProps?.restoreDeferredMessage).toBe("waiting");
     expect(captured.chatInputProps?.draftKeyOverride).toBe("project-workbench:p1");
@@ -206,7 +206,7 @@ describe("ChatConversationBody", () => {
 
     expect(screen.getByTestId("banner-revoked")).toHaveTextContent("Lambda");
     expect(captured.imageReplyAgent).toBeNull();
-    expect(captured.chatQueueProps?.sendNowDisabled).toBe(true);
+    expect((captured.chatMessageListProps?.queue as Record<string, unknown> | undefined)?.sendNowDisabled).toBe(true);
     expect(captured.chatInputProps?.agentAccessRevoked).toBe(true);
   });
 

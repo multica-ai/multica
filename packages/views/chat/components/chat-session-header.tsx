@@ -219,6 +219,7 @@ export function ChatSessionHeader({
   return (
     <>
       <BreadcrumbHeader
+        className="border-b-0"
         leading={leading ?? false}
         segments={
           agent

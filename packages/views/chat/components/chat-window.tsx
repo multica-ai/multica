@@ -51,6 +51,7 @@ import { SessionHistoryList } from "./session-history-list";
 import { chatActivity } from "./chat-bar-sessions";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
+import { useChatSessionPrefetch } from "./use-chat-session-prefetch";
 import { useChatResize } from "./use-chat-resize";
 import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -200,6 +201,12 @@ export function ChatWindow() {
 
   const contextItems = useChatContextItems(wsId);
   const pageContext = contextItems.find((item) => item.group === "current") ?? null;
+  const prefetchSession = useChatSessionPrefetch({
+    wsId,
+    sessions: c.sessions,
+    activeSessionId,
+    isActive: isOpen,
+  });
 
   const showRestore = isExpanded || isAtMax;
   const newChatLabel = t(($) => $.window.new_chat_tooltip);
@@ -244,8 +251,8 @@ export function ChatWindow() {
       }}
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
-      {/* Header — ⊕ new + session dropdown | window tools */}
-      <div className="flex items-center justify-between border-b px-4 py-2.5 gap-2">
+      {/* Header — ⊕ new + session dropdown | window tools (borderless, U1) */}
+      <div className="flex items-center justify-between px-4 py-2.5 gap-2">
         <div className="flex items-center gap-1 min-w-0">
           <Tooltip>
             <TooltipTrigger
@@ -271,6 +278,7 @@ export function ChatWindow() {
             activeSessionId={activeSessionId}
             onSelectSession={c.handleSelectSession}
             onArchiveSession={handleArchiveSession}
+            onPrefetchSession={prefetchSession}
           />
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -332,10 +340,11 @@ export function ChatWindow() {
         </div>
       </div>
 
-      {/* Shared conversation stage: message feed, banners, app requests, wakeups, queue, composer */}
+      {/* Shared conversation stage: message feed, banners, app requests, wakeups, inline queue, composer */}
       <ChatConversationBody
         conversation={c.conversation}
         unmountMessagesWhenInactive
+        showMinimap={false}
         onMessagesReady={markContentReady}
         extraFocusRequest={openFocusRequest}
         inputHidden={!isOpen}
@@ -538,12 +547,14 @@ function SessionDropdown({
   activeSessionId,
   onSelectSession,
   onArchiveSession,
+  onPrefetchSession,
 }: {
   sessions: ChatSession[];
   agents: Agent[];
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
   onArchiveSession: (session: ChatSession) => void;
+  onPrefetchSession?: (sessionId: string) => void;
 }) {
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
@@ -755,6 +766,12 @@ function SessionDropdown({
         key={session.id}
         aria-current={isCurrent ? "true" : undefined}
         tabIndex={0}
+        onPointerEnter={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
+        onFocus={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
         onClick={() => {
           if (isRenaming || isConfirmingAction) return;
           handleSelectSession(session);

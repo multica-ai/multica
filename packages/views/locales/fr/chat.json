@@ -53,7 +53,8 @@
     "queue": "En attente",
     "queue_send_tooltip": "Mettre en file",
     "run_mode_queue_reason_skill": "Les messages incluant une skill explicite s’exécutent dans un nouveau tour.",
-    "run_mode_queue_reason_unsupported": "Le guidage est indisponible pour le moment. Le message sera traité après cette exécution."
+    "run_mode_queue_reason_unsupported": "Le guidage est indisponible pour le moment. Le message sera traité après cette exécution.",
+    "send_failed_copy_hint": "Échec de l’envoi — votre nouveau brouillon a été conservé."
   },
   "queue": {
     "title_one": "{{count}} message en file d'attente",
@@ -69,7 +70,10 @@
     "fallback": "Message en file d'attente",
     "action_failed_toast": "Impossible de mettre à jour le message en file d'attente",
     "finish_draft": "Envoyez ou effacez votre brouillon avant de modifier le message en attente.",
-    "edit_waiting": "Le message en attente réapparaîtra ici après l’envoi ou la suppression du brouillon."
+    "edit_waiting": "Le message en attente réapparaîtra ici après l’envoi ou la suppression du brouillon.",
+    "queued_badge": "En attente",
+    "editing_badge": "Modification en cours…",
+    "send_now_short": "Envoyer"
   },
   "message_list": {
     "jump_to_latest": "Aller au plus récent",
@@ -115,7 +119,15 @@
     "quick_actions_heading": "Questions de suivi",
     "quick_actions_aria": "Suggestions pour continuer",
     "quick_actions_regenerate": "Régénérer les suggestions",
-    "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer."
+    "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer.",
+    "replying": "Réponse en cours",
+    "worked_for_steps": "Traité {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} appel",
+    "worklog_group_calls_other": "{{count}} appels",
+    "retry_action": "Réessayer",
+    "resend_action": "Renvoyer",
+    "expand_message": "Tout afficher",
+    "collapse_message": "Réduire"
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -328,5 +340,12 @@
     },
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
+  },
+  "minimap": {
+    "aria_label": "Plan de conversation",
+    "heading": "Conversation · {{count}} tours",
+    "empty_turn": "Message",
+    "jump_top": "Haut de conversation",
+    "jump_bottom": "Bas de conversation"
   }
 }
