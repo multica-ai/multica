@@ -155,18 +155,25 @@ jobs:
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
       # Cache entries are immutable, so the key carries the commit SHA to make
-      # every run publish a fresh one and `restore-keys` falls back to the most
-      # recent prefix match. Each frontend worker runs a disjoint task set, so
-      # it gets its own prefix rather than racing to save one key.
-      # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
-      # tasks hit on the first push) and writes its own (so re-pushes hit too).
+      # each main push publish a fresh one and `restore-keys` falls back to the
+      # most recent prefix match. Each frontend worker runs a disjoint task set,
+      # so it gets its own prefix rather than racing to save one key.
+      # Only pushes to main publish an entry, after pruning stale historical
+      # hashes via scripts/prune-turbo-cache.mjs — the same policy as the Go
+      # and Next.js caches, keeping repository cache usage under the 10 GB cap
+      # so PR saves do not evict main's entries.
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       # turbo's build outputs leave out .next/cache, so on a turbo miss `next
       # build` used to start cold and finish last, after every typecheck and
@@ -190,6 +197,18 @@ jobs:
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   frontend-test:
     needs: changes
@@ -220,17 +239,23 @@ jobs:
         id: runtime
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
-      # See frontend-build for the key strategy. These entries are tiny (~60KB
-      # measured): `test` declares no outputs, so turbo caches exit codes and
-      # logs rather than artifacts -- yet a hit still skips the whole suite,
-      # which is the single most expensive task in the graph.
+      # See frontend-build for the key and main-only pruned-save strategy.
+      # These entries are tiny (~60KB measured): `test` declares no outputs, so
+      # turbo caches exit codes and logs rather than artifacts -- yet a hit
+      # still skips the whole suite, which is the single most expensive task in
+      # the graph.
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test web, core, and desktop
         # Same filter rationale as frontend-build. Type errors are not this
@@ -238,6 +263,18 @@ jobs:
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
         run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # Split views across three runners. Most of the suite's cost is per file
   # (a fresh jsdom and module graph for each of ~830 files), so it divides
@@ -293,17 +330,35 @@ jobs:
       # Each shard has its own prefix so concurrent jobs never race to save the
       # same immutable cache key. Turbo also includes the passthrough `--shard`
       # argument in the task hash, while dependency sources still flow through
-      # turbo.json's hash-only `^cache-inputs` edge.
+      # turbo.json's hash-only `^cache-inputs` edge. Only main pushes save,
+      # after pruning stale entries (see frontend-build).
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
+
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
         run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # The jobs above exclude docs because a per-PR `next build` of the docs site
   # was too heavy (#1279). Its Vitest suite is not: it guards content such as
@@ -1493,3 +1548,15 @@ jobs:
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
