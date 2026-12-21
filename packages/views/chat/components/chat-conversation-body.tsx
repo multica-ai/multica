@@ -309,6 +309,25 @@ export function ChatConversationBody({
 
   const focusRequest = conversation.focusInputRequest + extraFocusRequest;
 
+  // Keep the same ChatMessageList instance mounted when a brand-new chat
+  // (`null`) receives its newly created server sessionId while optimistic
+  // messages are already on screen, preventing a blank remount flash.
+  const stableListKeyRef = useRef<{ sessionId: string | null; key: string }>({
+    sessionId,
+    key: sessionId ?? "__new__",
+  });
+  if (stableListKeyRef.current.sessionId !== sessionId) {
+    const promotedFromNew =
+      stableListKeyRef.current.sessionId === null &&
+      sessionId !== null &&
+      hasMessages;
+    stableListKeyRef.current = {
+      sessionId,
+      key: promotedFromNew ? stableListKeyRef.current.key : (sessionId ?? "__new__"),
+    };
+  }
+  const messageListKey = stableListKeyRef.current.key;
+
   return (
     <ImageReplyContext value={imageReplyValue}>
       <div ref={stageRef} className="relative flex min-h-0 flex-1 flex-col">
@@ -337,7 +356,7 @@ export function ChatConversationBody({
                 kickoffStatusLabels={kickoffStatusLabels}
                 queue={inlineQueue}
                 onResendMessage={handleResendMessage}
-                anchorMessageId={conversation.anchorMessageId}
+                sendScrollNonce={conversation.sendScrollNonce}
                 scrollHandleRef={scrollHandleRef}
                 showMinimap={showMinimap}
               >
@@ -349,7 +368,7 @@ export function ChatConversationBody({
           <ChatMessageSkeleton />
         ) : hasMessages ? (
           <ChatMessageList
-            key={sessionId ?? "__new__"}
+            key={messageListKey}
             revealKey={sessionId}
             enterTransition={enterTransition}
             messages={messages}
@@ -371,7 +390,7 @@ export function ChatConversationBody({
             statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
             queue={inlineQueue}
             onResendMessage={handleResendMessage}
-            anchorMessageId={conversation.anchorMessageId}
+            sendScrollNonce={conversation.sendScrollNonce}
             scrollHandleRef={scrollHandleRef}
             showMinimap={showMinimap}
           />

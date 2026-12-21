@@ -265,8 +265,9 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent(/Bash.*pnpm run synthetic-check/);
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
-    // The fold sits above the lifted narration; earlier narration stays folded away.
-    expect(fold.compareDocumentPosition(narration) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Chronological order: the lifted narration precedes the active live fold
+    // at the bottom frontier; earlier narration stays folded away.
+    expect(narration.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(
       screen.queryByText("Let me check the workspace configuration first."),
     ).not.toBeInTheDocument();
@@ -311,7 +312,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     const fold = screen.getByText("2 steps").closest("button")!;
     expect(fold).toHaveAttribute("aria-expanded", "false");
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
-    expect(fold.compareDocumentPosition(narration) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(narration.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(narration.closest("[data-slot='collapsible-content']")).toBeNull();
   });
 

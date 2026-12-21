@@ -162,8 +162,8 @@ interface ChatMessageListProps {
   queue?: InlineChatQueueProps;
   /** Resend a user prompt (or retry a failed assistant turn from its preceding user prompt). */
   onResendMessage?: (content: string) => void | Promise<unknown>;
-  /** Newly sent user message ID for Send-to-Top turn anchoring (A2). */
-  anchorMessageId?: string | null;
+  /** Monotonic nonce bumped once per new user send to pin back to the live end. */
+  sendScrollNonce?: number;
   /** Imperative scroll handle for composer PageUp/PageDown direct timeline scroll. */
   scrollHandleRef?: RefObject<ChatMessageListScrollHandle | null>;
   /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
@@ -193,7 +193,6 @@ interface ChatListContext {
   availability: AgentAvailability | undefined;
   statusPillLabelOverrides?: TaskStatusPillStageOverrides;
   queue?: InlineChatQueueProps;
-  anchorSpacerPx: number;
 }
 
 /**
@@ -281,11 +280,6 @@ function ChatListFooter({ context }: { context?: ChatListContext }) {
   return (
     <div
       className={cn(CHAT_COLUMN, "pb-4 space-y-3")}
-      style={
-        context && context.anchorSpacerPx > 0
-          ? { paddingBottom: `${context.anchorSpacerPx}px` }
-          : undefined
-      }
       {...(context?.footerIsLiveEnd ? { [LIVE_END_ROW_ATTR]: "" } : {})}
     >
       <AnimatePresence initial={false}>
@@ -336,7 +330,7 @@ export function ChatMessageList({
   statusPillLabelOverrides,
   queue,
   onResendMessage,
-  anchorMessageId = null,
+  sendScrollNonce = 0,
   scrollHandleRef,
   showMinimap = true,
 }: ChatMessageListProps) {
@@ -352,13 +346,7 @@ export function ChatMessageList({
   const [savedScroll] = useState(() => getSavedChatScroll(revealKey));
   const shouldRestoreSavedScroll = Boolean(savedScroll && !savedScroll.atEnd && savedScroll.scrollTop > 0);
   const restoredScrollAppliedRef = useRef(false);
-
-  // Send-to-Top turn anchoring state (A2): smoothly anchors a newly sent user
-  // message to the top with calm breathing room below, releasing automatically
-  // on user scroll or once streamed content fills the viewport.
-  const [anchoredId, setAnchoredId] = useState<string | null>(null);
-  const [anchorSpacerPx, setAnchorSpacerPx] = useState(0);
-  const lastProcessedAnchorRef = useRef<string | null>(anchorMessageId);
+  const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
   // The bottom-stick corrects through Virtuoso, never by writing `scrollTop`
   // on the container: `scrollHeight` is an estimate over the unrendered rows,
@@ -373,7 +361,6 @@ export function ChatMessageList({
     revealKey,
     {
       initialRestored: shouldRestoreSavedScroll,
-      suppressed: anchoredId !== null,
     },
   );
   useEffect(() => {
@@ -424,8 +411,6 @@ export function ChatMessageList({
         if (!el || el.scrollHeight <= el.clientHeight + 2) return false;
         const delta = Math.max(120, Math.round(el.clientHeight * 0.8)) * (direction === "up" ? -1 : 1);
         if (direction === "up") {
-          setAnchoredId(null);
-          setAnchorSpacerPx(0);
           disengage();
         }
         el.scrollBy?.({ top: delta, behavior: "smooth" });
@@ -544,72 +529,15 @@ export function ChatMessageList({
     return items;
   }, [messages, hasLive, pendingTaskId]);
 
-  // Send-to-Top turn anchor trigger when a new user message is sent (A2).
+  // Re-engage live-end following once per genuine user send (never re-fired
+  // when optimisticId hands off to the server message_id, and with no dynamic
+  // footer spacer that would collapse mid-stream or on reply completion).
   useEffect(() => {
-    if (!anchorMessageId || anchorMessageId === lastProcessedAnchorRef.current) return;
-    const anchorIndex = renderItems.findIndex(
-      (item) => item.kind === "message" && item.message.id === anchorMessageId,
-    );
-    if (anchorIndex < 0) return;
-    lastProcessedAnchorRef.current = anchorMessageId;
-    const viewport = scrollContainerEl?.clientHeight ?? 0;
-    // Only apply turn-top anchoring on conversations with prior messages so
-    // a 1-message brand-new chat sits naturally at the top without excess air.
-    if (anchorIndex > 0 && viewport > 240) {
-      setAnchoredId(anchorMessageId);
-      setAnchorSpacerPx(Math.max(120, Math.round(viewport * 0.52)));
-      requestAnimationFrame(() => {
-        virtuosoRef.current?.scrollToIndex({
-          index: anchorIndex,
-          align: "start",
-          behavior: reduceMotion ? "auto" : "smooth",
-        });
-      });
-    } else {
-      engage();
-      pinToLiveEnd();
-    }
-  }, [anchorMessageId, engage, pinToLiveEnd, reduceMotion, renderItems, scrollContainerEl]);
-
-  // Release turn anchor when user manually scrolls, or when the turn settles.
-  useEffect(() => {
-    if (!anchoredId) return;
-    if (!pendingTaskId) {
-      setAnchoredId(null);
-      setAnchorSpacerPx(0);
-      return;
-    }
-    const el = scrollContainerEl;
-    if (!el) return;
-    const releaseOnUserInput = () => {
-      setAnchoredId(null);
-      setAnchorSpacerPx(0);
-    };
-    el.addEventListener("wheel", releaseOnUserInput, { passive: true });
-    el.addEventListener("touchstart", releaseOnUserInput, { passive: true });
-    return () => {
-      el.removeEventListener("wheel", releaseOnUserInput);
-      el.removeEventListener("touchstart", releaseOnUserInput);
-    };
-  }, [anchoredId, pendingTaskId, scrollContainerEl]);
-
-  // Release turn anchor smoothly into bottom-follow once live output fills room.
-  useEffect(() => {
-    if (!anchoredId || !hasLiveVisibleActivity || !scrollContainerEl) return;
-    const el = scrollContainerEl;
-    const anchorRow = el.querySelector<HTMLElement>(`[data-turn-anchor="${anchoredId}"]`);
-    if (!anchorRow) return;
-    const viewport = el.getBoundingClientRect();
-    const tailRow = el.querySelector<HTMLElement>(`[${LIVE_END_ROW_ATTR}]`);
-    if (tailRow && tailRow !== anchorRow) {
-      const tailRect = tailRow.getBoundingClientRect();
-      if (tailRect.bottom >= viewport.bottom - 100) {
-        setAnchoredId(null);
-        setAnchorSpacerPx(0);
-        engage();
-      }
-    }
-  }, [anchoredId, engage, hasLiveVisibleActivity, liveTaskMessages?.length, scrollContainerEl]);
+    if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
+    lastProcessedSendNonceRef.current = sendScrollNonce;
+    engage();
+    pinToLiveEnd();
+  }, [engage, pinToLiveEnd, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and preceding prompt
   // lookup for FailureBubble one-click Retry (U4).
@@ -661,8 +589,6 @@ export function ChatMessageList({
     revealSourceRef.current = (messageId) => {
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
-      setAnchoredId(null);
-      setAnchorSpacerPx(0);
       disengage();
       virtuosoRef.current?.scrollToIndex({ index, align: "center" });
       return true;
@@ -672,8 +598,6 @@ export function ChatMessageList({
 
   const handleJumpToTurn = useCallback(
     (renderIndex: number) => {
-      setAnchoredId(null);
-      setAnchorSpacerPx(0);
       disengage();
       virtuosoRef.current?.scrollToIndex({
         index: renderIndex,
@@ -685,8 +609,6 @@ export function ChatMessageList({
   );
 
   const handleJumpToTop = useCallback(() => {
-    setAnchoredId(null);
-    setAnchorSpacerPx(0);
     disengage();
     virtuosoRef.current?.scrollToIndex({
       index: 0,
@@ -704,7 +626,6 @@ export function ChatMessageList({
     : null;
   const jumpToLiveEnd = useJumpToLiveEnd(scrollContainerEl, pinToLiveEnd, {
     enabled: active && hasReachedLiveEnd,
-    suppressed: anchoredId !== null,
     tailKey,
     tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
   });
@@ -720,7 +641,6 @@ export function ChatMessageList({
     availability,
     statusPillLabelOverrides,
     queue,
-    anchorSpacerPx,
   };
 
   // Every previewable file in this session, in message order, so opening one
@@ -761,7 +681,10 @@ export function ChatMessageList({
       // container paints nothing for that whole window anyway — the rows are
       // not measured yet — so this costs no visible time and spares the
       // reader a frame of the wrong messages (see stick-to-bottom.ts).
-      className={cn("flex-1 overflow-y-auto", CHAT_GUTTER, !hasReachedLiveEnd && "invisible", enterClass)}
+      // `[overflow-anchor:none]` keeps Chromium's native scroll anchoring from
+      // fighting react-virtuoso's dynamic paddingTop / height adjustments when
+      // streaming tokens grow or a WorkLog collapses.
+      className={cn("flex-1 overflow-y-auto [overflow-anchor:none]", CHAT_GUTTER, !hasReachedLiveEnd && "invisible", enterClass)}
     >
       {/* Already inside the gutter + column, so this pre-mount frame renders the
        *  skeleton BODY rather than <ChatMessageSkeleton>, which brings its own
@@ -2012,6 +1935,21 @@ function TimelineView({
           />
         </IssuePeekAnchorScope>
       )}
+      {narration.length > 0 && (
+        // Chronological streaming order: progress narration written BEFORE the
+        // currently running tool/thinking step renders above the active
+        // WorkLog so the live execution indicator always stays at the bottom
+        // frontier instead of appearing stranded above already-written prose.
+        <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
+          <RichContent
+            content={narration.map((t) => t.content ?? "").join("")}
+            attachments={attachments}
+            density="compact"
+            phase="settled"
+            className="leading-relaxed"
+          />
+        </IssuePeekAnchorScope>
+      )}
       {fold.length > 0 && (
         <ChatWorkLog
           key="process"
@@ -2026,17 +1964,6 @@ function TimelineView({
           startedAt={startedAt}
           defaultExpanded={defaultExpanded}
         />
-      )}
-      {narration.length > 0 && (
-        <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
-          <RichContent
-            content={narration.map((t) => t.content ?? "").join("")}
-            attachments={attachments}
-            density="compact"
-            phase="settled"
-            className="leading-relaxed"
-          />
-        </IssuePeekAnchorScope>
       )}
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.

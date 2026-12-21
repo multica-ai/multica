@@ -44,7 +44,7 @@ export function ChatWindowMessages({
   kickoffStatusLabels,
   queue,
   onResendMessage,
-  anchorMessageId,
+  sendScrollNonce,
   scrollHandleRef,
   showMinimap = false,
   children,
@@ -75,7 +75,7 @@ export function ChatWindowMessages({
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   queue?: ComponentProps<typeof ChatMessageList>["queue"];
   onResendMessage?: ComponentProps<typeof ChatMessageList>["onResendMessage"];
-  anchorMessageId?: ComponentProps<typeof ChatMessageList>["anchorMessageId"];
+  sendScrollNonce?: ComponentProps<typeof ChatMessageList>["sendScrollNonce"];
   scrollHandleRef?: ComponentProps<typeof ChatMessageList>["scrollHandleRef"];
   showMinimap?: boolean;
   children: ReactNode;
@@ -214,7 +214,7 @@ export function ChatWindowMessages({
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
           queue={queue}
           onResendMessage={onResendMessage}
-          anchorMessageId={anchorMessageId}
+          sendScrollNonce={sendScrollNonce}
           scrollHandleRef={scrollHandleRef}
           showMinimap={showMinimap}
         />

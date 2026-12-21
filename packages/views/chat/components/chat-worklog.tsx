@@ -279,7 +279,7 @@ export function ChatWorkLog({
   const effectiveElapsedMs =
     elapsedMs != null && elapsedMs >= 1000
       ? elapsedMs
-      : !isActivePhase && liveElapsedSecs >= 1
+      : isStreaming && !isActivePhase && liveElapsedSecs >= 1
         ? liveElapsedSecs * 1000
         : null;
   const settledHeaderLabel =

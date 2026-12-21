@@ -530,10 +530,11 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     [],
   );
 
-  const [lastSentAnchor, setLastSentAnchor] = useState<{
-    id: string;
+  const [sendScrollTarget, setSendScrollTarget] = useState<{
+    nonce: number;
     sessionKey: string;
   } | null>(null);
+  const sendScrollNonceRef = useRef(0);
   const currentSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
 
   const optimisticBaselineById = useMemo(() => {
@@ -1054,7 +1055,10 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       };
       updateOptimisticEntries((prev) => [...prev, optimisticEntry]);
       if (!willOptimisticallyQueue) {
-        setLastSentAnchor({ id: optimisticId, sessionKey: originSessionKey });
+        setSendScrollTarget({
+          nonce: ++sendScrollNonceRef.current,
+          sessionKey: originSessionKey,
+        });
       }
 
       const clearOptimistic = () => {
@@ -1193,13 +1197,6 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         }
         // Hand off seamlessly from optimistic bubble to authoritative row.
         clearOptimistic();
-        if (!willOptimisticallyQueue && result.queued !== true) {
-          setLastSentAnchor((prev) =>
-            prev?.id === optimisticId
-              ? { id: result.message_id, sessionKey: `${wsId}:${targetSessionId}` }
-              : prev,
-          );
-        }
 
         const stillInSourceWorkspace = getCurrentWsId() === wsId;
         if (onSendAccepted) {
@@ -1364,10 +1361,10 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isRestoringQueuedEdit: Boolean(editingQueuedTask),
     optimisticMessages: sessionOptimisticMessages,
     optimisticBaselineById,
-    anchorMessageId:
-      lastSentAnchor && lastSentAnchor.sessionKey === currentSessionKey
-        ? lastSentAnchor.id
-        : null,
+    sendScrollNonce:
+      sendScrollTarget && sendScrollTarget.sessionKey === currentSessionKey
+        ? sendScrollTarget.nonce
+        : 0,
     restoreDraftRequest,
     restoreDeferredMessage,
     handleRestoreDraftApplied,
