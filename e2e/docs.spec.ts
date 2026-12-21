@@ -524,15 +524,29 @@ test("comment on the whole doc without selecting text, detach a selection quote 
   // Document-level comments never paint highlights or claim the text changed.
   expect(await page.evaluate(() => (CSS.highlights.get("doc-comment")?.size ?? 0) + (CSS.highlights.get("doc-comment-active")?.size ?? 0))).toBe(0);
 
+  const commentShortcut = process.platform === "darwin" ? "Meta+Shift+KeyM" : "Control+Shift+KeyM";
+
   // Selecting text attaches a removable quote to the same bottom composer;
   // removing it keeps the typed text and posts as a document-level comment.
   await editor.getByText("monetization", { exact: false }).dblclick();
+  await expect(page.getByRole("button", { name: "Create issue", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Comment", exact: true }).first().click();
   await expect(panel.locator("[data-composer-quote]")).toBeVisible();
   await expect(bottomComposer).toBeFocused();
   await page.keyboard.type("Actually this applies to the entire roadmap.");
   await panel.getByRole("button", { name: "Remove quote", exact: true }).click();
   await expect(panel.locator("[data-composer-quote]")).toHaveCount(0);
+  await expect(bottomComposer).toContainText("Actually this applies to the entire roadmap.");
+
+  // Re-attaching a quote via the comment shortcut, clearing the selection, and
+  // pressing the shortcut again clears the stale quote while preserving draft text.
+  await editor.getByText("Keep the milestones focused.").dblclick({ position: { x: 20, y: 10 } });
+  await page.keyboard.press(commentShortcut);
+  await expect(panel.locator("[data-composer-quote]")).toBeVisible();
+  await editor.getByText("We have three priorities", { exact: false }).click({ position: { x: 20, y: 10 } });
+  await page.keyboard.press(commentShortcut);
+  await expect(panel.locator("[data-composer-quote]")).toHaveCount(0);
+  await expect(bottomComposer).toBeFocused();
   await expect(bottomComposer).toContainText("Actually this applies to the entire roadmap.");
   await panel.locator("[data-doc-comment-composer]").getByRole("button", { name: "Comment", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Comments\s*2$/ })).toBeVisible();
@@ -543,8 +557,22 @@ test("comment on the whole doc without selecting text, detach a selection quote 
   await expect(panel.getByRole("group", { name: "Document comment" })).toHaveCount(2);
   await expect(panel.getByText("Text changed")).toHaveCount(0);
 
-  // Resolve and reopen a document-level discussion from its author row.
+  // Resolve and reopen a document-level discussion from its author row; also
+  // verify unsent reply drafts survive pressing the comment shortcut and
+  // clicking the expanded author row collapses the card.
   const firstThread = panel.getByRole("group", { name: "Document comment" }).first();
+  await firstThread.click();
+  const replyComposer = firstThread.locator('.ProseMirror[contenteditable="true"]');
+  await expect(replyComposer).toBeVisible();
+  await replyComposer.click();
+  await page.keyboard.type("Unsent reply draft survives shortcut.");
+  await page.keyboard.press(commentShortcut);
+  await expect(replyComposer).toHaveCount(0);
+  await expect(bottomComposer).toBeFocused();
+  await firstThread.click();
+  await expect(replyComposer).toContainText("Unsent reply draft survives shortcut.");
+  await firstThread.locator("[data-thread-header]").click();
+  await expect(replyComposer).toHaveCount(0);
   await firstThread.click();
   await firstThread.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(panel.getByRole("tab", { name: "Open 1" })).toBeVisible();

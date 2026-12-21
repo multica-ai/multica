@@ -309,7 +309,9 @@ function DocPageSkeleton({
 // Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
 // drafts fit even in UTF-16 units, so they need no scan.
 const LIVE_MAX_CHARS = 65_536;
-const DOC_COMMENT_SHORTCUT = createShortcutChord("M", { primary: true, alt: true });
+// Mod+Shift+M stays free on macOS/Windows/Linux across both Web and Desktop
+// (unlike Mod+Alt+M, which macOS reserves for Minimize All).
+export const DOC_COMMENT_SHORTCUT = createShortcutChord("M", { primary: true, shift: true });
 const DRAFT_HIGHLIGHT_ID = "__doc_comment_draft__";
 function overLiveLimit(text: string) {
   if (text.length <= LIVE_MAX_CHARS) return false;
@@ -370,6 +372,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   // reloaded inside that pause, and loading the latest copy after a conflict,
   // which would otherwise leave the editor holding text the draft never got.
   const soloEditor = useRef<ContentEditorRef>(null);
+  const liveEditor = useRef<ContentEditorRef>(null);
   const changeRef = useRef(change);
   changeRef.current = change;
   const flushSoloEditor = useCallback(() => {
@@ -423,6 +426,8 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const [commentsOpen, setCommentsOpen] = useState(!!linkedThread);
   const [activeThread, setActiveThread] = useState<string | null>(linkedThread);
   const [newAnchor, setNewAnchor] = useState<DocAnchor | null>(null);
+  const newAnchorRef = useRef<DocAnchor | null>(null);
+  newAnchorRef.current = newAnchor;
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   useEffect(() => {
     if (!linkedThread) return;
@@ -485,8 +490,9 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
     }),
     [t],
   );
-  // Mod+Alt+M starts a comment anywhere on the doc: attaches the current text
-  // selection when present, or focuses the document-level composer otherwise.
+  // Mod+Shift+M starts a comment anywhere on the doc: attaches the current text
+  // selection when present, or clears any stale quote and focuses the
+  // document-level composer when nothing is selected.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -506,8 +512,15 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
           return;
         }
+        // Collapse ProseMirror's selection (matching BubbleMenu's Comment button)
+        // so the floating formatting toolbar dismisses and remote Yjs updates
+        // cannot reopen it while the user writes their comment.
+        soloEditor.current?.collapseSelection?.();
+        liveEditor.current?.collapseSelection?.();
         window.getSelection()?.collapseToEnd();
         setNewAnchor(anchor);
+      } else {
+        setNewAnchor(null);
       }
       setActiveThread(null);
       setCommentsOpen(true);
@@ -812,6 +825,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                     {live?.ready && (
                       <div hidden={!showLiveEditor}>
                         <ContentEditor
+                          ref={liveEditor}
                           key={live.generation}
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
@@ -872,9 +886,12 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               focusRequest={composerFocusRequest}
               onActivate={activateThread}
               onDeactivate={() => setActiveThread(null)}
-              onDraftDone={(id) => {
-                setNewAnchor(null);
-                if (id) setActiveThread(id);
+              onDraftDone={(id, submittedDraft) => {
+                // Only clear the quote if the user hasn't already attached a
+                // newer selection while this request was in flight.
+                const nextAnchor = newAnchorRef.current === submittedDraft ? null : newAnchorRef.current;
+                setNewAnchor((current) => (current === submittedDraft ? null : current));
+                if (id && !nextAnchor) setActiveThread(id);
               }}
               onClearDraft={() => setNewAnchor(null)}
               onClose={() => {

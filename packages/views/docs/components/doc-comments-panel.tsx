@@ -102,22 +102,26 @@ function DraftQuoteBar({
 function Composer({
   placeholder,
   submitLabel,
+  defaultValue = "",
   autoFocus,
   focusRequest = 0,
   visible = true,
   quote,
   onClearQuote,
+  onDraftChange,
   onSubmit,
   onCancel,
   className = "mt-3",
 }: {
   placeholder: string;
   submitLabel: string;
+  defaultValue?: string;
   autoFocus?: boolean;
   focusRequest?: number;
   visible?: boolean;
   quote?: string;
   onClearQuote?: () => void;
+  onDraftChange?: (markdown: string) => void;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
   className?: string;
@@ -126,7 +130,8 @@ function Composer({
   const reduceMotion = useReducedMotion();
   const ref = useRef<ContentEditorRef>(null);
   const handledFocusRef = useRef(0);
-  const [empty, setEmpty] = useState(true);
+  const latestMarkdownRef = useRef(defaultValue);
+  const [empty, setEmpty] = useState(!defaultValue.trim());
   const [pending, setPending] = useState(false);
   useEffect(() => {
     if (autoFocus && visible) ref.current?.focus();
@@ -141,13 +146,21 @@ function Composer({
     const submitted = ref.current?.getMarkdown() ?? "";
     const content = submitted.trim();
     if (!content || pending) return;
+    latestMarkdownRef.current = submitted;
     setPending(true);
     onSubmit(content).then(
       () => {
-        // The editor stays writable while the request is in flight.
-        if (ref.current?.getMarkdown() === submitted) {
-          ref.current.clearContent();
-          setEmpty(true);
+        // The editor stays writable while the request is in flight (and a
+        // reply composer may even unmount if its card folds before completion).
+        if (ref.current) {
+          if (ref.current.getMarkdown() === submitted) {
+            ref.current.clearContent();
+            latestMarkdownRef.current = "";
+            setEmpty(true);
+            onDraftChange?.("");
+          }
+        } else if (latestMarkdownRef.current === submitted) {
+          onDraftChange?.("");
         }
         setPending(false);
       },
@@ -182,11 +195,15 @@ function Composer({
       <div className="flex items-end gap-1">
         <ContentEditor
           ref={ref}
-          defaultValue=""
+          defaultValue={defaultValue}
           placeholder={placeholder}
           mentionHideGuests
           mentionHideSquads
-          onUpdate={(md) => setEmpty(!md.trim())}
+          onUpdate={(md) => {
+            latestMarkdownRef.current = md;
+            setEmpty(!md.trim());
+            onDraftChange?.(md);
+          }}
           onSubmit={submit}
           debounceMs={0}
           className="max-h-48 min-h-7 min-w-0 flex-1 overflow-y-auto py-1 text-body"
@@ -214,10 +231,15 @@ function Composer({
   );
 }
 
+function isInteractiveHeaderTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("a, button, [role='button']") !== null;
+}
+
 function Message({
   comment,
   clamp,
   actions,
+  onHeaderClick,
   onDelete,
   className,
 }: {
@@ -226,6 +248,8 @@ function Message({
   clamp?: boolean;
   /** Thread-level actions placed on the author row when the discussion has no quote header. */
   actions?: ReactNode;
+  /** Clicking non-interactive space on the author row folds an expanded discussion. */
+  onHeaderClick?: () => void;
   onDelete?: () => void;
   className?: string;
 }) {
@@ -234,7 +258,19 @@ function Message({
   const { getActorName } = useActorName();
   return (
     <div className={cn("group/message", className)}>
-      <div className="flex h-5 items-center gap-2">
+      <div
+        data-thread-header={onHeaderClick ? "" : undefined}
+        onClick={
+          onHeaderClick
+            ? (e) => {
+                if (isInteractiveHeaderTarget(e.target) || window.getSelection()?.toString()) return;
+                e.stopPropagation();
+                onHeaderClick();
+              }
+            : undefined
+        }
+        className={cn("flex h-5 items-center gap-2", onHeaderClick && "cursor-pointer")}
+      >
         <ActorAvatar actorType={comment.authorType} actorId={comment.authorId} size="sm" />
         <span className="min-w-0 truncate text-label font-medium text-foreground">
           {getActorName(comment.authorType, comment.authorId)}
@@ -276,16 +312,29 @@ function Quote({
   text,
   missing,
   painted = true,
+  onClick,
   children,
 }: {
   text: string;
   missing?: boolean;
   painted?: boolean;
+  onClick?: () => void;
   children?: ReactNode;
 }) {
   const { t } = useT("docs");
   return (
-    <div className="mb-2 flex min-h-6 items-center gap-2">
+    <div
+      onClick={
+        onClick
+          ? (e) => {
+              if (isInteractiveHeaderTarget(e.target) || window.getSelection()?.toString()) return;
+              e.stopPropagation();
+              onClick();
+            }
+          : undefined
+      }
+      className={cn("mb-2 flex min-h-6 items-center gap-2", onClick && "cursor-pointer")}
+    >
       <span
         aria-hidden
         className={cn("my-1 w-0.5 shrink-0 self-stretch rounded-full", painted && !missing ? "bg-warning" : "bg-input")}
@@ -328,7 +377,7 @@ function Reveal({
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
           animate={{ opacity: 1, height: "auto", transitionEnd: { overflow: "visible" } }}
-          exit={{ opacity: 0, height: 0, overflow: "hidden" }}
+          exit={reduceMotion ? undefined : { opacity: 0, height: 0, overflow: "hidden" }}
           transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
           onAnimationComplete={(def) => {
             if (typeof def === "object" && "height" in def && def.height === "auto") onShown?.();
@@ -372,7 +421,10 @@ function ThreadCard({
   runs,
   active,
   missing,
+  replyDraft,
+  onReplyDraftChange,
   onActivate,
+  onDeactivate,
   onResolvedChange,
 }: {
   docId: string;
@@ -381,7 +433,10 @@ function ThreadCard({
   runs: DocTaskRun[];
   active: boolean;
   missing: boolean;
+  replyDraft: string;
+  onReplyDraftChange: (markdown: string) => void;
   onActivate: () => void;
+  onDeactivate: () => void;
   onResolvedChange: (resolved: boolean) => void;
 }) {
   const { t } = useT("docs");
@@ -468,7 +523,12 @@ function ThreadCard({
       )}
     >
       {hasQuote && (
-        <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
+        <Quote
+          text={thread.root.anchorQuote}
+          missing={missing}
+          painted={!resolved || active}
+          onClick={active ? onDeactivate : undefined}
+        >
           {action}
         </Quote>
       )}
@@ -476,6 +536,7 @@ function ThreadCard({
         comment={thread.root}
         clamp={!active}
         actions={hasQuote ? undefined : action}
+        onHeaderClick={active ? onDeactivate : undefined}
         onDelete={own(thread.root) ? () => void del(thread.root) : undefined}
       />
       <Reveal show={active} onShown={scrollIntoView}>
@@ -505,6 +566,8 @@ function ThreadCard({
       ) : (
         <Reveal show={active} onShown={scrollIntoView}>
           <Composer
+            defaultValue={replyDraft}
+            onDraftChange={onReplyDraftChange}
             placeholder={t(($) => $.comments.reply_placeholder)}
             submitLabel={t(($) => $.comments.reply)}
             onSubmit={(content) => reply.mutateAsync({ content, parentId: thread.root.id })}
@@ -578,7 +641,7 @@ export function DocCommentsPanel({
   focusRequest?: number;
   onActivate: (id: string) => void;
   onDeactivate: () => void;
-  onDraftDone: (createdId: string | null) => void;
+  onDraftDone: (createdId: string | null, submittedDraft: DocAnchor | null) => void;
   onClearDraft?: () => void;
   onClose: () => void;
 }) {
@@ -589,6 +652,14 @@ export function DocCommentsPanel({
   const wsId = useWorkspaceId();
   const { data: runs = NO_RUNS } = useQuery(docTaskRunsOptions(wsId, docId));
   const [tab, setTab] = useState<"open" | "resolved">("open");
+  // Unsent replies survive folding a card (e.g. pressing the new-comment
+  // shortcut or peeking at another discussion) until sent or the doc changes.
+  const replyDraftsRef = useRef(new Map<string, string>());
+  const draftDocRef = useRef(docId);
+  if (draftDocRef.current !== docId) {
+    draftDocRef.current = docId;
+    replyDraftsRef.current.clear();
+  }
   const open = threads.filter((th) => !th.root.resolvedAt);
   const resolved = threads.filter((th) => th.root.resolvedAt);
   const activeResolved = !!activeId && resolved.some((th) => th.root.id === activeId);
@@ -602,7 +673,7 @@ export function DocCommentsPanel({
     if (focusRequest > 0) setTab("open");
   }, [focusRequest]);
   const shown = tab === "open" ? open : resolved;
-  const clearDraft = onClearDraft ?? (() => onDraftDone(null));
+  const clearDraft = onClearDraft ?? (() => onDraftDone(null, draft));
   return (
     <aside
       aria-label={t(($) => $.comments.title)}
@@ -662,7 +733,13 @@ export function DocCommentsPanel({
                 runs={docThreadRuns(runs, thread.root.id)}
                 active={thread.root.id === activeId}
                 missing={missing.has(thread.root.id)}
+                replyDraft={replyDraftsRef.current.get(thread.root.id) ?? ""}
+                onReplyDraftChange={(md) => {
+                  if (md.trim()) replyDraftsRef.current.set(thread.root.id, md);
+                  else replyDraftsRef.current.delete(thread.root.id);
+                }}
                 onActivate={() => onActivate(thread.root.id)}
+                onDeactivate={onDeactivate}
                 onResolvedChange={(resolved) => {
                   // Resolving keeps you on the open list for the next discussion;
                   // reopening brings the discussion back to it.
@@ -696,20 +773,21 @@ export function DocCommentsPanel({
             draft ? t(($) => $.comments.new_placeholder) : t(($) => $.comments.doc_placeholder)
           }
           submitLabel={t(($) => $.comments.submit)}
-          onSubmit={(content) =>
-            create
+          onSubmit={(content) => {
+            const submittedDraft = draft;
+            return create
               .mutateAsync(
-                draft
+                submittedDraft
                   ? {
                       content,
-                      anchorQuote: draft.quote,
-                      anchorPrefix: draft.prefix,
-                      anchorSuffix: draft.suffix,
+                      anchorQuote: submittedDraft.quote,
+                      anchorPrefix: submittedDraft.prefix,
+                      anchorSuffix: submittedDraft.suffix,
                     }
                   : { content },
               )
-              .then((c) => onDraftDone(c.id))
-          }
+              .then((c) => onDraftDone(c.id, submittedDraft));
+          }}
         />
       </div>
     </aside>

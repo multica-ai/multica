@@ -34,15 +34,17 @@ vi.mock("@multica/core/appearance", () => ({ useReducedMotion: () => true }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => (id === "me" ? "Jiayuan" : "Lambda") }),
 }));
-vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: ({ actorId }: { actorId: string }) => <a href={`/members/${actorId}`}>avatar</a>,
+}));
 vi.mock("../../common/shortcut-keycaps", () => ({ ActionShortcutKeycaps: () => null }));
 vi.mock("../../issues/components/composer-frame", () => ({ QUIET_SEND_CLASS: "" }));
 vi.mock("./doc-thread-runs", () => ({ docThreadRuns: () => [], DocThreadRun: () => null }));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
-  ContentEditor: forwardRef<unknown, { placeholder: string; onUpdate: (md: string) => void }>(
-    function ContentEditor({ placeholder, onUpdate }, ref) {
-      const [value, setValue] = useState("");
+  ContentEditor: forwardRef<unknown, { defaultValue?: string; placeholder: string; onUpdate: (md: string) => void }>(
+    function ContentEditor({ defaultValue = "", placeholder, onUpdate }, ref) {
+      const [value, setValue] = useState(defaultValue);
       useImperativeHandle(ref, () => ({
         getMarkdown: () => value,
         clearContent: () => setValue(""),
@@ -276,7 +278,7 @@ it("posts a document-level comment directly from the docked bottom composer, inc
   await waitFor(() =>
     expect(createMock).toHaveBeenCalledWith({ content: "Add pricing tiers to section 3" }),
   );
-  await waitFor(() => expect(onDraftDone).toHaveBeenCalledWith("new-doc-c1"));
+  await waitFor(() => expect(onDraftDone).toHaveBeenCalledWith("new-doc-c1", null));
 });
 
 it("attaches a selection quote to the unified composer and preserves typed text when clearing the quote", () => {
@@ -347,4 +349,115 @@ it("hides the docked composer on Resolved while keeping an in-progress draft and
   const restored = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
   expect((restored as HTMLTextAreaElement).value).toBe("Draft kept across tab switch");
   expect(focusMock).toHaveBeenCalledTimes(1);
+});
+
+it("preserves an unsent reply draft when the discussion folds and reopens", async () => {
+  const { rerender, qc } = mount({ activeId: "c1" });
+  const replyBox = screen.getByRole("textbox", { name: "Reply, or @ someone..." });
+  fireEvent.change(replyBox, { target: { value: "Half-written reply" } });
+
+  // Fold the discussion (e.g. pressing the comment shortcut or clicking elsewhere).
+  rerender(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={discussion()}
+          missing={new Set()}
+          activeId={null}
+          draft={null}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onDraftDone={vi.fn()}
+          onClearDraft={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+
+  // Reopen the same discussion: the half-written reply and enabled Reply button come back.
+  rerender(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={discussion()}
+          missing={new Set()}
+          activeId="c1"
+          draft={null}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onDraftDone={vi.fn()}
+          onClearDraft={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const restoredReply = screen.getByRole("textbox", { name: "Reply, or @ someone..." });
+  expect((restoredReply as HTMLTextAreaElement).value).toBe("Half-written reply");
+  expect((screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("collapses an expanded document-level card when clicking its author row without misfiring on links, buttons, or the reply box", () => {
+  const docLevel = groupDocThreads([
+    comment("doc-c1", { anchorQuote: "", content: "Whole-doc note" }),
+  ]);
+  const { onDeactivate } = mount({ threads: docLevel, activeId: "doc-c1" });
+  const card = screen.getByRole("group", { name: "Document comment" });
+
+  // Clicking avatar link, reply box, or comment body must not collapse the card.
+  fireEvent.click(card.querySelector('a[href="/members/me"]')!);
+  fireEvent.click(screen.getByRole("textbox", { name: "Reply, or @ someone..." }));
+  fireEvent.click(screen.getByText("Whole-doc note"));
+  expect(onDeactivate).not.toHaveBeenCalled();
+
+  // Clicking the author row header cleanly collapses the expanded card.
+  fireEvent.click(card.querySelector("[data-thread-header]")!);
+  expect(onDeactivate).toHaveBeenCalledTimes(1);
+});
+
+it("passes the originally submitted draft to onDraftDone even if a newer selection quote replaced it in flight", async () => {
+  let resolveFirst!: (value: DocComment) => void;
+  createMock.mockReturnValueOnce(new Promise<DocComment>((resolve) => { resolveFirst = resolve; }));
+  const alpha = { quote: "Alpha", prefix: "", suffix: "" };
+  const beta = { quote: "Beta", prefix: "", suffix: "" };
+  const onDraftDone = vi.fn();
+  const { rerender, qc } = mount({ threads: [], draft: alpha, onDraftDone });
+
+  const box = screen.getByRole("textbox", { name: "Add a comment, or @ someone..." });
+  fireEvent.change(box, { target: { value: "First on Alpha" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+  // While the first request is in flight, user selects Beta and starts writing the second comment.
+  fireEvent.change(box, { target: { value: "Second on Beta" } });
+  rerender(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={[]}
+          missing={new Set()}
+          activeId={null}
+          draft={beta}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onDraftDone={onDraftDone}
+          onClearDraft={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  await act(async () => {
+    resolveFirst(comment("c-first", { anchorQuote: "Alpha" }));
+  });
+
+  expect(onDraftDone).toHaveBeenCalledWith("c-first", alpha);
+  expect((box as HTMLTextAreaElement).value).toBe("Second on Beta");
 });
