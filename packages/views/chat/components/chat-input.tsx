@@ -174,8 +174,9 @@ interface ChatInputProps {
   agentName?: string;
   /** Optional custom placeholder used while the composer is active/enabled. */
   placeholderOverride?: string;
-  /** Skills the `/` picker lists. Omitted for composers that are not talking
-   *  to a workspace agent (Agent Builder), which then have no `/` picker. */
+  /** Target agent's enabled skills pinned first in the `$` picker. Omitted
+   *  for composers that are not talking to a workspace agent (Agent Builder),
+   *  which then have no `$` skill picker. */
   slashSkills?: AgentSkillSummary[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
@@ -1012,7 +1013,7 @@ export function ChatInput({
         ref={voice.rootRef}
         onFocusCapture={voice.onFocusCapture}
         onKeyDown={(event) => {
-          // Tab is the editor's when it wants it (list indent, the @ and /
+          // Tab is the editor's when it wants it (list indent, the @ and $
           // pickers): those handle the key first and prevent its default.
           // Only an unclaimed Tab typed in the editor toggles the page.
           if (
@@ -1114,8 +1115,6 @@ export function ChatInput({
             debounceMs={100}
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
-            enableSlashCommands={slashSkills !== undefined}
-            slashCommandMode="blocks"
             disableSkills={slashSkills === undefined}
             skillPickerMode="execute"
             slashSkills={slashSkills}
