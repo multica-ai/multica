@@ -326,15 +326,23 @@ RETURNING *;
 
 -- name: DeletePluginSkillsByInstallation :many
 -- Returns the deleted ids for DeleteSkillDependents (MUL-11572).
-DELETE FROM skill WHERE plugin_installation_id = $1
+-- skill has no index on plugin_installation_id. UpsertPluginSkill writes these
+-- rows into the installation's own workspace, so workspace_id reaches them
+-- through skill_workspace_id_name_key instead of a read of every workspace's
+-- skills (MUL-11712).
+DELETE FROM skill
+WHERE workspace_id = @workspace_id AND plugin_installation_id = @plugin_installation_id
 RETURNING id;
 
 -- name: DeletePluginSkillsNotIn :many
 -- Upgrade pruning: a skill this installation used to contribute but no longer
 -- declares must go, or a renamed skill leaves its predecessor behind forever.
--- Returns the deleted ids for DeleteSkillDependents (MUL-11572).
+-- Returns the deleted ids for DeleteSkillDependents (MUL-11572). Scoped by
+-- workspace_id for the reason given on DeletePluginSkillsByInstallation.
 DELETE FROM skill
-WHERE plugin_installation_id = $1 AND name <> ALL(@keep_names::text[])
+WHERE workspace_id = @workspace_id
+  AND plugin_installation_id = @plugin_installation_id
+  AND name <> ALL(@keep_names::text[])
 RETURNING id;
 
 -- name: SetPluginMCPApprovals :one
