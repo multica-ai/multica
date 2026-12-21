@@ -51,7 +51,10 @@ func (h *Handler) GenerateChannelChatTitle(workspaceID, creatorID, sessionID pgt
 }
 
 // chatTitleSystemPrompt instructs the model to condense the opening of a
-// conversation into a short, language-matched title. The rules mirror the
+// conversation into a short, language-matched title that names the user's
+// goal, not just the pasted material: the same code with "draw a flowchart"
+// and "why does this crash" should get different titles. The "…" line it
+// mentions is the separator chatTitleSourceText inserts. The rules mirror the
 // acceptance criteria in MUL-4295: no quotes, no trailing punctuation, no
 // label prefix, follow the conversation's language. sanitizeChatTitle re-applies
 // these rules defensively in case the model ignores them.
@@ -62,7 +65,7 @@ func (h *Handler) GenerateChannelChatTitle(workspaceID, creatorID, sessionID pgt
 // Chinese pills for English conversations (MUL-5689). The label prefixes this
 // used to enumerate are still stripped for real by chatTitleLabelPrefixes,
 // which is where that guarantee belongs.
-const chatTitleSystemPrompt = `You write a very short title that summarizes the topic of a chat conversation, given the user's opening message.
+const chatTitleSystemPrompt = `You write a very short title that helps the user find this chat later, given the user's opening message. When the request is explicit, name what the user wants to do and the specific subject. Otherwise, name the most specific topic or error, without guessing the user's intent. A line containing only "…" marks text removed from the middle of a long message.
 
 Rules:
 - Output ONLY the title text — nothing else, no explanation.
