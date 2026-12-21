@@ -530,8 +530,18 @@ func Mask(m Match) string {
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN)?\]))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(` + Marker + `))(\S*)|\S+)`,
 )
+
+// Marker is a case-sensitive regular expression matching exactly the markers
+// Text writes in place of a secret. Code that renders redacted text again uses
+// it to leave those markers whole; add a new label here, not there.
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN)?\]`
+
+var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
+
+// IsMarker reports whether v is exactly one of the markers Text writes.
+func IsMarker(v string) bool { return exactMarker.MatchString(v) }
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from
 // daemon-supplied JSON, so nesting depth is attacker-influenced; without a

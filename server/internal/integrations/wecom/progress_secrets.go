@@ -27,6 +27,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // secretMask is what replaces a secret. Distinctive enough that a reader
@@ -84,7 +86,13 @@ var assignmentPattern = regexp.MustCompile(
 	`(?i)(^|[^A-Za-z0-9])([A-Za-z0-9_-]*?)` +
 		`(pass(?:word|wd|phrase)?|secret[_-]?key|secret|(?:auth|access|refresh|bearer|id)[_-]?token|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|authorization|session[_-]?id|client[_-]?secret|signature|sig)` +
 		`(["']?\s*[:=]\s*["']?)` +
-		`([^\s,;&"']+)`)
+		`(` + serverMarkerValue + `|[^\s,;&"']+)`)
+
+// serverMarkerValue reads a value that starts with one of the server's
+// redaction markers to its end, so the rules below judge the whole value: it
+// is left alone only when it is exactly the marker. Without it the value would
+// stop at the space inside `[REDACTED CREDENTIAL]` and mask half of it.
+const serverMarkerValue = `(?-i:` + redact.Marker + `)[^\s,;&"']*`
 
 // bearerPattern catches the header form, where the key is the scheme rather
 // than a parameter name: `Authorization: Bearer <token>`, `-H "token: <x>"`.
@@ -122,7 +130,7 @@ var basicAuthPattern = regexp.MustCompile(`(-u\s+)([^\s:]+):([^\s]+)`)
 // flagPattern catches a long-flag credential: `--token abc`, `--password=abc`.
 var flagPattern = regexp.MustCompile(
 	`(?i)(--(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)[= ])` +
-		`("[^"]*"|'[^']*'|[^\s,;&"']+)`)
+		`(` + serverMarkerValue + `|"[^"]*"|'[^']*'|[^\s,;&"']+)`)
 
 // redactSecrets rewrites every credential it can recognise in s.
 //
@@ -133,38 +141,16 @@ func redactSecrets(s string) string {
 	if s == "" {
 		return s
 	}
-	// The server has often masked a credential already, as `[REDACTED …]`.
-	// Judged again, that placeholder reads as the value of `TOKEN=` or
-	// `--password=` and is cut in half; only the text around it is judged.
-	marks := serverPlaceholderPattern.FindAllStringIndex(s, -1)
-	if len(marks) == 0 {
-		return redactUnmasked(s)
-	}
-	var b strings.Builder
-	last := 0
-	for _, m := range marks {
-		b.WriteString(redactUnmasked(s[last:m[0]]))
-		b.WriteString(s[m[0]:m[1]])
-		last = m[1]
-	}
-	b.WriteString(redactUnmasked(s[last:]))
-	return b.String()
-}
-
-// serverPlaceholderPattern matches what server/pkg/redact puts in place of a
-// secret: `[REDACTED]`, `[REDACTED GITHUB TOKEN]`, `[REDACTED_MULTICA_TOKEN]`.
-// Its words are short, so a key written inside brackets, `[REDACTED AKIA…]`,
-// is no placeholder and is still judged.
-var serverPlaceholderPattern = regexp.MustCompile(`\[REDACTED(?:[ _][A-Z0-9]{1,10}){0,3}\]`)
-
-func redactUnmasked(s string) string {
-	if s == "" {
-		return s
-	}
 	s = urlCredentialPattern.ReplaceAllString(s, "${1}${2}:"+secretMask+"@")
 	s = webhookPattern.ReplaceAllString(s, "${1}"+secretMask)
 	s = queryParamPattern.ReplaceAllString(s, "${1}"+secretMask)
-	s = flagPattern.ReplaceAllString(s, "${1}"+secretMask)
+	s = flagPattern.ReplaceAllStringFunc(s, func(m string) string {
+		g := flagPattern.FindStringSubmatch(m)
+		if redact.IsMarker(g[2]) {
+			return m
+		}
+		return g[1] + secretMask
+	})
 	s = basicAuthPattern.ReplaceAllString(s, "${1}${2}:"+secretMask)
 	// bearerPattern first: "Authorization: Bearer <token>" is an assignment
 	// whose value is the SCHEME, not the secret. Letting the assignment rule
@@ -176,7 +162,7 @@ func redactUnmasked(s string) string {
 		if g == nil {
 			return m
 		}
-		if _, scheme := schemeOnlyValue[strings.ToLower(g[5])]; scheme {
+		if _, scheme := schemeOnlyValue[strings.ToLower(g[5])]; scheme || redact.IsMarker(g[5]) {
 			return m
 		}
 		return g[1] + g[2] + g[3] + g[4] + secretMask

@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // progressHarness is an Outbound wired to a Bot API that records every call.
@@ -433,22 +434,28 @@ func TestOutboundStepsOmitRestrictedToolDetails(t *testing.T) {
 }
 
 // The server masks a credential in a tool call before the step reaches the
-// chat. The step keeps that placeholder whole instead of masking half of it
-// again.
-func TestStepForKeepsServerRedactionPlaceholders(t *testing.T) {
+// chat. The step keeps that marker whole instead of masking half of it again,
+// and still masks anything that is not exactly one of the server's markers.
+func TestStepForKeepsServerRedactionMarkers(t *testing.T) {
+	token := "mul_" + strings.Repeat("0123456789abcdef", 3)[:40]
 	cases := []struct{ command, want string }{
-		{"MULTICA_TOKEN=[REDACTED CREDENTIAL] multica issue list", "Running MULTICA_TOKEN=[REDACTED CREDENTIAL] multica issue list"},
-		{"export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]", "Running export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
-		{"mysql -u root --password=[REDACTED CREDENTIAL] app", "Running mysql -u root --password=[REDACTED CREDENTIAL] app"},
-		{"multica login --token [REDACTED_MULTICA_TOKEN]", "Running multica login --token [REDACTED_MULTICA_TOKEN]"},
-		// A key the agent wrote inside brackets is not the server's placeholder.
-		{"echo [REDACTED AKIAIOSFODNN7EXAMPLE]", "Running echo [REDACTED ███]"},
+		{"MULTICA_TOKEN=" + token + " multica issue list", "Running MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN] multica issue list"},
+		{"export GITHUB_TOKEN=ghp_" + strings.Repeat("a1B2", 9), "Running export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
+		{"mysql -u root --password=hunter2 app", "Running mysql -u root --password=[REDACTED CREDENTIAL] app"},
+		{"multica login --token " + token, "Running multica login --token [REDACTED_MULTICA_TOKEN]"},
+		// Text that only looks like a marker is masked, as before.
+		{"mysql --password [REDACTED_DEMO123] app", "Running mysql --password ███ app"},
+		{"mysql --password [REDACTED]demo app", "Running mysql --password ███ app"},
+		{`mysql --password "[REDACTED CREDENTIAL] hunter2" app`, "Running mysql --password ███ app"},
+		// A marker does not shield a raw secret elsewhere on the line.
+		{"TOKEN=" + token + " mysql --password hunter2", "Running TOKEN=[REDACTED_MULTICA_TOKEN] mysql --password ███"},
 	}
 	o := &Outbound{progress: ProgressDetail}
 	for _, tc := range cases {
-		step, _ := o.stepFor(&replyTarget{}, toolCall("Bash", map[string]any{"command": tc.command}))
+		input := redact.InputMap(map[string]any{"command": tc.command})
+		step, _ := o.stepFor(&replyTarget{}, toolCall("Bash", input))
 		if step.text != tc.want {
-			t.Errorf("step = %q\nwant %q", step.text, tc.want)
+			t.Errorf("%s\nstep = %q\nwant   %q", tc.command, step.text, tc.want)
 		}
 	}
 }
