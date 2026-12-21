@@ -172,6 +172,7 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 	}
 	ids := make([]pgtype.UUID, 0, len(events))
 	kinds := map[string]bool{}
+	closedChildren := map[string]bool{}
 	// The agent runs that made the changes that can satisfy a sub-issue
 	// condition (a sub-issue closing, leaving, or changing stage), when every
 	// such change came from one. Adding or reopening a sub-issue satisfies
@@ -181,6 +182,9 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 	for _, e := range events {
 		ids = append(ids, e.ID)
 		kinds[e.Kind] = true
+		if e.Kind == "closed" && e.ChildID.Valid {
+			closedChildren[util.UUIDToString(e.ChildID)] = true
+		}
 		if e.Kind == "attached" || e.Kind == "reopened" {
 			continue
 		}
@@ -222,6 +226,13 @@ func (s *IssueWakeupService) processChildEvents(ctx context.Context, parentID pg
 		changes = append(changes, kind)
 	}
 	hint := map[string]any{"changes": changes}
+	if len(closedChildren) > 0 {
+		closedIDs := make([]string, 0, len(closedChildren))
+		for id := range closedChildren {
+			closedIDs = append(closedIDs, id)
+		}
+		hint["closed_child_ids"] = closedIDs
+	}
 	if allSourced && len(sources) > 0 {
 		hint["source_task_ids"] = sources
 	}
@@ -502,7 +513,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 	}
 	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) || blocked || staleBlockerUnblock {
-		if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		if _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
 		state := w.ConditionState
@@ -520,7 +531,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
 		return err
 	}
-	_, causes, onlyAdded, err := consumeConditionHints(ctx, tx, w.ID)
+	hints, err := consumeConditionHints(ctx, tx, w.ID)
 	if err != nil {
 		return err
 	}
@@ -534,8 +545,14 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 	}
 	state := w.ConditionState
+	reentered := false
+	if met && fingerprint == state && !hints.onlyAdded && len(hints.closedChildIDs) > 0 {
+		if reentered, err = s.childrenReentered(ctx, tx, q, w, hints.closedChildIDs, fingerprint); err != nil {
+			return err
+		}
+	}
 	switch {
-	case met && fingerprint != state && onlyAdded:
+	case met && fingerprint != state && hints.onlyAdded:
 		// Adding or reopening sub-issues closed nothing: a next stage added
 		// after the last one closed reads as a stage boundary, but the
 		// assignee was already woken for that close. Record it as seen; the
@@ -548,8 +565,8 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if !pending {
 			state = fingerprint
 		}
-	case met && fingerprint != state:
-		if err = recordConditionMet(ctx, q, w, observed, causes, now); err != nil {
+	case met && (fingerprint != state || reentered):
+		if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 			return err
 		}
 		state = fingerprint

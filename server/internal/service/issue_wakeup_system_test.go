@@ -4,10 +4,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 func sub(stage int32, closed, cancelled bool) subIssue {
-	s := subIssue{Closed: closed, Cancelled: cancelled, Parked: !closed, HasAssignee: true}
+	s := subIssue{ID: dbid.NewV7(), Closed: closed, Cancelled: cancelled, Parked: !closed, HasAssignee: true}
 	if stage > 0 {
 		s.Stage = pgtype.Int4{Int32: stage, Valid: true}
 	}
@@ -86,5 +88,114 @@ func TestChildDoneInstructionPrecedence(t *testing.T) {
 	}
 	if enabled, _ := SystemWakeupDefault([]byte(`not json`)); !enabled {
 		t.Fatal("unreadable settings must keep the rule on")
+	}
+}
+
+func TestChildrenConditionReentered(t *testing.T) {
+	idSet := func(subs ...subIssue) map[string]bool {
+		m := make(map[string]bool, len(subs))
+		for _, s := range subs {
+			m[util.UUIDToString(s.ID)] = true
+		}
+		return m
+	}
+
+	s1DoneA := sub(1, true, false)
+	s1DoneB := sub(1, true, false)
+	s2Open := sub(2, false, false)
+	s2Done := sub(2, true, false)
+	s3Open := sub(3, false, false)
+	unstagedDoneA := sub(0, true, false)
+	unstagedDoneB := sub(0, true, false)
+	detached := sub(0, true, false)
+	stage1 := int32(1)
+
+	cases := []struct {
+		name        string
+		cond        WakeupCondition
+		children    []subIssue
+		closedIDs   map[string]bool
+		fingerprint string
+		want        bool
+	}{
+		{
+			name:        "each_stage all reentered by new closed child",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{unstagedDoneA, unstagedDoneB},
+			closedIDs:   idSet(unstagedDoneB),
+			fingerprint: "all",
+			want:        true,
+		},
+		{
+			name:        "each_stage all reentered by reopened and closed child",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{unstagedDoneA},
+			closedIDs:   idSet(unstagedDoneA),
+			fingerprint: "all",
+			want:        true,
+		},
+		{
+			name:        "each_stage stage 1 reentered by stage 1 close while stage 2 waits",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{s1DoneA, s1DoneB, s2Open},
+			closedIDs:   idSet(s1DoneB),
+			fingerprint: "stage:1",
+			want:        true,
+		},
+		{
+			name:        "each_stage stage 1 not reentered when only a stage 2 child closed while stage 2 still waits",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{s1DoneA, s2Open, s2Done},
+			closedIDs:   idSet(s2Done),
+			fingerprint: "stage:1",
+			want:        false,
+		},
+		{
+			name:        "each_stage stage 2 reentered when stage 1 child reopened and closed",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{s1DoneA, s2Done, s3Open},
+			closedIDs:   idSet(s1DoneA),
+			fingerprint: "stage:2",
+			want:        true,
+		},
+		{
+			name:        "no closed child IDs does not reenter",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{unstagedDoneA, unstagedDoneB},
+			closedIDs:   nil,
+			fingerprint: "all",
+			want:        false,
+		},
+		{
+			name:        "closed child since detached does not reenter",
+			cond:        WakeupCondition{Type: "children_done", EachStage: true},
+			children:    []subIssue{unstagedDoneA},
+			closedIDs:   idSet(detached),
+			fingerprint: "all",
+			want:        false,
+		},
+		{
+			name:        "user children_done reentered by reopened and closed child",
+			cond:        WakeupCondition{Type: "children_done"},
+			children:    []subIssue{unstagedDoneA},
+			closedIDs:   idSet(unstagedDoneA),
+			fingerprint: "children:1",
+			want:        true,
+		},
+		{
+			name:        "user stage condition not reentered by later stage close",
+			cond:        WakeupCondition{Type: "children_done", Stage: &stage1},
+			children:    []subIssue{s1DoneA, s2Done},
+			closedIDs:   idSet(s2Done),
+			fingerprint: "children:1",
+			want:        false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := childrenConditionReentered(tc.cond, tc.children, tc.closedIDs, tc.fingerprint); got != tc.want {
+				t.Fatalf("childrenConditionReentered = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

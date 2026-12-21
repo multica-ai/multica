@@ -461,39 +461,49 @@ func finishedChecksKey(rollup string, checks int64) string {
 // They only prompt an early evaluation and never become run inputs.
 const conditionHintSQL = "wakeup_id=$1 AND processed_at IS NULL AND event_type NOT IN ('condition.met','wakeup.timeout','wakeup.manual')"
 
+type conditionHints struct {
+	hinted         bool
+	causes         []string
+	onlyAdded      bool
+	closedChildIDs map[string]bool
+}
+
 // consumeConditionHints marks the pending hints processed. It also returns the
 // agent runs that caused them, or nil when any hint came from elsewhere (a
 // person, the platform, or several merged events), so a satisfied condition
 // can tell whether the target agent brought it about itself. onlyAdded reports
 // that every hint was sub-issues being added or reopened, changes that close
-// nothing (false when there was no hint).
-func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (hinted bool, causes []string, onlyAdded bool, err error) {
+// nothing (false when there was no hint). closedChildIDs lists sub-issues that
+// transitioned to closed in consumed children.changed hints.
+func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (conditionHints, error) {
 	rows, err := tx.Query(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE "+conditionHintSQL+" RETURNING event_type,payload", id)
 	if err != nil {
-		return false, nil, false, err
+		return conditionHints{}, err
 	}
 	defer rows.Close()
+	var out conditionHints
 	complete := true
-	onlyAdded = true
+	onlyAdded := true
 	for rows.Next() {
 		var eventType string
 		var raw []byte
 		if err = rows.Scan(&eventType, &raw); err != nil {
-			return false, nil, false, err
+			return conditionHints{}, err
 		}
-		hinted = true
+		out.hinted = true
 		var p struct {
-			SourceTaskID  string   `json:"source_task_id"`
-			SourceTaskIDs []string `json:"source_task_ids"`
-			Count         int64    `json:"coalesced_count"`
-			Changes       []string `json:"changes"`
+			SourceTaskID   string   `json:"source_task_id"`
+			SourceTaskIDs  []string `json:"source_task_ids"`
+			Count          int64    `json:"coalesced_count"`
+			Changes        []string `json:"changes"`
+			ClosedChildIDs []string `json:"closed_child_ids"`
 		}
 		_ = json.Unmarshal(raw, &p)
 		switch {
 		case p.Count <= 1 && p.SourceTaskID != "":
-			causes = append(causes, p.SourceTaskID)
+			out.causes = append(out.causes, p.SourceTaskID)
 		case len(p.SourceTaskIDs) > 0:
-			causes = append(causes, p.SourceTaskIDs...)
+			out.causes = append(out.causes, p.SourceTaskIDs...)
 		default:
 			complete = false
 		}
@@ -505,25 +515,36 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (hint
 				onlyAdded = false
 			}
 		}
+		if eventType == childChangeHint && len(p.ClosedChildIDs) > 0 {
+			if out.closedChildIDs == nil {
+				out.closedChildIDs = make(map[string]bool, len(p.ClosedChildIDs))
+			}
+			for _, childID := range p.ClosedChildIDs {
+				if childID != "" {
+					out.closedChildIDs[childID] = true
+				}
+			}
+		}
 	}
 	if err = rows.Err(); err != nil {
-		return false, nil, false, err
+		return conditionHints{}, err
 	}
 	if !complete {
-		causes = nil
+		out.causes = nil
 	}
-	return hinted, causes, hinted && onlyAdded, nil
+	out.onlyAdded = out.hinted && onlyAdded
+	return out, nil
 }
 
 // pollCondition evaluates a condition rule when it is due or a related event
 // arrived, and returns the next scheduled evaluation. A newly satisfied
 // predicate becomes one condition.met input for the ordinary dispatch below.
 func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, now time.Time) (pgtype.Timestamptz, error) {
-	hinted, causes, _, err := consumeConditionHints(ctx, tx, w.ID)
+	hints, err := consumeConditionHints(ctx, tx, w.ID)
 	if err != nil {
 		return w.NextFireAt, err
 	}
-	if !hinted && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
+	if !hints.hinted && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
 		return w.NextFireAt, nil
 	}
 	met, fingerprint, observed, err := s.evaluateCondition(ctx, tx, q, w)
@@ -537,8 +558,14 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	// gets its own receipt key.
 	state := w.ConditionState
 	if met {
-		if conditionNewlyMet(state, fingerprint) {
-			if err = recordConditionMet(ctx, q, w, observed, causes, now); err != nil {
+		newlyMet := conditionNewlyMet(state, fingerprint)
+		if !newlyMet && len(hints.closedChildIDs) > 0 {
+			if newlyMet, err = s.childrenReentered(ctx, tx, q, w, hints.closedChildIDs, fingerprint); err != nil {
+				return w.NextFireAt, err
+			}
+		}
+		if newlyMet {
+			if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 				return w.NextFireAt, err
 			}
 		}
@@ -548,6 +575,46 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	}
 	next := pgtype.Timestamptz{Time: now.Add(conditionPollInterval), Valid: true}
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
+}
+
+// childrenConditionReentered reports whether the sub-issues that closed in this
+// pass crossed a children_done condition into fingerprint from a state that did
+// not already hold it. When an attach or reopen and its close coalesce before
+// an intermediate pass resets condition_state, the fingerprint matches the
+// earlier wave even though the condition left and re-entered it.
+func childrenConditionReentered(c WakeupCondition, children []subIssue, closedIDs map[string]bool, fingerprint string) bool {
+	if len(closedIDs) == 0 {
+		return false
+	}
+	before := make([]subIssue, len(children))
+	matched := false
+	for i, ch := range children {
+		if ch.Closed && closedIDs[util.UUIDToString(ch.ID)] {
+			ch.Closed, ch.Cancelled = false, false
+			matched = true
+		}
+		before[i] = ch
+	}
+	if !matched {
+		return false
+	}
+	prevMet, prevFingerprint, _ := childrenDone(c, before)
+	return !prevMet || prevFingerprint != fingerprint
+}
+
+func (s *IssueWakeupService) childrenReentered(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, closedIDs map[string]bool, fingerprint string) (bool, error) {
+	if len(closedIDs) == 0 {
+		return false, nil
+	}
+	var c WakeupCondition
+	if err := json.Unmarshal(w.Condition, &c); err != nil || c.Type != "children_done" {
+		return false, nil
+	}
+	children, err := loadSubIssues(ctx, tx, q, w.IssueID, w.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	return childrenConditionReentered(c, children, closedIDs, fingerprint), nil
 }
 
 // prConditionKeys counts the per-PR keys of a linked-PR fingerprint. Checks

@@ -504,12 +504,9 @@ func TestChildDoneAddingOrReopeningAStageDoesNotWake(t *testing.T) {
 	expect("stage 1 closed", 1)
 	completeRuns()
 
-	// Creating a sub-issue leaves its change to the scheduler sweep; process
-	// it now, as the sweep would, before stage 2 closes.
+	// Creating a sub-issue processes its attached event immediately and must
+	// not wake the parent for the already-seen stage 1 close.
 	next := createStagedChild(t, fx.parent.ID, 2, "todo")
-	if err := (&service.IssueWakeupService{Tasks: testHandler.TaskService}).ProcessChildEvents(context.Background(), parseUUID(fx.parent.ID)); err != nil {
-		t.Fatal(err)
-	}
 	expect("stage 2 added", 1)
 
 	updateChildStatus(t, next.ID, "done")
@@ -542,10 +539,9 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 	}
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
 
-	// Stage 3 is added and its change is handed to the rule, whose immediate
-	// pass cannot take the rule's lock. Stage 2 then closes before the
-	// scheduler's pass runs, so that pass sees the addition and the close.
-	createStagedChild(t, fx.parent.ID, 3, "backlog")
+	// Stage 3 is added while the rule's lock is held so its immediate pass
+	// defers to the scheduler. Stage 2 then closes before the scheduler's pass
+	// runs, so that pass sees the addition and the close.
 	lock, err := testPool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -553,13 +549,11 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 	if _, err = lock.Exec(ctx, `SELECT 1 FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done' FOR UPDATE`, fx.parent.ID); err != nil {
 		t.Fatal(err)
 	}
-	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
-	if err = svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
-		t.Fatal(err)
-	}
+	createStagedChild(t, fx.parent.ID, 3, "backlog")
 	if err = lock.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
 	dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, second.ID)
 	runWakeupTick(t)
 	if runs := childDoneRuns(t, fx.parent.ID); len(runs) != 1 {
@@ -755,5 +749,120 @@ func TestStageLeaderPrepareTimeoutRetryCanAdvanceNextStage(t *testing.T) {
 	}
 	if got := countPendingTasksForAgent(t, stage2.ID, sq.LeaderID); got != 1 {
 		t.Fatalf("promoted Stage 2 queued %d leader tasks, want 1", got)
+	}
+}
+
+// Creating a follow-up sub-issue after an earlier wave closed processes its
+// attached event immediately and wakes the parent again even when the new
+// sub-issue closes right away (#13389).
+func TestChildDoneSecondChildCreatedAndClosedImmediatelyWakes(t *testing.T) {
+	fx := newChildDoneFixture(t, "in_progress")
+	agentID := handlerTestAgentID(t)
+	setIssueAssigneeDirect(t, fx.parent.ID, "agent", agentID)
+
+	updateChildStatus(t, fx.child.ID, "done")
+	if got := len(childDoneRuns(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("first child closed: runs = %d, want 1", got)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
+
+	second := createUnstagedChild(t, fx.parent.ID, "in_progress")
+	if pending := dbfx.Count(t, `SELECT count(*) FROM issue_child_event WHERE parent_id = $1 AND child_id = $2 AND processed_at IS NULL`, fx.parent.ID, second.ID); pending != 0 {
+		t.Fatalf("CreateIssue left %d unprocessed child events for the new sub-issue", pending)
+	}
+
+	updateChildStatus(t, second.ID, "done")
+	entries := childDoneEntries(t, fx.parent.ID)
+	runs := childDoneRuns(t, fx.parent.ID)
+	if len(entries) != 2 || len(runs) != 2 || entries[1].Total != 2 {
+		t.Fatalf("second child closed: entries = %+v runs = %+v, want 2 of each with total=2", entries, runs)
+	}
+}
+
+// Even when attached+closed (or reopened+closed) coalesce in a single
+// ProcessChildEvents batch before any intermediate pass resets condition_state
+// from "all", the closing child re-enters "all" and wakes the parent (#13389).
+func TestChildDoneCoalescedAttachAndReopenWithCloseWakes(t *testing.T) {
+	ctx := context.Background()
+	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
+	fx := newChildDoneFixture(t, "in_progress")
+	agentID := handlerTestAgentID(t)
+	setIssueAssigneeDirect(t, fx.parent.ID, "agent", agentID)
+
+	updateChildStatus(t, fx.child.ID, "done")
+	if got := len(childDoneRuns(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("initial close: runs = %d, want 1", got)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
+
+	// Coalesced attached + closed (direct SQL skips CreateIssue's immediate pass).
+	secondID := dbfx.Issue(t, "coalesced child", testutil.Cols{"status": "in_progress", "parent_issue_id": fx.parent.ID})
+	t.Cleanup(func() { cleanupChildDoneIssue(secondID) })
+	dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, secondID)
+
+	if err := svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if entries, runs := childDoneEntries(t, fx.parent.ID), childDoneRuns(t, fx.parent.ID); len(entries) != 2 || len(runs) != 2 || entries[1].Total != 2 {
+		t.Fatalf("coalesced attach+close: entries = %+v runs = %+v, want 2 of each with total=2", entries, runs)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
+
+	// Coalesced reopened + closed on the same child without an intermediate pass.
+	dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, secondID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, secondID)
+
+	if err := svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if entries, runs := childDoneEntries(t, fx.parent.ID), childDoneRuns(t, fx.parent.ID); len(entries) != 3 || len(runs) != 3 {
+		t.Fatalf("coalesced reopen+close: entries = %+v runs = %+v, want 3 of each", entries, runs)
+	}
+}
+
+// Coalesced closes in a later stage that still has open sub-issues must not
+// re-fire the earlier stage's boundary, whereas a coalesced attach+close in
+// the earlier stage itself does re-enter that stage's boundary.
+func TestChildDoneCoalescedStageBoundaryRespectsClosedStage(t *testing.T) {
+	ctx := context.Background()
+	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
+	fx := newChildDoneFixture(t, "in_progress")
+	agentID := handlerTestAgentID(t)
+	setIssueAssigneeDirect(t, fx.parent.ID, "agent", agentID)
+	dbfx.Exec(t, `UPDATE issue SET stage = 1 WHERE id = $1`, fx.child.ID)
+	createStagedChild(t, fx.parent.ID, 2, "backlog")
+
+	updateChildStatus(t, fx.child.ID, "done")
+	if got := len(childDoneRuns(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("stage 1 closed: runs = %d, want 1", got)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
+
+	// Stage 2 gets a child that attaches and closes while the first stage 2
+	// child is still parked in backlog: stage 1 must not fire again.
+	s2Extra := dbfx.Issue(t, "stage 2 extra", testutil.Cols{"status": "in_progress", "parent_issue_id": fx.parent.ID, "stage": 2})
+	t.Cleanup(func() { cleanupChildDoneIssue(s2Extra) })
+	dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, s2Extra)
+
+	if err := svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if entries, runs := childDoneEntries(t, fx.parent.ID), childDoneRuns(t, fx.parent.ID); len(entries) != 1 || len(runs) != 1 {
+		t.Fatalf("stage 2 partial coalesced close spuriously refired stage 1: entries = %+v runs = %+v", entries, runs)
+	}
+
+	// Stage 1 gets a new child that attaches and closes in one batch while
+	// stage 2 still waits: stage 1 crossed open -> closed and must fire.
+	s1Extra := dbfx.Issue(t, "stage 1 extra", testutil.Cols{"status": "in_progress", "parent_issue_id": fx.parent.ID, "stage": 1})
+	t.Cleanup(func() { cleanupChildDoneIssue(s1Extra) })
+	dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, s1Extra)
+
+	if err := svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	entries := childDoneEntries(t, fx.parent.ID)
+	runs := childDoneRuns(t, fx.parent.ID)
+	if len(entries) != 2 || len(runs) != 2 || entries[1].Stage == nil || *entries[1].Stage != 1 || entries[1].Total != 2 {
+		t.Fatalf("stage 1 coalesced attach+close: entries = %+v runs = %+v, want stage 1 refire with total=2", entries, runs)
 	}
 }
