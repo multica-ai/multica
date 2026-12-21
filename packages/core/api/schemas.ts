@@ -5358,6 +5358,7 @@ export const IssueWakeupSchema = z.object({
   source_agent_id: z.string().nullish(), source_agent_name: z.string().nullish(),
   // An unknown condition shape from a newer server reads as "no condition".
   condition: WakeupConditionSchema.nullish().catch(null),
+  allow_checkin: z.boolean().optional().catch(undefined),
   max_fires: z.number().int().nullish(), fire_count: z.number().int().nonnegative().optional().catch(undefined),
   paused_reason: z.enum(["max_fires", "loop", "rate"]).nullish().catch(null),
 });

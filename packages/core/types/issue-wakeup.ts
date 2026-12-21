@@ -37,6 +37,8 @@ export interface IssueWakeup {
   source_agent_name?: string | null;
   /** A fact the platform checks itself; null for event and time rules. */
   condition?: WakeupCondition | null;
+  /** Quiet check-in is explicitly allowed for this one-shot rule. */
+  allow_checkin?: boolean;
   /** Repeating rules stop after this many runs. */
   max_fires?: number | null;
   fire_count?: number;
@@ -95,6 +97,7 @@ export interface IssueWakeupInput {
   expires_in_seconds?: number;
   on_timeout?: "wake" | "end";
   condition?: WakeupCondition;
+  allow_checkin?: boolean;
   max_fires?: number;
 }
 

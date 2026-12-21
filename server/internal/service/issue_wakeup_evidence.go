@@ -136,21 +136,25 @@ func canonicalWakeupPayload(raw json.RawMessage) json.RawMessage {
 
 const (
 	wakeupScheduledCheckOfferPrefix = "This is a scheduled check. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
+	wakeupOneShotOfferPrefix        = "This rule allows a quiet check-in. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
 	wakeupRepeatingEventOfferPrefix = "This is a repeating event rule. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
 )
 
 // wakeupNoteHeader opens the [WAKEUP] block. Runs allowed by
-// wakeupAllowsCheckin (scheduled checks and repeating raw-event rules without
-// timeout/condition facts) may end with a check-in instead of a comment when
-// nothing needs a reply; offer the exact command only for those runs.
+// wakeupAllowsCheckin may end with a check-in when nothing needs a reply.
+// Offer the exact command only for those runs.
 func wakeupNoteHeader(w db.IssueWakeup, allowCheckin bool) string {
 	header := "Wakeup " + util.UUIDToString(w.ID) + " triggered. Instruction:\n" + w.Instruction + "\n"
 	if allowCheckin {
 		prefix := wakeupScheduledCheckOfferPrefix
-		if w.Kind == "event" {
+		report := "Post a comment when something needs attention, requires a reply, or the rule's work is done."
+		if wakeupOptedIntoCheckin(w) {
+			prefix = wakeupOneShotOfferPrefix
+			report = "Post a comment when something needs attention or requires a reply."
+		} else if w.Kind == "event" {
 			prefix = wakeupRepeatingEventOfferPrefix
 		}
-		header += prefix + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something needs attention, requires a reply, or the rule's work is done.\n"
+		header += prefix + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. " + report + "\n"
 	}
 	return header + "Trigger facts (read current state before deciding what to do):\n"
 }
@@ -196,7 +200,7 @@ func stripWakeupCheckinOffer(handoffNote string) string {
 		return handoffNote
 	}
 	prefix := handoffNote[:markerIdx]
-	for _, offerPrefix := range []string{wakeupScheduledCheckOfferPrefix, wakeupRepeatingEventOfferPrefix} {
+	for _, offerPrefix := range []string{wakeupScheduledCheckOfferPrefix, wakeupRepeatingEventOfferPrefix, wakeupOneShotOfferPrefix} {
 		idx := strings.LastIndex(prefix, offerPrefix)
 		if idx == -1 {
 			continue

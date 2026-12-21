@@ -127,7 +127,7 @@ it("surfaces a stale enable refusal instead of reporting success", async () => {
   ).rejects.toThrow();
 });
 
-it("preserves actor filters and accepts older responses without them", async () => {
+it("preserves optional wakeup fields and accepts older responses without them", async () => {
   const rule = {
     id: "wake", issue_id: "issue", agent_id: "agent", agent_name: "Emacs",
     instruction: "wait", kind: "event", mode: "once", event_types: ["comment.created"],
@@ -135,7 +135,7 @@ it("preserves actor filters and accepts older responses without them", async () 
     cron_expression: null, timezone: "UTC", next_fire_at: null, enabled: true,
     disabled_at: null, last_task_id: null, last_error: null,
   };
-  for (const fields of [{}, { filter_actor_type: "member", filter_actor_id: "user", filter_actor_name: "Jiayuan" }, { filter_actor_type: "agent", filter_actor_id: null, filter_actor_name: null }]) {
+  for (const fields of [{}, { filter_actor_type: "member", filter_actor_id: "user", filter_actor_name: "Jiayuan" }, { filter_actor_type: "agent", filter_actor_id: null, filter_actor_name: null }, { allow_checkin: true }, { allow_checkin: false }]) {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify([{ ...rule, ...fields }]))));
     await expect(client.listIssueWakeups("issue")).resolves.toEqual([{ ...rule, ...fields }]);
   }
