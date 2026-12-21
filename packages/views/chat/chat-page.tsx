@@ -312,24 +312,16 @@ export function ChatPage() {
       <ChatConversationBody
         conversation={c.conversation}
         enterTransition={activeTransition}
-        centerEmptyComposer={!c.activeSessionId && !isCompact}
         allowBodyFocusRedirect
         inputContextItems={contextItems}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}
-            className={cn(
-              "flex flex-col",
-              !c.activeSessionId && !isCompact
-                ? "shrink-0"
-                : "min-h-0 flex-1 overflow-hidden",
-              emptyEnterClass,
-            )}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
           >
             <EmptyState
               agent={c.activeAgent}
               hasSessions={c.sessions.length > 0}
-              compact={!c.activeSessionId && !isCompact}
               onPickPrompt={c.sendConversationStarter}
             />
           </div>

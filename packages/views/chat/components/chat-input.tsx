@@ -236,8 +236,6 @@ interface ChatInputProps {
   promptHistory?: readonly string[];
   /** Scroll the message list directly on composer PageUp/PageDown when the editor cannot scroll further. */
   onPageScroll?: (direction: "up" | "down") => boolean;
-  /** Vertically centered new-chat presentation (adds balanced breathing room and prevents flex shrink). */
-  centered?: boolean;
 }
 
 const PAGE_CONTEXT_SHORTCUT = {
@@ -286,7 +284,6 @@ export function ChatInput({
   optimisticClear = false,
   promptHistory,
   onPageScroll,
-  centered = false,
 }: ChatInputProps) {
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
@@ -1182,8 +1179,7 @@ export function ChatInput({
         // user resizes or expands the window. The wrapper must be a flex
         // column for the card below to shrink into that cap instead of
         // spilling out of it.
-        "flex max-h-[50%] min-h-0 flex-col pt-0",
-        centered ? "shrink-0 pb-6" : "pb-3",
+        "flex max-h-[50%] min-h-0 flex-col pt-0 pb-3",
         CHAT_GUTTER,
         "relative z-10",
         // Outer wrapper carries the disabled cursor. Inner card sets
