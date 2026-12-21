@@ -196,7 +196,7 @@ export function SettingsPage({
   // --- search ---------------------------------------------------------------
   const [query, setQuery] = useState("");
   const [activeResult, setActiveResult] = useState(0);
-  const index = useSettingsSearchIndex(tabs);
+  const index = useSettingsSearchIndex(tabs, { role });
   const results = useMemo(() => searchSettings(index, query), [index, query]);
   const openResult = (position: number) => {
     const result = results[position];

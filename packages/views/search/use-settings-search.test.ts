@@ -4,8 +4,11 @@ import type { SettingsSearchIndexEntry } from "../settings/components/use-settin
 import type { VisibleSettingsTab } from "../settings/components/use-settings-tabs";
 import {
   MAX_SETTINGS_RESULTS,
+  SETTINGS_DESCRIPTION_GROUP_SCORE,
+  SETTINGS_TITLE_GROUP_SCORE,
   rankSettingsForPalette,
   settingRowValue,
+  settingsGroupScore,
 } from "./use-settings-search";
 
 const DummyIcon = () => null;
@@ -131,5 +134,17 @@ describe("settingRowValue", () => {
     expect(settingRowValue({ tab: "channels", integration: "slack" })).toBe(
       "setting:channels@slack",
     );
+  });
+});
+
+describe("settingsGroupScore", () => {
+  it("keeps title hits below page/command keyword hits (25) and description hits at server-only tier (10)", () => {
+    expect(settingsGroupScore(100)).toBe(SETTINGS_TITLE_GROUP_SCORE);
+    expect(settingsGroupScore(30)).toBe(SETTINGS_TITLE_GROUP_SCORE);
+    expect(SETTINGS_TITLE_GROUP_SCORE).toBeLessThan(20);
+    expect(SETTINGS_TITLE_GROUP_SCORE).toBeGreaterThan(10);
+
+    expect(settingsGroupScore(20)).toBe(SETTINGS_DESCRIPTION_GROUP_SCORE);
+    expect(SETTINGS_DESCRIPTION_GROUP_SCORE).toBe(10);
   });
 });

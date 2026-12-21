@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { descriptionSnippet } from "../settings/components/settings-search";
 import {
   useSettingsSearchIndex,
@@ -17,19 +17,31 @@ import type { Scored } from "./use-object-search";
 
 export const MAX_SETTINGS_RESULTS = 5;
 
-/**
- * Cap the Settings group's cross-group score below every direct title match
- * (substring 40, word-prefix 60, prefix 80, exact 100) so settings never
- * outrank matching pages, commands, issues, docs or projects, while still
- * beating server snippet-only hits (10) and appearing above Hand to agent.
- */
-export const SETTINGS_MAX_GROUP_SCORE = 35;
-
 // Accept exact (100), prefix (80), word-prefix (60), substring (40), and
 // pinyin (30) title hits; skip fuzzy subsequence hits (< 30) so ~90 settings
 // entries do not produce noisy matches on unrelated queries.
 const MIN_TITLE_MATCH_SCORE = 30;
 const DESCRIPTION_MATCH_SCORE = 20;
+
+/**
+ * Cross-group score for the Settings section:
+ * - Title hits score 19: strictly below direct hits (100), title/pinyin hits
+ *   (30-80), page/command/workspace keyword hits (25), and members/views
+ *   collection words (20), while staying above server snippet-only hits (10)
+ *   and Hand to agent.
+ * - Description-only hits score 10: tie with server snippet-only hits (where
+ *   TYPE_ORDER puts issues/projects/docs first), so an incidental match inside
+ *   a setting's help copy (e.g. "123" in "MUL-123") never hijacks Enter from
+ *   workspace search results, while still surfacing above Hand to agent.
+ */
+export const SETTINGS_TITLE_GROUP_SCORE = 19;
+export const SETTINGS_DESCRIPTION_GROUP_SCORE = 10;
+
+export function settingsGroupScore(topHitScore: number): number {
+  return topHitScore >= MIN_TITLE_MATCH_SCORE
+    ? SETTINGS_TITLE_GROUP_SCORE
+    : SETTINGS_DESCRIPTION_GROUP_SCORE;
+}
 
 export interface PaletteSettingHit {
   entry: SettingsSearchIndexEntry;
@@ -133,9 +145,9 @@ export function useSettingsSearch(
   active: boolean,
 ): Scored<PaletteSettingHit>[] {
   const wsId = useWorkspaceId();
-  const guest = useIsGuest(wsId);
-  const { tabs, tabByValue } = useVisibleSettingsTabs({ isGuest: guest });
-  const index = useSettingsSearchIndex(tabs);
+  const { role } = useCurrentMember(wsId);
+  const { tabs, tabByValue } = useVisibleSettingsTabs({ isGuest: role === "guest" });
+  const index = useSettingsSearchIndex(tabs, { role });
 
   return useMemo(() => {
     if (!active || !query) return EMPTY_SETTINGS_HITS;

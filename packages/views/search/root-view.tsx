@@ -32,7 +32,7 @@ import { ActorRow, AgentPresenceText, IssueResultRow, ObjectRow, ProjectResultRo
 import type { IssueTarget } from "./types";
 import type { PaletteView } from "./use-object-search";
 import type { BestMatch, HandToAgentSeed, RootModel } from "./use-root-model";
-import { SETTINGS_MAX_GROUP_SCORE, settingRowValue } from "./use-settings-search";
+import { settingRowValue, settingsGroupScore } from "./use-settings-search";
 
 const EMPTY_UNREAD_SUMMARY: InboxWorkspaceUnread[] = [];
 
@@ -51,8 +51,8 @@ const TYPE_ORDER = [
   "autopilots",
   "chats",
   "skills",
-  "settings",
   "workspaces",
+  "settings",
 ] as const;
 
 interface RankedGroup {
@@ -396,7 +396,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
     groups.push({
       key: "settings",
       type: "settings",
-      score: Math.min(model.settings[0]!.score, SETTINGS_MAX_GROUP_SCORE),
+      score: settingsGroupScore(model.settings[0]!.score),
       node: (
         <PaletteGroup key="settings" heading={settingsLabel}>
           {model.settings.map(({ item: hit }) => {

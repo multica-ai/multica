@@ -13,7 +13,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
+import { isIssueDirectHit, partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
 import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
 import { useComposioAvailable } from "../common/use-composio-available";
 import { useT } from "../i18n";
@@ -117,7 +117,7 @@ export interface RootModel {
 const SERVER_ONLY_SCORE = 10;
 
 export function issueScore(issue: SearchIssueResult, q: string): number {
-  if (issue.identifier.toLowerCase() === q) return 100;
+  if (isIssueDirectHit(issue, q)) return 100;
   return Math.max(scoreText(issue.title, q), SERVER_ONLY_SCORE);
 }
 
