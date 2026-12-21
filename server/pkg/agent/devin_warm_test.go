@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -910,5 +911,226 @@ func TestDevinWarmEvictedSessionWithoutLoadCapabilityStopsBeforePrompt(t *testin
 	got := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(got) != 1 || got[0] != "initialize" {
 		t.Fatalf("requests = %v, want [initialize] only (no session/load, no prompt)", got)
+	}
+}
+
+// Cancelling an active follow-up turn on a parked warm Devin process must
+// target the reused process, transmit session/cancel, report aborted, leave
+// the pool empty, reap the process, and recover cleanly on a third turn via
+// session/load on a freshly spawned process.
+func TestDevinWarmFollowUpCancellationLifecycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	devinWarmExitGraceNanos.Store(50 * time.Millisecond.Nanoseconds())
+	devinWarmTerminateGraceNanos.Store(50 * time.Millisecond.Nanoseconds())
+	t.Cleanup(func() {
+		devinWarmExitGraceNanos.Store(0)
+		devinWarmTerminateGraceNanos.Store(0)
+	})
+
+	cases := []struct {
+		name string
+		mode string // ack | ignore | end_turn
+	}{
+		{name: "cancelled_ack", mode: "ack"},
+		{name: "ignored_cancel", mode: "ignore"},
+		{name: "end_turn_after_cancel", mode: "end_turn"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			spawnLog := filepath.Join(dir, "spawns.log")
+			requestsLog := filepath.Join(dir, "requests.log")
+			fakeDevin := filepath.Join(dir, "devin")
+
+			script := `#!/bin/sh
+printf '%s\n' "$$" >> '` + spawnLog + `'
+loaded=0
+prompts=0
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf 'pid=%s method=initialize\n' "$$" >> '` + requestsLog + `'
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf 'pid=%s method=session/new\n' "$$" >> '` + requestsLog + `'
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-warm-cancel-1"}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      loaded=1
+      printf 'pid=%s method=session/load\n' "$$" >> '` + requestsLog + `'
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-warm-cancel-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      prompts=$((prompts + 1))
+      printf 'pid=%s method=session/prompt\n' "$$" >> '` + requestsLog + `'
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      if [ "$loaded" -eq 1 ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-cancel-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn-3-recovered"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      elif [ "$prompts" -eq 1 ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-cancel-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn-1-ok"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-cancel-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"waiting-for-cancel"}}}}\n'
+        while IFS= read -r cancel_line; do
+          case "$cancel_line" in
+            *'"method":"session/cancel"'*)
+              printf 'pid=%s method=session/cancel\n' "$$" >> '` + requestsLog + `'
+              case "` + tc.mode + `" in
+                ack)
+                  printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$id"
+                  break
+                  ;;
+                end_turn)
+                  printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                  break
+                  ;;
+                ignore)
+                  while sleep 0.2; do :; done
+                  ;;
+              esac
+              ;;
+          esac
+        done
+      fi
+      ;;
+  esac
+done
+`
+			writeTestExecutable(t, fakeDevin, []byte(script))
+
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{
+				IdleTTL: 30 * time.Second,
+				MaxIdle: 4,
+				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			t.Cleanup(func() { pool.Close() })
+
+			newBackend := func(taskID string) Backend {
+				t.Helper()
+				b, err := New("devin", Config{
+					ExecutablePath: fakeDevin,
+					Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+					TaskID:         taskID,
+					BuiltinRuntime: true,
+					WarmPool:       pool,
+					Env: map[string]string{
+						"MULTICA_TOKEN":        "mat_x",
+						"MULTICA_TASK_ID":      taskID,
+						"MULTICA_AGENT_ID":     "agent-1",
+						"MULTICA_WORKSPACE_ID": "ws-1",
+					},
+				})
+				if err != nil {
+					t.Fatalf("New(devin): %v", err)
+				}
+				return b
+			}
+
+			// Turn 1: cold spawn, parks PID1.
+			s1, err := newBackend("task-1").Execute(context.Background(), "turn-1", ExecOptions{
+				Cwd:     dir,
+				Timeout: 10 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("turn 1 Execute: %v", err)
+			}
+			for range s1.Messages {
+			}
+			r1 := <-s1.Result
+			if r1.Status != "completed" || r1.SessionID != "ses-warm-cancel-1" || pool.Len() != 1 {
+				t.Fatalf("turn 1 = %+v, pool.Len=%d", r1, pool.Len())
+			}
+
+			spawns1 := strings.Fields(mustReadFile(t, spawnLog))
+			if len(spawns1) != 1 {
+				t.Fatalf("spawns after turn 1 = %v, want 1", spawns1)
+			}
+			pid1 := spawns1[0]
+
+			// Turn 2: warm hit on PID1, cancel deterministically after streaming begins.
+			ctx2, cancel2 := context.WithCancel(context.Background())
+			defer cancel2()
+			s2, err := newBackend("task-2").Execute(ctx2, "turn-2", ExecOptions{
+				Cwd:             dir,
+				ResumeSessionID: r1.SessionID,
+				Timeout:         15 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("turn 2 Execute: %v", err)
+			}
+			cancelled := false
+			for msg := range s2.Messages {
+				if msg.Type == MessageText && strings.Contains(msg.Content, "waiting-for-cancel") && !cancelled {
+					cancelled = true
+					cancel2()
+				}
+			}
+			if !cancelled {
+				t.Fatal("did not observe streaming text message before turn 2 ended")
+			}
+			r2 := <-s2.Result
+			if r2.Status != "aborted" {
+				t.Fatalf("turn 2 result = %+v, want status=aborted", r2)
+			}
+			if pool.Len() != 0 {
+				t.Fatalf("pool.Len() after aborted turn 2 = %d, want 0", pool.Len())
+			}
+
+			// Verify original process is reaped.
+			reaped := false
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				if exec.Command("kill", "-0", pid1).Run() != nil {
+					reaped = true
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if !reaped {
+				t.Fatalf("original warm process pid=%s remained alive after turn 2 abort", pid1)
+			}
+
+			reqs2 := mustReadFile(t, requestsLog)
+			if !strings.Contains(reqs2, "pid="+pid1+" method=session/cancel") {
+				t.Fatalf("expected session/cancel on reused pid=%s, requests:\n%s", pid1, reqs2)
+			}
+			if gotPrompts := strings.Count(reqs2, "pid="+pid1+" method=session/prompt"); gotPrompts != 2 {
+				t.Fatalf("expected 2 prompts on pid=%s, got %d\n%s", pid1, gotPrompts, reqs2)
+			}
+
+			// Turn 3: fresh process, session/load once, completes with turn 3 output only.
+			s3, err := newBackend("task-3").Execute(context.Background(), "turn-3", ExecOptions{
+				Cwd:             dir,
+				ResumeSessionID: r1.SessionID,
+				Timeout:         10 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("turn 3 Execute: %v", err)
+			}
+			for range s3.Messages {
+			}
+			r3 := <-s3.Result
+			if r3.Status != "completed" || r3.Output != "turn-3-recovered" {
+				t.Fatalf("turn 3 = %+v, want completed with turn-3-recovered only", r3)
+			}
+			spawnsAll := strings.Fields(mustReadFile(t, spawnLog))
+			if len(spawnsAll) != 2 || spawnsAll[0] != pid1 || spawnsAll[1] == pid1 {
+				t.Fatalf("spawns = %v, want [pid1, pid2!=pid1]", spawnsAll)
+			}
+			pid2 := spawnsAll[1]
+			reqsAll := mustReadFile(t, requestsLog)
+			if loads := strings.Count(reqsAll, "method=session/load"); loads != 1 || !strings.Contains(reqsAll, "pid="+pid2+" method=session/load") {
+				t.Fatalf("expected exactly one session/load on pid=%s, requests:\n%s", pid2, reqsAll)
+			}
+		})
 	}
 }
