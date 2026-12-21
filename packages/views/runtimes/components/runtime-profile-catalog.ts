@@ -83,9 +83,10 @@ export function buildRuntimeCatalog(
   return { customs, builtins };
 }
 
-// Default command names for each protocol family, based on the agent CLIs
-// detected on the user's PATH. These are the recommended commands that Multica
-// uses when auto-prefilling the launch command for a new custom runtime profile.
+// Default command names for every selectable runtime type, based on the
+// agent CLIs detected on the user's PATH. These are the recommended commands
+// that Multica uses when auto-prefilling the launch command for a new custom
+// runtime profile.
 export const DEFAULT_COMMAND_NAMES: Record<RuntimeProfileType, string> = {
   claude: "claude",
   codebuddy: "codebuddy",
@@ -117,6 +118,7 @@ export const DEFAULT_COMMAND_NAMES: Record<RuntimeProfileType, string> = {
   devin: "devin",
   zeroclaw: "zeroclaw",
   zcode: "zcode",
+  omp: "omp",
 } as const;
 
 export type DefaultCommandName = (typeof DEFAULT_COMMAND_NAMES)[keyof typeof DEFAULT_COMMAND_NAMES];
