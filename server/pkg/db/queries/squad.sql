@@ -1,6 +1,12 @@
 -- name: CreateSquad :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete), then FOR KEY
+-- SHARE on the leader agent, the lock leader_id's foreign key used to take
+-- (MUL-11575): an agent delete holds it FOR UPDATE and refuses while a squad
+-- names it (CountSquadsLedByAgents), so the two cannot both commit.
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $4 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetSquad :one
@@ -69,9 +75,6 @@ SELECT s.id
    AND a.workspace_id = sqlc.arg(workspace_id)
    AND a.owner_id     = sqlc.arg(user_id);
 
--- name: ListAllSquads :many
-SELECT * FROM squad WHERE workspace_id = $1 ORDER BY created_at ASC;
-
 -- name: UpdateSquad :one
 UPDATE squad SET
     name = COALESCE(sqlc.narg('name'), name),
@@ -90,8 +93,13 @@ WHERE id = $1
 RETURNING *;
 
 -- name: AddSquadMember :one
+-- Takes FOR KEY SHARE on the squad, the lock the squad_id foreign key takes, so
+-- the write stays fenced against workspace teardown once that key is gone (see
+-- LockWorkspaceSquadsForDelete). A squad deleted meanwhile writes no row
+-- (pgx.ErrNoRows).
 INSERT INTO squad_member (squad_id, member_type, member_id, role)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM squad WHERE squad.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: RemoveSquadMember :execrows
@@ -122,20 +130,6 @@ SELECT EXISTS(
     SELECT 1 FROM squad_member
     WHERE squad_id = $1 AND member_type = $2 AND member_id = $3
 ) AS is_member;
-
--- name: CountSquadMembers :one
-SELECT count(*) FROM squad_member WHERE squad_id = $1;
-
--- name: GetSquadByAssignee :one
--- Look up the squad when an issue is assigned to a squad.
-SELECT s.* FROM squad s WHERE s.id = $1 AND s.workspace_id = $2;
-
--- name: ListSquadsByMember :many
--- Find all squads a given entity belongs to in a workspace.
-SELECT s.* FROM squad s
-JOIN squad_member sm ON sm.squad_id = s.id
-WHERE s.workspace_id = $1 AND sm.member_type = $2 AND sm.member_id = $3
-ORDER BY s.created_at ASC;
 
 -- name: TransferSquadAssignees :exec
 -- Transfer all issues assigned to a squad to the squad's leader agent.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
@@ -18,18 +18,24 @@ import { useUpdateProject, useDeleteProject, useSetProjectSubscription, ProjectD
 import { pinListOptions } from "@multica/core/pins";
 import { useCreatePin, useDeletePin } from "@multica/core/pins";
 import { useModalStore } from "@multica/core/modals";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, agentListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useIssuesScope } from "@multica/core/issues/stores";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
-import { getIssueSurfaceViewStore, useIssuesScopeStore } from "@multica/core/issues/stores";
+import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
+import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
+
+const ProjectWorkbench = lazy(() =>
+  import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
+);
 import {
   defaultProjectTab,
   isProjectTab,
@@ -44,7 +50,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -84,6 +90,7 @@ import {
 } from "./project-archive";
 import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 import { OBJECT_PAGE_BODY } from "../../layout/object-page";
+import { ProjectCheckinDialog, ProjectCheckinMenuItem } from "./project-checkin-control";
 
 export const PROJECT_DETAIL_LAYOUT_ID = "multica_project_detail_layout";
 
@@ -102,10 +109,10 @@ export function ProjectDetailSkeleton({
   sidebar?: boolean;
   layoutId?: string;
 } = {}) {
-  const isMobile = useIsMobile();
+  const isMobileViewport = useMobileBreakpoint();
   const { defaultLayout } = useDefaultLayout({ id: layoutId });
   const sidebarOpen =
-    sidebar && !isMobile && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+    sidebar && isMobileViewport !== true && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
   const restoredSidebarPercent =
     typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
       ? defaultLayout.sidebar
@@ -145,8 +152,8 @@ export function ProjectDetailSkeleton({
             <Skeleton className="size-7 rounded-md" />
           </div>
         </PageHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div className={OBJECT_PAGE_BODY}>
             <div className="flex items-center gap-3">
               <Skeleton className="size-12 shrink-0 rounded-xl" />
               <Skeleton className="h-7 w-56" />
@@ -230,6 +237,9 @@ export function ProjectDetailSkeleton({
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
+  const { data: workspaceList = [] } = useQuery(workspaceListOptions());
+  const workbenchEnabled =
+    workspaceList.find((w) => w.id === wsId)?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
@@ -258,10 +268,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       });
     }
   }, [project?.id, project?.title, project?.description, project?.icon, project?.status, recordRecentContext, wsId]);
-  const issueTab = useIssuesScope(`project:${projectId}`);
   const issueScope = useMemo(
-    () => ({ type: "project" as const, projectId, actorKind: issueTab }),
-    [projectId, issueTab],
+    () => ({ type: "project" as const, projectId }),
+    [projectId],
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
@@ -296,8 +305,19 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       },
     );
   };
-  const isMobile = useIsMobile();
+  const isMobileViewport = useMobileBreakpoint();
+  const breakpointReady = isMobileViewport !== undefined;
+  const isMobile = isMobileViewport === true;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  // An Overview title edit that has not been saved yet, lifted here so a
+  // layout switch that remounts the page body keeps it. Once the title is
+  // saved (or changed elsewhere) the project's own title is the source again.
+  const [adoptedId, setAdoptedId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
+  const projectTitle = project?.title;
+  useEffect(() => {
+    setTitleDraft(undefined);
+  }, [projectId, projectTitle]);
 
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
@@ -342,7 +362,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const sidebarOpen = !breakpointReady ? false : isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const [checkinOpen, setCheckinOpen] = useState(false);
   const [workflowSheetOpen, setWorkflowSheetOpen] = useState(false);
   // The flow panel is its own modal sheet; it can't stack over the mobile sidebar sheet.
   const openWorkflowSheet = useCallback(() => {
@@ -357,6 +378,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [isMobile]);
 
   const handleToggleSidebar = useCallback(() => {
+    if (!breakpointReady) return;
     if (isMobile) {
       setMobileSidebarOpen((open) => !open);
       return;
@@ -370,7 +392,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -400,10 +422,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // A breakdown row opens the Issues tab showing just that slice.
   const showFilteredIssues = useCallback(
     (filter: BreakdownFilter) => {
-      // Any slice lands on the All tab: Members or Agents would hide half of
-      // them, and each tab keeps its own filters.
-      useIssuesScopeStore.getState().setScope(`project:${projectId}`, "all");
-      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId, actorKind: "all" }));
+      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId }));
       store.getState().clearFilters();
       if (filter.kind === "assignee") {
         store.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
@@ -482,6 +501,20 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </div>
   );
 
+  const hasProjectChat =
+    Boolean(project.lead_agent_id) && Boolean(project.chat_session_id);
+  const isProjectChatOwner =
+    !project.chat_session_owner_id ||
+    (Boolean(userId) && project.chat_session_owner_id === userId);
+  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+
+  const showWorkbench =
+    workbenchEnabled &&
+    !guest &&
+    breakpointReady &&
+    !isMobile &&
+    canUseProjectChat;
+
   const projectMenu = (
     <>
       {!guest && (
@@ -540,6 +573,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
+          {workbenchEnabled && !showWorkbench && canUseProjectChat && (
+            <ProjectCheckinMenuItem disabled={archived} onOpen={() => setCheckinOpen(true)} />
+          )}
           <DropdownMenuSeparator />
           {archived ? (
             <DropdownMenuItem onClick={() => restore(project)}>
@@ -569,30 +605,143 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
 
   const sidebarToggle = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            size="icon-sm"
-            className={sidebarOpen ? "" : "text-muted-foreground"}
-            aria-label={t(($) => $.detail.sidebar_tooltip)}
-            onClick={handleToggleSidebar}
-          >
-            <PanelRight />
-          </Button>
-        }
-      />
-      <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
-    </Tooltip>
+    <div className="flex items-center gap-1.5">
+      {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
+        <ProjectWorkbenchLeadPicker
+          variant="activate"
+          leadAgentId={project.lead_agent_id}
+          projectTitle={project.title}
+          issueCount={project.issue_count}
+          onSelect={(agentId) => {
+            if (tab === "issues") {
+              saveWorkbenchTab(project.id, "issues");
+              const scopeKey = issueScopeKey({ type: "project", projectId: project.id });
+              const currentViewMode = getIssueSurfaceViewStore(scopeKey).getState().viewMode;
+              // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
+              if (currentViewMode !== "list") {
+                saveWorkbenchExpanded(project.id, true);
+                setAdoptedId(project.id);
+              }
+            }
+            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
+          }}
+        />
+      )}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant={sidebarOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              className={sidebarOpen ? "" : "text-muted-foreground"}
+              aria-label={t(($) => $.detail.sidebar_tooltip)}
+              onClick={handleToggleSidebar}
+            >
+              <PanelRight />
+            </Button>
+          }
+        />
+        <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
+      </Tooltip>
+    </div>
   );
 
   const projectTabs = (
     <ProjectTabs tab={tab} onTabChange={handleTabChange} issueCount={project.issue_count} />
   );
 
-  return (
-    <>
+  const detailContent = (
+    <div ref={rightSidebarShortcutTargetRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      {tab !== "issues" ? (
+        <>
+          <ProjectOverviewHeader
+            project={project}
+            tabs={projectTabs}
+            menu={projectMenu}
+            badge={archived ? <ArchivedProjectTag /> : undefined}
+            trailing={sidebarToggle}
+          />
+          {archived && (
+            <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+              <ArchivedProjectNotice project={project} readOnly={guest} />
+            </div>
+          )}
+          {tab === "overview" ? (
+            <ProjectOverviewBody
+              project={project}
+              onUpdate={handleUpdateField}
+              titleDraft={titleDraft}
+              onTitleDraftChange={setTitleDraft}
+              readOnly={guest}
+            />
+          ) : (
+            <ProjectActivityPage projectId={project.id} />
+          )}
+        </>
+      ) : (
+        <IssueSurface
+          scope={issueScope}
+          modes={["board", "list", "table", "swimlane", "gantt"]}
+          allowCreate={!archived}
+          renderHeader={({ controller }) => (
+            <>
+              <IssueViewHeader
+                controller={controller}
+                base={{ kind: "project", project }}
+                baseBadge={archived ? <ArchivedProjectTag /> : undefined}
+                hideCreate={archived}
+                afterTitle={projectTabs}
+                baseMenu={projectMenu}
+                trailing={sidebarToggle}
+              />
+              {archived && (
+                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
+                  <ArchivedProjectNotice project={project} readOnly={guest} />
+                </div>
+              )}
+            </>
+          )}
+        />
+      )}
+    </div>
+  );
+
+  const mobileSidebar = (
+    <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+      <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
+        {sidebarContent}
+      </SheetContent>
+    </Sheet>
+  );
+
+  // Match IssueDetail: a narrow viewport gets a plain flex container and a
+  // Sheet sidebar. Keeping ResizablePanelGroup mounted (even with the handle
+  // hidden) still intercepts touch scrolling on mobile.
+  // Until the breakpoint is known, skip the desktop group so it cannot flash
+  // or rewrite the saved split at a narrow width. The first render must also
+  // match SSR, so we do not read window here.
+  const projectPage = showWorkbench ? (
+    <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
+      <ProjectWorkbench
+        key={project.id}
+        adopted={adoptedId === project.id}
+        project={project}
+        onUpdate={handleUpdateField}
+        onStatusChange={handleStatusChange}
+        onOpenWorkflow={openWorkflowSheet}
+        menu={projectMenu}
+      />
+    </Suspense>
+  ) : !breakpointReady ? (
+    <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
+      {detailContent}
+    </div>
+  ) : isMobile ? (
+    <div data-mc="object-page" data-type="project" data-testid="project-mobile-page" className="flex min-h-0 min-w-0 flex-1">
+      {detailContent}
+      {mobileSidebar}
+    </div>
+  ) : (
     <ResizablePanelGroup
       data-mc="object-page"
       data-type="project"
@@ -602,82 +751,35 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       onLayoutChanged={onLayoutChanged}
     >
       <ResizablePanel id="content" minSize="50%">
-        <div ref={rightSidebarShortcutTargetRef} className="flex h-full flex-col">
-          {tab !== "issues" ? (
-            <>
-              <ProjectOverviewHeader
-                project={project}
-                tabs={projectTabs}
-                menu={projectMenu}
-                badge={archived ? <ArchivedProjectTag /> : undefined}
-                trailing={sidebarToggle}
-              />
-              {archived && (
-                <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                  <ArchivedProjectNotice project={project} readOnly={guest} />
-                </div>
-              )}
-              {tab === "overview" ? (
-                <ProjectOverviewBody project={project} onUpdate={handleUpdateField} readOnly={guest} />
-              ) : (
-                <ProjectActivityPage projectId={project.id} />
-              )}
-            </>
-          ) : (
-            <IssueSurface
-              scope={issueScope}
-              modes={["board", "list", "table", "swimlane", "gantt"]}
-              allowCreate={!archived}
-              renderHeader={({ controller }) => (
-                <>
-                  <IssueViewHeader
-                    controller={controller}
-                    base={{ kind: "project", project }}
-                    baseBadge={archived ? <ArchivedProjectTag /> : undefined}
-                    hideCreate={archived}
-                    afterTitle={projectTabs}
-                    baseMenu={projectMenu}
-                    trailing={sidebarToggle}
-                  />
-                  {archived && (
-                    <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
-                      <ArchivedProjectNotice project={project} readOnly={guest} />
-                    </div>
-                  )}
-                </>
-              )}
-            />
-          )}
-          </div>
-        </ResizablePanel>
-        {!isMobile && <ResizableHandle />}
-        {!isMobile && (
-        <ResizablePanel
-          id="sidebar"
-          {...rightSidebarPanelMotionProps}
-          data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-          defaultSize={desktopSidebarOpen ? 320 : 0}
-          minSize={260}
-          maxSize={420}
-          collapsible
-          groupResizeBehavior="preserve-pixel-size"
-          panelRef={sidebarRef}
-          onResize={handleDesktopSidebarResize}
-        >
-          <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
-            {sidebarContent}
-          </AnimatedRightSidebar>
-        </ResizablePanel>
-        )}
-        {isMobile && (
-          <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-            <SheetContent side="right" showCloseButton={false} className="w-[320px] overflow-y-auto p-4">
-              {sidebarContent}
-            </SheetContent>
-          </Sheet>
-        )}
-      </ResizablePanelGroup>
+        {detailContent}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel
+        id="sidebar"
+        {...rightSidebarPanelMotionProps}
+        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
+        defaultSize={desktopSidebarOpen ? 320 : 0}
+        minSize={260}
+        maxSize={420}
+        collapsible
+        groupResizeBehavior="preserve-pixel-size"
+        panelRef={sidebarRef}
+        onResize={handleDesktopSidebarResize}
+      >
+        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+          {sidebarContent}
+        </AnimatedRightSidebar>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
 
+  return (
+    <>
+    {projectPage}
+
+      {workbenchEnabled && !showWorkbench && !guest && canUseProjectChat && (
+        <ProjectCheckinDialog project={project} open={checkinOpen} onOpenChange={setCheckinOpen} />
+      )}
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}
 

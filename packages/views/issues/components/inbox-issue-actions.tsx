@@ -20,7 +20,10 @@ import { ISSUE_BAR_HIDE_LABEL, type IssueBarContainer } from "./issue-bar-contai
 
 type IssueBarActionsProps = {
   issue: Issue;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   onMarkDuplicate?: () => void;
   isDuplicate?: boolean;
 };
@@ -120,19 +123,27 @@ export function IssueBarActions({
 }
 
 /**
- * The issue's actions in the Inbox's floating group, the ones that resolve most
- * notifications. Each of them archives the notification, so each is recorded
- * for the settled bar to name.
+ * The issue's actions in the Inbox detail view (inlined below the H1 title
+ * while the right properties sidebar is closed). Each of them can auto-archive
+ * the notification, so each is recorded for the settled header tooltip to name.
  */
-export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActionsProps) {
-  const update = (updates: Partial<UpdateIssueRequest>) => {
+export function InboxIssueActions({
+  issue,
+  onUpdate,
+  container = "inbox-inline",
+  ...props
+}: IssueBarActionsProps & { container?: IssueBarContainer }) {
+  const update = (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => {
     if (updates.status) {
       noteInboxBarAction(issue.id, { type: "status", status: updates.status });
     } else if ("assignee_id" in updates) {
       const assignee = updates.assignee_type && updates.assignee_id ? { type: updates.assignee_type, id: updates.assignee_id } : null;
       noteInboxBarAction(issue.id, { type: "assignee", assignee });
     }
-    onUpdate(updates);
+    onUpdate(updates, options);
   };
 
   return (
@@ -140,8 +151,8 @@ export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActions
       {...props}
       issue={issue}
       onUpdate={update}
-      container="inbox-bar"
-      side="top"
+      container={container}
+      side="bottom"
       onQuickActionRun={(action, ran) => {
         noteInboxBarAction(issue.id, { type: "quick_action", name: action.name });
         void ran.then((posted) => posted || takeInboxBarAction(issue.id));

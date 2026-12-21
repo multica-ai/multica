@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -26,7 +27,7 @@ func setupDirectChatSession(t *testing.T, ctx context.Context, title string) (ag
 	`, testWorkspaceID, agentID, testUserID, title).Scan(&sessionID); err != nil {
 		t.Fatalf("setup: create chat session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, sessionID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID) })
 	return agentID, sessionID, runtimeID, daemonID
 }
 
@@ -220,10 +221,10 @@ func TestDirectChat_ClaimKeepsQueuedTurnsPairedWithReplies(t *testing.T) {
 		t.Fatalf("age B dispatch for reclaim: %v", err)
 	}
 	reclaimed, err := testHandler.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:         parseUUID(runtimeID),
-		ClaimRecoverySecs: 0,
-		PrepareLeaseSecs:  60,
-		RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
+		RuntimeID:          parseUUID(runtimeID),
+		ClaimRecoverySecs:  0,
+		PrepareLeaseSecs:   60,
+		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
 	})
 	if err != nil {
 		t.Fatalf("reclaim B dispatch: %v", err)
@@ -913,8 +914,8 @@ func TestCompleteTask_ChatQuickActionsSupplement(t *testing.T) {
 	if err := json.Unmarshal(rows[0].QuickActions, &actions); err != nil {
 		t.Fatalf("decode quick actions: %v", err)
 	}
-	if len(actions) != 1 || actions[0].Label != "From pass" || !actions[0].Primary {
-		t.Fatalf("supplement must attach the pass's actions, got %+v", actions)
+	if len(actions) != 1 || actions[0].Label != "From pass" || actions[0].Prompt != "From pass" || !actions[0].Primary {
+		t.Fatalf("supplement must attach the pass's actions with prompt mirrored to label, got %+v", actions)
 	}
 
 	// An empty supplement must not clobber existing actions (it only resolves

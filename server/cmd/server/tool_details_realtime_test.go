@@ -15,10 +15,10 @@ type stubAudience struct {
 	private    bool
 }
 
-func (s stubAudience) Audience(context.Context, events.Event) ([]string, bool, error) {
+func (s stubAudience) Audience(context.Context, *outboundEvent) ([]string, bool, error) {
 	return s.recipients, s.private, nil
 }
-func (stubAudience) IssueRefReaders(context.Context, events.Event) (map[string]map[string]bool, error) {
+func (stubAudience) IssueRefReaders(context.Context, *outboundEvent) (map[string]map[string]bool, error) {
 	return nil, nil
 }
 func (stubAudience) Members(context.Context, string) ([]string, error) { return nil, nil }
@@ -219,5 +219,53 @@ func TestRestrictedAgentsProseTakesTheOrdinaryRoute(t *testing.T) {
 	}
 	if msg.Payload.Content != "reading the config" || msg.Payload.DetailsHidden {
 		t.Errorf("reasoning was changed: %+v", msg.Payload)
+	}
+}
+
+func TestRestrictedToolCallOnMemberPrivateEventGoesOnlyToOwner(t *testing.T) {
+	for _, tc := range []struct {
+		owner string
+		full  bool
+	}{{"member", false}, {"admin", true}} {
+		t.Run(tc.owner, func(t *testing.T) {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			registerListeners(bus, fb, stubAudience{})
+
+			e := restrictedToolEvent("")
+			e.MemberPrivateUserID = tc.owner
+			bus.Publish(e)
+
+			if len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 1 {
+				t.Fatalf("member-private tool frame went to workspace=%d members=%d, want only owner",
+					len(fb.workspaceCalls), len(fb.scopeCalls))
+			}
+			frame := memberFrames(fb)[realtime.WorkspaceMemberScopeID(toolDetailsWS, tc.owner)]
+			if tc.full {
+				wantFull(t, "the private doc owner", frame)
+			} else {
+				wantStripped(t, "the private doc owner", frame)
+			}
+		})
+	}
+}
+
+func TestRestrictedToolCallUsesPrivateIssueAudience(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		e := restrictedToolEvent("")
+		payload := e.Payload.(protocol.TaskMessagePayload)
+		payload.IssueID = ppSecretIssue
+		e.Payload = payload
+		e.ToolDetailReaders = map[string]bool{ppMember: true, ppPlain: true}
+		if known {
+			e.IssueProjectKnown, e.IssueProjectID = true, ppPrivate
+		}
+		fb := publishPrivateAudience(e)
+		frames := memberFrames(fb)
+		if len(fb.workspaceCalls) != 0 || len(frames) != 2 {
+			t.Fatalf("known=%v: expected only the two private project members", known)
+		}
+		wantFull(t, ppMember, frames[realtime.WorkspaceMemberScopeID(ppWorkspace, ppMember)])
+		wantStripped(t, ppShared, frames[realtime.WorkspaceMemberScopeID(ppWorkspace, ppShared)])
 	}
 }

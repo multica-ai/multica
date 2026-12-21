@@ -48,7 +48,12 @@
     "change_project_context": "Change project context",
     "remove_project_context": "Remove project context",
     "no_projects": "No projects yet",
-    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade"
+    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade",
+    "steer": "Steer",
+    "queue": "Queue",
+    "queue_send_tooltip": "Queue message",
+    "run_mode_queue_reason_skill": "Messages with an explicit skill run in their own turn.",
+    "run_mode_queue_reason_unsupported": "Steering is unavailable right now. Your message will start after this run."
   },
   "queue": {
     "title_one": "{{count}} queued message",
@@ -62,7 +67,9 @@
     "remove": "Remove queued message",
     "more": "More queue actions",
     "fallback": "Queued message",
-    "action_failed_toast": "Couldn't update the queued message"
+    "action_failed_toast": "Couldn't update the queued message",
+    "finish_draft": "Send or clear the current draft before editing another message.",
+    "edit_waiting": "The queued message will appear here when you send or clear your draft."
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",
@@ -86,6 +93,7 @@
       "environment_prepare_failed": "The machine running the agent couldn't set this run up, so it never started. The error below says what failed there — often disk space, a permission, a folder still in use, or a local config that couldn't be read. It isn't the agent or the model provider.",
       "local_directory_missing": "The local folder linked to this project no longer exists on the machine running the agent, so the run never started. Restore the folder, then try again. To use a different folder, open the project in the desktop app on that machine, remove the old folder from Resources, and add the new one with Add → Local folder... — a browser can't choose folders.",
       "provider_network": "The connection to the model provider dropped before the reply finished. Check your network and try again.",
+      "provider_content_filter": "The model provider's content filter blocked this run. The same request would likely be blocked again, so rephrase it or review the provider's content filter settings.",
       "provider_auth_or_access": "The provider rejected this agent's credentials or access. Check the API key or account — it may have expired or no longer have access.",
       "provider_quota_limit": "The agent's model account has run out of credit. Top it up or switch accounts, then retry.",
       "provider_capacity_or_rate_limit": "The model provider is busy or rate-limiting this account. Please try again in a moment.",
@@ -107,9 +115,7 @@
     "quick_actions_heading": "Follow-up questions",
     "quick_actions_aria": "Suggested follow-ups",
     "quick_actions_regenerate": "Regenerate suggestions",
-    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again.",
-    "quick_actions_edit": "Edit",
-    "quick_actions_send": "Send"
+    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again."
   },
   "session_history": {
     "untitled": "Untitled",
@@ -264,6 +270,11 @@
     "delete": "Delete chat"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} ready",
+    "waiting": "Waiting on {{name}}",
+    "due": "Due {{time}}",
+    "wake": "Wake now",
+    "wake_failed": "Couldn’t wake the agent",
     "panel_title": "Wakeups",
     "panel_empty": "No wakeups in this conversation",
     "panel_ended": "Ended recently",
@@ -308,6 +319,7 @@
       "check": "Periodic check"
     },
     "divider": {
+      "manual": "Back to report · woken manually",
       "condition": "Back to report · it happened",
       "at": "Back to report · reminder",
       "check": "Back to report · check",

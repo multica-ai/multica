@@ -123,13 +123,13 @@ type BatchedHeartbeatScheduler struct {
 // holds with a comfortable buffer (60 + 15 + 30 = 105 < 150). One failed
 // flush retry adds another tick (135 < 150); additional failures keep the ID
 // fleet-bounded in pending until DB writes recover. Lengthening either interval
-// requires bumping RuntimeClaimFreshnessSeconds in lockstep.
+// requires bumping RuntimeHeartbeatStaleSeconds in lockstep.
 const DefaultHeartbeatBatchInterval = 30 * time.Second
 
 // Only a row old enough for the sweeper to demote can be restored from a batch
 // receipt. A freshly-offline row was explicitly deregistered and must remain
 // offline even if an older heartbeat was already pending.
-const heartbeatReceiptRecoveryThreshold = time.Duration(service.RuntimeClaimFreshnessSeconds) * time.Second
+const heartbeatReceiptRecoveryThreshold = time.Duration(service.RuntimeHeartbeatStaleSeconds) * time.Second
 
 func NewBatchedHeartbeatScheduler(queries *db.Queries, tickInterval time.Duration, runtimeGone RuntimeGoneNotifier) *BatchedHeartbeatScheduler {
 	if tickInterval <= 0 {

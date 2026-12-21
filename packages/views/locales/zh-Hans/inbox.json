@@ -40,7 +40,8 @@
     "unarchive": "取消归档",
     "open_in_new_tab": "在新标签页打开",
     "delete": "删除",
-    "unsubscribe_archive": "取消订阅并归档"
+    "unsubscribe_archive": "取消订阅并归档",
+    "mark_done_archive": "标为完成并归档"
   },
   "list": {
     "loading_selection": "正在加载通知...",
@@ -68,6 +69,10 @@
     "original_input": "原始输入",
     "retry_with_context": "保留上下文重试",
     "edit_advanced": "在完整表单中编辑",
+    "quick_create_failed_title": "创建任务失败",
+    "quick_create_failed_body": "智能体这次没把任务建出来，内容没丢，可以重新提交。",
+    "technical_details": "技术详情",
+    "resubmit": "重新提交",
     "autopilot_quota_exceeded_body": "当前周期的 {{limit}} 次自动化执行额度已用完。在 {{resetAt}} 重置、升级套餐或加购之前，后续自动化执行将不会启动。",
     "app_tool_calls_quota_exceeded_body": "本工作区本月的 {{limit}} 次应用调用已用完。在 {{resetAt}} 重置、升级套餐或增加席位之前，智能体无法调用应用工具。",
     "app_tool_calls_quota_action": "管理账单",
@@ -112,12 +117,14 @@
     "autopilot_quota_exceeded": "自动化执行次数已用完",
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
     "app_action_requested": "等待你确认",
+    "agent_question": "等你回答",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
     "app_action_result": "应用操作结果",
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",
-    "blockers_done": "等待的任务已结束"
+    "blockers_done": "等待的任务已结束",
+    "issue_snoozed": "延后提醒"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -131,7 +138,6 @@
     "reacted_to_comment": "用 {{emoji}} 回应了你的评论",
     "commented": "评论了",
     "created_with_agent": "通过智能体创建：{{identifier}}",
-    "failed_with_detail": "失败：{{detail}}",
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
     "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束"
@@ -143,9 +149,9 @@
     "unarchived": "已恢复通知",
     "deleted": "通知已删除",
     "unsubscribed_archived": "已取消订阅并归档",
-    "unsubscribed_archived_subtree": "已取消订阅此任务及其子任务",
-    "unsubscribed_hint": "之后的普通动态不会再进收件箱，@你时仍会通知",
-    "undo": "撤销"
+    "unsubscribed_archived_subtree": "已取消订阅此任务及子任务",
+    "undo": "撤销",
+    "done_archived": "已完成并归档"
   },
   "kept": {
     "archived": "已归档",
@@ -179,7 +185,12 @@
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
-    "undo_unsubscribe_failed": "撤销失败"
+    "undo_unsubscribe_failed": "撤销失败",
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。",
+    "done_archive_failed": "标为完成失败",
+    "undo_done_archive_failed": "撤销失败",
+    "undo_done_conflict": "任务已在别处更新，已刷新为最新状态",
+    "done_archived_partial": "已完成，但归档失败"
   },
   "delete_dialog": {
     "title": "删除通知？",
@@ -206,14 +217,20 @@
     "menu_title": "延后到...",
     "unsnooze": "立即移回收件箱",
     "change_time": "修改时间",
-    "hours_1": "1 小时",
-    "hours_3": "3 小时",
-    "days_1": "1 天",
-    "days_3": "3 天",
-    "weeks_1": "1 周",
-    "pick_time": "选择日期和时间...",
-    "picker_title": "选择日期和时间",
-    "picker_back": "返回",
+    "hours_1": "1 小时后",
+    "hours_3": "3 小时后",
+    "today": "今天上午",
+    "evening": "今天傍晚",
+    "tomorrow": "明天",
+    "next_week": "下周",
+    "next_month": "一个月后",
+    "input_placeholder": "试试 monday、周五下午3点、2天后...",
+    "input_invalid": "未识别该时间，试试 monday、周五下午3点或 2天后。",
+    "pick_time": "自定义...",
+    "picker_title": "将通知延后到",
+    "previous_month_button": "上个月",
+    "next_month_button": "下个月",
+    "apply": "应用",
     "picker_time": "时间",
     "picker_hour": "时",
     "picker_minute": "分",
@@ -229,7 +246,13 @@
     "failed": "延后失败",
     "unsnooze_failed": "恢复失败",
     "view_empty": "没有延后的事项",
-    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。"
+    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。",
+    "cancel": "取消延后",
+    "toast_cancelled": "已取消延后",
+    "input_past": "时间已过，请输入未来的时间。",
+    "input_too_far": "超过一年上限，请选择一年内的时间。",
+    "disambiguate_tomorrow_monday": "明天（下周一）",
+    "disambiguate_following_monday": "下下周一"
   },
   "auto_archive_prompt": {
     "title": "处理完的通知，可以自动归档",
@@ -252,6 +275,7 @@
     "filtered_title": "当前筛选下的通知已处理完",
     "filtered_remaining_other": "收件箱里还有 {{count}} 条其他通知待处理",
     "clear_and_continue": "清除筛选，继续处理",
-    "undo_item": "撤销 {{label}}"
+    "undo_item": "撤销 {{label}}",
+    "just_done_archived": "已完成并归档 {{label}}"
   }
 }

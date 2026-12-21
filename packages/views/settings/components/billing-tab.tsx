@@ -4,11 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUpCircle,
-  Check,
   CheckCircle2,
-  CreditCard,
   ExternalLink,
   Info,
   Loader2,
@@ -19,6 +15,7 @@ import { ApiError, errorCode } from "@multica/core/api";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
+  capturePricingViewed,
   useChangeWorkspacePlan,
   useCreateWorkspaceSubscriptionCheckout,
   useCreateWorkspaceSubscriptionPortal,
@@ -35,21 +32,23 @@ import {
   appCallUsageKeys,
   appCallUsageOptions,
   resolveAppCallRow,
-  formatStorageBytes,
   resolveStorageRow,
   storageUsageKeys,
   storageUsageOptions,
-  storageUsageProgress,
   readUpgradeInvite,
   type HeldInvite,
   workspaceFeatureKeys,
   workspaceSubscriptionPricesOptions,
   workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
+import { resolveWorkspaceTrial } from "@multica/core/billing/trial";
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
+import { invitationListOptions } from "@multica/core/workspace/queries";
 import type {
+  Invitation,
   PurchaseWorkspaceSeatsRequest,
   WorkspacePlanChangePreview,
   WorkspaceSeatPurchasePreview,
@@ -72,9 +71,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
-import { Badge } from "@multica/ui/components/ui/badge";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
-import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   Dialog,
   DialogContent,
@@ -84,17 +82,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTrigger,
-} from "@multica/ui/components/ui/popover";
-import {
-  Progress,
-  ProgressLabel,
-  ProgressValue,
-} from "@multica/ui/components/ui/progress";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useLocale, useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
@@ -102,21 +90,28 @@ import { openExternal } from "../../platform";
 import {
   SETTINGS_ANCHOR_ATTR,
   SettingsCard,
-  SettingsRow,
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
-import { AppCallsLimitRow } from "./app-calls-limit-row";
 import {
   hasActiveWorkspaceSeatCapacity,
   resolveAutopilotUsage,
   resolvePlanChangeTarget,
-  yearlyPriceMonthlyEquivalent,
 } from "./billing-state";
 import { formatStripeMinorAmount } from "./billing-format";
+import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
-import { BillingTrialSection } from "./billing-trial-section";
+import { readStorageUpload, StorageReviewPanel, useStorageReview } from "../../billing/storage-upgrade";
+import { StorageCleanupDialog } from "../../billing/storage-cleanup-dialog";
+import { BillingTrialNotice } from "./billing-trial-section";
+import { BillingPlanCard } from "./billing-plan-card";
+import {
+  BillingComparePlansDialog,
+  BillingIntervalToggle,
+  BillingPlanCards,
+} from "./billing-plan-cards";
+import { BillingUsageSection } from "./billing-usage-section";
 import { settingsHref } from "./settings-navigation";
 
 export { formatStripeMinorAmount } from "./billing-format";
@@ -133,6 +128,19 @@ function latestHeldCheckoutAt(invites: HeldInvite[]): number | null {
   );
 }
 
+/**
+ * Pending member and admin invitations that have not expired: Cloud reserves a
+ * paid seat for each at checkout. Guest invitations never take a seat.
+ */
+export function countPendingSeatInvitations(invitations: Invitation[], now: number): number {
+  return invitations.filter(
+    (inv) =>
+      inv.status === "pending" &&
+      inv.role !== "guest" &&
+      Date.parse(inv.expires_at) > now,
+  ).length;
+}
+
 /** Brings the plan cards into view, as a settings deep link would. */
 function scrollToUpgrade() {
   const target = document.querySelector<HTMLElement>(
@@ -142,7 +150,6 @@ function scrollToUpgrade() {
 }
 const SEAT_PURCHASE_POLL_TIMEOUT_MS = 2 * 60_000;
 const SEAT_PURCHASE_PREVIEW_DEBOUNCE_MS = 800;
-const PAID_PLANS = ["pro", "business"] as const;
 
 type WorkspaceBillingReturnResult =
   | "success"
@@ -188,33 +195,6 @@ function formatDateTime(value: string | null, locale: string): string | null {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
-}
-
-function planBadgeVariant(plan: string): "default" | "secondary" | "outline" {
-  if (plan === "pro" || plan === "business") return "default";
-  if (plan === "free") return "secondary";
-  return "outline";
-}
-
-function statusBadgeVariant(
-  status: string,
-): "default" | "secondary" | "destructive" | "outline" {
-  switch (status) {
-    case "active":
-    case "trialing":
-      return "default";
-    case "past_due":
-    case "incomplete":
-    case "unpaid":
-      return "destructive";
-    case "inactive":
-    case "canceled":
-    case "incomplete_expired":
-    case "paused":
-      return "secondary";
-    default:
-      return "outline";
-  }
 }
 
 /**
@@ -275,6 +255,9 @@ function BillingTabContent() {
     : null;
   const [interval, setInterval] =
     useState<WorkspaceSubscriptionInterval>("month");
+  const [comparePlansOpen, setComparePlansOpen] = useState(false);
+  const [compareInterval, setCompareInterval] =
+    useState<WorkspaceSubscriptionInterval>("month");
   const [checkoutPlan, setCheckoutPlan] =
     useState<WorkspaceSubscriptionPaidPlan>("pro");
   const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
@@ -309,6 +292,8 @@ function BillingTabContent() {
     returnResult === "success",
   );
   const [syncTimedOut, setSyncTimedOut] = useState(false);
+  const pricingViewedRef = useRef<string | null>(null);
+  const billingTriggerSource = navigation.searchParams.get("from")?.trim() || undefined;
   const checkoutIntentRef = useRef<{
     wsId: string;
     plan: WorkspaceSubscriptionPaidPlan;
@@ -391,6 +376,7 @@ function BillingTabContent() {
     seatPreviewCapacityRetryRef.current = null;
     planChangeIntentRef.current = null;
     planChangePreviewKeyRef.current = "";
+    setCheckoutConfirmOpen(false);
     setPlanChangeTarget(null);
     setPlanChangePreview(null);
     setPlanChangeError(null);
@@ -405,6 +391,7 @@ function BillingTabContent() {
     setPortalUnavailable(false);
     setActionError(null);
     setSeatPurchaseMessage(null);
+    setComparePlansOpen(false);
   }, [wsId]);
 
   useEffect(() => {
@@ -471,6 +458,19 @@ function BillingTabContent() {
           : false,
   });
   const refetchSummary = summaryQuery.refetch;
+  const storage = useStorageReview(wsId, refetchSummary, storageUsageQuery.refetch);
+  const consumedUpload = useRef<string | null>(null);
+  useEffect(() => {
+    consumedUpload.current = null;
+  }, [wsId]);
+  // Checkout charges a seat for every pending member or admin invitation
+  // (MUL-10573), so the confirmation has to count them. Only people who can
+  // check out read the list; it is admin-only on the server.
+  const canCheckout = summaryQuery.data?.availableActions.checkout === true;
+  const invitationsQuery = useQuery({
+    ...invitationListOptions(wsId),
+    enabled: canCheckout && wsId.length > 0,
+  });
   useEffect(() => {
     if (awaitingHeldCheckoutAt === null) return;
     // Electron can regain focus from the system browser without a visibility change.
@@ -484,6 +484,19 @@ function BillingTabContent() {
   }, [awaitingHeldCheckoutAt, refetchSummary]);
 
   const entitlements = summaryQuery.data?.entitlement;
+  useEffect(() => {
+    if (!wsId || !summaryQuery.data) return;
+    if (pricingViewedRef.current === wsId) return;
+    pricingViewedRef.current = wsId;
+    capturePricingViewed({
+      surface: "billing_tab",
+      workspaceId: wsId,
+      plan: summaryQuery.data.entitlement.plan,
+      trialState: summaryQuery.data.trial?.state,
+      humanMembers: summaryQuery.data.humanMembers,
+      triggerSource: billingTriggerSource,
+    });
+  }, [billingTriggerSource, summaryQuery.data, wsId]);
   // Absent from an older Cloud; the row is then left out.
   const dashboardHistoryLimit = entitlements?.limits.dashboardHistoryDays;
   const dashboardHistoryDays =
@@ -524,20 +537,24 @@ function BillingTabContent() {
     );
     return () => window.clearTimeout(timeout);
   }, [activeSeatPurchaseRequestId]);
-  const summaryUnavailable =
-    summaryQuery.isError ||
-    (!summaryQuery.isPending && summaryQuery.data == null);
   const quotaUsageQuery = useQuery(autopilotQuotaUsageOptions(wsId));
   const hasSeatCapacity = hasActiveWorkspaceSeatCapacity(summaryQuery.data);
   const canUpgrade = summaryQuery.data?.availableActions.checkout === true;
   const [autopilotAddonOpen, setAutopilotAddonOpen] = useState(false);
+  const [storageCleanupOpen, setStorageCleanupOpen] = useState(false);
+  // Freeing storage deletes files across the workspace, so it is offered to
+  // owners and admins only; the server checks the role again (MUL-11338).
+  const { role: currentRole, isLoading: memberLoading } = useCurrentMember(wsId);
+  const canCleanUpStorage = currentRole === "owner" || currentRole === "admin";
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
-    // Also read for the add-on pack price shown on the Buy button.
+    // Also read for the add-on pack price shown on the Buy button, and lazily
+    // when a paid workspace opens Compare plans.
     enabled:
       wsId.length > 0 &&
       (canUpgrade ||
-        summaryQuery.data?.availableActions.purchaseAutopilotRuns === true),
+        summaryQuery.data?.availableActions.purchaseAutopilotRuns === true ||
+        comparePlansOpen),
   });
   const checkoutMutation = useCreateWorkspaceSubscriptionCheckout(wsId);
   const portalMutation = useCreateWorkspaceSubscriptionPortal(wsId);
@@ -824,13 +841,33 @@ function BillingTabContent() {
     const summary = summaryQuery.data;
     if (upgradeRequest === null || !summary) return;
     const params = new URLSearchParams(navigation.searchParams);
+    const token = params.get("storage_upload");
+    if (token !== null && consumedUpload.current === token) return;
+    params.delete("storage_upload");
     params.delete("upgrade");
     params.delete("held_invite");
     navigation.replace(`${navigation.pathname}?${params.toString()}`);
+    if (token !== null) {
+      consumedUpload.current = token;
+      const item = readStorageUpload(token, wsId, upgradeRequest);
+      if (!item || heldInviteToken) return;
+      if (item.changePlan) {
+        if (resolvePlanChangeTarget(summary) !== item.plan) return;
+        handlePlanChangeOpenChange(true, item.plan);
+      } else {
+        if (!summary.availableActions.checkout) return;
+        setHeldInvite(null);
+        checkoutIntentRef.current = null;
+        openCheckoutConfirm(item.plan);
+      }
+      storage.open(item);
+      return;
+    }
     const held =
       heldInviteToken && workspaceSlug
         ? readUpgradeInvite(workspaceSlug, heldInviteToken)
         : null;
+    storage.open(null);
     if (upgradeRequest === "pro" && summary.availableActions.checkout === true) {
       setHeldInvite(held);
       openCheckoutConfirm("pro");
@@ -839,11 +876,29 @@ function BillingTabContent() {
       handlePlanChangeOpenChange(true, "business");
     } else if (upgradeRequest === "business" && !held && summary.availableActions.checkout === true) {
       openCheckoutConfirm("business");
+    } else if (
+      upgradeRequest === "seats" && !held && summary.entitlement.plan === "business" &&
+      summary.availableActions.purchaseSeats && summary.seatCapacity
+    ) {
+      handleSeatPurchaseOpenChange(true);
     } else if (held) {
       clearUpgradeInvite(workspaceSlug, held.token);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the summary is known
   }, [upgradeRequest, summaryQuery.dataUpdatedAt]);
+
+  // A full workspace's storage toast links here with `?cleanup=storage` to
+  // open the storage cleanup once the caller's role is known; a member just
+  // lands on billing.
+  const cleanupRequest = navigation.searchParams.get("cleanup");
+  useEffect(() => {
+    if (cleanupRequest === null || memberLoading) return;
+    const params = new URLSearchParams(navigation.searchParams);
+    params.delete("cleanup");
+    navigation.replace(`${navigation.pathname}?${params.toString()}`);
+    if (cleanupRequest === "storage" && canCleanUpStorage) setStorageCleanupOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the role is known
+  }, [cleanupRequest, memberLoading]);
 
   const planLabel = (plan: string) => {
     switch (plan) {
@@ -904,6 +959,7 @@ function BillingTabContent() {
   };
 
   const handleCheckout = async () => {
+    if (storage.upload && !(await storage.verify())) return;
     setActionError(null);
     const existing = checkoutIntentRef.current;
     // A retry reuses the key only for the same checkout: same plan, interval
@@ -930,6 +986,8 @@ function BillingTabContent() {
         interval: intent.interval,
         idempotencyKey: intent.key,
         ...(heldInvite ? { additionalSeats: 1 } : {}),
+        ...(storage.review ? { expectedStorageBytes: storage.review.limit } : {}),
+        ...(billingTriggerSource ? { triggerSource: billingTriggerSource } : {}),
       });
       if (!response?.url) {
         setCheckoutConfirmOpen(false);
@@ -962,7 +1020,9 @@ function BillingTabContent() {
       }
       if (error instanceof ApiError && error.status === 409) {
         checkoutIntentRef.current = null;
-        setActionError(t(($) => $.workspace.errors.already_subscribed));
+        setActionError(storage.upload && errorCode(error) === "seat_capacity_changed"
+          ? t(($) => $.storage_limit.unverified)
+          : t(($) => $.workspace.errors.already_subscribed));
         await summaryQuery.refetch();
         return;
       }
@@ -973,6 +1033,7 @@ function BillingTabContent() {
   const handleCheckoutConfirmOpenChange = (open: boolean) => {
     setCheckoutConfirmOpen(open);
     if (open) return;
+    storage.open(null);
     checkoutIntentRef.current = null;
     // Cancelled before any checkout: the held invitation goes with it, so a
     // later upgrade from this page does not buy a seat for it.
@@ -986,6 +1047,7 @@ function BillingTabContent() {
   // held invitation an earlier checkout from this page was opened for.
   const openPlainCheckoutConfirm = (plan: WorkspaceSubscriptionPaidPlan) => {
     setHeldInvite(null);
+    storage.open(null);
     openCheckoutConfirm(plan);
   };
 
@@ -1002,6 +1064,7 @@ function BillingTabContent() {
     target: WorkspaceSubscriptionPaidPlan | null = null,
   ) => {
     if (!open && changePlanMutation.isPending) return;
+    storage.open(null);
     planChangeIntentRef.current = null;
     setPlanChangeError(null);
     setPlanChangeQuoteChanged(false);
@@ -1020,6 +1083,7 @@ function BillingTabContent() {
   const handlePlanChange = async () => {
     const preview = planChangePreview;
     if (!preview) return;
+    if (storage.upload && (storage.review?.seats !== preview.seats || !(await storage.verify()))) return;
     setPlanChangeError(null);
     const existing = planChangeIntentRef.current;
     // A retry of the same quote reuses its key, so an ambiguous failure can
@@ -1306,8 +1370,9 @@ function BillingTabContent() {
           <AlertDescription>
             <p>{t(($) => $.workspace.load_failed.description)}</p>
             <Button
-              className="mt-3 h-11"
+              className="mt-3"
               variant="outline"
+              size="sm"
               onClick={() => void summaryQuery.refetch()}
             >
               <RefreshCw />
@@ -1326,6 +1391,9 @@ function BillingTabContent() {
   const graceUntilValue = summaryQuery.data?.graceUntil ?? null;
   const graceUntil = formatDate(graceUntilValue, locale);
   const actualSeats = summaryQuery.data?.humanMembers ?? entitlements.seats;
+  const pendingSeatInvitations = invitationsQuery.data
+    ? countPendingSeatInvitations(invitationsQuery.data, Date.now())
+    : null;
   const seatCapacity = summaryQuery.data?.seatCapacity ?? null;
   const usedSeats = seatCapacity?.used ?? actualSeats;
   const billedSeats = seatCapacity?.purchased ?? null;
@@ -1345,10 +1413,6 @@ function BillingTabContent() {
     quotaUsageQuery.data,
     quotaUsageQuery.isError,
   );
-  const quotaResetAt =
-    quotaUsage.kind === "metered"
-      ? formatDateTime(quotaUsage.resetAt, locale)
-      : null;
   const numberFormatter = new Intl.NumberFormat(locale);
   const storageRow = resolveStorageRow(
     storageUsageQuery.data,
@@ -1365,13 +1429,6 @@ function BillingTabContent() {
   const canBuyAutopilotAddon =
     summaryQuery.data?.availableActions.purchaseAutopilotRuns === true;
   const autopilotAddonPrice = pricesQuery.data?.autopilotAddon ?? null;
-  const formattedAutopilotAddonPrice = autopilotAddonPrice
-    ? formatStripeMinorAmount(
-        autopilotAddonPrice.unitAmount,
-        autopilotAddonPrice.currency,
-        locale,
-      )
-    : null;
   // Members and pending invitations against the plan's member limit, shown
   // whenever Cloud applies one (observed or enforced).
   const memberLimitData = memberLimitQuery.data;
@@ -1389,58 +1446,14 @@ function BillingTabContent() {
     portalMutation.isPending ||
     purchaseSeatsMutation.isPending ||
     changePlanMutation.isPending;
-  const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
-    const price = pricesQuery.data?.[plan][interval] ?? null;
-    if (!price || price.intervalCount !== 1) return null;
-    if (price.interval === "year") {
-      const monthly = yearlyPriceMonthlyEquivalent(price);
-      if (monthly !== null) {
-        const formatted = formatStripeMinorAmount(
-          monthly,
-          price.currency,
-          locale,
-        );
-        if (formatted !== null) {
-          return t(($) => $.workspace.upgrade.unit_price_year_monthly, {
-            price: formatted,
-          });
-        }
-      }
-      const formatted = formatStripeMinorAmount(
-        price.unitAmount,
-        price.currency,
-        locale,
-      );
-      return formatted === null
-        ? null
-        : t(($) => $.workspace.upgrade.unit_price_year, { price: formatted });
-    }
-    const formatted = formatStripeMinorAmount(
-      price.unitAmount,
-      price.currency,
-      locale,
-    );
-    return formatted === null
-      ? null
-      : t(($) => $.workspace.upgrade.unit_price_month, { price: formatted });
-  };
-  const canRetryPrice =
-    !pricesQuery.isLoading && (pricesQuery.data ?? null) === null;
-  const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
-    pro: [
-      t(($) => $.workspace.upgrade.features.pro_members),
-      t(($) => $.workspace.upgrade.features.pro_autopilots),
-      t(($) => $.workspace.upgrade.features.pro_storage),
-      t(($) => $.workspace.upgrade.features.pro_dashboard),
-    ],
-    business: [
-      t(($) => $.workspace.upgrade.features.business_everything),
-      t(($) => $.workspace.upgrade.features.business_access),
-      t(($) => $.workspace.upgrade.features.business_apps),
-      t(($) => $.workspace.upgrade.features.business_autopilots),
-      t(($) => $.workspace.upgrade.features.business_reports),
-    ],
-  };
+  // Checkout applies the discount exactly when Cloud sends it; the end check
+  // only hides it once a cached price list outlives the window.
+  const launchDiscount =
+    pricesQuery.data?.launchDiscount &&
+    Date.parse(pricesQuery.data.launchDiscount.endsAt) > Date.now()
+      ? pricesQuery.data.launchDiscount
+      : null;
+  const trial = resolveWorkspaceTrial(summaryQuery.data, Date.now());
   const availablePlanChange = resolvePlanChangeTarget(summaryQuery.data);
   const planChangeHold = summaryQuery.data?.planChange ?? null;
   const planChangeIsUpgrade = planChangeTarget === "business";
@@ -1701,779 +1714,189 @@ function BillingTabContent() {
         </Alert>
       ) : null}
 
-      <BillingTrialSection
-        summary={summaryQuery.data}
-        onChoosePlan={canUpgrade ? scrollToUpgrade : undefined}
+      {seatPurchaseMessage ? (
+        <Alert>
+          <CheckCircle2 />
+          <AlertTitle>{t(($) => $.workspace.seats.updated)}</AlertTitle>
+          <AlertDescription>{seatPurchaseMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {membersExceedPurchasedSeats ? (
+        <Alert>
+          <AlertCircle />
+          <AlertTitle>
+            {t(($) => $.workspace.seats.members_over_capacity_title)}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              {t(($) => $.workspace.seats.members_over_capacity_description, {
+                actual: actualSeats,
+                purchased: billedSeats,
+              })}
+            </p>
+            {canAddSeats ? (
+              <Button
+                className="mt-3"
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isMutating}
+                onClick={() => handleSeatPurchaseOpenChange(true)}
+              >
+                <Plus />
+                {t(($) => $.workspace.actions.add_seats)}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {activeSeatPurchase ? (
+        <Alert>
+          {seatPurchasePollingTimedOut ? (
+            <AlertCircle />
+          ) : (
+            <Loader2 className="animate-spin motion-reduce:animate-none" />
+          )}
+          <AlertTitle>
+            {seatPurchasePollingTimedOut
+              ? t(($) => $.workspace.seat_purchase.delayed_title)
+              : t(($) => $.workspace.seat_purchase.pending_title)}
+          </AlertTitle>
+          <AlertDescription>
+            {seatPurchasePollingTimedOut
+              ? activeSeatPurchaseExpiry
+                ? t(
+                    ($) =>
+                      $.workspace.seat_purchase
+                        .delayed_description_with_expiry,
+                    { date: activeSeatPurchaseExpiry },
+                  )
+                : t(($) => $.workspace.seat_purchase.delayed_description)
+              : t(($) => $.workspace.seat_purchase.pending_description, {
+                  count: activeSeatPurchase.targetSeats,
+                })}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <BillingTrialNotice
+        trial={trial}
+        canStartTrial={summaryQuery.data?.availableActions.startTrial === true}
+        canChoosePlan={canUpgrade}
       />
 
-      <SettingsSection title={t(($) => $.workspace.current.title)}>
-        <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.workspace.current.plan)}
-          >
-            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-              <Badge variant={planBadgeVariant(entitlements.plan)}>
-                {planLabel(entitlements.plan)}
-              </Badge>
-              <Badge variant={statusBadgeVariant(entitlements.status)}>
-                {statusLabel(entitlements.status)}
-              </Badge>
-            </div>
-          </SettingsRow>
-          <SettingsRow
-            label={t(($) => $.workspace.current.members)}
-            description={t(($) => $.workspace.current.members_description)}
-          >
-            <span className="tabular-nums">
-              {t(($) => $.workspace.current.member_count, {
-                count: actualSeats,
-              })}
-            </span>
-          </SettingsRow>
-          {summaryQuery.data?.billingInterval ? (
-            <SettingsRow
-              label={t(($) => $.workspace.current.billing_interval)}
-            >
-              <span>
-                {summaryQuery.data.billingInterval === "month"
-                  ? t(($) => $.workspace.upgrade.monthly)
-                  : t(($) => $.workspace.upgrade.yearly)}
-              </span>
-            </SettingsRow>
-          ) : null}
-          {summaryPeriodEnd ? (
-            <SettingsRow
-              label={t(($) => $.workspace.current.period_end)}
-            >
-              <span className="tabular-nums">{summaryPeriodEnd}</span>
-            </SettingsRow>
-          ) : null}
-          {availablePlanChange ? (
-            <SettingsRow
-              label={t(($) => $.workspace.current.change_plan)}
-              description={
-                availablePlanChange === "business"
-                  ? t(($) => $.workspace.current.business_adds)
-                  : undefined
-              }
-            >
-              <Button
-                className="h-11 w-full sm:w-auto"
-                variant={
-                  availablePlanChange === "business" ? "default" : "outline"
-                }
-                disabled={isMutating}
-                onClick={() =>
-                  handlePlanChangeOpenChange(true, availablePlanChange)
-                }
-              >
-                {availablePlanChange === "business" ? (
-                  <ArrowUpCircle />
-                ) : (
-                  <ArrowDown />
-                )}
-                {availablePlanChange === "business"
-                  ? t(($) => $.workspace.actions.upgrade_to, {
-                      plan: planLabel("business"),
-                    })
-                  : t(($) => $.workspace.actions.switch_to, {
-                      plan: planLabel("pro"),
-                    })}
-              </Button>
-            </SettingsRow>
-          ) : null}
-          {planChangeHold ? (
-            <SettingsRow
-              label={t(($) => $.workspace.current.plan_change_hold)}
-              description={
-                planChangeHold.state === "unresolved"
-                  ? t(($) => $.workspace.current.plan_change_unresolved, {
-                      plan: planLabel(planChangeHold.targetPlan),
-                    })
-                  : t(($) => $.workspace.current.plan_change_confirming, {
-                      plan: planLabel(planChangeHold.targetPlan),
-                    })
-              }
-            >
-              {planChangeHold.state === "confirming" &&
-              summaryQuery.data?.availableActions.checkPlanChange === true ? (
-                <Button
-                  className="h-11 w-full sm:w-auto"
-                  variant="outline"
-                  aria-busy={checkPlanChangeMutation.isPending}
-                  disabled={checkPlanChangeMutation.isPending || isMutating}
-                  onClick={() => void handleCheckPlanChange()}
-                >
-                  {checkPlanChangeMutation.isPending ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <RefreshCw />
-                  )}
-                  {t(($) => $.workspace.actions.check_status)}
-                </Button>
-              ) : (
-                <Badge
-                  variant={
-                    planChangeHold.state === "unresolved"
-                      ? "destructive"
-                      : "secondary"
-                  }
-                >
-                  {planChangeHold.state === "unresolved"
-                    ? t(($) => $.workspace.current.plan_change_state_unresolved)
-                    : t(($) => $.workspace.current.plan_change_state_confirming)}
-                </Badge>
-              )}
-            </SettingsRow>
-          ) : null}
-        </SettingsCard>
-      </SettingsSection>
+      <BillingPlanCard
+        plan={entitlements.plan}
+        planDisplayName={planLabel(entitlements.plan)}
+        status={entitlements.status}
+        statusDisplayName={statusLabel(entitlements.status)}
+        trial={trial}
+        billingInterval={summaryQuery.data?.billingInterval ?? null}
+        summaryPeriodEnd={summaryPeriodEnd}
+        cancelAtPeriodEnd={summaryQuery.data?.cancelAtPeriodEnd === true}
+        dashboardHistoryDays={dashboardHistoryDays}
+        actualSeats={actualSeats}
+        memberLimit={memberLimit}
+        hasSeatCapacity={hasSeatCapacity}
+        usedSeats={usedSeats}
+        billedSeats={billedSeats}
+        reservedSeats={reservedSeats}
+        availableSeats={availableSeats}
+        membersExceedPurchasedSeats={membersExceedPurchasedSeats}
+        pendingSeatQuantity={pendingSeatQuantity}
+        canAddSeats={canAddSeats}
+        canUpgrade={canUpgrade}
+        canManagePortal={summaryQuery.data?.availableActions.portal === true}
+        portalUnavailable={portalUnavailable}
+        portalPending={portalMutation.isPending}
+        availablePlanChange={availablePlanChange}
+        planChangeHold={planChangeHold}
+        canCheckPlanChange={
+          summaryQuery.data?.availableActions.checkPlanChange === true
+        }
+        checkPlanChangePending={checkPlanChangeMutation.isPending}
+        isMutating={isMutating}
+        onChoosePlan={canUpgrade ? scrollToUpgrade : undefined}
+        onOpenComparePlans={() => {
+          setCompareInterval(summaryQuery.data?.billingInterval ?? "month");
+          setComparePlansOpen(true);
+        }}
+        onOpenPortal={() => void handlePortal()}
+        onOpenPlanChange={(target) => handlePlanChangeOpenChange(true, target)}
+        onCheckPlanChange={() => void handleCheckPlanChange()}
+        onOpenSeatPurchase={() => handleSeatPurchaseOpenChange(true)}
+        planLabel={planLabel}
+      />
 
       {canUpgrade ? (
         <SettingsSection
           title={t(($) => $.workspace.upgrade.title)}
           anchor={UPGRADE_SECTION_ANCHOR}
-        >
-          <SettingsCard>
-            <div className="space-y-5 p-4 sm:p-5">
-              <div
-                className="inline-flex w-full rounded-lg border border-surface-border p-1 sm:w-auto"
-                role="group"
-                aria-label={t(($) => $.workspace.upgrade.interval_label)}
-              >
-                {(["month", "year"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={interval === value}
-                    className="min-h-11 flex-1 rounded-md px-4 text-body font-medium text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:bg-surface-selected aria-pressed:text-surface-selected-foreground aria-pressed:shadow-sm sm:min-w-32"
-                    onClick={() => {
-                      setInterval(value);
-                      checkoutIntentRef.current = null;
-                    }}
-                  >
-                    {value === "month"
-                      ? t(($) => $.workspace.upgrade.monthly)
-                      : t(($) => $.workspace.upgrade.yearly)}
-                  </button>
-                ))}
-              </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                {PAID_PLANS.map((plan) => {
-                  const recommended = plan === "business";
-                  const unitPrice = planUnitPrice(plan);
-                  return (
-                    <div
-                      key={plan}
-                      className={
-                        recommended
-                          ? "flex flex-col gap-4 rounded-lg border border-foreground p-4"
-                          : "flex flex-col gap-4 rounded-lg border border-surface-border p-4"
-                      }
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-title-sm font-semibold">
-                            {planLabel(plan)}
-                          </h3>
-                          {recommended ? (
-                            <Badge>
-                              {t(($) => $.workspace.upgrade.recommended)}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {pricesQuery.isLoading ? (
-                          <Skeleton
-                            aria-hidden="true"
-                            className="h-5 w-48 max-w-full motion-reduce:animate-none"
-                          />
-                        ) : unitPrice ? (
-                          <p className="text-body font-semibold tabular-nums">
-                            {unitPrice}
-                          </p>
-                        ) : null}
-                      </div>
-                      <ul className="flex-1 space-y-2">
-                        {planFeatures[plan].map((feature) => (
-                          <li
-                            key={feature}
-                            className="flex items-start gap-2 text-body"
-                          >
-                            <Check
-                              aria-hidden="true"
-                              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                            />
-                            <span>{feature}</span>
-                          </li>
-                        ))}
-                      </ul>
-                      <Button
-                        className="h-11 w-full"
-                        variant={recommended ? "default" : "outline"}
-                        disabled={isMutating}
-                        onClick={() => openPlainCheckoutConfirm(plan)}
-                      >
-                        <CreditCard />
-                        {t(($) => $.workspace.actions.upgrade_to, {
-                          plan: planLabel(plan),
-                        })}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="space-y-2">
-                {pricesQuery.isLoading ? (
-                  <span
-                    className="sr-only"
-                    role="status"
-                    aria-label={t(($) => $.workspace.upgrade.price_loading)}
-                  >
-                    {t(($) => $.workspace.upgrade.price_loading)}
-                  </span>
-                ) : null}
-                <p className="max-w-[65ch] text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.workspace.upgrade.price_at_checkout)}
-                </p>
-                {canRetryPrice ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-busy={pricesQuery.isFetching}
-                      disabled={pricesQuery.isFetching}
-                      onClick={() => void pricesQuery.refetch()}
-                    >
-                      {pricesQuery.isFetching ? (
-                        <Loader2 className="animate-spin" />
-                      ) : (
-                        <RefreshCw />
-                      )}
-                      {t(($) => $.workspace.actions.retry)}
-                    </Button>
-                    {pricesQuery.isFetching ? (
-                      <span
-                        className="sr-only"
-                        role="status"
-                        aria-label={t(
-                          ($) => $.workspace.upgrade.price_loading,
-                        )}
-                      >
-                        {t(($) => $.workspace.upgrade.price_loading)}
-                      </span>
-                    ) : null}
-                  </>
-                ) : null}
-              </div>
-            </div>
-          </SettingsCard>
-        </SettingsSection>
-      ) : null}
-
-      {summaryQuery.data?.availableActions.portal === true ? (
-        <SettingsSection
-          title={t(($) => $.workspace.management.title)}
-          description={t(($) => $.workspace.management.description)}
-        >
-          <SettingsCard>
-            <SettingsRow
-              label={t(($) => $.workspace.management.portal)}
-              description={
-                portalUnavailable
-                  ? t(($) => $.workspace.management.portal_unavailable)
-                  : undefined
-              }
-            >
-              {!portalUnavailable ? (
-                <Button
-                  className="h-11 w-full sm:w-auto"
-                  disabled={isMutating}
-                  onClick={() => void handlePortal()}
-                >
-                  {portalMutation.isPending ? (
-                    <Loader2 className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <ExternalLink />
-                  )}
-                  {t(($) => $.workspace.actions.manage)}
-                </Button>
-              ) : null}
-            </SettingsRow>
-          </SettingsCard>
-        </SettingsSection>
-      ) : null}
-
-      <SettingsSection
-        title={t(($) => $.workspace.limits.title)}
-      >
-        <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.workspace.limits.autopilots)}
-            description={
-              quotaUsage.kind === "unlimited"
-                ? undefined
-                : t(($) => $.workspace.limits.metering)
-            }
-          >
-            {quotaUsage.kind === "unlimited" ? (
-              <span className="tabular-nums">
-                {t(($) => $.workspace.limits.unlimited)}
-              </span>
-            ) : quotaUsageQuery.isPending ? (
-              <div
-                className="w-full max-w-72 space-y-2 motion-reduce:[&_[data-slot=skeleton]]:animate-none"
-                role="status"
-                aria-label={t(($) => $.workspace.limits.usage_loading)}
-              >
-                <Skeleton className="h-5 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-              </div>
-            ) : quotaUsage.kind === "metered" ? (
-              <div className="w-full max-w-72 space-y-2">
-                <Progress
-                  value={quotaUsage.progress}
-                  aria-label={t(($) => $.workspace.limits.usage_label)}
-                >
-                  <ProgressLabel>
-                    {quotaUsage.reached
-                      ? t(($) => $.workspace.limits.reached)
-                      : t(($) => $.workspace.limits.current_usage)}
-                  </ProgressLabel>
-                  <ProgressValue>
-                    {() =>
-                      t(($) => $.workspace.limits.usage_total, {
-                        total: numberFormatter.format(quotaUsage.total),
-                        limit: numberFormatter.format(quotaUsage.limit),
-                      })
-                    }
-                  </ProgressValue>
-                </Progress>
-                <p className="text-caption text-muted-foreground tabular-nums">
-                  {t(($) => $.workspace.limits.usage_breakdown, {
-                    used: numberFormatter.format(quotaUsage.used),
-                    reserved: numberFormatter.format(quotaUsage.reserved),
-                  })}
-                </p>
-                {autopilotAddon ? (
-                  <p className="text-caption text-muted-foreground tabular-nums">
-                    {t(($) => $.workspace.limits.addon_included, {
-                      runs: numberFormatter.format(autopilotAddon.purchasedRuns),
-                    })}
-                  </p>
-                ) : null}
-                {quotaResetAt ? (
-                  <p className="text-caption text-muted-foreground tabular-nums">
-                    {t(($) => $.workspace.limits.resets_at, {
-                      date: quotaResetAt,
-                    })}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2 sm:items-end">
-                {entitlements.limits.autopilotRuns.mode === "limited" &&
-                entitlements.limits.autopilotRuns.limit !== null ? (
-                  <span className="tabular-nums">
-                    {t(($) => $.workspace.limits.per_month, {
-                      count: entitlements.limits.autopilotRuns.limit,
-                    })}
-                  </span>
-                ) : null}
-                <span className="text-caption text-muted-foreground">
-                  {t(($) => $.workspace.limits.usage_unavailable)}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t(($) => $.workspace.actions.retry_autopilots)}
-                  aria-busy={quotaUsageQuery.isFetching}
-                  disabled={quotaUsageQuery.isFetching}
-                  onClick={() => void quotaUsageQuery.refetch()}
-                >
-                  {quotaUsageQuery.isFetching ? (
-                    <Loader2 className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <RefreshCw />
-                  )}
-                  {t(($) => $.workspace.actions.retry)}
-                </Button>
-              </div>
-            )}
-          </SettingsRow>
-          {storageRow ? (
-            <SettingsRow
-              label={t(($) => $.workspace.limits.storage)}
-              description={t(($) => $.workspace.limits.storage_description)}
-            >
-              {storageRow.kind === "metered" ? (
-                <div className="w-full max-w-72">
-                  <Progress
-                    value={storageUsageProgress(storageRow.usedBytes, storageRow.limitBytes)}
-                    aria-label={t(($) => $.workspace.limits.storage_label)}
-                  >
-                    <ProgressLabel>
-                      {storageRow.reached
-                        ? t(($) => $.workspace.limits.reached)
-                        : t(($) => $.workspace.limits.current_usage)}
-                    </ProgressLabel>
-                    <ProgressValue>
-                      {() =>
-                        t(($) => $.workspace.limits.usage_total, {
-                          total: formatStorageBytes(storageRow.usedBytes, locale),
-                          limit: formatStorageBytes(storageRow.limitBytes, locale),
-                        })
-                      }
-                    </ProgressValue>
-                  </Progress>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2 sm:items-end">
-                  {storageRow.limitBytes !== null ? (
-                    <span className="tabular-nums">
-                      {formatStorageBytes(storageRow.limitBytes, locale)}
-                    </span>
-                  ) : null}
-                  <span className="text-caption text-muted-foreground">
-                    {t(($) => $.workspace.limits.usage_unavailable)}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={t(($) => $.workspace.actions.retry_storage)}
-                    aria-busy={storageUsageQuery.isFetching}
-                    disabled={storageUsageQuery.isFetching}
-                    onClick={() => void storageUsageQuery.refetch()}
-                  >
-                    {storageUsageQuery.isFetching ? (
-                      <Loader2 className="animate-spin motion-reduce:animate-none" />
-                    ) : (
-                      <RefreshCw />
-                    )}
-                    {t(($) => $.workspace.actions.retry)}
-                  </Button>
-                </div>
-              )}
-            </SettingsRow>
-          ) : null}
-          {appCallRow ? (
-            <AppCallsLimitRow
-              wsId={wsId}
-              row={appCallRow}
-              retrying={appCallUsageQuery.isFetching}
-              onRetry={() => void appCallUsageQuery.refetch()}
+          action={
+            <BillingIntervalToggle
+              interval={interval}
+              onChange={(value) => {
+                setInterval(value);
+                checkoutIntentRef.current = null;
+              }}
+              launchDiscount={launchDiscount}
             />
-          ) : null}
-          {autopilotAddon ? (
-            <SettingsRow
-              label={t(($) => $.workspace.limits.addon)}
-              description={t(($) => $.workspace.limits.addon_description)}
-            >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-                <span className="text-body text-muted-foreground tabular-nums">
-                  {autopilotAddon.purchasedRuns > 0
-                    ? t(($) => $.workspace.limits.addon_purchased, {
-                        runs: numberFormatter.format(autopilotAddon.purchasedRuns),
-                      })
-                    : t(($) => $.workspace.limits.addon_none)}
-                </span>
-                {canBuyAutopilotAddon ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAutopilotAddonOpen(true)}
-                  >
-                    <Plus />
-                    {autopilotAddonPrice && formattedAutopilotAddonPrice
-                      ? t(($) => $.workspace.limits.addon_buy, {
-                          price: formattedAutopilotAddonPrice,
-                          runs: numberFormatter.format(autopilotAddonPrice.runsPerPack),
-                        })
-                      : t(($) => $.workspace.limits.addon_buy_fallback)}
-                  </Button>
-                ) : null}
-              </div>
-            </SettingsRow>
-          ) : null}
-          {dashboardHistoryDays !== null ? (
-            <SettingsRow label={t(($) => $.workspace.limits.dashboard_history)}>
-              <span className="tabular-nums">
-                {t(($) => $.workspace.limits.dashboard_history_days, {
-                  days: dashboardHistoryDays,
-                })}
-              </span>
-            </SettingsRow>
-          ) : null}
-          {memberLimit ? (
-            <SettingsRow label={t(($) => $.workspace.limits.members)}>
-              <div className="flex flex-col gap-1 sm:items-end">
-                <span className="tabular-nums">
-                  {t(($) => $.workspace.limits.usage_total, {
-                    total: numberFormatter.format(memberLimit.used),
-                    limit: numberFormatter.format(memberLimit.limit),
-                  })}
-                </span>
-                {memberLimit.pending > 0 ? (
-                  <span className="text-caption text-muted-foreground tabular-nums">
-                    {t(($) => $.workspace.limits.members_pending, {
-                      pending: numberFormatter.format(memberLimit.pending),
-                    })}
-                  </span>
-                ) : null}
-              </div>
-            </SettingsRow>
-          ) : null}
-        </SettingsCard>
-      </SettingsSection>
-
-      {hasSeatCapacity || summaryUnavailable ? (
-        <SettingsSection
-          title={t(($) => $.workspace.seats.title)}
-          description={t(($) => $.workspace.seats.description)}
+          }
         >
-          {summaryUnavailable ? (
-            <Alert className="mb-3">
-              <AlertCircle />
-              <AlertTitle>
-                {t(($) => $.workspace.seats.summary_unavailable_title)}
-              </AlertTitle>
-              <AlertDescription>
-                <p>
-                  {t(($) => $.workspace.seats.summary_unavailable_description)}
-                </p>
-                <Button
-                  className="mt-3"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-busy={summaryQuery.isFetching}
-                  disabled={summaryQuery.isFetching}
-                  onClick={() => void summaryQuery.refetch()}
-                >
-                  {summaryQuery.isFetching ? (
-                    <Loader2 className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <RefreshCw />
-                  )}
-                  {t(($) => $.workspace.actions.retry)}
-                </Button>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {seatPurchaseMessage ? (
-            <Alert className="mb-3">
-              <CheckCircle2 />
-              <AlertTitle>{t(($) => $.workspace.seats.updated)}</AlertTitle>
-              <AlertDescription>{seatPurchaseMessage}</AlertDescription>
-            </Alert>
-          ) : null}
-          {membersExceedPurchasedSeats ? (
-            <Alert className="mb-3">
-              <AlertCircle />
-              <AlertTitle>
-                {t(($) => $.workspace.seats.members_over_capacity_title)}
-              </AlertTitle>
-              <AlertDescription>
-                <p>
-                  {t(($) => $.workspace.seats.members_over_capacity_description, {
-                    actual: actualSeats,
-                    purchased: billedSeats,
-                  })}
-                </p>
-                {canAddSeats ? (
-                  <Button
-                    className="mt-3"
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isMutating}
-                    onClick={() => handleSeatPurchaseOpenChange(true)}
-                  >
-                    <Plus />
-                    {t(($) => $.workspace.actions.add_seats)}
-                  </Button>
-                ) : null}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {activeSeatPurchase ? (
-            <Alert className="mb-3">
-              {seatPurchasePollingTimedOut ? (
-                <AlertCircle />
-              ) : (
-                <Loader2 className="animate-spin motion-reduce:animate-none" />
-              )}
-              <AlertTitle>
-                {seatPurchasePollingTimedOut
-                  ? t(($) => $.workspace.seat_purchase.delayed_title)
-                  : t(($) => $.workspace.seat_purchase.pending_title)}
-              </AlertTitle>
-              <AlertDescription>
-                {seatPurchasePollingTimedOut
-                  ? activeSeatPurchaseExpiry
-                    ? t(
-                        ($) =>
-                          $.workspace.seat_purchase
-                            .delayed_description_with_expiry,
-                        { date: activeSeatPurchaseExpiry },
-                      )
-                    : t(($) => $.workspace.seat_purchase.delayed_description)
-                  : t(($) => $.workspace.seat_purchase.pending_description, {
-                      count: activeSeatPurchase.targetSeats,
-                    })}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          <SettingsCard>
-            <SettingsRow
-              label={t(($) => $.workspace.seats.human_members)}
-            >
-              <span className="tabular-nums">
-                {t(($) => $.workspace.seats.seat_count, {
-                  count: usedSeats,
-                })}
-              </span>
-            </SettingsRow>
-            <SettingsRow
-              label={t(($) => $.workspace.seats.billed)}
-            >
-              {summaryQuery.isPending ? (
-                <Skeleton
-                  className="h-5 w-20 motion-reduce:animate-none"
-                  aria-label={t(($) => $.workspace.seats.summary_loading)}
-                />
-              ) : summaryUnavailable ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.unavailable)}
-                </span>
-              ) : billedSeats === null ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.not_subscribed)}
-                </span>
-              ) : (
-                <div className="flex flex-col gap-2 sm:items-end">
-                  <span className="tabular-nums">
-                    {t(($) => $.workspace.seats.seat_count, {
-                      count: billedSeats,
-                    })}
-                  </span>
-                  {canAddSeats ? (
-                    <Button
-                      className="h-11 w-full sm:w-auto"
-                      type="button"
-                      disabled={isMutating}
-                      onClick={() => handleSeatPurchaseOpenChange(true)}
-                    >
-                      <Plus />
-                      {t(($) => $.workspace.actions.add_seats)}
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-            </SettingsRow>
-            <SettingsRow
-              label={t(($) => $.workspace.seats.pending_invitations)}
-              description={t(
-                ($) => $.workspace.seats.pending_invitations_description,
-              )}
-            >
-              {summaryQuery.isPending ? (
-                <Skeleton
-                  className="h-5 w-20 motion-reduce:animate-none"
-                  aria-label={t(($) => $.workspace.seats.summary_loading)}
-                />
-              ) : summaryUnavailable ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.unavailable)}
-                </span>
-              ) : (
-                <span className="tabular-nums">
-                  {t(($) => $.workspace.seats.seat_count, {
-                    count: reservedSeats,
-                  })}
-                </span>
-              )}
-            </SettingsRow>
-            <SettingsRow
-              label={
-                <div className="flex items-center gap-1.5">
-                  <span>{t(($) => $.workspace.seats.available)}</span>
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <IconButton
-                          variant="ghost"
-                          size="icon-xs"
-                          label={t(($) => $.workspace.seats.available_help)}
-                        >
-                          <Info className="size-3.5" />
-                        </IconButton>
-                      }
-                    />
-                    <PopoverContent align="start">
-                      <PopoverDescription>
-                        {t(($) => $.workspace.seats.available_description)}
-                      </PopoverDescription>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              }
-            >
-              {summaryQuery.isPending ? (
-                <Skeleton
-                  className="h-5 w-20 motion-reduce:animate-none"
-                  aria-label={t(($) => $.workspace.seats.summary_loading)}
-                />
-              ) : summaryUnavailable || availableSeats === null ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.unavailable)}
-                </span>
-              ) : (
-                <span className="tabular-nums">
-                  {t(($) => $.workspace.seats.seat_count, {
-                    count: availableSeats,
-                  })}
-                </span>
-              )}
-            </SettingsRow>
-            <SettingsRow
-              label={t(($) => $.workspace.seats.pending)}
-              description={t(($) => $.workspace.seats.pending_description)}
-            >
-              {summaryQuery.isPending ? (
-                <Skeleton
-                  className="h-5 w-28 motion-reduce:animate-none"
-                  aria-label={t(($) => $.workspace.seats.summary_loading)}
-                />
-              ) : summaryUnavailable ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.unavailable)}
-                </span>
-              ) : pendingSeatQuantity === null ? (
-                <span className="text-muted-foreground">
-                  {t(($) => $.workspace.seats.none_pending)}
-                </span>
-              ) : summaryPeriodEnd ? (
-                <span className="tabular-nums">
-                  {t(($) => $.workspace.seats.pending_with_date, {
-                    count: pendingSeatQuantity,
-                    date: summaryPeriodEnd,
-                  })}
-                </span>
-              ) : (
-                <span className="tabular-nums">
-                  {t(($) => $.workspace.seats.seat_count, {
-                    count: pendingSeatQuantity,
-                  })}
-                </span>
-              )}
-            </SettingsRow>
-          </SettingsCard>
+          <BillingPlanCards
+            mode="checkout"
+            currentPlan={entitlements.plan}
+            availablePlanChange={availablePlanChange}
+            interval={interval}
+            prices={pricesQuery.data}
+            pricesLoading={pricesQuery.isLoading}
+            pricesFetching={pricesQuery.isFetching}
+            launchDiscount={launchDiscount}
+            isMutating={isMutating}
+            onSelectCheckout={openPlainCheckoutConfirm}
+            onRetryPrices={() => void pricesQuery.refetch()}
+          />
         </SettingsSection>
       ) : null}
+
+      <BillingUsageSection
+        wsId={wsId}
+        quotaUsage={quotaUsage}
+        quotaPending={quotaUsageQuery.isPending}
+        quotaFetching={quotaUsageQuery.isFetching}
+        autopilotLimit={entitlements.limits.autopilotRuns}
+        autopilotAddon={autopilotAddon}
+        canBuyAutopilotAddon={canBuyAutopilotAddon}
+        autopilotAddonPrice={autopilotAddonPrice}
+        storageRow={storageRow}
+        storageFetching={storageUsageQuery.isFetching}
+        appCallRow={appCallRow}
+        appCallFetching={appCallUsageQuery.isFetching}
+        onRetryAutopilots={() => void quotaUsageQuery.refetch()}
+        onRetryStorage={() => void storageUsageQuery.refetch()}
+        onRetryAppCalls={() => void appCallUsageQuery.refetch()}
+        onOpenAutopilotAddon={() => setAutopilotAddonOpen(true)}
+        onOpenStorageCleanup={
+          canCleanUpStorage ? () => setStorageCleanupOpen(true) : undefined
+        }
+      />
+
+      <BillingComparePlansDialog
+        open={comparePlansOpen}
+        onOpenChange={setComparePlansOpen}
+        currentPlan={entitlements.plan}
+        availablePlanChange={availablePlanChange}
+        interval={compareInterval}
+        onIntervalChange={setCompareInterval}
+        prices={pricesQuery.data}
+        pricesLoading={pricesQuery.isLoading}
+        pricesFetching={pricesQuery.isFetching}
+        isMutating={isMutating}
+        onSelectPlanChange={(target) => handlePlanChangeOpenChange(true, target)}
+        onRetryPrices={() => void pricesQuery.refetch()}
+      />
 
       <Dialog
         open={seatPurchaseOpen}
@@ -2498,7 +1921,6 @@ function BillingTabContent() {
               </label>
               <Input
                 id="workspace-additional-seats"
-                className="h-11"
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -2517,66 +1939,92 @@ function BillingTabContent() {
                 {t(($) => $.workspace.seat_purchase.additional_hint)}
               </p>
             </div>
-            {previewSeatPurchaseMutation.isPending ||
-            seatPreviewRefreshing ? (
-              <div
-                className="flex items-center gap-2 text-body text-muted-foreground"
-                role="status"
-              >
-                <Loader2 className="animate-spin motion-reduce:animate-none" />
-                {t(($) => $.workspace.seat_purchase.preview_loading)}
-              </div>
-            ) : null}
-            {seatPurchaseError ? (
-              <Alert variant="destructive">
-                <AlertCircle />
-                <AlertTitle>
-                  {t(($) => $.workspace.seat_purchase.error_title)}
-                </AlertTitle>
-                <AlertDescription>{seatPurchaseError}</AlertDescription>
-              </Alert>
-            ) : null}
-            {seatPreview &&
-            formattedSeatProration !== null &&
-            formattedNextSeatInvoice !== null ? (
-              <div className="space-y-3 rounded-lg border border-surface-border p-4">
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.seats_after)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {t(($) => $.workspace.seats.seat_count, {
-                      count: seatPreview.resultingSeats,
-                    })}
-                  </span>
+            <AnimatedHeight contentClassName="space-y-4">
+              {previewSeatPurchaseMutation.isPending ||
+              seatPreviewRefreshing ? (
+                <div
+                  className="flex items-center gap-2 text-body text-muted-foreground"
+                  role="status"
+                >
+                  <Loader2 className="animate-spin motion-reduce:animate-none" />
+                  {t(($) => $.workspace.seat_purchase.preview_loading)}
                 </div>
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.charge_today)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {formattedSeatProration}
-                  </span>
+              ) : null}
+              {seatPurchaseError ? (
+                <Alert variant="destructive">
+                  <AlertCircle />
+                  <AlertTitle>
+                    {t(($) => $.workspace.seat_purchase.error_title)}
+                  </AlertTitle>
+                  <AlertDescription>{seatPurchaseError}</AlertDescription>
+                </Alert>
+              ) : null}
+              {seatPreview &&
+              formattedSeatProration !== null &&
+              formattedNextSeatInvoice !== null ? (
+                <div className="space-y-3 rounded-lg border border-surface-border p-4">
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.seats_after)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <LocalizedFlowText
+                        text={t(($) => $.workspace.seats.seat_count, {
+                          count: seatPreview.resultingSeats,
+                        }).replace(
+                          String(seatPreview.resultingSeats),
+                          flowToken("count"),
+                        )}
+                        slots={{
+                          count: (
+                            <NumberFlow
+                              value={seatPreview.resultingSeats}
+                              locales={locale}
+                              format={{ maximumFractionDigits: 0 }}
+                            />
+                          ),
+                        }}
+                      />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.charge_today)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <StripeAmountFlow
+                        amount={seatPreview.prorationAmount}
+                        currency={seatPreview.currency}
+                        locale={locale}
+                      />
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {t(($) => $.workspace.seat_purchase.next_invoice)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <StripeAmountFlow
+                        amount={seatPreview.nextInvoiceAmount}
+                        currency={seatPreview.currency}
+                        locale={locale}
+                      />
+                    </span>
+                  </div>
+                  <p className="text-caption leading-5 text-muted-foreground">
+                    {t(($) => $.workspace.seat_purchase.renewal_note)}
+                  </p>
+                  <p className="text-caption leading-5 text-muted-foreground">
+                    {t(($) => $.workspace.seat_purchase.tax_notice)}
+                  </p>
                 </div>
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {t(($) => $.workspace.seat_purchase.next_invoice)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    {formattedNextSeatInvoice}
-                  </span>
-                </div>
-                <p className="text-caption leading-5 text-muted-foreground">
-                  {t(($) => $.workspace.seat_purchase.tax_notice)}
-                </p>
-              </div>
-            ) : null}
+              ) : null}
+            </AnimatedHeight>
           </div>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={purchaseSeatsMutation.isPending}
               onClick={() => handleSeatPurchaseOpenChange(false)}
             >
@@ -2584,7 +2032,6 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !seatPreview ||
                 formattedSeatProration === null ||
@@ -2633,7 +2080,13 @@ function BillingTabContent() {
                 : t(($) => $.workspace.plan_change.downgrade_description)}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <AnimatedHeight contentClassName="space-y-4">
+            {storage.upload && (
+              <StorageReviewPanel
+                review={planChangePreview && storage.review?.seats !== planChangePreview.seats ? null : storage.review}
+                checking={storage.checking}
+              />
+            )}
             {planChangeQuoteChanged ? (
               <Alert>
                 <AlertCircle />
@@ -2688,9 +2141,23 @@ function BillingTabContent() {
                     {t(($) => $.workspace.plan_change.seats)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {t(($) => $.workspace.seats.seat_count, {
-                      count: planChangePreview.seats,
-                    })}
+                    <LocalizedFlowText
+                      text={t(($) => $.workspace.seats.seat_count, {
+                        count: planChangePreview.seats,
+                      }).replace(
+                        String(planChangePreview.seats),
+                        flowToken("count"),
+                      )}
+                      slots={{
+                        count: (
+                          <NumberFlow
+                            value={planChangePreview.seats}
+                            locales={locale}
+                            format={{ maximumFractionDigits: 0 }}
+                          />
+                        ),
+                      }}
+                    />
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 text-body">
@@ -2700,7 +2167,11 @@ function BillingTabContent() {
                       : t(($) => $.workspace.plan_change.charge_today)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {formattedPlanChangeProration}
+                    <StripeAmountFlow
+                      amount={Math.abs(planChangePreview.prorationAmount)}
+                      currency={planChangePreview.currency}
+                      locale={locale}
+                    />
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-4 text-body">
@@ -2708,7 +2179,11 @@ function BillingTabContent() {
                     {t(($) => $.workspace.plan_change.next_invoice)}
                   </span>
                   <span className="font-medium tabular-nums">
-                    {formattedPlanChangeNextInvoice}
+                    <StripeAmountFlow
+                      amount={planChangePreview.nextInvoiceAmount}
+                      currency={planChangePreview.currency}
+                      locale={locale}
+                    />
                   </span>
                 </div>
                 <p className="text-caption leading-5 text-muted-foreground">
@@ -2734,12 +2209,11 @@ function BillingTabContent() {
                 </AlertDescription>
               </Alert>
             ) : null}
-          </div>
+          </AnimatedHeight>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              className="h-11"
               disabled={changePlanMutation.isPending}
               onClick={() => handlePlanChangeOpenChange(false)}
             >
@@ -2747,9 +2221,10 @@ function BillingTabContent() {
             </Button>
             <Button
               type="button"
-              className="h-11"
               disabled={
                 !planChangePreview ||
+                storage.blocked ||
+                (storage.upload !== null && storage.review?.seats !== planChangePreview.seats) ||
                 formattedPlanChangeProration === null ||
                 formattedPlanChangeNextInvoice === null ||
                 previewPlanChangeMutation.isPending ||
@@ -2781,17 +2256,46 @@ function BillingTabContent() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t(($) => $.workspace.confirm.title)}
+              {storage.upload
+                ? t(($) => $.workspace.actions.upgrade_to, { plan: planLabel(checkoutPlan) })
+                : t(($) => $.workspace.confirm.title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.workspace.confirm.description, {
-                plan: planLabel(checkoutPlan),
-                interval:
-                  interval === "month"
-                    ? t(($) => $.workspace.upgrade.monthly)
-                    : t(($) => $.workspace.upgrade.yearly),
-                count: actualSeats,
-              })}
+              {storage.upload ? (
+                <>
+                  {workspace?.name} · {interval === "month" ? t(($) => $.workspace.upgrade.monthly) : t(($) => $.workspace.upgrade.yearly)}
+                  {storage.review && <> · {t(($) => $.workspace.seats.seat_count, { count: storage.review.seats })}</>}
+                  {storage.review?.pending ? (
+                    <span className="mt-2 block">
+                      {t(($) => $.workspace.confirm.pending, { pending: storage.review.pending })}
+                    </span>
+                  ) : null}
+                </>
+              ) : pendingSeatInvitations === null
+                ? t(($) => $.workspace.confirm.description_members, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count: actualSeats,
+                  })
+                : t(($) => $.workspace.confirm.description, {
+                    plan: planLabel(checkoutPlan),
+                    interval:
+                      interval === "month"
+                        ? t(($) => $.workspace.upgrade.monthly)
+                        : t(($) => $.workspace.upgrade.yearly),
+                    count:
+                      actualSeats + pendingSeatInvitations + (heldInvite ? 1 : 0),
+                  })}
+              {!storage.upload && pendingSeatInvitations ? (
+                <span className="mt-2 block">
+                  {t(($) => $.workspace.confirm.pending, {
+                    pending: pendingSeatInvitations,
+                  })}
+                </span>
+              ) : null}
               {heldInvite ? (
                 <span className="mt-2 block">
                   {t(($) => $.workspace.confirm.held_invite, {
@@ -2801,16 +2305,22 @@ function BillingTabContent() {
               ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {storage.upload && (
+            <>
+              <StorageReviewPanel review={storage.review} checking={storage.checking} />
+              {storage.review?.fits && (
+                <p className="text-label leading-relaxed text-muted-foreground">{t(($) => $.storage_limit.checkout_note)}</p>
+              )}
+            </>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel
-              className="h-11"
               disabled={checkoutMutation.isPending}
             >
               {t(($) => $.workspace.actions.cancel)}
             </AlertDialogCancel>
             <AlertDialogAction
-              className="h-11"
-              disabled={checkoutMutation.isPending}
+              disabled={checkoutMutation.isPending || storage.blocked}
               onClick={() => void handleCheckout()}
             >
               {checkoutMutation.isPending ? (
@@ -2828,6 +2338,13 @@ function BillingTabContent() {
           wsId={wsId}
           open={autopilotAddonOpen}
           onOpenChange={setAutopilotAddonOpen}
+        />
+      ) : null}
+      {storageCleanupOpen ? (
+        <StorageCleanupDialog
+          wsId={wsId}
+          open={storageCleanupOpen}
+          onOpenChange={setStorageCleanupOpen}
         />
       ) : null}
     </SettingsTab>

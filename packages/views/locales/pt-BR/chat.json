@@ -48,7 +48,12 @@
     "change_project_context": "Alterar contexto do projeto",
     "remove_project_context": "Remover contexto do projeto",
     "no_projects": "Nenhum projeto ainda",
-    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização"
+    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização",
+    "steer": "Direcionar",
+    "queue": "Na fila",
+    "queue_send_tooltip": "Enfileirar mensagem",
+    "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
+    "run_mode_queue_reason_unsupported": "Não é possível direcionar agora. A mensagem será processada após esta execução."
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
@@ -62,7 +67,9 @@
     "remove": "Remover mensagem na fila",
     "more": "Mais ações da fila",
     "fallback": "Mensagem na fila",
-    "action_failed_toast": "Não foi possível atualizar a mensagem na fila"
+    "action_failed_toast": "Não foi possível atualizar a mensagem na fila",
+    "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
+    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho."
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",
@@ -86,6 +93,7 @@
       "environment_prepare_failed": "A máquina que executa o agente não conseguiu preparar esta execução, então ela não chegou a iniciar. O erro abaixo indica o que falhou — geralmente espaço em disco, permissão, uma pasta ainda em uso ou uma configuração local ilegível. Não é problema do agente nem do provedor do modelo.",
       "local_directory_missing": "A pasta local vinculada a este projeto não existe mais na máquina que executa o agente, então a execução não chegou a iniciar. Restaure a pasta e tente novamente. Para usar outra pasta, abra o projeto no app Desktop nessa máquina, remova a pasta antiga em Recursos e adicione a nova em Adicionar → Pasta local... — o navegador não pode selecionar pastas.",
       "provider_network": "A conexão com o provedor do modelo caiu antes da resposta terminar. Verifique sua rede e tente novamente.",
+      "provider_content_filter": "O filtro de conteúdo do provedor do modelo bloqueou esta execução. A mesma solicitação provavelmente será bloqueada de novo: reformule-a ou revise as configurações de filtro de conteúdo do provedor.",
       "provider_auth_or_access": "O provedor recusou as credenciais ou o acesso deste agente. Verifique a chave de API ou a conta — ela pode ter expirado ou perdido o acesso.",
       "provider_quota_limit": "A conta do modelo deste agente ficou sem crédito. Recarregue ou troque de conta e tente novamente.",
       "provider_capacity_or_rate_limit": "O provedor do modelo está sobrecarregado ou limitando a taxa desta conta. Tente novamente em instantes.",
@@ -107,9 +115,7 @@
     "quick_actions_heading": "Perguntas de acompanhamento",
     "quick_actions_aria": "Perguntas sugeridas",
     "quick_actions_regenerate": "Gerar novas sugestões",
-    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente.",
-    "quick_actions_edit": "Editar",
-    "quick_actions_send": "Enviar"
+    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente."
   },
   "session_history": {
     "untitled": "Sem título",
@@ -264,6 +270,11 @@
     "delete": "Excluir chat"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} prontos",
+    "waiting": "Aguardando {{name}}",
+    "due": "Prazo {{time}}",
+    "wake": "Ativar agora",
+    "wake_failed": "Não foi possível ativar o agente",
     "panel_title": "Retomadas",
     "panel_empty": "Nenhuma retomada nesta conversa",
     "panel_ended": "Encerradas recentemente",
@@ -308,6 +319,7 @@
       "check": "Verificação periódica"
     },
     "divider": {
+      "manual": "Retorno para reportar · ativação manual",
       "condition": "Retorno para reportar · aconteceu",
       "at": "Retorno para reportar · lembrete",
       "check": "Retorno para reportar · verificação",

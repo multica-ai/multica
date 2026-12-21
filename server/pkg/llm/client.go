@@ -37,13 +37,19 @@
 // reflected here.
 //
 //   - Chat auto-titling — server/internal/handler/chat_title.go. Sends the
-//     first user message of a new chat session, verbatim and uncapped.
+//     first user message of a new chat session, cut to its first 1000 and
+//     last 1000 runes when longer than 2000.
 //     Attachments are never included.
 //   - Chat follow-up questions, a.k.a. quick actions —
 //     server/internal/service/chat_quick_actions_generate.go.
 //     Sends the tail of the conversation: up to 6 messages, the reply being
 //     answered capped at 3000 runes (2000 head + 1000 tail) and each older
 //     message at 800.
+//   - Issue auto-titling — server/internal/handler/issue_title.go. Sends the
+//     user's issue description (cut to its first 1000 and last 1000 runes when
+//     longer than 2000) plus an optional read-only source-context excerpt (up
+//     to 800 runes) when creating a sub-issue from a comment with an empty
+//     title. Attachment/signed URLs are stripped before sending.
 //
 // Request shape beyond the prompts is deployment-controlled and lives in
 // Config: MaxRetries (transport budget) and DisableThinking, which appends
@@ -51,7 +57,10 @@
 // gateways that honor it — some GLM/Qwen-style routes spend a thinking pass
 // that dominates the assist calls' latency budget. Standard OpenAI endpoints
 // reject unknown body fields, so the knob is opt-in per deployment and off by
-// default.
+// default. One provider is recognized automatically instead: when BaseURL
+// points at DeepSeek's official API, every request carries
+// `thinking: {"type": "disabled"}`, because DeepSeek models think by default
+// and the field is part of that API (MUL-11335). No other upstream sees it.
 //
 // Both consumers send private chat content, which is why an unconfigured
 // deployment making zero upstream requests is a contract rather than a side
@@ -84,6 +93,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -162,6 +172,9 @@ type Config struct {
 	// per deployment rather than automatic. It never touches reasoning_effort:
 	// GPT-5.6-family models and GPT-6 Luna already get ReasoningEffortNone from
 	// GenerateJSON; this knob targets gateways that ignore that field instead.
+	//
+	// DeepSeek's official API does not need this knob: New turns its thinking
+	// mode off automatically (see isDeepSeekAPI).
 	DisableThinking bool
 	// HTTPClient, when set, replaces the SDK's default transport. Primarily a
 	// test seam.
@@ -275,6 +288,12 @@ func New(cfg Config) *Client {
 		// marshaled, so it survives every GenerateText/GenerateJSON shape.
 		opts = append(opts, option.WithJSONSet("chat_template_kwargs", map[string]any{"enable_thinking": false}))
 	}
+	if isDeepSeekAPI(cfg.BaseURL) {
+		// DeepSeek models think by default (effort high) unless the request
+		// says otherwise, which would put a reasoning pass in front of every
+		// title and follow-up question. Same body-mutation mechanism as above.
+		opts = append(opts, option.WithJSONSet("thinking", map[string]any{"type": "disabled"}))
+	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
 	}
@@ -387,6 +406,9 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 	}
 	if len(completion.Choices) == 0 {
 		return "", errors.New("llm: upstream returned no choices")
+	}
+	if completion.Choices[0].FinishReason == "length" {
+		return "", errors.New("llm: upstream reached the token limit before completing the text")
 	}
 	return completion.Choices[0].Message.Content, nil
 }
@@ -506,6 +528,27 @@ func isUnsupportedParameter(err error, parameter string) bool {
 	}
 	return apiErr.Code == "unsupported_parameter" ||
 		(apiErr.Code == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(apiErr.Message)), "unsupported parameter"))
+}
+
+// deepSeekAPIHost is the host of DeepSeek's official OpenAI-compatible API.
+const deepSeekAPIHost = "api.deepseek.com"
+
+// isDeepSeekAPI reports whether baseURL points at DeepSeek's official API,
+// where `thinking: {"type": "disabled"}` is the documented way to turn the
+// models' default thinking mode off.
+//
+// It matches the host rather than the model name on purpose. The field is
+// DeepSeek API syntax, not an OpenAI one: OpenAI rejects unknown body fields,
+// and other gateways that serve DeepSeek models under a deepseek-* name have
+// their own switch (or reject unknown fields too), so keying on the model
+// name could break a deployment that works today. A gateway in front of
+// DeepSeek keeps its current request shape.
+func isDeepSeekAPI(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), deepSeekAPIHost)
 }
 
 func isGPT56Family(model string) bool {

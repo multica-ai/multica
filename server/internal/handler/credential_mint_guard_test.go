@@ -25,7 +25,7 @@ func TestCredentialMintHandlers_RejectMachineCredentials(t *testing.T) {
 		return n
 	}
 
-	for _, source := range []string{"task_token"} {
+	for _, source := range []string{"task_token", "mcp"} {
 		t.Run(source, func(t *testing.T) {
 			before := countPATs()
 

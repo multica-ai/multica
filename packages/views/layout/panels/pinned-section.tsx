@@ -31,19 +31,29 @@ import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
-import { PANEL_ROW_CLASS, PanelList, PanelSection, isPathWithin, panelRowAnchor, panelRowStateClass } from "../panel-nav";
+import {
+  PANEL_ROW_CLASS,
+  PanelList,
+  PanelSection,
+  PanelStickyCollapse,
+  isPathWithin,
+  panelRowAnchor,
+  panelRowStateClass,
+} from "../panel-nav";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { PinnedSectionSettings, SECTION_SETTINGS_REVEAL_CLASS } from "./sidebar-settings";
 import {
   ISSUE_ROW_LINK_CLASS,
   IssueAgentBadge,
   IssueUnreadDot,
+  IssueWaitingBadge,
   PrivateProjectLock,
   SIDEBAR_SHIMMER_CLASS,
   SidebarIssueStatus,
   issueRowMenuOpenClass,
   unreadIssueHref,
   useIssueAgentState,
+  useIssueWaitingWakeup,
 } from "./sidebar-tree";
 
 // Stable empty default: an inline `= []` on useQuery is a new reference every
@@ -183,16 +193,18 @@ export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string })
         </SortableContext>
       </DndContext>
       {visible.length > limit && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded
-            ? t(($) => $.sidebar.show_fewer_pins)
-            : t(($) => $.sidebar.show_more_pins, { count: visible.length - limit })}
-        </button>
+        <PanelStickyCollapse active={expanded}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? t(($) => $.sidebar.show_fewer_pins)
+              : t(($) => $.sidebar.show_more_pins, { count: visible.length - limit })}
+          </button>
+        </PanelStickyCollapse>
       )}
     </PanelSection>
   );
@@ -275,7 +287,7 @@ function SortablePinItem({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("group/pin relative transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none", isDragging && "opacity-30")}
+      className={cn("group/pin relative transition-opacity duration-150 ease-ui-out motion-reduce:transition-none", isDragging && "opacity-30")}
       {...attributes}
       {...listeners}
     >
@@ -323,7 +335,9 @@ function PinRow({
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
+  const inFlight = Boolean(agents || waitingWakeup);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -353,8 +367,16 @@ function PinRow({
         label={issue.title}
         active={active}
         running={!!agents?.running}
-        unread={!agents && !!unread}
-        trailing={agents ? <IssueAgentBadge agents={agents} /> : unread && <IssueUnreadDot unread={unread} />}
+        unread={!inFlight && !!unread}
+        trailing={
+          agents ? (
+            <IssueAgentBadge agents={agents} />
+          ) : waitingWakeup ? (
+            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+          ) : (
+            unread && <IssueUnreadDot unread={unread} />
+          )
+        }
         issue={issue}
         iconNode={
           <SidebarIssueStatus

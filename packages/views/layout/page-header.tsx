@@ -45,16 +45,6 @@ export const PAGE_GUTTER = "px-[var(--page-padding-x,var(--space-md,1rem))]";
 export const PAGE_RAIL = "mx-auto w-full max-w-[1440px]";
 
 /**
- * The filter/actions row directly under a `PageHeader`: same height and
- * gutter so the two read as one chrome block. Shared for the same reason as
- * `PAGE_GUTTER` — the toolbars drifted when each page spelled its own row.
- */
-export const PAGE_TOOLBAR = cn(
-  "flex h-12 shrink-0 items-center justify-between gap-2",
-  PAGE_GUTTER,
-);
-
-/**
  * The way back to the nav wherever it is not a permanent column: a sheet below
  * the compact breakpoint and, in the app shell, a collapsed space panel.
  *

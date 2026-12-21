@@ -10,8 +10,8 @@ Appearance → Theme options**. Themes never run JavaScript.
 > API. They may change without notice until it is declared stable; check
 > this page when a theme stops looking right after an update.
 
-**Settings → Appearance → Manage** lists the themes installed on the device
-and the community theme store; the built-in themes are in the theme picker. Install a theme from the
+**Settings → Appearance → Theme store** lists the themes installed on the device
+and the official and community themes in the store; Default is always in the theme picker. Install a theme from the
 store there, or with **Import theme**, from a `.zip` of the folder or from the
 folder itself, including a theme `.zip` downloaded from a chat or comment
 attachment. Themes are saved on the device, like every other Appearance
@@ -19,10 +19,10 @@ setting; **Remove** on a theme's card deletes it, and goes back to Default
 when it was in use. **Check for updates** looks for new releases of the
 themes installed from the store.
 
-The built-in themes compile to exactly this format and live in
-`packages/core/appearance/built-in-themes.ts`: Pop shows options and CSS,
-GitHub, Blueprint and Notion show fonts, content styling and anchor CSS.
-Duplicating one turns it into a folder you can edit; see
+Official themes such as Pop, GitHub, Blueprint and Notion are published to the
+theme store in this same format: Pop shows options and CSS, while GitHub,
+Blueprint and Notion show fonts, content styling and anchor CSS.
+Duplicating any active theme turns it into a folder you can edit; see
 [Writing a theme](#writing-a-theme).
 
 ## The folder
@@ -61,7 +61,7 @@ most 1 MB.
 | Field | Rules |
 | --- | --- |
 | `apiVersion` | Must be `1`. |
-| `id` | 1–40 characters of `a-z`, `0-9` and `-`. Built-in ids (`default`, `pop`, `github`, `blueprint`, `notion`) are reserved. Importing a theme with an installed id replaces it. |
+| `id` | 1–40 characters of `a-z`, `0-9` and `-`. The built-in id (`default`) is reserved. Importing a theme with an installed id replaces it. |
 | `name` | Required, at most 40 characters. |
 | `author`, `version`, `description` | Optional, shown when installing. |
 | `options` | Up to 24; see [Options](#options). |
@@ -421,9 +421,9 @@ back on.
 
 ## Writing a theme
 
-Start from a built-in theme: pick it in **Settings → Appearance**, then
+Start from Default or an installed theme: pick it in **Settings → Appearance**, then
 choose **Duplicate “…” as a new theme** from the **Import theme** menu. The
-copy gets its own id (`pop-copy`, `pop-copy-2`, …), a manifest with the
+copy gets its own id (`default-copy`, `default-copy-2`, …), a manifest with the
 theme's options, and a `theme.css` with one declaration per line. Importing
 the copy unchanged looks exactly like the original.
 
@@ -439,7 +439,7 @@ Duplicating on Desktop writes the copy straight into this folder and
 opens it. A symlinked folder works too, so a theme can live in its own git
 repository. If a file stops passing its checks, the last version that did
 stays in use and the Appearance page lists the problem. To remove a theme
-from the folder, delete its folder. The folder wins over an imported theme
+from the folder, move its directory or `.zip` elsewhere. The folder wins over an imported theme
 with the same id whenever it is read: on a change and at every start.
 
 ### On the web
@@ -526,6 +526,13 @@ chips:
   `--display-chip-pressed-background` and `--display-chip-pressed-color` to
   colour them apart from input borders.
 
+Popover lists (property pickers, search, editor suggestions) highlight the
+selected and hovered row with `--accent` on `--popover`. When the two are
+closer than 1.05:1, the check warns with
+`Popover highlight, dark mode: …`: the selected row would look like every
+other row. The built-in Default theme keeps `--accent` one step off `--popover`,
+with `--surface-hover` set to the same value.
+
 Rules on a slot are applied by specificity, then order, as the browser
 does. A variable set on `<html>` reaches the slot with the value it has
 there: `--display-chip-pressed-color: var(--foreground)` on `.theme-light`
@@ -567,11 +574,14 @@ sanitizer as an imported theme.
 
 Each store card shows how many times the theme was downloaded from the
 Multica server it lists on: every install and every update counts once.
-Themes not yet installed are listed most downloaded first. A self-hosted
-server counts its own downloads.
+The store sorts installed and available themes together by download count.
+A self-hosted server counts its own downloads.
 
 A self-hosted server reads the official registry by default.
-`MULTICA_THEME_REGISTRY_URL` points it at another registry's `index.json`.
+Set `MULTICA_THEME_REGISTRY_URL` to the absolute HTTP or HTTPS URL of another
+registry's `index.json` to override it. If the URL is malformed, the server
+starts with the store disabled and logs `theme store: turned off`. Correct
+or clear the variable and restart the server with the new configuration.
 
 ## Variable reference
 
@@ -584,15 +594,15 @@ and dark differ, both defaults are given.
 
 | Variable | Default (light / dark) | Use |
 | --- | --- | --- |
-| `--app-shell` | `oklch(0.964435 0.001327 286.375)` / `oklch(0.155 0.005 285.823)` | The frame around the page: rail, bottom bar, desktop toolbar and tab bar. |
-| `--page-canvas` | `oklch(0.988087 0 0)` / `oklch(0.18 0.005 285.823)` | The page that lists, boards and conversations sit on. |
-| `--surface` | `oklch(1 0 0)` / `oklch(0.21 0.006 285.885)` | Bounded content groups: cards, board cards, panels. |
+| `--app-shell` | `oklch(0.964435 0.001327 286.375)` / `oklch(0.148 0.005 285.823)` | The frame around the page: rail, bottom bar, desktop toolbar and tab bar. |
+| `--page-canvas` | `oklch(0.988087 0 0)` / `oklch(0.175 0.005 285.823)` | The page that lists, boards and conversations sit on. |
+| `--surface` | `oklch(1 0 0)` / `oklch(0.205 0.006 285.885)` | Bounded content groups: cards, board cards, panels. |
 | `--surface-foreground` | `oklch(0.141 0.005 285.823)` / `oklch(0.985 0 0)` | Text on a surface. |
-| `--surface-raised` | `oklch(1 0 0)` / `oklch(0.235 0.007 285.885)` | Menus, popovers and dialogs. |
-| `--surface-hover` | `oklch(0.967 0.001 286.375)` / `oklch(0.274 0.006 286.033)` | Row and card hover. |
-| `--surface-selected` | `oklch(0.95 0.002 286.375)` / `oklch(0.3 0.006 286.033)` | Selected rows and the active nav item. |
+| `--surface-raised` | `oklch(1 0 0)` / `oklch(0.248 0.007 285.885)` | Menus, popovers and dialogs. |
+| `--surface-hover` | `oklch(0.967 0.001 286.375)` / `oklch(0.286 0.006 286.033)` | Row and card hover. |
+| `--surface-selected` | `oklch(0.95 0.002 286.375)` / `oklch(0.308 0.006 286.033)` | Selected rows and the active nav item. |
 | `--surface-selected-foreground` | `oklch(0.141 0.005 285.823)` / `oklch(0.985 0 0)` | Text on a selected row. |
-| `--surface-border` | `oklch(0.92 0.004 286.32)` / `oklch(1 0 0 / 10%)` | Hairline around surfaces and the page. |
+| `--surface-border` | `oklch(0.92 0.004 286.32)` / `oklch(1 0 0 / 9%)` | Hairline around surfaces and the page. |
 | `--background` | `var(--page-canvas)` | Shadcn alias; follows `page-canvas` unless set. |
 | `--foreground` | `oklch(0.141 0.005 285.823)` / `oklch(0.985 0 0)` | Body text. |
 | `--card` | `var(--surface)` | Shadcn alias; follows `surface` unless set. |
@@ -601,21 +611,21 @@ and dark differ, both defaults are given.
 | `--popover-foreground` | `oklch(0.141 0.005 285.823)` / `oklch(0.985 0 0)` | Text in menus and popovers. |
 | `--primary` | `oklch(0.21 0.006 285.885)` / `oklch(0.92 0.004 286.32)` | Primary buttons and strong marks; also used as text. Fills switches that are on unless `switch-checked-background` is set. |
 | `--primary-foreground` | `oklch(0.985 0 0)` / `oklch(0.21 0.006 285.885)` | Text on primary. |
-| `--secondary` | `oklch(0.967 0.001 286.375)` / `oklch(0.274 0.006 286.033)` | Secondary buttons. |
+| `--secondary` | `oklch(0.967 0.001 286.375)` / `oklch(0.286 0.006 286.033)` | Secondary buttons. |
 | `--secondary-foreground` | `oklch(0.21 0.006 285.885)` / `oklch(0.985 0 0)` | Text on secondary. |
-| `--muted` | `oklch(0.967 0.001 286.375)` / `oklch(0.274 0.006 286.033)` | Quiet fills: group headers, code blocks, skeletons. |
+| `--muted` | `oklch(0.967 0.001 286.375)` / `oklch(0.286 0.006 286.033)` | Quiet fills: group headers, code blocks, skeletons. |
 | `--muted-foreground` | `oklch(0.505 0.016 285.938)` / `oklch(0.705 0.015 286.067)` | Secondary text. Must clear 4.5:1 on every surface. |
 | `--faint-foreground` | `oklch(0.606 0.016 285.938)` / `oklch(0.60 0.015 286.067)` | Marks that are not text: chevrons, separators, empty-state icons. |
-| `--accent` | `oklch(0.967 0.001 286.375)` / `oklch(0.274 0.006 286.033)` | Hover fill in menus and lists. |
+| `--accent` | `oklch(0.967 0.001 286.375)` / `oklch(0.286 0.006 286.033)` | Hover fill in menus and lists. |
 | `--accent-foreground` | `oklch(0.21 0.006 285.885)` / `oklch(0.985 0 0)` | Text on accent. |
 | `--border` | `oklch(0.945 0.003 286.32)` / `oklch(1 0 0 / 6%)` | Dividers and table borders. |
 | `--input` | `oklch(0.92 0.004 286.32)` / `oklch(1 0 0 / 15%)` | Input borders. Also fills pressed display chips and switches that are off, unless `display-chip-pressed-background` and `switch-unchecked-background` are set. |
 | `--ring` | `oklch(0.705 0.015 286.067)` / `oklch(0.552 0.016 285.938)` | Focus ring. |
-| `--sidebar` | `oklch(0.964435 0.001327 286.375)` / `oklch(0.21 0.006 285.885)` | Sidebar background (shadcn sidebar). |
+| `--sidebar` | `oklch(0.964435 0.001327 286.375)` / `oklch(0.205 0.006 285.885)` | Sidebar background (shadcn sidebar). |
 | `--sidebar-foreground` | `oklch(0.141 0.005 285.823)` / `oklch(0.985 0 0)` | Sidebar text. |
 | `--sidebar-primary` | `oklch(0.21 0.006 285.885)` / `oklch(0.488 0.243 264.376)` | Sidebar primary marks. |
 | `--sidebar-primary-foreground` | `oklch(0.985 0 0)` | Text on sidebar primary. |
-| `--sidebar-accent` | `oklch(0.935 0.003 286.375)` / `oklch(0.274 0.006 286.033)` | Rail hover and active fill. |
+| `--sidebar-accent` | `oklch(0.935 0.003 286.375)` / `oklch(0.286 0.006 286.033)` | Rail hover and active fill. |
 | `--sidebar-accent-foreground` | `oklch(0.21 0.006 285.885)` / `oklch(0.985 0 0)` | Text on sidebar accent. |
 | `--sidebar-border` | `oklch(0.92 0.004 286.32)` / `oklch(1 0 0 / 10%)` | Sidebar borders. |
 | `--sidebar-ring` | `oklch(0.705 0.015 286.067)` / `oklch(0.552 0.016 285.938)` | Sidebar focus ring. |
@@ -637,8 +647,8 @@ and dark differ, both defaults are given.
 | `--find-match-active` | `oklch(0.82 0.17 62)` / `oklch(0.76 0.18 60)` | The current find match. |
 | `--find-match-foreground` | `oklch(0.22 0.03 92)` / `oklch(0.18 0.02 92)` | Text on a find match. |
 | `--scrollbar-track` | `transparent` | Scrollbar track. |
-| `--scrollbar-thumb` | `oklch(0 0 0 / 10%)` / `oklch(1 0 0 / 8%)` | Scrollbar thumb. |
-| `--scrollbar-thumb-hover` | `oklch(0 0 0 / 18%)` / `oklch(1 0 0 / 18%)` | Scrollbar thumb on hover. |
+| `--scrollbar-thumb` | `oklch(0 0 0 / 16%)` / `oklch(1 0 0 / 17%)` | Scrollbar thumb. |
+| `--scrollbar-thumb-hover` | `oklch(0 0 0 / 34%)` / `oklch(1 0 0 / 35%)` | Scrollbar thumb on hover. |
 
 ### Status and priority
 
@@ -681,9 +691,9 @@ and dark differ, both defaults are given.
 | Variable | Default (light / dark) | Use |
 | --- | --- | --- |
 | `--radius` | `0.5rem` | Base corner radius. Every `rounded-*` step and component radius below derives from it. |
-| `--surface-shadow` | `0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03)` / `0 1px 2px rgb(0 0 0 / 0.2), 0 1px 1px rgb(0 0 0 / 0.16)` | Resting shadow of cards and the page. |
-| `--floating-shadow` | `0 16px 40px rgb(15 23 42 / 0.14), 0 3px 10px rgb(15 23 42 / 0.08)` / `0 20px 48px rgb(0 0 0 / 0.46), 0 4px 12px rgb(0 0 0 / 0.28)` | Dialogs and sheets. |
-| `--menu-shadow` | `0 8px 24px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.05)` / `0 10px 28px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.18)` | Menus, selects and popovers. |
+| `--surface-shadow` | `0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03)` / `0 1px 2px rgb(0 0 0 / 0.26)` | Resting shadow of cards and the page. |
+| `--floating-shadow` | `0 20px 50px -12px rgb(15 23 42 / 0.14), 0 4px 14px -2px rgb(15 23 42 / 0.06)` / `inset 0 1px 0 0 oklch(1 0 0 / 8%), 0 28px 64px -10px rgb(0 0 0 / 0.72), 0 8px 22px -4px rgb(0 0 0 / 0.44)` | Dialogs and sheets. |
+| `--menu-shadow` | `0 8px 24px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.05)` / `0 12px 32px -4px rgb(0 0 0 / 0.54), 0 4px 10px -2px rgb(0 0 0 / 0.32)` | Menus, selects and popovers. |
 | `--tooltip` | `oklch(0.21 0.006 285.885)` / `oklch(0.3 0.006 286.033)` | Tooltip fill (dark in both modes). |
 | `--tooltip-foreground` | `var(--foreground)` | Tooltip text. Unset, it is the app's dark-mode `--foreground` in both modes, whatever the theme sets on `.theme-dark`. |
 | `--tooltip-shadow` | `0 4px 12px rgb(15 23 42 / 0.16), 0 1px 3px rgb(15 23 42 / 0.12)` / `0 0 0 1px oklch(1 0 0 / 10%), 0 8px 24px rgb(0 0 0 / 0.4)` | Tooltip shadow. |
@@ -802,8 +812,16 @@ and dark differ, both defaults are given.
 | `--space-xl` | `2rem` | Spacing step: an object page's top padding, the issue page's padding. |
 | `--page-padding-x` | `var(--space-md, 1rem)` | Side padding of page headers, the toolbars under them and full-width lists. |
 | `--sidebar-panel-width` | `280px` | Starting width of the navigation panel, kept between 200px and 320px. Once the person drags its edge, their width wins. |
-| `--content-max-width` | `clamp(56rem, 70cqi, 70rem)` | Widest the reading column gets on an issue page and in chat. |
+| `--content-max-width` | `clamp(56rem, 70cqi, 70rem)` | Widest the reading column gets on an issue page, document, and in chat. |
 | `--object-page-max-width` | `760px` | Widest the body of a project, agent, squad, runtime or other object page gets. |
+| `--reading-gutter-compact` | `2.25rem` on issues (`@xl`), `2rem` on docs (`@xl`) and chat (`@2xl`), `var(--space-lg, 1.5rem)` on narrow docs and object pages | Side padding of reading columns on narrow/split panes (issue, document, chat, and object pages). |
+| `--reading-gutter-desktop` | `max(3.5rem, var(--space-xl, 2rem))` on issues, `4rem` on docs, `3rem` on chat | Side padding of reading columns on wide panes (`@4xl`: issue, document, and chat). |
+| `--detail-page-padding-y` | `var(--space-xl, 2rem)` | Top and bottom padding of issue, document, and object detail pages. |
+| `--detail-section-gap` | `2rem` | Vertical gap between major sections on detail pages. |
+| `--chat-message-padding-y` | `0.5rem` | Top and bottom padding of each message row in chat. |
+| `--comment-card-padding-x` | `1rem` | Side padding inside comment cards. |
+| `--comment-card-padding-y` | `0.75rem` | Top and bottom padding inside comment cards. |
+| `--comment-body-indent` | `2rem` | Left indent of comment bodies under the author avatar on wide panes. |
 
 ### Issues
 

@@ -189,7 +189,7 @@ Les trois acceptent `--output json`. `multica environment` est la forme longue d
 Ces commandes utilisent l'identifiant de la tâche en cours : elles **ne fonctionnent que pendant l'exécution d'un agent**. Lancées dans votre propre terminal, elles échouent avec `MULTICA_DAEMON_PORT not set`. Pour démarrer ou arrêter un environnement vous-même, utilisez la barre latérale.
 </Callout>
 
-Si la commande de démarrage se termine avant d'être prête, `multica env start` échoue et affiche les dernières lignes de son journal. Si elle ne répond toujours pas après 10 minutes, la commande rend la main, l'environnement reste en **Démarrage** et la raison (par exemple « not answering at http://localhost:41000 ») est affichée avec lui.
+Si la commande de démarrage se termine avant d'être prête, `multica env start` échoue et affiche les dernières lignes de son journal. Si elle ne répond toujours pas après 10 minutes, la commande rend la main, l'environnement reste en **Démarrage** et la raison (par exemple `not answering at http://localhost:41000`) est affichée avec lui.
 
 Les environnements appartiennent à la tâche, pas à une exécution : une exécution ultérieure sur la même tâche peut lister et arrêter ce qu'une précédente a démarré. Démarrer de nouveau un nom ne réutilise l'environnement en cours que s'il tourne depuis le même checkout sur cet appareil. Une exécution avec un autre checkout démarre une seconde instance sous le même nom, sur ses propres ports : vérifiez `multica env list` avant d'en démarrer une.
 
@@ -222,7 +222,7 @@ Toute personne ayant accès à la tâche peut lire les journaux d'un environneme
 | En cours | Prêt, ou à l'écoute (pour un serveur détecté). |
 | Terminé | Ses processus se sont arrêtés d'eux-mêmes, par exemple après un plantage. Le code de sortie et les dernières lignes de sortie sont affichés. |
 | Arrêté | Arrêté par un agent, un membre ou son TTL (« Arrêté à l'expiration »). |
-| Sans réponse | L'appareil qui le fait tourner ne l'a pas signalé depuis trois minutes : le daemon s'est arrêté, ou l'appareil est en veille ou hors ligne. Il retrouve son état réel dès que le daemon se manifeste. |
+| Sans réponse | L'appareil qui le fait tourner est hors ligne, comme son runtime l'indique : le daemon s'est arrêté, ou l'appareil est en veille ou a perdu sa connexion. Il retrouve son état réel dès que le runtime est de nouveau en ligne. |
 
 Pendant que le daemon est arrêté, rien n'est supervisé ; au redémarrage, il reprend les environnements dont les processus tournent encore. Un répertoire d'exécution où tourne un environnement n'est pas supprimé par le nettoyage des espaces de travail du daemon tant que l'environnement n'est pas arrêté.
 

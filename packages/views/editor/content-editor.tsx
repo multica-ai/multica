@@ -32,6 +32,7 @@
 
 import {
   forwardRef,
+  use,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -50,7 +51,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
-import type { Attachment } from "@multica/core/types";
+import type { AgentSkillSummary, Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
   MARKDOWN_CHUNK_THRESHOLD,
@@ -59,6 +60,7 @@ import {
 import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
+import { EditorEscapeContext } from "./extensions/blur-shortcut";
 import { createEditorExtensions, type EditorCollaboration } from "./extensions";
 import {
   uploadAndInsertFile,
@@ -72,6 +74,7 @@ import { resolveClickIntent, useAppOrigin, useOptionalNavigation } from "../navi
 import { openLink, isMentionHref } from "./utils/link-handler";
 import { EditorBubbleMenu } from "./bubble-menu";
 import { BlockHandle } from "./block-handle";
+import { DocInlineIssueCreate, type DocIssueCreateConfig } from "./doc-inline-issue-create";
 import { posFromAnchor, type TextAnchor } from "./text-anchor";
 import { insertDictation } from "./utils/insert-dictation";
 import { useLinkHover, LinkHoverCard } from "./link-hover-card";
@@ -158,7 +161,11 @@ interface ContentEditorBaseProps {
   placeholder?: string;
   className?: string;
   debounceMs?: number;
+  /** Keep IME candidate text local while editing a shared document. */
+  deferUpdateDuringComposition?: boolean;
   onSubmit?: () => void;
+  /** Optional Alt/Option + Send chord (e.g. one-shot reverse steer/queue send in chat). */
+  onAlternateSubmit?: () => void;
   /** Fixed annotation keys: Enter saves, Shift+Enter breaks, Mod+Enter submits. */
   onEnter?: () => void;
   onBlur?: () => void;
@@ -199,6 +206,8 @@ interface ContentEditorBaseProps {
    * pay nothing — the scan below is skipped entirely when it's absent.
    */
   onUploadingChange?: (uploading: boolean) => void;
+  /** Live placeholder ids after a document edit, before the markdown debounce. */
+  onUploadPlaceholdersChange?: (uploadIds: string[]) => void;
   /** Show the floating formatting toolbar on text selection. Defaults true. */
   showBubbleMenu?: boolean;
   /** Additional non-editing action for the current text selection. */
@@ -209,6 +218,12 @@ interface ContentEditorBaseProps {
    * under this ID and replaces the selection with a mention link.
    */
   currentIssueId?: string;
+  /**
+   * Docs surface: enables both the task-list row "+ Create issue" overlay and
+   * the BubbleMenu "Create issue" action backed by the shared
+   * InlineCreateIssuePopover. Descriptions link back to this doc.
+   */
+  docIssueCreate?: DocIssueCreateConfig;
   /**
    * When true, the `@` suggestion picker is disabled but the mention node
    * type remains in the schema, so existing mentions pasted in from other
@@ -224,15 +239,20 @@ interface ContentEditorBaseProps {
   mentionHideGuests?: boolean;
   /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
   mentionHideSquads?: boolean;
-  /** Enable the `/` command picker. Defaults false. */
+  /** Enable the `/` menu. Defaults false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
-   * lists the active agent's skills (chat); "command" merges Issue quick
-   * actions, skills matching a nonempty query, and built-ins such as /note;
-   * "blocks" inserts document blocks (Docs).
+   * Which `/` menu to show when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note` (comments & replies).
+   * - `"blocks"` — document block insertion (Docs, Issue & Project descriptions).
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "command" | "blocks";
+  /** Disable the `$` skill picker (e.g. external feedback dialog). */
+  disableSkills?: boolean;
+  /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
+  skillPickerMode?: "execute" | "reference";
+  /** Target agent's enabled skills pinned first in the `$` picker. */
+  slashSkills?: AgentSkillSummary[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
    * line below, and the grip drags the block or opens turn-into, duplicate and
@@ -254,12 +274,16 @@ interface ContentEditorBaseProps {
    * available (NodeView buttons fall back to opening the raw URL).
    */
   attachments?: Attachment[];
+  /** True while the caller's attachment inventory is still being fetched. */
+  attachmentsLoading?: boolean;
   /**
    * Flush a pending debounced `onUpdate` when the editor unmounts instead of
    * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * and then unmount (comment edit cancel, create-issue / feedback submit),
-   * and a flush there would hand the discarded content right back to
-   * `onUpdate`, resurrecting the cleared draft. Opt in only where closing
+   * without first consuming the pending update (comment edit cancel,
+   * feedback submit), and a flush there would hand the discarded content
+   * right back to `onUpdate`, resurrecting the cleared draft. A host that must
+   * order the write against its own cleanup (create-issue) calls
+   * `flushPendingUpdate()` itself instead. Opt in only where closing
    * means "keep what the user last saw" — e.g. the issue-detail description
    * editor, whose 1500ms debounce would otherwise drop a paste made just
    * before the modal closes.
@@ -323,6 +347,8 @@ interface ContentEditorRef {
    * long documents.
    */
   focusAtAnchor: (anchor: TextAnchor) => void;
+  /** Collapse a non-empty editor selection to its end (hiding any selection toolbar). */
+  collapseSelection: () => void;
   /** Drop focus from the editor. Used by `useComposerSubmit`'s
    *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
    *  composer stops reading as "still writing". */
@@ -423,25 +449,33 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       placeholder: placeholderText = "",
       className,
       debounceMs = 300,
+      deferUpdateDuringComposition = false,
       onSubmit,
+      onAlternateSubmit,
       onEnter,
       onBlur,
       onUploadFile,
       pasteAsFileThreshold,
       onUploadingChange,
+      onUploadPlaceholdersChange,
       showBubbleMenu = true,
       selectionAction,
       currentIssueId,
+      docIssueCreate,
       disableMentions = false,
       mentionMode = "default",
       mentionContextItems,
       mentionHideGuests = false,
       mentionHideSquads = false,
       enableSlashCommands = false,
-      slashCommandMode = "skill",
+      slashCommandMode,
+      disableSkills = false,
+      skillPickerMode = "reference",
+      slashSkills,
       showBlockHandles = false,
       quickActionMenu,
       attachments,
+      attachmentsLoading = false,
       flushPendingOnUnmount = false,
       onReady,
       collaboration,
@@ -457,11 +491,14 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingFlushRef = useRef<{ editor: Editor; doc: PMNode } | null>(null);
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
+    const onEscapeRef = use(EditorEscapeContext);
     const onSubmitRef = useRef(onSubmit);
+    const onAlternateSubmitRef = useRef(onAlternateSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
     const onReadyRef = useRef(onReady);
     const onUploadingChangeRef = useRef(onUploadingChange);
+    const onUploadPlaceholdersChangeRef = useRef(onUploadPlaceholdersChange);
     const onUploadFileRef = useRef<
       ((file: File, uploadId: string) => Promise<UploadResult | null>) | undefined
     >(undefined);
@@ -474,6 +511,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // set is built once at mount, so a directly-captured options object would
     // freeze whatever closures existed then and stop seeing new quick actions.
     const quickActionMenuRef = useRef<BuiltinCommandSuggestionOptions | undefined>(quickActionMenu);
+    const slashSkillsRef = useRef<AgentSkillSummary[]>(slashSkills ?? []);
     const quickActionMenuListeners = useRef(new Set<() => void>());
     const lastEmittedRef = useRef<string | null>(null);
     // `content` already consumes the initial synchronized value when Tiptap
@@ -581,14 +619,17 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // Keep refs in sync without recreating editor
     onUpdateRef.current = onUpdate;
     onSubmitRef.current = onSubmit;
+    onAlternateSubmitRef.current = onAlternateSubmit;
     onEnterRef.current = onEnter;
     onBlurRef.current = onBlur;
     onReadyRef.current = onReady;
     onUploadingChangeRef.current = onUploadingChange;
+    onUploadPlaceholdersChangeRef.current = onUploadPlaceholdersChange;
     onUploadFileRef.current = wrappedOnUploadFile;
     pasteAsFileThresholdRef.current = pasteAsFileThreshold;
     mentionContextItemsRef.current = mentionContextItems ?? [];
     quickActionMenuRef.current = quickActionMenu;
+    slashSkillsRef.current = slashSkills ?? [];
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
 
     const queryClient = useQueryClient();
@@ -663,6 +704,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
+        onAlternateSubmitRef,
+        onEscapeRef,
         onEnterRef,
         onUploadFileRef,
         pasteAsFileThresholdRef,
@@ -673,6 +716,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionHideSquads,
         enableSlashCommands,
         slashCommandMode,
+        disableSkills,
+        skillPickerMode,
+        getSlashSkills: () => slashSkillsRef.current,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],
           getSkills: (editor) => quickActionMenuRef.current?.getSkills?.(editor) ?? [],
@@ -789,13 +835,28 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           : undefined,
       extensions,
       onUpdate: ({ editor: ed }) => {
+        if (onUploadPlaceholdersChangeRef.current) {
+          const uploadIds: string[] = [];
+          ed.state.doc.descendants((node) => {
+            if (node.attrs.uploading && typeof node.attrs.uploadId === "string") {
+              uploadIds.push(node.attrs.uploadId);
+            }
+          });
+          onUploadPlaceholdersChangeRef.current(uploadIds);
+        }
         if (!onUpdateRef.current) return;
         pendingBaseRef.current = documentBaseRef.current;
         if (flushPendingOnUnmountRef.current) {
           pendingFlushRef.current = { editor: ed, doc: ed.state.doc };
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
+        debounceRef.current = setTimeout(function emit() {
+          // Selecting a candidate can take longer than the autosave delay.
+          // Keep the dirty guard and original base until the IME commits.
+          if (deferUpdateDuringComposition && !ed.isDestroyed && ed.view.composing) {
+            debounceRef.current = setTimeout(emit, Math.max(debounceMs, 100));
+            return;
+          }
           debounceRef.current = undefined;
           pendingFlushRef.current = null;
           const base = pendingBaseRef.current ?? documentBaseRef.current;
@@ -1075,6 +1136,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       blur: () => {
         editor?.commands.blur();
       },
+      collapseSelection: () => {
+        if (!editor || editor.isDestroyed || editor.state.selection.empty) return;
+        editor.commands.setTextSelection(editor.state.selection.to);
+      },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;
         const endPos = editor.state.doc.content.size;
@@ -1125,6 +1190,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
     // Link hover card — disabled when BubbleMenu is active (has selection)
     const wrapperRef = useRef<HTMLDivElement>(null);
+    const selectionCreateIssueRef = useRef<(() => void) | null>(null);
+    const handleCreateIssueFromSelection = useCallback(() => {
+      selectionCreateIssueRef.current?.();
+    }, []);
     const hoverDisabled = !editor?.state.selection.empty;
     const hover = useLinkHover(wrapperRef, hoverDisabled);
 
@@ -1145,7 +1214,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     if (!editor) return null;
 
     return (
-      <AttachmentDownloadProvider attachments={providerAttachments}>
+      <AttachmentDownloadProvider attachments={providerAttachments} loading={attachmentsLoading}>
         <div
           ref={wrapperRef}
           className="relative flex min-w-0 flex-1 min-h-full flex-col"
@@ -1155,8 +1224,21 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           {showBlockHandles && editor && (
             <BlockHandle editor={editor} containerRef={wrapperRef} />
           )}
+          {docIssueCreate && editor && (
+            <DocInlineIssueCreate
+              editor={editor}
+              containerRef={wrapperRef}
+              sourceDoc={docIssueCreate}
+              selectionTriggerRef={selectionCreateIssueRef}
+            />
+          )}
           {showBubbleMenu && (
-            <EditorBubbleMenu editor={editor} currentIssueId={currentIssueId} selectionAction={selectionAction} />
+            <EditorBubbleMenu
+              editor={editor}
+              currentIssueId={currentIssueId}
+              selectionAction={selectionAction}
+              onCreateIssueFromSelection={docIssueCreate ? handleCreateIssueFromSelection : undefined}
+            />
           )}
           <LinkHoverCard {...hover} />
           {attachmentLink.modal}

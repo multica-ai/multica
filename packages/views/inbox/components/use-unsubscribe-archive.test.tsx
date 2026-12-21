@@ -87,6 +87,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])("reports c
   } else {
     expect(archive).toHaveBeenCalledOnce();
     expect(toast.success).toHaveBeenCalledWith("Unsubscribed and archived", expect.objectContaining({
+      description: undefined,
       action: expect.objectContaining({ label: "Undo" }),
     }));
   }
@@ -118,4 +119,20 @@ it("undoes from the toast after the page is gone by restoring, not subscribing",
   await waitFor(() => expect(unarchiveInbox).toHaveBeenCalledWith("notification-review"));
   expect(undoUnsubscribeFromIssue).toHaveBeenCalledWith("issue-review");
   expect(subscribeToIssue).not.toHaveBeenCalled();
+});
+
+it("confirms subtree unsubscribe with a concise single-line toast", async () => {
+  const qc = createQueryClient();
+  setApiInstance({
+    unsubscribeFromIssueSubtree: vi.fn(async () => ({})),
+    archiveInbox: vi.fn(async () => ({})),
+    listSubscribedIssueIds: vi.fn(async () => []),
+  } as unknown as ApiClient);
+  const { result } = renderHook(() => useUnsubscribeArchive(), {
+    wrapper: ({ children }) => <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { inbox: enInbox } }}>{children}</I18nProvider>
+    </QueryClientProvider>,
+  });
+  act(() => result.current({ id: "notification-review", issueId: "issue-review" }, "subtree"));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Unsubscribed with sub-issues"));
 });

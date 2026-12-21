@@ -14,6 +14,7 @@ import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { buttonVariants } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@multica/ui/components/ui/hover-card";
 import {
   DropdownMenu,
@@ -64,6 +65,11 @@ import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useInboxIssuePrefetch } from "../../inbox/components/use-inbox-issue-prefetch";
 import { useTimeAgo } from "../../inbox/components/inbox-list-item";
+import {
+  resolveInboxIssueStatus,
+  useInboxMarkDoneEligible,
+  useMarkDoneArchive,
+} from "../../inbox/components/use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import {
   clearedLabelForItem,
@@ -81,6 +87,7 @@ import {
   PanelLink,
   PanelList,
   PanelSection,
+  PanelStickyCollapse,
   panelRowAnchor,
   panelRowStateClass,
   usePanelScrollRef,
@@ -154,6 +161,7 @@ export function InboxSection({
   const setCollapsed = useSidebarTreeStore((s) => s.setInboxCollapsed);
   const showCount = useSidebarTreeStore((s) => s.inboxSettings.showCount);
   const compact = useSidebarTreeStore((s) => s.inboxSettings.compact);
+  const qc = useQueryClient();
   const unread = useInboxUnreadCount(wsId);
   const archive = useArchiveInboxWithUndo();
   const restoreInbox = useRestoreInbox();
@@ -162,6 +170,8 @@ export function InboxSection({
   const leave = useLeaveInboxRow();
   const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
   const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
+  const canMarkDone = useInboxMarkDoneEligible(wsId);
+  const markDoneArchive = useMarkDoneArchive();
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const { snooze } = useInboxSnooze();
@@ -297,6 +307,32 @@ export function InboxSection({
         clearedAt: Date.now(),
       });
     },
+    markDone: (item: InboxItem) => {
+      if (!item.issue_id || !canMarkDone(item)) return;
+      const prevStatus = resolveInboxIssueStatus(qc, wsId, item);
+      if (!prevStatus) return;
+      const key = inboxRowKey(item);
+      const label = clearedLabelForItem(item);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      const actionId = markDoneArchive({
+        id: item.id,
+        issueId: item.issue_id,
+        prevStatus,
+        returnHref: wasOpen ? href : undefined,
+      });
+      leaveIfOpen(item, {
+        kind: "done_archived",
+        actionId,
+        itemId: item.id,
+        issueId: item.issue_id,
+        prevStatus,
+        key,
+        label,
+        href,
+        clearedAt: Date.now(),
+      });
+    },
     unsubscribe: (item: InboxItem) => {
       const key = inboxRowKey(item);
       unsubscribeArchive({ id: item.id, issueId: item.issue_id! });
@@ -352,6 +388,11 @@ export function InboxSection({
       const target = source.find((item) => item.id === id);
       if (target) setDeleteTarget({ item: target, view: contextView });
     },
+    contextMarkDone: (id: string) => {
+      const target = all.find((item) => item.id === id);
+      if (target) latestRef.current.markDone(target);
+    },
+    canMarkDone,
     contextUnsubscribeArchive: (id: string) => {
       const target = all.find((item) => item.id === id);
       if (target?.issue_id) latestRef.current.unsubscribe(target);
@@ -376,6 +417,8 @@ export function InboxSection({
     onMarkRead: (id) => latestRef.current.contextMarkRead(id),
     onMarkUnread: (id) => latestRef.current.contextMarkUnread(id),
     onAction: (id) => latestRef.current.contextAction(id),
+    onMarkDone: (id) => latestRef.current.contextMarkDone(id),
+    canMarkDone: (item) => latestRef.current.canMarkDone(item),
     onDelete: (id) => latestRef.current.contextDelete(id),
     onUnsubscribeArchive: (id) => latestRef.current.contextUnsubscribeArchive(id),
     canUnsubscribe: (item) => latestRef.current.canUnsubscribe(item),
@@ -464,7 +507,7 @@ export function InboxSection({
         </div>
       }
     >
-      <InboxTabBody tab={tab} loading={tabLoading}>
+      <InboxTabBody tab={tab} loading={tabLoading} compact={compact}>
         <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
         {tab === "snoozed" ? (
           <SnoozedSectionList
@@ -554,16 +597,11 @@ export function InboxSection({
           />
         )}
         {tab === "inbox" && all.length > limit && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded
-              ? t(($) => $.sidebar.show_fewer_pins)
-              : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
-          </button>
+          <SectionMoreButton
+            expanded={expanded}
+            hidden={all.length - limit}
+            onToggle={() => setExpanded(!expanded)}
+          />
         )}
         {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
         {isCompact && (
@@ -587,7 +625,17 @@ export function InboxSection({
  * while the next tab loads the list keeps the height it had, then eases to
  * the new one, so the sections below it do not jump.
  */
-function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: boolean; children: ReactNode }) {
+function InboxTabBody({
+  tab,
+  loading,
+  compact,
+  children,
+}: {
+  tab: InboxTab;
+  loading: boolean;
+  compact: boolean;
+  children: ReactNode;
+}) {
   const reduceMotion = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   // The height the list keeps from the switch until the next tab's rows are in.
@@ -605,8 +653,37 @@ function InboxTabBody({ tab, loading, children }: { tab: InboxTab; loading: bool
     setHeld(ref.current.offsetHeight);
   }, [tab, reduceMotion]);
 
-  if (reduceMotion) return <>{children}</>;
+  const coldSkeleton = (
+    <div data-slot="inbox-section-skeleton" className={compact ? "space-y-px" : "space-y-0.5"}>
+      {[0, 1, 2].map((i) =>
+        compact ? (
+          <div key={i} className="flex h-8 items-center gap-2 px-2">
+            <Skeleton className="size-4 shrink-0 rounded-full" />
+            <Skeleton className="h-3.5 flex-1" />
+            <Skeleton className="h-3 w-8 shrink-0" />
+          </div>
+        ) : (
+          <div key={i} className="flex h-[50px] items-center gap-2.5 px-2">
+            <Skeleton className="size-6 shrink-0 rounded-full" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-3.5 w-4/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </div>
+          </div>
+        ),
+      )}
+    </div>
+  );
+
+  if (reduceMotion) return <>{loading ? coldSkeleton : children}</>;
   const holding = held !== null && (shown !== tab || loading);
+  if (loading && held === null) {
+    return (
+      <div ref={ref} data-inbox-body>
+        {coldSkeleton}
+      </div>
+    );
+  }
   return (
     <motion.div
       ref={ref}
@@ -1154,7 +1231,7 @@ const InboxRow = memo(function InboxRow({
           align="start"
           sideOffset={12}
           alignOffset={-8}
-          className={cn("w-72 p-3", cardDismissed && "data-closed:animation-duration-0")}
+          className={cn("w-72 p-3", cardDismissed && "data-ending-style:duration-0 data-closed:duration-0")}
         >
           <InboxRowCard
             item={item}
@@ -1281,14 +1358,16 @@ function useSectionLimit<T>(rows: readonly T[], limit: number, openIndex = -1) {
 function SectionMoreButton({ expanded, hidden, onToggle }: { expanded: boolean; hidden: number; onToggle: () => void }) {
   const { t } = useT("layout");
   return (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-      onClick={onToggle}
-    >
-      {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
-    </button>
+    <PanelStickyCollapse active={expanded}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+        onClick={onToggle}
+      >
+        {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
+      </button>
+    </PanelStickyCollapse>
   );
 }
 

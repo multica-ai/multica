@@ -17,6 +17,7 @@ import {
   useRestoreAppAccess,
 } from "@multica/core/connected-apps";
 import type { AppAccountScope } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
 import { useComposioAvailable } from "../../common/use-composio-available";
@@ -350,7 +351,7 @@ function AppsDirectory() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+              if (event.key === "Escape" && query && !isImeComposing(event)) {
                 event.preventDefault();
                 setQuery("");
               }

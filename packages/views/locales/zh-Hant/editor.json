@@ -44,7 +44,12 @@
     "image_copied": "已複製圖片",
     "copy_image_failed": "無法複製圖片",
     "canvas_label": "圖片畫布,拖動可平移,滾動可縮放,雙擊可切換實際大小。",
-    "unavailable": "這張圖片已失效並已略過。"
+    "unavailable": "這張圖片已失效並已略過。",
+    "resize_left": "拖曳左側邊緣調整圖片寬度",
+    "resize_right": "拖曳右側邊緣調整圖片寬度",
+    "caption_placeholder": "新增圖片說明...",
+    "caption_label": "圖片說明",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "放大",
@@ -53,6 +58,14 @@
     "zoom_actual": "實際大小"
   },
   "attachment": {
+    "properties_and_files": "屬性與產物",
+    "back_to": "返回{{name}}",
+    "write_reply": "寫回覆",
+    "hide_reply": "收合輸入框",
+    "comment_on": "在 {{name}} 下留言",
+    "message_to": "傳訊息給 {{name}}",
+    "back_to_split": "返回分割檢視",
+    "resize_preview": "調整預覽寬度",
     "download_failed": "下載連結獲取失敗，請稍後重試。",
     "preparing_download": "準備檔案中…",
     "download_ready": "{{filename}} 已準備好",
@@ -95,7 +108,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "地址",
     "address_hint": "?引數",
-    "reload": "重新整理"
+    "reload": "重新整理",
+    "view_diff": "差異",
+    "view_notebook": "筆記本",
+    "spreadsheet_sheets": "工作表",
+    "spreadsheet_truncated": "僅顯示前 {{max}} 列",
+    "docx_frame_title": "Word 文件預覽",
+    "archive_empty": "此壓縮檔為空。",
+    "archive_filter": "篩選檔案...",
+    "archive_no_matches": "沒有符合的檔案",
+    "archive_select_file": "選擇一個檔案以預覽",
+    "archive_truncated": "已截斷",
+    "archive_files_other": "{{count}} 個檔案",
+    "diff_files_other": "{{count}} 個變更檔案",
+    "notebook_cells_other": "{{count}} 個儲存格"
   },
   "link_hover": {
     "copy_link": "複製連結",
@@ -105,6 +131,8 @@
   },
   "mention": {
     "group_users": "成員",
+    "group_agents": "AI 代理",
+    "group_recent_mentions": "最近",
     "group_issues": "任務",
     "group_projects": "專案",
     "group_docs": "文件",
@@ -116,20 +144,33 @@
     "group_current": "當前頁面",
     "group_recent": "最近瀏覽",
     "group_search": "搜尋結果",
-    "group_cancelled": "已取消"
+    "group_cancelled": "已取消",
+    "tab_all": "全部",
+    "tab_people": "協作者",
+    "tab_objects": "任務/文件",
+    "doc_badge": "文件",
+    "project_badge": "專案",
+    "search_objects_hint": "繼續輸入可搜尋任務、專案或文件"
   },
   "slash_command": {
     "no_skills_configured": "暫無配置的技能",
     "no_results": "沒有匹配的技能",
     "commands": {
       "note": "新增備註——不觸發任何 AI 代理"
-    }
+    },
+    "group_quick_actions": "快捷指令",
+    "group_commands": "控制指令"
   },
   "code_block": {
     "html_preview": "HTML 預覽",
     "close_preview": "關閉",
     "copy_code": "複製程式碼",
-    "fullscreen": "放大"
+    "fullscreen": "放大",
+    "plain_text": "純文字",
+    "select_language": "選擇語言",
+    "search_language": "搜尋語言...",
+    "no_matching_language": "無符合語言",
+    "live_preview": "預覽"
   },
   "dynamic_block": {
     "preview": "預覽",
@@ -138,6 +179,8 @@
     "copy_source": "複製原始碼",
     "show_all": "展開全部",
     "rendering": "正在渲染...",
+    "generating_html": "正在產生 HTML 預覽...",
+    "generating_mermaid": "正在繪製 Mermaid 圖表...",
     "error_html": "預覽中的指令碼出錯",
     "error_mermaid": "無法繪製這張圖",
     "error_at_line": "{{message}}（第 {{line}} 行）",
@@ -182,6 +225,14 @@
     "copy_markdown": "複製為 Markdown",
     "copy_csv": "複製為 CSV",
     "copied": "已複製",
+    "row_actions": "行操作",
+    "insert_row_above": "在上方插入行",
+    "insert_row_below": "在下方插入行",
+    "delete_row": "刪除行",
+    "column_actions": "列操作",
+    "insert_column_left": "在左側插入列",
+    "insert_column_right": "在右側插入列",
+    "delete_column": "刪除列",
     "resize_column": "調整“{{name}}”列寬",
     "expanded_title": "表格",
     "filter_placeholder": "篩選行",
@@ -249,7 +300,9 @@
       "table": "表格",
       "divider": "分隔線",
       "image": "圖片",
-      "file": "檔案"
+      "file": "檔案",
+      "callout": "提示區塊",
+      "toggle": "摺疊區塊"
     }
   },
   "block_handle": {
@@ -262,5 +315,39 @@
   "plain_text": {
     "notice": "內容過長，以純文字顯示。",
     "download": "下載為 .txt"
+  },
+  "callout": {
+    "change_tone": "切換提示區塊樣式",
+    "tones": {
+      "note": "說明",
+      "important": "重要",
+      "tip": "提示",
+      "warning": "注意",
+      "caution": "警告"
+    }
+  },
+  "toggle": {
+    "expand": "展開摺疊區塊",
+    "collapse": "收合摺疊區塊"
+  },
+  "inline_create_issue": {
+    "trigger": "建立任務",
+    "dialog_label": "建立任務",
+    "title_label": "任務標題",
+    "title_placeholder": "任務標題...",
+    "full_form": "完整表單",
+    "cancel": "取消",
+    "submit": "建立任務",
+    "submitting": "建立中...",
+    "retry": "重試建立",
+    "long_selection_hint": "選取內容較長，將替換為任務標籤；如需在描述保留原文請點「完整表單」。",
+    "created_from_doc": "建立自文件 {{doc}}。",
+    "create_failed": "建立任務失敗，請重試。",
+    "create_failed_with_reason": "建立任務失敗：{{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "目前智能體已啟用",
+    "group_workspace": "工作區 skill（雙方有權限時本次掛載）",
+    "group_workspace_reference": "工作區 skill（僅引用）"
   }
 }

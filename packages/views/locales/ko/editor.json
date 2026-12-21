@@ -44,7 +44,12 @@
     "image_copied": "이미지를 복사했습니다",
     "copy_image_failed": "이미지를 복사하지 못했습니다",
     "canvas_label": "이미지 캔버스. 드래그하여 이동, 스크롤하여 확대/축소, 두 번 클릭하여 실제 크기로 전환할 수 있습니다.",
-    "unavailable": "이 이미지를 더 이상 사용할 수 없어 건너뛰었습니다."
+    "unavailable": "이 이미지를 더 이상 사용할 수 없어 건너뛰었습니다.",
+    "resize_left": "왼쪽 가장자리에서 이미지 크기 조정",
+    "resize_right": "오른쪽 가장자리에서 이미지 크기 조정",
+    "caption_placeholder": "캡션 추가...",
+    "caption_label": "이미지 캡션",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "확대",
@@ -53,6 +58,14 @@
     "zoom_actual": "실제 크기"
   },
   "attachment": {
+    "properties_and_files": "속성 및 결과물",
+    "back_to": "{{name}}(으)로 돌아가기",
+    "write_reply": "답장 작성",
+    "hide_reply": "입력창 접기",
+    "comment_on": "{{name}}에 댓글 작성",
+    "message_to": "{{name}}에게 메시지 보내기",
+    "back_to_split": "분할 보기로 돌아가기",
+    "resize_preview": "미리보기 너비 조절",
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
     "preparing_download": "파일 준비 중...",
     "download_ready": "{{filename}} 준비 완료",
@@ -95,7 +108,20 @@
     "table_columns_other": "{{count}}열",
     "address": "주소",
     "address_hint": "?매개변수",
-    "reload": "새로고침"
+    "reload": "새로고침",
+    "view_diff": "차이",
+    "view_notebook": "노트북",
+    "spreadsheet_sheets": "시트",
+    "spreadsheet_truncated": "처음 {{max}}행만 표시",
+    "docx_frame_title": "Word 문서 미리보기",
+    "archive_empty": "압축 파일이 비어 있습니다.",
+    "archive_filter": "파일 필터...",
+    "archive_no_matches": "일치하는 파일이 없습니다",
+    "archive_select_file": "미리볼 파일을 선택하세요",
+    "archive_truncated": "일부 생략",
+    "archive_files_other": "파일 {{count}}개",
+    "diff_files_other": "변경된 파일 {{count}}개",
+    "notebook_cells_other": "셀 {{count}}개"
   },
   "link_hover": {
     "copy_link": "링크 복사",
@@ -105,6 +131,8 @@
   },
   "mention": {
     "group_users": "멤버",
+    "group_agents": "에이전트",
+    "group_recent_mentions": "최근",
     "group_issues": "태스크",
     "group_projects": "프로젝트",
     "group_docs": "문서",
@@ -116,13 +144,24 @@
     "group_current": "현재 페이지",
     "group_recent": "최근 본 항목",
     "group_search": "검색 결과",
-    "group_cancelled": "취소됨"
+    "group_cancelled": "취소됨",
+    "tab_all": "전체",
+    "tab_people": "협업자",
+    "tab_objects": "이슈·문서",
+    "doc_badge": "문서",
+    "project_badge": "프로젝트",
+    "search_objects_hint": "입력하여 태스크, 프로젝트, 문서 검색"
   },
   "code_block": {
     "html_preview": "HTML 미리보기",
     "close_preview": "닫기",
     "copy_code": "코드 복사",
-    "fullscreen": "전체 화면"
+    "fullscreen": "전체 화면",
+    "plain_text": "일반 텍스트",
+    "select_language": "언어 선택",
+    "search_language": "언어 검색...",
+    "no_matching_language": "일치하는 언어 없음",
+    "live_preview": "미리보기"
   },
   "dynamic_block": {
     "preview": "미리보기",
@@ -131,6 +170,8 @@
     "copy_source": "소스 복사",
     "show_all": "모두 보기",
     "rendering": "렌더링 중...",
+    "generating_html": "HTML 미리보기 생성 중...",
+    "generating_mermaid": "Mermaid 다이어그램 생성 중...",
     "error_html": "미리보기에서 스크립트 오류가 발생했습니다",
     "error_mermaid": "이 다이어그램을 그릴 수 없습니다",
     "error_at_line": "{{message}} ({{line}}행)",
@@ -174,7 +215,9 @@
     "no_results": "일치하는 스킬 없음",
     "commands": {
       "note": "메모 추가 — 에이전트를 트리거하지 않음"
-    }
+    },
+    "group_quick_actions": "빠른 작업",
+    "group_commands": "명령어"
   },
   "table": {
     "reset_widths": "열 너비 초기화",
@@ -182,6 +225,14 @@
     "copy_markdown": "Markdown으로 복사",
     "copy_csv": "CSV로 복사",
     "copied": "복사됨",
+    "row_actions": "행 작업",
+    "insert_row_above": "위에 행 삽입",
+    "insert_row_below": "아래에 행 삽입",
+    "delete_row": "행 삭제",
+    "column_actions": "열 작업",
+    "insert_column_left": "왼쪽에 열 삽입",
+    "insert_column_right": "오른쪽에 열 삽입",
+    "delete_column": "열 삭제",
     "resize_column": "'{{name}}' 열 너비 조정",
     "expanded_title": "표",
     "filter_placeholder": "행 필터",
@@ -249,7 +300,9 @@
       "table": "표",
       "divider": "구분선",
       "image": "이미지",
-      "file": "파일"
+      "file": "파일",
+      "callout": "콜아웃",
+      "toggle": "토글"
     }
   },
   "block_handle": {
@@ -262,5 +315,39 @@
   "plain_text": {
     "notice": "내용이 너무 길어 일반 텍스트로 표시합니다.",
     "download": ".txt로 다운로드"
+  },
+  "callout": {
+    "change_tone": "콜아웃 스타일 변경",
+    "tones": {
+      "note": "메모",
+      "important": "중요",
+      "tip": "팁",
+      "warning": "주의",
+      "caution": "경고"
+    }
+  },
+  "toggle": {
+    "expand": "토글 펼치기",
+    "collapse": "토글 접기"
+  },
+  "inline_create_issue": {
+    "trigger": "이슈 만들기",
+    "dialog_label": "이슈 만들기",
+    "title_label": "이슈 제목",
+    "title_placeholder": "이슈 제목...",
+    "full_form": "전체 양식",
+    "cancel": "취소",
+    "submit": "이슈 만들기",
+    "submitting": "생성 중...",
+    "retry": "다시 시도",
+    "long_selection_hint": "긴 선택 영역은 칩으로 대체됩니다. 원문을 설명에 남기려면 전체 양식을 사용하세요.",
+    "created_from_doc": "문서 {{doc}}에서 생성됨.",
+    "create_failed": "이슈를 만들지 못했습니다. 다시 시도해 주세요.",
+    "create_failed_with_reason": "이슈 생성 실패: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "에이전트에 활성화됨",
+    "group_workspace": "워크스페이스 skill (양측 권한이 있을 때 이번 실행에 적용)",
+    "group_workspace_reference": "워크스페이스 skill (참조 전용)"
   }
 }

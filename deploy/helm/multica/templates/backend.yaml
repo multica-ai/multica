@@ -82,6 +82,10 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            {{- if $collabEnabled }}
+            - containerPort: 8096
+              name: collab-callback
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-config
@@ -111,6 +115,10 @@ spec:
                   name: {{ .Values.existingSecret }}
                   key: COLLAB_SECRET
                   optional: true
+            # The collab service loads and stores docs here. The Ingress
+            # routes only to 8080, so this stays inside the cluster.
+            - name: COLLAB_CALLBACK_ADDR
+              value: ":8096"
             {{- end }}
           {{- end }}
           {{- if or .Values.backend.uploads.persistence.enabled $extraCACerts }}
@@ -192,6 +200,12 @@ spec:
     - port: 8080
       targetPort: 8080
       name: http
+    {{- if include "multica.collab.enabled" . }}
+    # For the collab service only; never point an Ingress at it.
+    - port: 8096
+      targetPort: 8096
+      name: collab-callback
+    {{- end }}
 {{- if .Values.frontend.compatibility.backendAlias }}
 ---
 # DNS alias for legacy multica-web images that baked

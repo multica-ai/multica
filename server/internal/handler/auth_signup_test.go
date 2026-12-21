@@ -58,7 +58,7 @@ func TestEmailCodeAllowlistErrors(t *testing.T) {
 			h := newTestHandler(Config{AllowSignup: true, AllowedEmailDomains: []string{"company.com"}})
 			h.Queries = testHandler.Queries
 			h.EmailService = testHandler.EmailService
-			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+			dbfx.Cleanup(t, testutil.DeleteUserByEmail, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 			body := map[string]string{"email": email}
 			handler := h.SendCode

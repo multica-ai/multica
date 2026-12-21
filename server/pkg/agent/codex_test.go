@@ -16,9 +16,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
@@ -779,6 +781,105 @@ func TestCodexRawTurnCompletedFailedWithoutMessageFallsBack(t *testing.T) {
 
 	if got := c.getTurnError(); got != "codex turn failed" {
 		t.Fatalf("expected fallback message, got %q", got)
+	}
+}
+
+func TestCodexHookDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ name, result, want string }{
+		{"trusted", `{"hooks":[{"source":"user","enabled":true,"trustStatus":"trusted"}]}`, ""},
+		{"disabled", `{"hooks":[{"source":"user","enabled":false,"trustStatus":"untrusted"}]}`, ""},
+		{"modified", `{"hooks":[{"source":"user","enabled":true,"trustStatus":"modified","command":"private"}]}`, "need review"},
+		{"untrusted", `{"hooks":[{"source":"user","enabled":true,"trustStatus":"untrusted"}]}`, "need review"},
+		{"project only", `{"hooks":[{"source":"project","enabled":true,"trustStatus":"untrusted"}]}`, "No Codex user hooks"},
+		{"load warning", `{"warnings":["private"]}`, "loading issues"},
+		{"unsupported", "", "Cannot verify"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := newTestCodexClient(t)
+			var logs bytes.Buffer
+			c.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			var messages []Message
+			c.onMessage = func(m Message) { messages = append(messages, m) }
+			input := &fakeStdinWithHook{}
+			c.stdin = input
+			input.afterWrite = func() {
+				var req struct {
+					ID     int
+					Method string
+					Params struct{ ThreadID string }
+				}
+				if err := json.Unmarshal([]byte(input.Lines()[0]), &req); err != nil || req.Method != "hooks/list" || req.Params.ThreadID != "active" {
+					t.Fatalf("wrong thread request: %+v %v", req, err)
+				}
+				if tc.result == "" {
+					c.handleLine(fmt.Sprintf(`{"id":%d,"error":{"code":-32601,"message":"private"}}`, req.ID))
+					return
+				}
+				c.handleLine(fmt.Sprintf(`{"id":%d,"result":{"data":[%s]}}`, req.ID, tc.result))
+			}
+			verified := c.checkUserHooks(context.Background(), "active")
+			if verified != (tc.want == "" || tc.want == "No Codex user hooks") {
+				t.Fatalf("unexpected reuse of hooks/list result: verified=%v", verified)
+			}
+			if c.getTurnError() != "" || strings.Contains(logs.String(), "private") {
+				t.Fatal("diagnostic failed turn or leaked details")
+			}
+			if tc.want != "" && !strings.Contains(logs.String(), tc.want) {
+				t.Fatalf("missing owner diagnostic: %s", logs.String())
+			}
+			if tc.want != "need review" {
+				if len(messages) != 0 {
+					t.Fatalf("unexpected diagnostic: %v", messages)
+				}
+			} else if len(messages) != 1 || messages[0].Type != MessageNotice || !strings.Contains(messages[0].Content, tc.want) || strings.Contains(messages[0].Content, "private") {
+				t.Fatalf("diagnostic: %v", messages)
+			}
+		})
+	}
+}
+
+func TestCodexHookFailureDiagnostic(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	c.cfg.CodexInheritUserHooks = true
+	var diagnostic Message
+	c.onMessage = func(m Message) { diagnostic = m }
+	c.notificationProtocol = "unknown"
+	var logs bytes.Buffer
+	c.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	c.handleLine(`{"method":"hook/completed","params":{"run":{"source":"user","status":"completed","eventName":"stop"}}}`)
+	c.handleLine(`{"method":"hook/completed","params":{"run":{"source":"project","status":"failed","eventName":"stop"}}}`)
+	if logs.Len() != 0 {
+		t.Fatalf("unexpected diagnostic: %s", logs.String())
+	}
+	for range 2 {
+		c.handleLine(`{"method":"hook/completed","params":{"run":{"source":"user","status":"failed","eventName":"stop","statusMessage":"private output"}}}`)
+	}
+	if diagnostic.Type != MessageNotice || strings.Contains(diagnostic.Content, "PATH") || !strings.Contains(logs.String(), "PATH") || strings.Count(logs.String(), "Codex user hook failed") != 2 || strings.Contains(logs.String(), "private output") {
+		t.Fatalf("unexpected diagnostic: %s", logs.String())
+	}
+}
+
+func TestCodexHookFailureIgnoresPreviousTurn(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	c.cfg.CodexInheritUserHooks = true
+	c.setThreadID("thread")
+	var logs bytes.Buffer
+	c.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	gate := &codexTurnNotificationGate{}
+	gate.arm()
+	c.acceptNotification = gate.accept
+	c.handleLine(`{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"current"}}}`)
+	logs.Reset()
+	notify := func(turn string) {
+		c.handleLine(fmt.Sprintf(`{"method":"hook/completed","params":{"threadId":"thread","turnId":%q,"run":{"source":"user","status":"failed","eventName":"stop"}}}`, turn))
+	}
+	notify("previous")
+	if logs.Len() != 0 {
+		t.Fatalf("stale hook diagnostic: %s", logs.String())
+	}
+	notify("current")
+	if !strings.Contains(logs.String(), "Codex user hook failed") {
+		t.Fatal("current hook failure was lost")
 	}
 }
 
@@ -2953,6 +3054,16 @@ func TestCodexTurnInput(t *testing.T) {
 	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
 	}
+
+	// When a fresh fallback baseline is provided, resume fallback switches to
+	// the full baseline prompt while a successful resume keeps the slim prompt.
+	const fullBaseline = "do the task\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, false, chatNotice)); got != chatNotice+fullBaseline {
+		t.Errorf("codexTurnInputWithFallback on fallback = %q, want %q", got, chatNotice+fullBaseline)
+	}
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, true, chatNotice)); got != prompt {
+		t.Errorf("codexTurnInputWithFallback on resumed = %q, want %q", got, prompt)
+	}
 }
 
 // TestCodexTurnInputNoticeMatchesWhatTheSurfaceLost is the MUL-5722 half of the
@@ -3322,6 +3433,73 @@ func TestCodexHandshakeTimeoutFor(t *testing.T) {
 	}
 }
 
+func TestCodexExecuteQuotaRefusalBeforeModelWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	const handshake = `read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread"}}}'
+read -r line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}'
+echo '{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"userMessage","id":"input"}}}'
+`
+	const errorNotification = `cat <<'END_ERROR'
+{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}
+END_ERROR
+`
+	const terminal = `cat <<'END_TURN'
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}}
+END_TURN
+`
+	for _, tc := range []struct {
+		name, events, want string
+	}{
+		{"refusal", errorNotification + terminal, "test-model"},
+		{"terminal only", terminal, "test-model"},
+		{"reported usage", `echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread","turnId":"turn","tokenUsage":{"total":{"inputTokens":42},"last":{"inputTokens":42}}}}'` + "\n" + terminal, ""},
+		{"reasoning before refusal", `echo '{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"reasoning"}}}'` + "\n" + errorNotification + terminal, ""},
+		{"plan update before refusal", `echo '{"method":"turn/plan/updated","params":{"threadId":"thread","turnId":"turn"}}'` + "\n" + errorNotification + terminal, ""},
+		{"permissions request before refusal", `echo '{"jsonrpc":"2.0","id":77,"method":"item/permissions/requestApproval","params":{"threadId":"thread","turnId":"turn","itemId":"tool","permissions":{}}}'
+read -r line
+` + errorNotification + terminal, ""},
+		{"retry before refusal", `echo '{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":true}}'` + "\n" + errorNotification + terminal, ""},
+		{"stream lost before terminal", errorNotification, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, handshake+tc.events)
+			result := executeFakeCodex(t, fakePath, ExecOptions{Timeout: 5 * time.Second, Model: "test-model"})
+			if result.Status != "failed" || result.QuotaRefusedModel != tc.want {
+				t.Fatalf("result = %+v, want failed with quota-refused model %q", result, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexQuotaRefusalIsTurnScoped(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	hooks := codexTurnHooks{cfg: c.cfg}
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("item/started", map[string]any{"item": map[string]any{"type": "reasoning"}})
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{
+		"status": "failed", "error": map[string]any{"codexErrorInfo": "usageLimitExceeded"},
+	}})
+	if !c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous turn's work hid this turn's refusal")
+	}
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{"status": "failed"}})
+	if c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous refusal carried into an unrelated failure")
+	}
+}
+
 func TestCodexExecuteThreadStartResponseRequiresThreadID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
@@ -3443,6 +3621,22 @@ func TestSanitizeCodexDiagnosticRedactsSecrets(t *testing.T) {
 		if strings.Contains(got, secret) {
 			t.Fatalf("sanitized diagnostic leaked %q: %q", secret, got)
 		}
+	}
+}
+
+func TestSanitizeCodexDiagnosticStripsANSISequences(t *testing.T) {
+	got := sanitizeCodexDiagnostic("\x1b[2m2026-12-10T02:03:22Z\x1b[0m \x1b[31mERROR\x1b[0m " +
+		"`[features].multi_agent` is deprecated; retry in [5m]\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07")
+	want := "2026-12-10T02:03:22Z ERROR `[features].multi_agent` is deprecated; retry in [5m]\nlink"
+	if got != want {
+		t.Fatalf("sanitizeCodexDiagnostic() = %q, want %q", got, want)
+	}
+
+	// OSC sequences ended by ST (ESC \) must not swallow the text between them.
+	got = sanitizeCodexDiagnostic("\x1b]0;codex\x1b\\Error: auth failed \x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\")
+	want = "Error: auth failed docs"
+	if got != want {
+		t.Fatalf("sanitizeCodexDiagnostic() with ST-terminated OSC = %q, want %q", got, want)
 	}
 }
 
@@ -5341,6 +5535,20 @@ func TestCodexExecuteRecoveredReconnectIsNotReported(t *testing.T) {
 // catalog. The echo must not count as progress, so the first-turn watchdog
 // fires and the existing fresh-process catalog retry recovers the run.
 func TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho(t *testing.T) {
+	testCodexCatalogRetry(t, false, "")
+}
+
+func TestCodexHookDoesNotChangeCatalogRetry(t *testing.T) {
+	t.Run("project hook with inheritance off", func(t *testing.T) {
+		testCodexCatalogRetry(t, false, "project")
+	})
+	t.Run("inherited user hook", func(t *testing.T) {
+		testCodexCatalogRetry(t, true, "user")
+	})
+}
+
+func testCodexCatalogRetry(t *testing.T, inherit bool, source string) {
+	t.Helper()
 	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
@@ -5348,6 +5556,16 @@ func TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho(t *testing.T) {
 	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
 	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
 
+	turnResponse := `  echo '{"jsonrpc":"2.0","id":3,"result":{}}'`
+	if inherit {
+		turnResponse = `  echo '{"jsonrpc":"2.0","id":3,"result":{"data":[{"hooks":[{"source":"user","enabled":true,"trustStatus":"trusted"}]}]}}'
+  read line
+  echo '{"jsonrpc":"2.0","id":4,"result":{}}'`
+	}
+	hookEvent := ""
+	if source != "" {
+		hookEvent = fmt.Sprintf(`  echo '{"jsonrpc":"2.0","method":"hook/completed","params":{"threadId":"thr-echo-stuck","turnId":"turn-echo-stuck","run":{"source":"%s","eventName":"userPromptSubmit","status":"failed"}}}'`, source)
+	}
 	fakePath := writeFakeCodexAppServer(t, ""+
 		`STATE="$(dirname "$0")/attempts"`+"\n"+
 		`ATTEMPT=$(cat "$STATE" 2>/dev/null || echo 0)`+"\n"+
@@ -5360,8 +5578,9 @@ func TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho(t *testing.T) {
 		`if [ "$ATTEMPT" = "1" ]; then`+"\n"+
 		`  echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-echo-stuck"}}}'`+"\n"+
 		`  read line`+"\n"+
-		`  echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+		turnResponse+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-echo-stuck","turn":{"id":"turn-echo-stuck"}}}'`+"\n"+
+		hookEvent+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr-echo-stuck","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-echo-stuck","item":{"type":"userMessage","id":"user-echo"}}}'`+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-echo-stuck","error":{"message":"Reconnecting... 2/5"},"willRetry":true}}'`+"\n"+
@@ -5370,13 +5589,14 @@ func TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho(t *testing.T) {
 		`else`+"\n"+
 		`  echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-echo-recovered"}}}'`+"\n"+
 		`  read line`+"\n"+
-		`  echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+		turnResponse+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-echo-recovered","turn":{"id":"turn-echo-recovered"}}}'`+"\n"+
+		strings.ReplaceAll(hookEvent, "echo-stuck", "echo-recovered")+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-echo-recovered","item":{"type":"agentMessage","id":"msg-recovered","text":"Recovered after echo"}}}'`+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-echo-recovered","turn":{"id":"turn-echo-recovered","status":"completed"}}}'`+"\n"+
 		`fi`+"\n")
 
-	result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
+	result, msgs := executeFakeCodexCollectingMessagesWithConfig(t, fakePath, Config{Logger: slog.Default(), CodexInheritUserHooks: inherit}, ExecOptions{
 		Timeout:                   20 * time.Second,
 		SemanticInactivityTimeout: 100 * time.Millisecond,
 	}, 20*time.Second)
@@ -5390,6 +5610,16 @@ func TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho(t *testing.T) {
 		t.Fatalf("expected the recovered thread id, got %q", result.SessionID)
 	}
 	assertCodexAttemptCount(t, fakePath, "2")
+	notices := 0
+	for _, msg := range msgs {
+		if msg.Type == MessageNotice {
+			notices++
+		}
+	}
+	if (inherit && notices != 1) || (!inherit && notices != 0) ||
+		slices.ContainsFunc(msgs, func(m Message) bool { return m.SessionID == "thr-echo-stuck" }) {
+		t.Fatalf("unexpected notice or discarded session pin: %+v", msgs)
+	}
 }
 
 func TestCodexExecuteTurnCompletionCanPrecedeTurnStartResponse(t *testing.T) {
@@ -7095,5 +7325,316 @@ func TestCodexResumeOverflowError(t *testing.T) {
 				t.Fatalf("CodexResumeOverflowError(%q) = %v, want %v", tc.errText, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCodexHookNoticeDoesNotSatisfyFirstTurnWatchdog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	fake := writeFakeCodexAppServer(t, `read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"t"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{"data":[{"hooks":[{"source":"user","enabled":true,"trustStatus":"modified"}]}]}}'
+read line
+echo '{"jsonrpc":"2.0","id":4,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"t","turn":{"id":"u"}}}'
+echo '{"jsonrpc":"2.0","method":"hook/completed","params":{"threadId":"t","turnId":"u","run":{"source":"user","status":"failed","eventName":"userPromptSubmit"}}}'
+sleep 1
+echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}'
+read line
+`)
+	result, msgs := executeFakeCodexCollectingMessagesWithConfig(t, fake, Config{Logger: slog.Default(), CodexInheritUserHooks: true}, ExecOptions{Timeout: 5 * time.Second, FirstTurnNoProgressTimeout: 100 * time.Millisecond, SemanticInactivityTimeout: 2 * time.Second}, 8*time.Second)
+	var notices []string
+	for _, msg := range msgs {
+		if msg.Type == MessageNotice {
+			notices = append(notices, msg.Content)
+		}
+	}
+	if !strings.Contains(result.Error, CodexFirstTurnNoProgressMarker) || len(notices) != 2 || notices[0] == notices[1] {
+		t.Fatalf("expected distinct review and failure notices and no-progress timeout: %+v %v", result, msgs)
+	}
+}
+
+func TestCodexHookSessionStartFailureBeforeTurn(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	c.cfg.CodexInheritUserHooks = true
+	var logs bytes.Buffer
+	c.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	var notices []Message
+	c.onMessage = func(m Message) { notices = append(notices, m) }
+	gate := &codexTurnNotificationGate{}
+	c.acceptNotification = gate.accept
+	discarded := 0
+	c.onDiscardedNotification = func(string, map[string]any) { discarded++ }
+	c.handleLine(`{"method":"hook/completed","params":{"threadId":"new","turnId":"old","run":{"source":"user","eventName":"stop","status":"failed"}}}`)
+	if logs.Len() != 0 || len(notices) != 0 {
+		t.Fatal("replayed hook changed the new attempt")
+	}
+	c.handleLine(`{"method":"hook/completed","params":{"threadId":"new","turnId":null,"run":{"source":"user","eventName":"sessionStart","status":"failed","statusMessage":"private"}}}`)
+	if discarded != 2 || len(notices) != 1 || notices[0].Type != MessageNotice ||
+		!strings.Contains(logs.String(), "Codex user hook failed") || strings.Contains(logs.String()+notices[0].Content, "private") {
+		t.Fatal("missing or unsafe setup failure diagnostic")
+	}
+}
+
+func TestCodexSleepDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sleep := &codexSleep{deadlines: make(map[string]time.Duration)}
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		c.handleItemNotification("item/started", map[string]any{"item": map[string]any{"type": "sleep", "id": "zero", "durationMs": float64(0)}})
+		if _, _, active := sleep.snapshot(); active {
+			t.Fatal("zero-duration sleep should be ignored")
+		}
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": 1e100}}
+		c.handleItemNotification("item/started", item)
+		time.Sleep(11 * time.Hour)
+		c.handleItemNotification("item/started", item)
+		if got := sleep.semanticBudget(normal); got != time.Hour+time.Minute {
+			t.Fatalf("remaining budget %v", got)
+		}
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		<-timer.C
+		time.Sleep(time.Minute)
+		if got := sleep.semanticBudget(normal); got != 0 {
+			t.Fatalf("budget past expiry %v", got)
+		}
+		c.handleItemNotification("item/completed", item)
+		if got := sleep.semanticBudget(normal); got != normal {
+			t.Fatalf("budget after completion %v", got)
+		}
+	})
+}
+
+func TestCodexExecuteSleep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	const script = `
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr","turn":{"id":"turn"}}}'
+echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+`
+	const done = `echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr","turn":{"id":"turn","status":"completed"}}}'`
+	opts := ExecOptions{Timeout: 4 * time.Second, SemanticInactivityTimeout: 200 * time.Millisecond}
+	t.Run("long sleep", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 500, "sleep 0.5", 500, done))
+		result, msgs := executeFakeCodexCollectingMessages(t, path, opts, 5*time.Second)
+		if result.Status != "completed" {
+			t.Fatalf("unexpected result %+v", result)
+		}
+		for _, msg := range msgs {
+			if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+				t.Fatalf("sleep leaked into transcript: %+v", msg)
+			}
+		}
+	})
+	t.Run("missing completion", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, `
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr","turn":{"id":"turn"}}}'
+echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":300}}}'
+read line
+`)
+		result, _ := executeFakeCodexCollectingMessages(t, path, opts, 5*time.Second)
+		if result.Status != "timeout" ||
+			!strings.Contains(result.Error, CodexSemanticInactivityMarker+" after ") ||
+			!strings.Contains(result.Error, "Codex announced a sleep that ended without an item/completed event") {
+			t.Fatalf("unexpected result %+v", result)
+		}
+	})
+	t.Run("steer wakes early", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 43200000, `read line
+case "$line" in *turn/steer*) echo '{"jsonrpc":"2.0","id":4,"result":{}}';; *) exit 1;; esac`, 43200000, "read line"))
+		backend, err := New("codex", Config{ExecutablePath: path, Logger: slog.Default()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		session, err := backend.Execute(ctx, "prompt", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if _, _, active := session.SleepActivity(); active {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("sleep did not start")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if err := session.Supplement(ctx, "wake up"); err != nil {
+			t.Fatal(err)
+		}
+		result := <-session.Result
+		if result.Status != "timeout" || !strings.Contains(result.Error, CodexSemanticInactivityMarker) {
+			t.Fatalf("unexpected result %+v", result)
+		}
+	})
+}
+
+// A Go timer keeps running while the host is suspended, but the sleep budget
+// is awake time. A timer that fires after a suspend must re-arm with the
+// awake budget left, and still time out once that budget is really spent.
+func TestCodexSleepBudgetSurvivesHostSuspend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slept, frozen time.Duration
+		asleep := false
+		awake := func() time.Duration {
+			if asleep {
+				return frozen
+			}
+			return awakeclock.Now() - slept
+		}
+		sleep := newCodexSleep(awake)
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
+		c.handleItemNotification("item/started", item)
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		defer timer.Stop()
+
+		time.Sleep(10 * time.Minute)
+		frozen, asleep = awake(), true
+		time.Sleep(4 * time.Hour)
+		slept, asleep = slept+4*time.Hour, false
+
+		select {
+		case <-timer.C:
+		default:
+			t.Fatal("wall-clock timer should have fired during the suspend")
+		}
+		remaining, _, sleeping := sleep.expiry(normal)
+		if !sleeping || remaining != 3*time.Hour+time.Minute-10*time.Minute {
+			t.Fatalf("after suspend: remaining %v sleeping %v", remaining, sleeping)
+		}
+		timer.Reset(remaining)
+		<-timer.C
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if !sleeping || remaining != 0 || waited != 3*time.Hour+time.Minute {
+			t.Fatalf("after awake budget spent: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+		}
+		msg := buildCodexTimeoutDiagnosticError(codexTimeoutDiagnostic{
+			Kind:         codexTimeoutSemanticInactivity,
+			Timeout:      waited,
+			SleepExpired: true,
+			LastActivity: "item/started:sleep:s",
+		}, "")
+		if !strings.HasPrefix(msg, CodexSemanticInactivityMarker+" after 3h1m0s: Codex announced a sleep that ended without an item/completed event") {
+			t.Fatalf("unexpected error %q", msg)
+		}
+	})
+}
+
+// The reader records item/completed before the loop consumes its semantic
+// notification. A timer that fired across a suspend and is handled in
+// between must re-arm for the normal window, and still time out once that
+// window is really spent.
+func TestCodexSleepCompletionRacesStaleTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slept, frozen time.Duration
+		asleep := false
+		awake := func() time.Duration {
+			if asleep {
+				return frozen
+			}
+			return awakeclock.Now() - slept
+		}
+		sleep := newCodexSleep(awake)
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
+		c.handleItemNotification("item/started", item)
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		defer timer.Stop()
+
+		time.Sleep(10 * time.Minute)
+		frozen, asleep = awake(), true
+		time.Sleep(4 * time.Hour)
+		slept, asleep = slept+4*time.Hour, false
+
+		// 1. The reader records the completion (early wake on resume).
+		c.handleItemNotification("item/completed", item)
+		// 2. The loop handles the stale timer before the notification.
+		<-timer.C
+		remaining, _, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != normal {
+			t.Fatalf("stale timer after completion: remaining %v sleeping %v", remaining, sleeping)
+		}
+		timer.Reset(remaining)
+		// 3. The loop then consumes the completion notification.
+		time.Sleep(time.Minute)
+		resetTimer(timer, sleep.semanticBudget(normal))
+		if remaining, _, _ := sleep.expiry(normal); remaining != normal-time.Minute {
+			t.Fatalf("budget before window spent %v", remaining)
+		}
+		<-timer.C
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != 0 || waited != normal+time.Minute {
+			t.Fatalf("after normal window: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+		}
+	})
+}
+
+func TestCodexSleepExpiryWithoutSleep(t *testing.T) {
+	remaining, waited, sleeping := newCodexSleep(nil).expiry(time.Hour)
+	if remaining != 0 || waited != 0 || sleeping {
+		t.Fatalf("no sleep: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+	}
+}
+
+func TestCodexUnfinishedBackgroundWork(t *testing.T) {
+	c := &codexClient{}
+	reset := func() { c.attachTurnHooks(codexTurnHooks{}) }
+
+	// Legacy codex/event commands pair begin/end by call_id.
+	c.handleEvent(map[string]any{"type": "exec_command_begin", "call_id": "a"})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("legacy command without exec_command_end must block parking")
+	}
+	c.handleEvent(map[string]any{"type": "exec_command_end", "call_id": "a"})
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("finished legacy command should not block parking")
+	}
+
+	for _, ev := range []string{"collab_agent_spawn_begin", "collab_waiting_end", "sub_agent_activity"} {
+		reset()
+		c.handleEvent(map[string]any{"type": ev})
+		if !c.hasUnfinishedBackgroundWork() {
+			t.Fatalf("legacy %s must block parking", ev)
+		}
+	}
+
+	reset()
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("attachTurnHooks must reset per-turn background work")
+	}
+	c.handleItemNotification("item/completed", map[string]any{"item": map[string]any{
+		"type": "subAgentActivity", "id": "x", "kind": "completed", "agentThreadId": "sub",
+	}})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("a completed subagent turn does not prove its commands exited")
 	}
 }

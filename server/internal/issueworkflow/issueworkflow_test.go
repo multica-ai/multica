@@ -15,7 +15,7 @@ const testAgentID = "0f0e0d0c-0b0a-4909-8807-060504030201"
 
 func testCatalog() map[string]CatalogEntry {
 	return map[string]CatalogEntry{
-		"backlog":     {Key: "backlog", Name: "Backlog", Category: "unstarted"},
+		"backlog":     {Key: "backlog", Name: "Backlog", Category: "unstarted", ParksAgent: true},
 		"todo":        {Key: "todo", Name: "Todo", Category: "unstarted"},
 		"implement":   {Key: "implement", Name: "Implement", Category: "started"},
 		"code_review": {Key: "code_review", Name: "Code review", Category: "started"},
@@ -113,8 +113,8 @@ func TestValidateHandoff(t *testing.T) {
 		"needs an id":       {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerAgent}}, want: "choose a agent"},
 		"squad needs an id": {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerSquad}}, want: "choose a squad"},
 		"unknown handler":   {step: Step{StatusKey: "implement", Handler: Handler{Type: "robot"}}, want: "unknown handler"},
-		"backlog parks":     {step: Step{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
 		"done finishes":     {step: Step{StatusKey: "done", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+		"cancelled closes":  {step: Step{StatusKey: "cancelled", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
 		"next outside flow": {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProjectLead}, NextStatusKey: "in_review"}, want: "not another status"},
 		"next is itself":    {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProjectLead}, NextStatusKey: "implement"}, want: "not another status"},
 	}
@@ -131,6 +131,114 @@ func TestValidateHandoff(t *testing.T) {
 	}
 	if err := ValidateHandoff(Step{StatusKey: "implement", Handler: Handler{Type: HandlerSquad, ID: testAgentID}}, def); err != nil {
 		t.Fatalf("squad may receive a handoff: %v", err)
+	}
+}
+
+func TestValidateParkedStatusHandoffMutualExclusion(t *testing.T) {
+	cat := testCatalog()
+	cat["icebox"] = CatalogEntry{Key: "icebox", Name: "Icebox", Category: "unstarted", ParksAgent: true}
+	name, desc, steps := Normalize("Flow", "", []Step{
+		{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "todo"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := Validate(name, desc, steps, false, cat); err == nil || !strings.Contains(err.Error(), "parked status") {
+		t.Fatalf("parked backlog handoff = %v, want parked status error", err)
+	}
+	// When backlog auto-starts (parks_agent=false), workflow handoffs are permitted.
+	cat["backlog"] = CatalogEntry{Key: "backlog", Name: "Backlog", Category: "unstarted", ParksAgent: false}
+	if err := Validate(name, desc, steps, false, cat); err != nil {
+		t.Fatalf("unparked backlog handoff = %v, want nil", err)
+	}
+	// Custom parked statuses also reject workflow handoffs.
+	name2, desc2, steps2 := Normalize("Flow 2", "", []Step{
+		{StatusKey: "icebox", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "todo"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := Validate(name2, desc2, steps2, false, cat); err == nil || !strings.Contains(err.Error(), "parked status") {
+		t.Fatalf("custom parked handoff = %v, want parked status error", err)
+	}
+}
+
+func TestValidateHandoffWithCatalogAndLegacyTerminalUpdate(t *testing.T) {
+	cat := testCatalog()
+	cat["icebox"] = CatalogEntry{Key: "icebox", Name: "Icebox", Category: "unstarted", ParksAgent: true}
+	cat["shipped"] = CatalogEntry{Key: "shipped", Name: "Shipped", Category: "done"}
+	cat["wont_fix"] = CatalogEntry{Key: "wont_fix", Name: "Won't fix", Category: "closed"}
+
+	def := Definition{
+		Name:  "Flow",
+		Steps: stepsFor([]string{"backlog", "todo", "icebox", "implement", "shipped", "wont_fix", "done", "cancelled"}),
+	}
+
+	// Single-column handoff validation enforces catalog parked + custom terminal rules.
+	for _, tc := range []struct {
+		name string
+		step Step
+		want string
+	}{
+		{name: "parked backlog", step: Step{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}}, want: "parked status"},
+		{name: "custom parked", step: Step{StatusKey: "icebox", Handler: Handler{Type: HandlerProjectLead}}, want: "parked status"},
+		{name: "custom done", step: Step{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+		{name: "custom closed", step: Step{StatusKey: "wont_fix", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateHandoffWithCatalog(NormalizeHandoff(tc.step), def, cat)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ValidateHandoffWithCatalog(%s) = %v, want error containing %q", tc.name, err, tc.want)
+			}
+		})
+	}
+	// Clearing a handoff on a custom terminal status is always allowed.
+	if err := ValidateHandoffWithCatalog(NormalizeHandoff(Step{StatusKey: "shipped", Handler: Handler{Type: HandlerNone}}), def, cat); err != nil {
+		t.Fatalf("clearing custom terminal handoff = %v, want nil", err)
+	}
+
+	// Legacy workflow carrying an unchanged custom-terminal handoff can still be
+	// renamed or have that handoff cleared, while adding or modifying one fails.
+	_, _, legacySteps := Normalize("Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}, Instructions: "Legacy note"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", legacySteps, legacySteps, false, cat); err != nil {
+		t.Fatalf("renaming workflow with unchanged legacy custom-terminal handoff = %v, want nil", err)
+	}
+	_, _, clearedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", clearedSteps, legacySteps, false, cat); err != nil {
+		t.Fatalf("clearing legacy custom-terminal handoff = %v, want nil", err)
+	}
+	_, _, modifiedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerAgent, ID: testAgentID}},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", modifiedSteps, legacySteps, false, cat); err == nil || !strings.Contains(err.Error(), "cannot be handed off") {
+		t.Fatalf("modifying legacy custom-terminal handoff = %v, want cannot be handed off error", err)
+	}
+	_, _, addedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}, Instructions: "Legacy note"},
+		{StatusKey: "wont_fix", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", addedSteps, legacySteps, false, cat); err == nil || !strings.Contains(err.Error(), "cannot be handed off") {
+		t.Fatalf("adding new custom-terminal handoff = %v, want cannot be handed off error", err)
 	}
 }
 

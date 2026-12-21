@@ -56,15 +56,20 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: CreateAutopilot :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
+    target_chat_session_id,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
     $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
+    sqlc.narg('target_chat_session_id'),
     $7, $8
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: UpdateAutopilot :one
 UPDATE autopilot SET
@@ -80,6 +85,7 @@ UPDATE autopilot SET
     execution_mode = COALESCE(sqlc.narg('execution_mode'), execution_mode),
     issue_title_template = sqlc.narg('issue_title_template'),
     project_id = sqlc.narg('project_id'),
+    target_chat_session_id = sqlc.narg('target_chat_session_id'),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -213,19 +219,25 @@ JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.id = $1 AND t.autopilot_id = $2 AND a.workspace_id = $3;
 
 -- name: CreateAutopilotTrigger :one
+-- Takes FOR KEY SHARE on the autopilot, the lock the autopilot_id foreign key
+-- takes, so the write stays fenced against workspace teardown once that key is
+-- gone (see LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+-- writes no row (pgx.ErrNoRows).
 INSERT INTO autopilot_trigger (
     autopilot_id, kind, enabled, cron_expression, timezone,
     next_run_at, webhook_token, label, provider, event_filters,
     published_by_type, published_by_id,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, sqlc.narg('cron_expression'), sqlc.narg('timezone'),
     sqlc.narg('next_run_at'), sqlc.narg('webhook_token'), sqlc.narg('label'),
     COALESCE(sqlc.narg('provider')::text, 'generic'),
     sqlc.narg('event_filters'),
     sqlc.narg('published_by_type'), sqlc.narg('published_by_id'),
     sqlc.narg('created_by_type'), sqlc.narg('created_by_id')
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM autopilot WHERE autopilot.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: SetAutopilotTriggerPublisher :exec
 -- Re-stamp a single trigger's responsible publisher after a substantive edit of
@@ -251,11 +263,35 @@ UPDATE autopilot_trigger
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
 WHERE autopilot_id = $1;
 
+-- name: LockAutopilotTriggerForUpdate :one
+SELECT * FROM autopilot_trigger
+WHERE id = $1 AND autopilot_id = $2
+FOR NO KEY UPDATE;
+
 -- name: UpdateAutopilotTrigger :one
 UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
     cron_expression = COALESCE(sqlc.narg('cron_expression'), cron_expression),
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
+    -- Only schedule edits invalidate history. Renames, publisher changes
+    -- and the scheduler's own next_run_at writes must allow normal catch-up.
+    -- A timezone change counts only while the column is the effective zone:
+    -- a TZ=/CRON_TZ= cron prefix overrides it, except TZ=Local, which defers
+    -- to the column (robfig's Parser.Parse and service.parseCronSchedule).
+    -- The cron is unchanged whenever this branch decides, so the stored
+    -- value is the one that applies.
+    schedule_changed_at = CASE
+      WHEN kind = 'schedule' AND (
+        cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
+        OR (
+          (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
+            OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
+          AND COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
+              COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        )
+      ) THEN clock_timestamp()
+      ELSE schedule_changed_at
+    END,
     next_run_at = sqlc.narg('next_run_at'),
     label = COALESCE(sqlc.narg('label'), label),
     event_filters = COALESCE(sqlc.narg('event_filters'), event_filters),
@@ -264,7 +300,21 @@ WHERE id = $1
 RETURNING *;
 
 -- name: DeleteAutopilotTrigger :exec
+-- No foreign key points at autopilot_trigger any more (migration 906): run
+-- DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
+-- this, in the same transaction. Deleting the trigger first is what makes that
+-- cleanup complete; see CreateAutopilotRun.
 DELETE FROM autopilot_trigger WHERE id = $1;
+
+-- name: DetachAutopilotRunsFromTrigger :exec
+-- Replaces the ON DELETE SET NULL of the dropped autopilot_run.trigger_id
+-- foreign key: runs outlive their trigger as history. autopilot_id adds nothing
+-- to the filter (a trigger belongs to one autopilot) but lets the statement use
+-- the indexes that lead with it: no index covers trigger_id alone.
+UPDATE autopilot_run
+SET trigger_id = NULL
+WHERE autopilot_id = $1
+  AND trigger_id = $2;
 
 -- name: AdvanceTriggerNextRun :exec
 UPDATE autopilot_trigger
@@ -306,18 +356,6 @@ WHERE id = $1
   AND kind = 'webhook'
 RETURNING *;
 
--- name: SetAutopilotTriggerWebhookToken :one
--- Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
--- row first (using its full 8-arg signature), then this query attaches the
--- token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
--- query usable by the schedule path without forcing every caller to think
--- about webhook_token.
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING *;
-
 -- name: SetAutopilotTriggerSigningSecret :one
 -- Writes the signing secret for a webhook trigger. Kept as a dedicated query
 -- (not a field on UpdateAutopilotTrigger) so the request body for the
@@ -351,16 +389,42 @@ RETURNING *;
 -- idempotency_key is set only for a run that is not metered against the
 -- autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 -- request reuse its run.
+--
+-- trigger_id has no foreign key (migration 906), so a run that names a trigger
+-- takes the FOR KEY SHARE lock on the trigger row that the key used to take.
+-- DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
+-- that took the lock first is committed before that cleanup reads, and one
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
+-- key's 23503 used to refuse it. The trigger must also belong to the run's
+-- autopilot, which that cleanup's autopilot_id filter relies on.
+--
+-- The run also takes FOR KEY SHARE on the autopilot, the lock the autopilot_id
+-- foreign key takes, so the write stays fenced against workspace teardown once
+-- that key is gone (see LockWorkspaceAutopilotsForDelete). The trigger check
+-- sits inside the autopilot's so the trigger is locked first: teardown deletes
+-- the triggers before it locks the autopilots.
 INSERT INTO autopilot_run (
     autopilot_id, trigger_id, source, status, trigger_payload, squad_id, planned_at,
     webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key, id
-) VALUES (
+)
+SELECT
     $1, sqlc.narg('trigger_id'), $2, $3, sqlc.narg('trigger_payload'),
     sqlc.narg('squad_id'), sqlc.narg('planned_at'),
     sqlc.narg('webhook_delivery_id'), sqlc.narg('quota_reservation_id'),
     sqlc.narg('reason_code'), sqlc.narg('idempotency_key'),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+WHERE EXISTS (
+    SELECT 1 FROM autopilot
+    WHERE autopilot.id = $1
+      AND (sqlc.narg('trigger_id')::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM autopilot_trigger
+          WHERE autopilot_trigger.id = sqlc.narg('trigger_id')
+            AND autopilot_trigger.autopilot_id = $1
+          FOR KEY SHARE
+      ))
+    FOR KEY SHARE
+)
+RETURNING *;
 
 -- name: GetAutopilotRunByIdempotencyKey :one
 SELECT * FROM autopilot_run
@@ -483,6 +547,15 @@ SELECT count(*)::bigint FROM updated_run;
 SELECT * FROM autopilot_run
 WHERE id = $1;
 
+-- name: ListAutopilotRunGCStatuses :many
+-- Daemon GC batch lookup. A run's workspace is its parent autopilot's, so a
+-- run whose autopilot is gone reads the same as a deleted run.
+SELECT ar.id, ar.status, ar.completed_at
+FROM autopilot_run ar
+JOIN autopilot a ON a.id = ar.autopilot_id
+WHERE a.workspace_id = sqlc.arg('workspace_id')
+  AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
+
 -- name: ListAutopilotRuns :many
 SELECT * FROM autopilot_run
 WHERE autopilot_id = $1
@@ -504,14 +577,22 @@ RETURNING *;
 -- sync can tell the run's own dispatch apart from mention/comment tasks on
 -- the same issue. Status stays issue_created; only an unlinked active run is
 -- written. (MUL-8200)
+--
+-- task_id has no foreign key to lean on (MUL-11575): this and
+-- UpdateAutopilotRunRunning take the FOR KEY SHARE lock on the task that the
+-- key used to take, and write nothing once the task is gone. A task delete
+-- holds the task FOR UPDATE and then clears the column
+-- (DetachTaskBatchReferences).
 UPDATE autopilot_run
 SET task_id = $2
-WHERE id = $1 AND status = 'issue_created' AND task_id IS NULL;
+WHERE autopilot_run.id = $1 AND autopilot_run.status = 'issue_created' AND autopilot_run.task_id IS NULL
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE);
 
 -- name: UpdateAutopilotRunRunning :one
 UPDATE autopilot_run
 SET status = 'running', task_id = $2
-WHERE id = $1
+WHERE autopilot_run.id = $1
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateAutopilotRunSkipped :one
@@ -613,7 +694,7 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.kind = 'schedule'
@@ -633,10 +714,10 @@ ORDER BY t.id;
 -- false once they are gone, so this statement writes no row instead of stranding
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- run_only autopilot dispatch. Attribution depends on the trigger:
---   * schedule / webhook / api: no human authorized the run, so originator_user_id
---     stays NULL and accountable_user_id is the rule_owner (the publisher of the
---     autopilot's active rule version), with rule_version_id recording the snapshot
---     (MUL-4302 §3.4) — the accountable-diverges-from-originator case.
+--   * schedule / webhook / api: resolves the firing trigger's created_by
+--     principal (originator_source='trigger_owner', MUL-6951), degrading to the
+--     rule_owner (audit-only, NULL originator) or unattributed/owner_fallback
+--     when no trigger principal resolves (MUL-4302 §3.4-3.5).
 --   * manual: a member clicked "run now", a direct human action, so originator and
 --     accountable are BOTH that member (originator_source='direct_human'); no rule
 --     version is involved (MUL-4302 §4).
@@ -653,6 +734,7 @@ WITH enqueue_agent AS MATERIALIZED (
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
+    runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     id
 )
@@ -661,6 +743,8 @@ SELECT
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(rule_version_id),
+    sqlc.narg(runtime_mcp_overlay),
+    sqlc.narg(runtime_connected_apps),
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
@@ -675,6 +759,22 @@ SELECT * FROM agent_task_queue
 WHERE autopilot_run_id = $1
 ORDER BY created_at
 LIMIT 1;
+
+-- name: ListAutopilotInboxTitlesByTaskIDs :many
+-- Resolves autopilot titles for task-backed app notifications at inbox read
+-- time so private-project visibility is always checked against the reader's
+-- current membership (revocation immediately hides the autopilot title while
+-- keeping the stored agent-name notification actionable). Non-autopilot tasks
+-- (e.g. private doc comments) never join here.
+SELECT t.id AS task_id,
+       t.trigger_summary,
+       a.title AS autopilot_title,
+       a.project_id
+FROM agent_task_queue t
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
 
 -- =====================
 -- Run lookup by linked entities
@@ -696,7 +796,7 @@ LIMIT 1;
 
 -- name: FailAutopilotRunsByIssue :many
 -- Fails active autopilot runs linked to a given issue.
--- Must be called BEFORE issue deletion (ON DELETE SET NULL clears issue_id).
+-- Must be called BEFORE issue deletion (DeleteIssueDependents clears issue_id).
 -- Only still-reserved run_only slots are released. A create_issue slot was
 -- consumed when the issue was created and remains counted after deletion.
 WITH updated_runs AS (
@@ -862,11 +962,6 @@ RETURNING *;
 -- name: DeleteAutopilotCollaborator :exec
 DELETE FROM autopilot_collaborator
 WHERE autopilot_id = $1 AND user_type = $2 AND user_id = $3;
-
--- name: DeleteAutopilotCollaboratorsForAutopilot :exec
--- Application-layer cleanup run inside the autopilot delete transaction.
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1;
 
 -- name: DeleteAutopilotCollaboratorsByMember :exec
 -- Collaborator grants carry no FK, so member removal must prune them in the

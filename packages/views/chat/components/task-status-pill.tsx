@@ -1,12 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
 import { useT } from "../../i18n";
+
+export interface TaskStatusPillStageOverrides {
+  /** Override for queued / starting_up while waiting for a kickoff lead to pick up. */
+  waiting?: string;
+  /** Override for initial thinking stage before first output or tool call. */
+  thinking?: string;
+}
 
 interface Props {
   /** Server-authoritative pending-task snapshot (`created_at` anchors the timer). */
@@ -15,6 +25,8 @@ interface Props {
   taskMessages: readonly TaskMessagePayload[];
   /** Resolved presence; pass `undefined` to suppress availability hints. */
   availability: AgentAvailability | undefined;
+  /** Optional stage label overrides (e.g. Project Lead kickoff copy). */
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
 }
 
 interface Stage {
@@ -137,9 +149,10 @@ function useResolveStage(): (
   taskMessages: readonly TaskMessagePayload[],
   availability: AgentAvailability | undefined,
   waitReason?: string,
+  overrides?: TaskStatusPillStageOverrides,
 ) => Stage {
   const { t } = useT("chat");
-  return (status, taskMessages, availability, waitReason) => {
+  return (status, taskMessages, availability, waitReason, overrides) => {
     const decision = pickStageKeys(status, taskMessages, availability);
     if (decision.toolKey) {
       return {
@@ -159,6 +172,15 @@ function useResolveStage(): (
         static: decision.static,
       };
     }
+    if (
+      (decision.stageKey === "queued" || decision.stageKey === "starting_up") &&
+      overrides?.waiting
+    ) {
+      return { label: overrides.waiting, static: decision.static };
+    }
+    if (decision.stageKey === "thinking" && overrides?.thinking) {
+      return { label: overrides.thinking, static: decision.static };
+    }
     return {
       label: t(($) => $.status_pill.stages[decision.stageKey]),
       static: decision.static,
@@ -170,8 +192,10 @@ export function TaskStatusPill({
   pendingTask,
   taskMessages,
   availability,
+  stageLabelOverrides,
 }: Props) {
   const resolveStage = useResolveStage();
+  const reduceMotion = useReducedMotion();
   // Anchor: locked on first render. Once set we never reassign — otherwise
   // the timer would visibly snap backwards when an optimistic-seeded
   // `Date.now()` anchor is later replaced by a server-side created_at that
@@ -205,6 +229,7 @@ export function TaskStatusPill({
     taskMessages,
     availability,
     status === "waiting_local_directory" ? pendingTask.wait_reason : undefined,
+    stageLabelOverrides,
   );
 
   return (
@@ -215,11 +240,29 @@ export function TaskStatusPill({
       {!stage.static && (
         <MulticaIcon mode="think" size={16} />
       )}
-      <span className="truncate">
-        <ShimmerText active={!stage.static}>
-          {stage.label}
-        </ShimmerText>
-        <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+      <span className="inline-flex min-w-0 items-center truncate">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={stage.label}
+            initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              y: reduceMotion ? 0 : -4,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }}
+            className="inline-flex min-w-0 truncate"
+          >
+            <ShimmerText active={!stage.static}>
+              {stage.label}
+            </ShimmerText>
+          </motion.span>
+        </AnimatePresence>
+        <span className="shrink-0 opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

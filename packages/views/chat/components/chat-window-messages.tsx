@@ -1,18 +1,23 @@
 "use client";
 
-import { useEffect, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import type { AgentAvailability } from "@multica/core/agents";
-import type { ChatPendingTask, ChatQuickAction } from "@multica/core/types";
+import type { ChatMessage, ChatPendingTask, ChatQuickAction, ChatWakeup } from "@multica/core/types";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
+import type { TaskStatusPillStageOverrides } from "./task-status-pill";
 import { useChatWakeups } from "./chat-wakeups";
-
-const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
+import {
+  CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX,
+  isProjectKickoffTurn,
+  isVisibleChatMessage,
+} from "./use-chat-conversation";
 
 /** Message-only observers leave with the fading list; the composer stays alive. */
 export function ChatWindowMessages({
@@ -24,8 +29,14 @@ export function ChatWindowMessages({
   onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
+  onRegenerateQuickActions,
+  wakeups: wakeupsProp,
   onReady,
+  onMessagesSourceChange,
   annotations,
+  hideWakeupCards,
+  listHeader,
+  kickoffStatusLabels,
   children,
 }: {
   sessionId: string | null;
@@ -36,14 +47,31 @@ export function ChatWindowMessages({
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
+  onRegenerateQuickActions?: (message: ChatMessage) => Promise<unknown> | void;
+  wakeups?: ChatWakeup[];
   /** This area has something to show — the window can fade in around it. */
   onReady?: () => void;
+  /** Publishes this list's sole `messagesPage` query handle to sibling annotations. */
+  onMessagesSourceChange?: (source: ChatAnnotationPagesSource | null) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
+  hideWakeupCards?: boolean;
+  /** Optional permanent conversation-start header placed at the top of the message list. */
+  listHeader?: ReactNode;
+  /** Optional stage label overrides applied to the native status row during a project kickoff turn. */
+  kickoffStatusLabels?: TaskStatusPillStageOverrides;
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
   const prefersReducedMotion = useReducedMotion();
-  const wakeups = useChatWakeups(sessionId);
+  const [sessionReveal, setSessionReveal] = useState({ sessionId, isSwitch: false });
+  if (sessionReveal.sessionId !== sessionId) {
+    setSessionReveal({
+      sessionId,
+      isSwitch: sessionReveal.sessionId !== null && sessionId !== null,
+    });
+  }
+  const fetchedWakeups = useChatWakeups(wakeupsProp ? null : sessionId);
+  const wakeups = wakeupsProp ?? fetchedWakeups;
   const regenerateQuickActions = useRegenerateChatQuickActions();
   const {
     data,
@@ -52,6 +80,23 @@ export function ChatWindowMessages({
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
+    () => ({
+      pages: sessionId ? data?.pages : undefined,
+      hasNextPage: Boolean(hasNextPage),
+      fetchNextPage,
+    }),
+    [sessionId, data?.pages, hasNextPage, fetchNextPage],
+  );
+  useEffect(() => {
+    onMessagesSourceChange?.(messagePagesSource);
+  }, [messagePagesSource, onMessagesSourceChange]);
+  useEffect(
+    () => () => {
+      onMessagesSourceChange?.(null);
+    },
+    [onMessagesSourceChange],
+  );
   const pages = sessionId ? data?.pages ?? [] : [];
   const messages = hideQueuedChatMessages(
     [...pages].reverse().flatMap((page) => page.messages),
@@ -63,7 +108,15 @@ export function ChatWindowMessages({
     0,
   );
   const showSkeleton = !!sessionId && (isLoading || pendingTaskLoading);
-  const showList = !showSkeleton && (messages.length > 0 || !!pendingTask?.task_id);
+  const visibleMessages = messages.filter(isVisibleChatMessage);
+  const pendingTaskId = pendingTask?.task_id ?? null;
+  const showList = !showSkeleton && (visibleMessages.length > 0 || !!pendingTaskId);
+  const isKickoffTurn = isProjectKickoffTurn(
+    messages,
+    visibleMessages,
+    pendingTaskId,
+    Boolean(kickoffStatusLabels),
+  );
 
   // The skeleton and the empty state are right on their first frame; the list
   // is hidden until it lands, so it reports through `onRevealed` instead.
@@ -86,6 +139,7 @@ export function ChatWindowMessages({
           key={sessionId}
           active={isPresent}
           revealKey={sessionId}
+          enterTransition={sessionReveal.isSwitch ? "fade" : null}
           onRevealed={onReady}
           messages={messages}
           pendingTask={pendingTask}
@@ -99,12 +153,19 @@ export function ChatWindowMessages({
           onQuickAction={onQuickAction}
           onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
-          onRegenerateQuickActions={(message) => sessionId
-            ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
-            : undefined}
+          onRegenerateQuickActions={
+            onRegenerateQuickActions ??
+            ((message) =>
+              sessionId
+                ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
+                : undefined)
+          }
           quickActionsPendingMessageId={quickActionsPendingMessageId}
           annotations={annotations}
           wakeups={wakeups}
+          hideWakeupCards={hideWakeupCards}
+          listHeader={listHeader}
+          statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
         />
       ) : children}
     </motion.div>

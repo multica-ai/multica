@@ -112,7 +112,7 @@ func createWorkspaceMemberUser(t *testing.T, name, email string) string {
 	dbfx.QueryRow(t,
 		`INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`, name, email,
 	).Scan(&userID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 
 	dbfx.Exec(t,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, testWorkspaceID, userID,

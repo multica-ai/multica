@@ -40,7 +40,8 @@
     "unarchive": "アーカイブ解除",
     "open_in_new_tab": "新しいタブで開く",
     "delete": "削除",
-    "unsubscribe_archive": "購読解除してアーカイブ"
+    "unsubscribe_archive": "購読解除してアーカイブ",
+    "mark_done_archive": "完了にしてアーカイブ"
   },
   "list": {
     "loading_selection": "通知を読み込み中…",
@@ -68,6 +69,10 @@
     "original_input": "元の入力",
     "retry_with_context": "コンテキストを保持して再試行",
     "edit_advanced": "詳細フォームを開く",
+    "quick_create_failed_title": "タスクを作成できませんでした",
+    "quick_create_failed_body": "今回はエージェントがタスクを作成できませんでした。入力内容は下に残っているので、もう一度送信できます。",
+    "technical_details": "技術的な詳細",
+    "resubmit": "もう一度送信",
     "autopilot_quota_exceeded_body": "このワークスペースは現在の期間の自動化実行上限 {{limit}} 回に達しました。実行枠が {{resetAt}} にリセットされるか、アップグレードまたは実行回数の追加購入を行うまで、以降の自動化は開始されません。",
     "app_tool_calls_quota_exceeded_body": "このワークスペースは今月のアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
     "app_tool_calls_quota_action": "請求を管理",
@@ -112,12 +117,14 @@
     "autopilot_quota_exceeded": "自動化の実行上限に達しました",
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "app_action_requested": "確認が必要",
+    "agent_question": "回答待ち",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
     "app_action_result": "アプリ操作の結果",
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",
-    "blockers_done": "待機中のタスクが終了しました"
+    "blockers_done": "待機中のタスクが終了しました",
+    "issue_snoozed": "スヌーズリマインダー"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -131,7 +138,6 @@
     "reacted_to_comment": "あなたのコメントに {{emoji}} のリアクションをしました",
     "commented": "コメントしました",
     "created_with_agent": "エージェントで作成: {{identifier}}",
-    "failed_with_detail": "失敗: {{detail}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました"
@@ -143,9 +149,9 @@
     "unarchived": "通知を元に戻しました",
     "deleted": "通知を削除しました",
     "unsubscribed_archived": "購読を解除してアーカイブしました",
-    "unsubscribed_archived_subtree": "このタスクとサブタスクの購読を解除しました",
-    "unsubscribed_hint": "今後の更新はインボックスに届きません。@メンションは引き続き通知されます。",
-    "undo": "元に戻す"
+    "unsubscribed_archived_subtree": "サブタスクも含め購読解除しました",
+    "undo": "元に戻す",
+    "done_archived": "完了してアーカイブしました"
   },
   "kept": {
     "archived": "アーカイブ済み",
@@ -179,7 +185,12 @@
     "filters_load_failed": "フィルターを読み込めませんでした",
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
-    "undo_unsubscribe_failed": "元に戻せませんでした"
+    "undo_unsubscribe_failed": "元に戻せませんでした",
+    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。",
+    "done_archive_failed": "完了にできませんでした",
+    "undo_done_archive_failed": "元に戻せませんでした",
+    "undo_done_conflict": "この課題は別の場所で変更されたため、最新の状態に更新しました",
+    "done_archived_partial": "完了（アーカイブに失敗）"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
@@ -206,14 +217,20 @@
     "menu_title": "スヌーズする時間…",
     "unsnooze": "今すぐ戻す",
     "change_time": "時間を変更",
-    "hours_1": "1 時間",
-    "hours_3": "3 時間",
-    "days_1": "1 日",
-    "days_3": "3 日",
-    "weeks_1": "1 週間",
-    "pick_time": "日時を選択…",
-    "picker_title": "日時を選択",
-    "picker_back": "戻る",
+    "hours_1": "1 時間後",
+    "hours_3": "3 時間後",
+    "today": "今朝",
+    "evening": "今日の夕方",
+    "tomorrow": "明日",
+    "next_week": "来週",
+    "next_month": "1 か月後",
+    "input_placeholder": "例: monday、fri 3pm、2d、dec 25...",
+    "input_invalid": "時刻を認識できません。monday、fri 3pm、2d、dec 25 などを入力してください。",
+    "pick_time": "カスタム...",
+    "picker_title": "通知をスヌーズする日時",
+    "previous_month_button": "前の月",
+    "next_month_button": "次の月",
+    "apply": "適用",
     "picker_time": "時刻",
     "picker_hour": "時",
     "picker_minute": "分",
@@ -229,7 +246,13 @@
     "failed": "スヌーズできませんでした",
     "unsnooze_failed": "戻せませんでした",
     "view_empty": "スヌーズ中の項目はありません",
-    "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。"
+    "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
+    "cancel": "スヌーズをキャンセル",
+    "toast_cancelled": "スヌーズをキャンセルしました",
+    "input_past": "過去の時刻です。未来の時刻を入力してください。",
+    "input_too_far": "1 年の上限を超えています。1 年以内の日時を入力してください。",
+    "disambiguate_tomorrow_monday": "明日（来週の月曜）",
+    "disambiguate_following_monday": "再来週の月曜"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",
@@ -252,6 +275,7 @@
     "filtered_title": "このフィルターの通知はすべて処理済みです",
     "filtered_remaining_other": "インボックスに他の通知が {{count}} 件あります",
     "clear_and_continue": "フィルターを解除して続ける",
-    "undo_item": "{{label}} を元に戻す"
+    "undo_item": "{{label}} を元に戻す",
+    "just_done_archived": "{{label}} を完了・アーカイブしました"
   }
 }

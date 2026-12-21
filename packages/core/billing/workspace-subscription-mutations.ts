@@ -86,6 +86,34 @@ export function useChangeWorkspacePlan(wsId: string) {
   });
 }
 
+/**
+ * Starting a trial changes the plan like a plan change does: the summary,
+ * everything keyed under it, and the paid features all move to Business.
+ * The variable names the surface the trial was started from.
+ */
+export function useStartWorkspaceTrial(wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (triggerSource?: string) => api.startWorkspaceTrial(triggerSource),
+    onSuccess: (summary) => {
+      if (summary) queryClient.setQueryData(workspaceSubscriptionKeys.summary(wsId), summary);
+      void queryClient.invalidateQueries({
+        queryKey: workspaceSubscriptionKeys.all(wsId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: workspaceFeatureKeys.all(wsId),
+      });
+    },
+    // A refusal means the summary this client offered the trial from is out
+    // of date (another manager started it, the workspace paid).
+    onError: () => {
+      void queryClient.invalidateQueries({
+        queryKey: workspaceSubscriptionKeys.summary(wsId),
+      });
+    },
+  });
+}
+
 export function useCreateWorkspaceSubscriptionPortal(wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({

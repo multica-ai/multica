@@ -23,10 +23,12 @@ On the workspace **Agents** page, click **New agent**, then go through three ste
 
 **Configure the agent.** Fill in the name, description, instructions, skills, model, and Access. To skip writing it all yourself, click **Let AI write it**: the current draft goes to the Agent Builder, which asks for the key details in a conversation and completes the configuration. The button appears only when the selected runtime is online and isn't a cloud runtime. While you talk to the Builder, you can edit the draft beside the conversation at any time.
 
+The pixel robot in the preview stays with your agent when you create or rename it. Click the avatar to upload an image or choose an emoji. Removing your choice before creation restores the original robot.
+
 </Step>
 <Step>
 
-**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, mention it in an issue, or add it to a squad.
+**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, chat with it, mention it in an issue, or add it to a squad.
 
 </Step>
 </Steps>
@@ -37,7 +39,7 @@ On the workspace **Agents** page, click **New agent**, then go through three ste
 
 Creating an agent requires only two things:
 
-- **Name** — must be unique within the workspace.
+- **Name** — must be unique among the workspace's active agents. Archived agents don't hold their names.
 - **Runtime** — the environment that actually executes runs.
 
 Every other field can start with its default and be adjusted after creation. By default, only the creator can run a new agent.
@@ -102,7 +104,7 @@ Access decides which members can run this agent (assign, @-mention, or chat):
 |---|---|
 | **Only me** | Only you can run it. The default. |
 | **Entire workspace** | Members with the `owner`, `admin`, or `member` role. |
-| **Specific people** | Only you and the selected members can run it. |
+| **Specific people** | Only you and the selected members can run it. On Multica Cloud, this requires the Business plan; see [Plans and billing](/billing#business-features). |
 
 ![Access settings: Only me, Entire workspace, Specific people](/images/docs/agent-access-settings.webp)
 
@@ -138,6 +140,8 @@ Do not use production database admin passwords or other high-value long-lived cr
 
 Critical runtime variables such as `PATH`, `HOME`, and `MULTICA_*` cannot be overridden here.
 
+To change several agents at once, such as rotating an API key they share, select them in the agent list and choose **Environment variables**. You can set or remove the same variables on all of them; variables you don't list stay as they are. Before you apply, a preview shows for each agent which variables will be added, overwritten, or removed, and which agents will be skipped because you can't edit them. Values are never displayed, and each agent's change is audited like a single edit. Runs already in progress keep the old values.
+
 ## Custom arguments and MCP
 
 Custom arguments are passed to the AI coding tool as an array, item by item, without shell expansion. Whether an argument is valid is up to the tool; model configuration that already has a dedicated field doesn't need to be repeated here.
@@ -158,7 +162,7 @@ An agent's **MCP** tab lists the MCP servers it can use in three groups:
 | **From the workspace library** | Shared workspace servers assigned to this agent; see the next section. |
 | **Inherited from runtime** | The AI coding tool's own user configuration on the runtime's machine, read-only. It can be read only while a local runtime is online. |
 
-When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**.
+When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run fails before it starts; see [Local MCP configuration](/daemon-runtimes#local-mcp).
 
 ### Shared workspace MCP servers
 

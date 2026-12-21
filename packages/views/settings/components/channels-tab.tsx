@@ -11,7 +11,12 @@ import { useT } from "../../i18n";
 import { ChannelConnectDialog } from "./channel-connect-dialog";
 import { ChannelDisconnectDialog } from "./channel-disconnect-dialog";
 import { IntegrationChannelIcon } from "./integration-channel-icon";
-import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
+import {
+  SETTINGS_ANCHOR_ATTR,
+  SettingsCard,
+  SettingsSection,
+  SettingsTab,
+} from "./settings-layout";
 import {
   CHANNEL_INTEGRATIONS,
   type ChannelIntegration,
@@ -73,7 +78,8 @@ export function ChannelsTab() {
           return (
             <div
               key={id}
-              className="flex flex-wrap items-center gap-3 px-4 py-4"
+              {...{ [SETTINGS_ANCHOR_ATTR]: id }}
+              className="flex flex-wrap items-center gap-3 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
               <IntegrationChannelIcon channel={id} />
               <span className="w-24 shrink-0 text-body font-medium">
@@ -171,6 +177,7 @@ export function ChannelsTab() {
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
             <span>
               {t(($) => $.lark.section_title)},{" "}
+              {t(($) => $.slack.section_title)},{" "}
               {t(($) => $.dingtalk.section_title)}
             </span>
             <span className="text-muted-foreground">
@@ -179,7 +186,6 @@ export function ChannelsTab() {
           </div>
           <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
             <span>
-              {t(($) => $.slack.section_title)},{" "}
               {t(($) => $.wecom.section_title)},{" "}
               {t(($) => $.telegram.section_title)},{" "}
               {t(($) => $.weixin.section_title)}

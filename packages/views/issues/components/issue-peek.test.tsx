@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { useEffect, type ReactNode } from "react";
+import { use, useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -8,15 +8,26 @@ import type { Issue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import {
+  IssuePeekAnchorScope,
+  useIsIssuePeekAnchor,
   useIsIssuePeeked,
   useIssuePeekActions,
+  useIssuePeekAnchorId,
   type IssuePeekColumns,
 } from "../surface/peek-context";
+import { ChatPreviewDockContext } from "../../editor/preview-dock";
+import {
+  DOCKED_PEEK_WIDTH,
+  useIssueOpeningStore,
+} from "@multica/core/issues/stores/issue-opening-store";
+import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
+import { IssueMentionCard } from "./issue-mention-card";
 import { IssuePeekHost } from "./issue-peek";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}` }),
 }));
 
@@ -34,6 +45,8 @@ vi.mock("@multica/core/api", () => ({
   ApiError: class extends Error {},
 }));
 
+const detailMounts = vi.fn();
+
 // The panel's job is hosting; IssueDetail itself is covered by its own suite.
 vi.mock("./issue-detail", () => ({
   IssueDetail: ({
@@ -49,9 +62,13 @@ vi.mock("./issue-detail", () => ({
     trailingActions: ReactNode;
     onDelete: () => void;
   }) => {
+    useEffect(() => {
+      detailMounts(issueId);
+    }, [issueId]);
+    const selfAnchorActive = useIsIssuePeekAnchor("msg-2:10");
     if (issueId === "boom") throw new Error("Could not render this issue");
     return (
-    <div data-testid="detail" data-variant={variant}>
+    <div data-testid="detail" data-variant={variant} data-self-anchor-active={String(selfAnchorActive)}>
       {issueId}
       {leadingAction}
       {trailingActions}
@@ -404,6 +421,222 @@ describe("IssuePeekHost", () => {
     fireEvent.pointerLeave(screen.getByText("card i-3").parentElement!);
     fireEvent.keyDown(document.body, { key: " " });
     expect(panel()).toBeNull();
+  });
+
+  it("opens and closes a side peek via Shift+Click on a self-referencing mention without ever highlighting it", async () => {
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost>
+            <CurrentIssueRenderContextProvider value={{ id: "i-1", identifier: "MUL-1" }}>
+              <IssuePeekAnchorScope scope="detail-body">
+                <IssueMentionCard issueId="i-1" fallbackLabel="MUL-1" anchorKey="0" />
+              </IssuePeekAnchorScope>
+            </CurrentIssueRenderContextProvider>
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+
+    const selfLink = screen.getByRole("link");
+    expect(panel()).toBeNull();
+    expect(selfLink).not.toHaveAttribute("data-peeked");
+
+    // First Shift+Click opens the side peek for the same issue; self-reference stays unhighlighted.
+    fireEvent.click(selfLink, { shiftKey: true });
+    expect(panel()).not.toBeNull();
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+    expect(selfLink).not.toHaveAttribute("data-peeked");
+
+    // Second Shift+Click closes the side peek; self-reference remains unhighlighted.
+    fireEvent.click(selfLink, { shiftKey: true });
+    await waitForClosed();
+    expect(selfLink).not.toHaveAttribute("data-peeked");
+  });
+});
+
+// Before the prefetch suite: it runs fake timers, which leave Motion's frame
+// loop stuck for the rest of the file, and these tests wait out exit animations.
+describe("IssuePeekHost docked", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    useIssueOpeningStore.setState({ dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
+  });
+
+  function renderDocked() {
+    return renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost layout="dock" scopeLabel="In this chat">
+            <FakeBoard columns={[["i-1", "i-2", "i-3"]]} />
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+  }
+  const content = () => screen.getByText("card i-1").parentElement!.parentElement!;
+  const dockWidth = () => content().parentElement!.style.getPropertyValue("--issue-peek-dock-width");
+
+  it("docks beside the content, which gives up the panel's width", async () => {
+    renderDocked();
+    expect(content()).toHaveStyle({ marginRight: "0px" });
+
+    openCard("i-2");
+
+    expect(dockWidth()).toBe(`${DOCKED_PEEK_WIDTH.default}px`);
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+    expect(content().style.marginRight).toContain("var(--issue-peek-dock-width)");
+    // The scope names what J / K step through.
+    expect(panel()).toHaveTextContent("In this chat2 / 3");
+
+    openCard("i-2");
+    await waitForClosed();
+    expect(content()).toHaveStyle({ marginRight: "0px" });
+  });
+
+  it("never takes more than leaves the content its room", () => {
+    renderDocked();
+    openCard("i-2");
+    expect(content().style.marginRight).toBe("min(var(--issue-peek-dock-width), calc(100% - 360px))");
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+  });
+
+  it("floats instead in a host too narrow for two columns", () => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-peek-layout") ? 700 : 0;
+        return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    try {
+      renderDocked();
+      openCard("i-2");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("float");
+      expect(panel()!.className).not.toContain("dock-render-width");
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
+  it("resizes from the divider with the arrow keys and remembers the width", () => {
+    renderDocked();
+    openCard("i-1");
+    const divider = screen.getByRole("separator", { name: "Resize preview" });
+
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+
+    const widened = DOCKED_PEEK_WIDTH.default + 16;
+    expect(useIssueOpeningStore.getState().dockedPeekWidth).toBe(widened);
+    expect(dockWidth()).toBe(`${widened}px`);
+    // The arrow sized the panel; it did not step to another issue.
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+  });
+
+  it("anchors only the clicked chat mention, moves anchor without remounting detail, and clears on J/K, Esc, collapse, or inside detail", async () => {
+    function FakeMention({
+      id,
+      scope,
+      label,
+    }: {
+      id: string;
+      scope: string;
+      label: string;
+    }) {
+      return (
+        <IssuePeekAnchorScope scope={scope}>
+          <FakeMentionInner id={id} label={label} />
+        </IssuePeekAnchorScope>
+      );
+    }
+
+    function FakeMentionInner({ id, label }: { id: string; label: string }) {
+      const peek = useIssuePeekActions();
+      const anchorId = useIssuePeekAnchorId("10");
+      const anchored = useIsIssuePeekAnchor(anchorId);
+      return (
+        <button
+          type="button"
+          data-peeked={anchored ? "" : undefined}
+          onClick={() => peek?.toggle(id, { anchorId })}
+        >
+          {label}
+        </button>
+      );
+    }
+
+    function DockCollapseButton() {
+      const dock = use(ChatPreviewDockContext);
+      return (
+        <button type="button" onClick={() => dock?.toggle()}>
+          toggle dock
+        </button>
+      );
+    }
+
+    function ChatFeed() {
+      const peek = useIssuePeekActions();
+      useEffect(() => {
+        peek?.publishColumns([["i-1", "i-2"]]);
+      }, [peek]);
+      return (
+        <div>
+          <DockCollapseButton />
+          <FakeMention id="i-1" scope="msg-1" label="mention-1" />
+          <FakeMention id="i-1" scope="msg-2" label="mention-2" />
+          <FakeMention id="i-2" scope="msg-3" label="mention-3" />
+        </div>
+      );
+    }
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost layout="dock" scopeLabel="In this chat">
+            <ChatFeed />
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+
+    const m1 = screen.getByRole("button", { name: "mention-1" });
+    const m2 = screen.getByRole("button", { name: "mention-2" });
+    const m3 = screen.getByRole("button", { name: "mention-3" });
+
+    // Click second occurrence of i-1 -> only m2 highlights; detail clears anchor context inside itself.
+    fireEvent.click(m2);
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-self-anchor-active", "false");
+    expect(m2).toHaveAttribute("data-peeked");
+    expect(m1).not.toHaveAttribute("data-peeked");
+    expect(detailMounts).toHaveBeenCalledTimes(1);
+
+    // Click first occurrence of the SAME issue -> moves anchor to m1 without closing or remounting detail.
+    fireEvent.click(m1);
+    expect(panel()).not.toBeNull();
+    expect(m1).toHaveAttribute("data-peeked");
+    expect(m2).not.toHaveAttribute("data-peeked");
+    expect(detailMounts).toHaveBeenCalledTimes(1);
+
+    // Collapsing the dock immediately extinguishes the anchor; expanding restores it.
+    fireEvent.click(screen.getByRole("button", { name: "toggle dock" }));
+    expect(m1).not.toHaveAttribute("data-peeked");
+    fireEvent.click(screen.getByRole("button", { name: "toggle dock" }));
+    expect(m1).toHaveAttribute("data-peeked");
+
+    // Stepping with J opens i-2 from keyboard (no mention anchor) -> prose mentions stay quiet.
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
+    expect(m1).not.toHaveAttribute("data-peeked");
+    expect(m2).not.toHaveAttribute("data-peeked");
+    expect(m3).not.toHaveAttribute("data-peeked");
+
+    // Re-anchor m3, then toggle m3 again -> closes peek and extinguishes anchor.
+    fireEvent.click(m3);
+    expect(m3).toHaveAttribute("data-peeked");
+    fireEvent.click(m3);
+    await waitForClosed();
+    expect(m3).not.toHaveAttribute("data-peeked");
   });
 });
 

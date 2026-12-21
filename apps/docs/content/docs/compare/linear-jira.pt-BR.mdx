@@ -1,5 +1,5 @@
 ---
-title: Multica vs. Linear e Jira para equipes de humanos e agentes
+title: Multica vs. Linear e Jira para equipes que usam agentes de código
 description: Quando uma equipe que trabalha com agentes de código com IA deve manter o Linear ou o Jira, mover o trabalho dos agentes para o Multica ou usar ambos.
 ---
 
@@ -10,7 +10,7 @@ As informações sobre Linear e Jira nesta página vêm de suas documentações 
 ## Resposta curta
 
 - **Mantenha o Linear ou o Jira** se o planejamento for o centro do seu processo (ciclos ou sprints, roadmaps, relatórios entre equipes) e os agentes que você deseja forem serviços hospedados que já se integram ao seu rastreador.
-- **Use o Multica** se você quiser um pool compartilhado de agentes baseados em CLIs como Claude Code, Codex, Cursor Agent ou Copilot, rodando em suas próprias máquinas ou servidores, com controle de acesso por agente, logs completos de execução e opção de auto-hospedagem total.
+- **Use o Multica** se você quiser um espaço de trabalho em equipe para agentes de código baseados em CLIs como Antigravity, Claude Code, Codex, Cursor Agent ou Copilot, rodando em suas próprias máquinas ou no Multica Cloud, com controle de acesso por agente, checagens agendadas, logs completos de execução e opção de auto-hospedagem total.
 - **Use ambos** se o planejamento ficar no Linear ou no Jira e você quiser que os agentes executem o trabalho. Os agentes do Multica podem ler e atualizar o Linear por meio de um servidor MCP; não há sincronização automática entre os dois.
 
 ## Comparação
@@ -41,7 +41,7 @@ As informações sobre Linear e Jira nesta página vêm de suas documentações 
 ## Quando o Multica é a melhor escolha
 
 - **Você já paga por CLIs de código.** O Multica opera as assinaturas de Claude Code, Codex, Cursor Agent, Copilot CLI, Kimi ou outras que seus desenvolvedores já possuem, em vez de exigir um serviço de agente separado por fornecedor.
-- **Código e credenciais devem permanecer nas suas máquinas.** Os agentes rodam nos runtimes que você conecta; com o Multica auto-hospedado, os dados do espaço de trabalho também ficam nos seus servidores. Veja [Modelo de segurança](/security-model).
+- **Você escolhe onde os agentes rodam.** Os runtimes locais usam as ferramentas e credenciais dos computadores que você conecta. Com a auto-hospedagem, você também controla o servidor que armazena os logs de execução e os demais dados do espaço de trabalho. Veja o [modelo de segurança](/security-model).
 - **Vários desenvolvedores compartilham os mesmos agentes.** Agentes, runtimes e skills pertencem ao espaço de trabalho, o controle de acesso decide quem pode executar cada agente e o quadro mostra qual agente está trabalhando em quê. Veja [Compartilhe um pool de agentes com a equipe](/team-agent-pool).
 - **Você quer ver exatamente o que o agente fez.** As chamadas de ferramentas e os comandos de cada execução ficam registrados na tarefa, e você pode [direcionar uma execução](/mentioning-agents#steer-a-running-agent) enquanto ela trabalha.
 - **A revisão é uma etapa, não um detalhe secundário.** Os agentes entregam em `in_review` (Em revisão); um [fluxo de trabalho](/workflows) pode encaminhar o resultado a um agente revisor ou a um colega e devolvê-lo caso seja rejeitado.

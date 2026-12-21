@@ -27,6 +27,10 @@ other work — you agree to condition 2 of the [Multica License](LICENSE):
 - the producer can adjust the Multica License to be more strict or relaxed
   as deemed necessary.
 
+Contributions to `server/ee/` and `packages/ee/` are not covered by the
+Multica License. They are submitted under the contribution terms in the
+LICENSE file of that directory.
+
 See the [LICENSE](LICENSE) file for the full terms.
 
 ## Opening an Issue
@@ -48,26 +52,27 @@ screenshot rule below applies to PRs that change UI or interactions.
 
 ## Pull Request Requirements
 
-Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these five sections:
+Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these sections:
 
-1. **Problem:** Describe the concrete problem, who is affected, and why it matters.
-2. **Goal:** State the intended outcome of the change.
-3. **Proposal:** Explain the high-level design and why it achieves the goal.
+1. **ELI5 (recommended, optional):** 2–3 plain-English sentences (~60 words max) explaining what was broken or hard before, what changed, and what it means for users, with no file paths, symbol names, jargon, or childish metaphors. Keep **Problem** and **Goal** below focused on concrete details without repeating ELI5.
+2. **Problem:** Describe the concrete problem, who is affected, and why it matters.
+3. **Goal:** State the intended outcome of the change.
+4. **Proposal:** Explain the high-level design and why it achieves the goal.
    Make it understandable to a reader without much project background. Keep
    implementation details to a minimum.
-4. **Alternatives (optional):** When useful, briefly describe other approaches
+5. **Alternatives (optional):** When useful, briefly describe other approaches
    and why you did not choose them.
-5. **Screenshots:** For UI or interaction changes, attach screenshots or a
+6. **Screenshots:** For UI or interaction changes, attach screenshots or a
    screen recording from the running app showing the affected screens and
    states. Before/after comparisons are strongly preferred; for a new screen,
    show the after state. If there is no UI or interaction impact, write "N/A"
    and explain why.
 
-End the description with `Closes #<issue>` when the PR resolves an issue.
-The title and description become the squash commit on `main`; credit
-co-authors with `Co-authored-by:` lines at the end of the description. Report
-security vulnerabilities privately as described in [SECURITY.md](SECURITY.md),
-not in a pull request or issue.
+End the description with `Closes #<issue>` when the PR resolves an issue, and
+add `Supersedes #<pr>` when replacing an existing PR. Credit co-authors in a Git
+commit on the PR branch (see [Crediting Co-Authors](#crediting-co-authors)), not
+only in the PR description. Report security vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md), not in a pull request or issue.
 
 **UI or interaction PRs without screenshots or a recording are rejected by
 default.** Reviewers should request changes or close the PR until one is
@@ -80,6 +85,50 @@ for features gated behind a default-off flag in
 count); note why docs were skipped in the PR description instead. When a PR
 flips a flag to default-on or removes it for general availability, add the docs
 across all locales in the same PR.
+
+### Crediting Co-Authors
+
+When replacing a community PR with a different implementation, or building on a
+contributor's detailed issue report or reproduction, credit the contributor with
+a `Co-authored-by:` trailer on at least one Git commit in the PR branch.
+
+- **Put `Co-authored-by:` in a branch commit, not only in the PR description.**
+  This repository uses squash merges whose body defaults to the PR description.
+  Whenever any branch commit carries a `Co-authored-by:` trailer (for example,
+  the trailer added automatically by Multica's `prepare-commit-msg` hook),
+  GitHub appends a `---------` separator and the branch trailers after the PR
+  description. Trailers written only in the PR description end up above
+  `---------` (or above bot-appended footers) and are ignored by GitHub.
+- **Always use GitHub's ID-based noreply address**
+  (`<id>+<login>@users.noreply.github.com`) rather than a personal, corporate,
+  or commit-history email address. It avoids writing private email addresses
+  into permanent Git history and works across all GitHub user accounts
+  (including pre-2017 accounts and users with email privacy enabled). Skip bots
+  and deleted `ghost` accounts.
+- **Generate or apply trailers with `scripts/co-author`** (requires Node.js 22+
+  and `gh`):
+
+```bash
+# Print a privacy-safe trailer from a PR/issue URL, number, or @username
+scripts/co-author https://github.com/multica-ai/multica/pull/4362
+scripts/co-author --repo multica-ai/multica 4362 @octocat
+
+# Pass directly to git commit
+git commit -m "fix(lark): ..." --trailer "$(scripts/co-author 4362)"
+
+# Or append missing co-author trailers to HEAD without committing staged files
+scripts/co-author --amend 4362
+```
+
+- **Preserve trailers when squash-merging.** Run `gh pr merge --squash` without
+  `-b`/`--body` so GitHub automatically gathers every `Co-authored-by:` trailer
+  from the branch's commits. If you pass a custom `-b`/`--body`, GitHub does not
+  auto-append branch trailers, so keep every `Co-authored-by:` line at the very
+  end of the custom body.
+- **Close the superseded PR or issue cleanly.** Reference `Supersedes #<pr>` /
+  `Closes #<issue>` in the new PR description, and leave a brief note on the
+  closed PR or issue linking the replacement PR and noting that the author was
+  credited as a co-author.
 
 ### Screenshots and Recordings
 
@@ -226,6 +275,15 @@ Native `gh --attach` has no content-hash retry tracking. If it exits nonzero,
 inspect its output and read back the exact comment before retrying. A partial
 upload can still post the comment with the successful attachments. Reuse those
 URLs and attach only missing files in a new comment on the same evidence issue.
+
+### Changing Workflow Actions
+
+`.github/workflows/actions.lock` records the commit each action used by the
+workflows resolves to. After adding, removing or bumping a `uses:` line, run
+`gh actions-lock` at the repository root and commit the updated lockfile with
+the change. It is a GitHub CLI extension: install it once with
+`gh extension install github/gh-actions-lock`, see GitHub's guide to
+[locking workflow dependencies](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies).
 
 ## Development Model
 
@@ -484,10 +542,24 @@ make check-worktree   # verify
 
 ### Git Identity in Managed Task Checkouts
 
-`multica repo checkout` uses the user's system/global Git identity, including
-conditional includes evaluated in the checkout. Agent names determine branch
-names, not commit authors. The optional `Co-authored-by` trailer is independent
-of author and committer identity.
+The workspace's **Agent Git identity** setting under **Settings → Code**
+determines how `multica repo checkout` configures commits.
+
+#### Managed Bot identity
+
+For repositories covered by the workspace's GitHub App, the daemon sets
+`<agent name> (Multica)` as the author and the GitHub App bot as the committer.
+The checkout's credential helper obtains a short-lived repository token for
+pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
+enabled, Multica credits the person who triggered the run when their Git
+identity is configured under **Settings → Profile**.
+
+#### Runtime host Git identity
+
+In this mode, `multica repo checkout` uses the runtime user's system or global
+Git identity, including conditional includes evaluated in the checkout.
+The optional `Co-authored-by` trailer is independent of author and committer
+identity.
 
 Linked worktrees mask the shared cache's `user`, `author`, and `committer`
 name/email settings with private defaults in `multica-identity.config`, included
