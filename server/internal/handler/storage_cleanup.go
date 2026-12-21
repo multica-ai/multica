@@ -47,6 +47,7 @@ const (
 type StorageCleanupPreviewResponse struct {
 	CreatedBefore   string `json:"created_before"`
 	AttachmentCount int64  `json:"attachment_count"`
+	IssueCount      int64  `json:"issue_count"`
 	TotalBytes      int64  `json:"total_bytes"`
 }
 
@@ -93,6 +94,7 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, StorageCleanupPreviewResponse{
 		CreatedBefore:   createdBefore.Format(time.RFC3339Nano),
 		AttachmentCount: summary.AttachmentCount,
+		IssueCount:      summary.IssueCount,
 		TotalBytes:      summary.TotalBytes,
 	})
 }

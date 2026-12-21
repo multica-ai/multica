@@ -1655,6 +1655,7 @@ func (q *Queries) SumWorkspaceAttachmentBytes(ctx context.Context, workspaceID p
 
 const summarizeClosedIssueAttachmentsBefore = `-- name: SummarizeClosedIssueAttachmentsBefore :one
 SELECT COUNT(*)::bigint AS attachment_count,
+       COUNT(DISTINCT i.id)::bigint AS issue_count,
        COALESCE(SUM(a.size_bytes), 0)::bigint AS total_bytes
 FROM issue i
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
@@ -1672,6 +1673,7 @@ type SummarizeClosedIssueAttachmentsBeforeParams struct {
 
 type SummarizeClosedIssueAttachmentsBeforeRow struct {
 	AttachmentCount int64 `json:"attachment_count"`
+	IssueCount      int64 `json:"issue_count"`
 	TotalBytes      int64 `json:"total_bytes"`
 }
 
@@ -1687,6 +1689,6 @@ type SummarizeClosedIssueAttachmentsBeforeRow struct {
 func (q *Queries) SummarizeClosedIssueAttachmentsBefore(ctx context.Context, arg SummarizeClosedIssueAttachmentsBeforeParams) (SummarizeClosedIssueAttachmentsBeforeRow, error) {
 	row := q.db.QueryRow(ctx, summarizeClosedIssueAttachmentsBefore, arg.WorkspaceID, arg.CreatedBefore)
 	var i SummarizeClosedIssueAttachmentsBeforeRow
-	err := row.Scan(&i.AttachmentCount, &i.TotalBytes)
+	err := row.Scan(&i.AttachmentCount, &i.IssueCount, &i.TotalBytes)
 	return i, err
 }

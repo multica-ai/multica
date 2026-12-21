@@ -458,6 +458,7 @@ ORDER BY created_at ASC;
 -- Walks the workspace's issues, then each one's attachments by
 -- idx_attachment_issue_workspace.
 SELECT COUNT(*)::bigint AS attachment_count,
+       COUNT(DISTINCT i.id)::bigint AS issue_count,
        COALESCE(SUM(a.size_bytes), 0)::bigint AS total_bytes
 FROM issue i
 LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status

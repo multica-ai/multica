@@ -4656,6 +4656,7 @@ export const StorageCleanupPreviewSchema = z
   .object({
     created_before: z.string().catch("").default(""),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
+    issue_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -4663,6 +4664,7 @@ export const StorageCleanupPreviewSchema = z
     (value): StorageCleanupPreview => ({
       createdBefore: value.created_before,
       attachmentCount: value.attachment_count,
+      issueCount: value.issue_count,
       totalBytes: value.total_bytes,
     }),
   );

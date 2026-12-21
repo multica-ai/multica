@@ -8,6 +8,7 @@ import enBilling from "../locales/en/billing.json";
 const apiMock = vi.hoisted(() => ({
   previewStorageCleanup: vi.fn(),
   runStorageCleanup: vi.fn(),
+  getStorageUsage: vi.fn(),
 }));
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
@@ -46,8 +47,15 @@ describe("StorageCleanupDialog", () => {
     apiMock.previewStorageCleanup.mockImplementation(async (_ws: string, days: number) => ({
       createdBefore: `cutoff-${days}`,
       attachmentCount: BYTES_BY_DAYS[days] ? 10 : 0,
+      issueCount: BYTES_BY_DAYS[days] ? 3 : 0,
       totalBytes: BYTES_BY_DAYS[days] ?? 0,
     }));
+    apiMock.getStorageUsage.mockResolvedValue({
+      action: "enforce",
+      usedBytes: 9_400_000_000,
+      limitBytes: 10_000_000_000,
+      reached: false,
+    });
   });
 
   afterEach(cleanup);
@@ -59,12 +67,14 @@ describe("StorageCleanupDialog", () => {
     const user = userEvent.setup();
     const onOpenChange = renderDialog();
 
-    const ninety = await screen.findByRole("radio", { name: /More than 90 days ago/ });
+    const ninety = await screen.findByRole("radio", { name: "90 days ago" });
     expect(ninety).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByText("You're using 9.4 GB of 10 GB. Delete old attachments from issues that are done or closed to free space.")).toBeInTheDocument();
     expect(await screen.findByText("1.5 GB")).toBeInTheDocument();
-    expect(screen.getAllByText("Nothing to free")).toHaveLength(2);
+    expect(screen.getByText("10 attachments · from 3 done or closed issues")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("radio", { name: /More than 30 days ago/ }));
+    await user.click(screen.getByRole("radio", { name: "30 days ago" }));
+    expect(await screen.findByText("4.2 GB")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Free 4.2 GB" }));
 
     // The server stops at its time budget; the dialog calls until done.
@@ -79,10 +89,9 @@ describe("StorageCleanupDialog", () => {
     const user = userEvent.setup();
     renderDialog();
 
-    await user.click(await screen.findByRole("radio", { name: /More than a year ago/ }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Free up space" })).toBeDisabled(),
-    );
+    await user.click(await screen.findByRole("radio", { name: "1 year ago" }));
+    expect(await screen.findByText("Nothing to delete in this range.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Free up space" })).toBeDisabled();
   });
 
   it("keeps the dialog open with an error when the cleanup fails", async () => {

@@ -615,6 +615,8 @@ export interface StorageUsage {
 export interface StorageCleanupPreview {
   createdBefore: string;
   attachmentCount: number;
+  /** How many done or closed issues those attachments belong to. */
+  issueCount: number;
   totalBytes: number;
 }
 

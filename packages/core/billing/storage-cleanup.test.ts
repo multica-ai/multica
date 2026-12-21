@@ -9,18 +9,30 @@ describe("StorageCleanupPreviewSchema", () => {
       StorageCleanupPreviewSchema.parse({
         created_before: "2026-09-22T08:00:00.123456Z",
         attachment_count: 12,
+        issue_count: 4,
         total_bytes: 4_200_000_000,
       }),
-    ).toEqual({ createdBefore: "2026-09-22T08:00:00.123456Z", attachmentCount: 12, totalBytes: 4_200_000_000 });
+    ).toEqual({
+      createdBefore: "2026-09-22T08:00:00.123456Z",
+      attachmentCount: 12,
+      issueCount: 4,
+      totalBytes: 4_200_000_000,
+    });
   });
 
   it("reads a malformed preview as one without a cutoff, which cannot be run", () => {
     expect(StorageCleanupPreviewSchema.parse({ created_before: 5, attachment_count: "12", total_bytes: -1 })).toEqual({
       createdBefore: "",
       attachmentCount: 0,
+      issueCount: 0,
       totalBytes: 0,
     });
-    expect(StorageCleanupPreviewSchema.parse({})).toEqual({ createdBefore: "", attachmentCount: 0, totalBytes: 0 });
+    expect(StorageCleanupPreviewSchema.parse({})).toEqual({
+      createdBefore: "",
+      attachmentCount: 0,
+      issueCount: 0,
+      totalBytes: 0,
+    });
   });
 });
 

@@ -141,8 +141,8 @@ func TestStorageCleanupDeletesOldAttachmentsOfClosedIssuesOnly(t *testing.T) {
 
 	var preview StorageCleanupPreviewResponse
 	previewStorageCleanup(t, f.workspaceID, "30").Want(http.StatusOK).JSON(&preview)
-	if preview.AttachmentCount != 4 || preview.TotalBytes != 1000 {
-		t.Fatalf("preview = %+v, want 4 attachments, 1000 bytes", preview)
+	if preview.AttachmentCount != 4 || preview.IssueCount != 3 || preview.TotalBytes != 1000 {
+		t.Fatalf("preview = %+v, want 4 attachments on 3 issues, 1000 bytes", preview)
 	}
 
 	var result StorageCleanupResponse

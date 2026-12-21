@@ -3063,7 +3063,7 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { createdBefore: "", attachmentCount: 0, totalBytes: 0 },
+      { createdBefore: "", attachmentCount: 0, issueCount: 0, totalBytes: 0 },
       { endpoint: "GET /api/workspaces/:id/storage-cleanup" },
     );
   }
