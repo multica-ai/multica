@@ -79,6 +79,7 @@
     "saving": "Saving..."
   },
   "activity": {
+    "comment_deleted": "deleted a comment",
     "created": "created the issue",
     "status_changed": "changed status: {{from}} → {{to}}",
     "priority_changed": "changed priority: {{from}} → {{to}}",

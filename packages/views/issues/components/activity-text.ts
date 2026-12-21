@@ -139,6 +139,8 @@ export function formatActivity(
       });
     case "description_updated":
       return t(($) => $.activity.description_updated);
+    case "comment_deleted":
+      return t(($) => $.activity.comment_deleted);
     case "project_changed": {
       if (details.to_name) return t(($) => $.activity.project_moved, { name: details.to_name });
       if (details.from_name && !details.to_id) return t(($) => $.activity.project_removed_from, { name: details.from_name });

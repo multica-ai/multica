@@ -79,6 +79,7 @@
     "saving": "儲存中…"
   },
   "activity": {
+    "comment_deleted": "刪除了評論",
     "created": "建立了任務",
     "status_changed": "更改了狀態：{{from}} → {{to}}",
     "priority_changed": "更改了優先順序：{{from}} → {{to}}",

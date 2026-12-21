@@ -177,8 +177,10 @@ Depois que um comentário é editado, o Multica recalcula os gatilhos com base n
 Se outra pessoa salvar o comentário enquanto você o edita, seu salvamento é interrompido e o editor exibe **Versão mais recente do servidor** e **Sua versão local** lado a lado, com as linhas diferentes destacadas. **Manter minha versão** salva o seu texto; **Usar a versão mais recente** substitui o conteúdo do editor pelo dela para você continuar editando dali. O título da tarefa exibe a mesma comparação quando duas pessoas o alteram ao mesmo tempo.
 
 <Callout type="warning">
-Excluir um comentário não pode ser desfeito. Apenas aquele comentário é excluído: se houver respostas, elas continuam no tópico e o comentário excluído não deixa vestígio. A exceção é o comentário que inicia um tópico — ele mantém o marcador "Este comentário foi excluído", pois suas respostas dependem dele. Se o conteúdo estiver errado, prefira editá-lo.
+Excluir um comentário não pode ser desfeito. Apenas aquele comentário é excluído: se houver respostas, elas continuam no tópico. A exceção é o comentário que inicia um tópico — ele mantém o marcador "Este comentário foi excluído", pois suas respostas dependem dele. Se o conteúdo estiver errado, prefira editá-lo.
 </Callout>
+
+A exclusão também registra uma atividade `comment_deleted` na linha do tempo da tarefa. Ela mantém os IDs do comentário e do comentário pai, o autor, a execução registrada no momento da exclusão, quem excluiu, a data e se um marcador foi mantido. O conteúdo excluído não é armazenado nessa atividade. Consulte o registro com `multica issue timeline <issue-id> --action comment_deleted --output json`.
 
 ## Próximos passos
 

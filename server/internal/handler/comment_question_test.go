@@ -225,6 +225,10 @@ func TestAgentQuestionReopensWhenAnswerIsDeleted(t *testing.T) {
 
 	del := newRequest(http.MethodDelete, "/api/comments/"+first.Answer.ID, nil)
 	testutil.Call(t, testHandler.DeleteComment, withURLParam(del, "commentId", first.Answer.ID)).Want(http.StatusNoContent)
+	assertCommentDeletionAudit(t, f.issueID, first.Answer.ID, "member", testUserID, map[string]any{
+		"comment_id": first.Answer.ID, "parent_id": question.ID, "author_type": "member",
+		"author_id": testUserID, "source_task_id": nil, "tombstoned": false,
+	})
 
 	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL AND question_answer_comment_id IS NULL`, question.ID); open != 1 {
 		t.Fatal("deleting the answer must reopen the question")
@@ -317,7 +321,8 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	}
 	// The start failed: no run carries the answer.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
-	gone, cancel := context.WithCancel(context.Background())
+	req := testHandler.withWakeupActor(newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer", nil))
+	gone, cancel := context.WithCancel(req.Context())
 	cancel()
 	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
 	defer stop()
@@ -329,6 +334,9 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 0 {
 		t.Fatal("the withdrawn answer must be gone")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action='comment_deleted'`, f.issueID); n != 0 {
+		t.Fatalf("unexpected deletion activities for a withdrawn answer: %d", n)
 	}
 }
 

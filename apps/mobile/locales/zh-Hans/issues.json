@@ -79,6 +79,7 @@
     "saving": "保存中..."
   },
   "activity": {
+    "comment_deleted": "删除了评论",
     "created": "创建了任务",
     "status_changed": "更改了状态：{{from}} → {{to}}",
     "priority_changed": "更改了优先级：{{from}} → {{to}}",

@@ -175,8 +175,10 @@ After a comment is edited, Multica recalculates triggers from the new content. @
 If someone else saves the comment while you are editing it, your save is stopped and the editor shows **Latest server version** and **Your local version** side by side, with the differing lines marked. **Keep my version** saves your text; **Use the latest version** replaces the editor content with theirs so you can keep editing from there. The issue title gets the same comparison when two people change it at once.
 
 <Callout type="warning">
-Deleting a comment cannot be undone. Only that comment is deleted: if it has replies, they stay in the thread and the deleted comment leaves no trace. The exception is the comment that starts a thread — it keeps a "This comment was deleted" placeholder, since its replies hang off it. If the content is wrong, edit it instead.
+Deleting a comment cannot be undone. Only that comment is deleted: if it has replies, they stay in the thread. The exception is the comment that starts a thread — it keeps a "This comment was deleted" placeholder, since its replies hang off it. If the content is wrong, edit it instead.
 </Callout>
+
+Deleting a comment also records a `comment_deleted` activity in the issue timeline. It keeps the comment and parent IDs, author, posting run as recorded at deletion, deleting actor, time, and whether a placeholder was kept. The deleted body is not stored in this activity. Read the record with `multica issue timeline <issue-id> --action comment_deleted --output json`.
 
 ## Next steps
 

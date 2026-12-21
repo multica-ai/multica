@@ -395,7 +395,9 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
+		// The answer was never published. Withdrawing it must not add a
+		// user deletion to the issue timeline.
+		_, err = h.deleteCommentWithOptions(ctx, answer.ID, issue.WorkspaceID, commentDeleteOptions{guard: taken})
 		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

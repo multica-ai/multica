@@ -24,6 +24,24 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
     await i18n.changeLanguage("en");
   });
 
+  it.each([
+    ["en", "deleted a comment"],
+    ["zh-Hans", "删除了评论"],
+    ["zh-Hant", "刪除了評論"],
+  ])("localizes deletion audit records in %s", async (locale, expected) => {
+    await i18n.changeLanguage(locale);
+    for (const tombstoned of [false, true]) {
+      expect(formatActivity(entry("comment_deleted", {
+        comment_id: "removed-comment",
+        parent_id: null,
+        author_type: "agent",
+        author_id: "posting-agent",
+        source_task_id: "posting-run",
+        tombstoned,
+      }), noActor)).toBe(expected);
+    }
+  });
+
   it("keeps the English copy web uses", async () => {
     await i18n.changeLanguage("en");
     const f = (action: string, details: Record<string, unknown>) =>
