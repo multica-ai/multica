@@ -66,6 +66,7 @@
     "Makefile",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
+    ".github/ci-e2e-exclude.json",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
   ],
@@ -221,6 +222,7 @@
     "turbo.json",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
+    ".github/ci-e2e-exclude.json",
     "scripts/ci-scope.mjs",
     "scripts/ci-scope.test.mjs"
   ]

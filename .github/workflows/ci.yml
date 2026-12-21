@@ -51,6 +51,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          # Pull requests check out refs/pull/<N>/merge; depth 2 exposes HEAD^1
+          # (base) so ci-scope.mjs can narrow PR-only E2E exclusions offline.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup Node.js
