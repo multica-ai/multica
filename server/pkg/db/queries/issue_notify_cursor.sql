@@ -283,30 +283,54 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: ListAbortedTasksForIssue :many
--- Lists recent failed/cancelled tasks on @issue_id so turn settlement can
--- check inside the advisory lock whether the pending comment's own task chain
--- terminated in failure or cancellation without conflating unrelated parallel
--- tracks on the same issue (MUL-11687).
-SELECT *
-FROM agent_task_queue
-WHERE issue_id = @issue_id::uuid
-  AND status IN ('failed', 'cancelled')
-ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
+-- Lists recent terminally failed/cancelled tasks on @issue_id so turn
+-- settlement can check inside the advisory lock whether the pending comment's
+-- own task chain ended in failure or cancellation without conflating unrelated
+-- parallel tracks on the same issue. Failed attempts that spawned an automatic
+-- retry (retry_of_task_id) are intermediate attempts whose outcome is decided
+-- by the retry chain's final task (MUL-11687).
+SELECT t.*
+FROM agent_task_queue t
+WHERE t.issue_id = @issue_id::uuid
+  AND t.status IN ('failed', 'cancelled')
+  AND NOT (
+      t.status = 'failed'
+      AND EXISTS (
+          SELECT 1
+          FROM agent_task_queue r
+          WHERE r.issue_id = t.issue_id
+            AND r.retry_of_task_id = t.id
+      )
+  )
+ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
 LIMIT 50;
 
--- name: HasCompletedTaskForTriggerComment :one
--- Reports whether a task directly triggered by or consuming @comment_id has
--- already completed cleanly (e.g. a squad leader evaluating no_action on a
--- worker wrap-up comment), distinguishing an already-finished track from an
--- unlinked follow-up run on the issue (MUL-11687).
+-- name: TaskHasRetryAttempt :one
+-- Reports whether @task_id spawned an automatic retry attempt on @issue_id.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue r
+    WHERE r.issue_id = @issue_id::uuid
+      AND r.retry_of_task_id = @task_id::uuid
+)::boolean AS has_retry;
+
+-- name: HasTrackedTaskForComment :one
+-- Reports whether any live or completed task on @issue_id (other than
+-- @exclude_task_id) directly handles @comment_id via trigger_comment_id,
+-- delivered_comment_ids, or coalesced_comment_ids (for example a squad leader
+-- currently running on or having completed no_action for a worker wrap-up
+-- comment). When such a handler exists, cancelling or failing an unlinked run
+-- (such as a separate issue-level rerun) does not abort @comment_id
+-- (MUL-11687).
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue
     WHERE issue_id = @issue_id::uuid
-      AND status = 'completed'
+      AND id <> @exclude_task_id::uuid
+      AND status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory', 'completed')
       AND (
           trigger_comment_id = @comment_id::uuid
           OR @comment_id::uuid = ANY(delivered_comment_ids)
           OR @comment_id::uuid = ANY(coalesced_comment_ids)
       )
-)::boolean AS has_completed;
+)::boolean AS has_handler;

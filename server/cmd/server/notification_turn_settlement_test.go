@@ -18,6 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -2144,4 +2145,167 @@ func TestTurnSettlement_ParallelAbortionWakeupLineageAndLockRecheck(t *testing.T
 			t.Fatalf("in-flight run leaked: new_comment=%d, pending=%v, want 0 and pending=%s", got, cur.PendingCommentID, cNew)
 		}
 	})
+}
+
+// TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent verifies
+// recovery and event-ordering edge cases (MUL-11687):
+//   - A leader's automatic retry succeeding with no_action settles the worker's
+//     wrap-up receipt (the intermediate timed-out attempt does not abort it),
+//     while retry exhaustion delivers only task_failed and no stale receipt.
+//   - Cancelling an unrelated queued issue-level rerun while the leader is
+//     still running (or after it completes) preserves the main wrap-up receipt.
+//   - A late-arriving task:cancelled event from an earlier task in the same
+//     thread that terminated before the new report was created does not clear
+//     the new report.
+func TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent(t *testing.T) {
+	ctx := context.Background()
+	q := db.New(testPool)
+	fx := newTurnSettlementFixture(t)
+	f := fx.f
+
+	userEmail := "turn-r3-subscriber@multica.ai"
+	userID := createNotificationMember(t, userEmail)
+	t.Cleanup(func() { cleanupTestUser(t, userEmail) })
+
+	modes := []string{
+		"clean",
+		"leader_retry_succeeds",
+		"leader_retry_exhausts",
+		"cancel_side_before_leader_done",
+		"cancel_side_after_leader_done",
+		"cancel_distinct_thread",
+		"prior_cancel_event_before_report",
+		"prior_cancel_event_after_report",
+	}
+	for _, mode := range modes {
+		t.Run(mode, func(t *testing.T) {
+			bus := newTurnTestBus(t)
+			svc := service.NewTaskService(q, testPool, nil, bus)
+			issueID := f.Issue(t, t.Name(), testutil.Cols{
+				"assignee_type": "squad", "assignee_id": fx.squadID, "status": "in_progress",
+			})
+			addTestSubscriber(t, issueID, "member", userID, "manual")
+			t.Cleanup(func() {
+				cleanupInboxForIssue(t, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+			})
+
+			root := f.Comment(t, issueID, "Please merge", testutil.Cols{"author_id": userID})
+			var priorEvent events.Event
+			if mode == "prior_cancel_event_before_report" || mode == "prior_cancel_event_after_report" {
+				earlier := f.Task(t, fx.workerB, testutil.Cols{
+					"runtime_id": fx.onlineRuntime, "issue_id": issueID, "trigger_comment_id": root, "status": "running",
+				})
+				capture := events.New()
+				capture.Subscribe(protocol.EventTaskCancelled, func(e events.Event) { priorEvent = e })
+				canceller := service.NewTaskService(q, testPool, nil, capture)
+				if _, err := canceller.CancelTaskByUser(ctx, parseUUID(earlier), service.TaskCancellationActor{Type: "member", ID: parseUUID(userID)}); err != nil {
+					t.Fatalf("cancel earlier task: %v", err)
+				}
+				if mode == "prior_cancel_event_before_report" {
+					bus.Publish(priorEvent)
+				}
+			}
+
+			var side string
+			if mode == "cancel_distinct_thread" {
+				sideRoot := f.Comment(t, issueID, "Separate request", testutil.Cols{"author_id": userID})
+				side = f.Task(t, fx.workerB, testutil.Cols{
+					"runtime_id": fx.onlineRuntime, "issue_id": issueID, "status": "running", "trigger_comment_id": sideRoot,
+				})
+			}
+
+			worker := f.Task(t, fx.workerA, testutil.Cols{
+				"issue_id": issueID, "runtime_id": fx.onlineRuntime, "status": "running", "trigger_comment_id": root,
+			})
+			report := f.Comment(t, issueID, "Merged, no deploy.", testutil.Cols{
+				"parent_id": root, "author_type": "agent", "author_id": fx.workerA, "source_task_id": worker,
+			})
+			publishAgentCommentEvent(bus, issueID, report, fx.workerA, "Merged, no deploy.", "comment", &worker)
+			leader := f.Task(t, fx.leaderID, testutil.Cols{
+				"issue_id": issueID, "trigger_comment_id": report, "runtime_id": fx.onlineRuntime,
+				"status": "running", "is_leader_task": true, "squad_id": fx.squadID, "attempt": 1, "max_attempts": 2,
+			})
+			f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, worker)
+			publishTaskCompletedEvent(bus, issueID, fx.workerA, worker)
+
+			if mode == "prior_cancel_event_after_report" {
+				bus.Publish(priorEvent)
+			}
+
+			if mode == "cancel_side_before_leader_done" || mode == "cancel_side_after_leader_done" {
+				rerun, err := svc.RerunIssue(ctx, parseUUID(issueID), pgtype.UUID{}, pgtype.UUID{}, parseUUID(userID), false, nil)
+				if err != nil {
+					t.Fatalf("rerun issue: %v", err)
+				}
+				side = util.UUIDToString(rerun.ID)
+				t.Cleanup(func() {
+					_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND id = $2`, issueID, side)
+				})
+			}
+
+			cancelSide := func() {
+				t.Helper()
+				if _, err := svc.CancelTaskByUser(ctx, parseUUID(side), service.TaskCancellationActor{Type: "member", ID: parseUUID(userID)}); err != nil {
+					t.Fatalf("cancel side task: %v", err)
+				}
+			}
+			if side != "" && mode != "cancel_side_after_leader_done" {
+				cancelSide()
+			}
+
+			if mode == "leader_retry_succeeds" || mode == "leader_retry_exhausts" {
+				if _, err := svc.FailTask(ctx, parseUUID(leader), "timed out", "", "", "", "timeout", false, "", ""); err != nil {
+					t.Fatalf("fail attempt 1: %v", err)
+				}
+				var retry string
+				if err := testPool.QueryRow(ctx, `
+					SELECT id::text FROM agent_task_queue
+					WHERE issue_id = $1 AND retry_of_task_id = $2 AND status = 'queued' AND trigger_comment_id = $3 AND is_leader_task
+				`, issueID, leader, report).Scan(&retry); err != nil {
+					t.Fatalf("find retry task: %v", err)
+				}
+				leader = retry
+				f.Exec(t, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, leader)
+			}
+
+			wantReceipts, wantAlerts := 1, 0
+			if mode == "leader_retry_exhausts" {
+				wantReceipts, wantAlerts = 0, 1
+				if _, err := svc.FailTask(ctx, parseUUID(leader), "timed out", "", "", "", "timeout", false, "", ""); err != nil {
+					t.Fatalf("fail attempt 2: %v", err)
+				}
+			} else {
+				f.Insert(t, "activity_log", testutil.Cols{
+					"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": issueID,
+					"actor_type": "agent", "actor_id": fx.leaderID, "action": "squad_leader_evaluated",
+					"details": fmt.Sprintf(`{"squad_id":"%s","task_id":"%s","outcome":"no_action","reason":"done"}`, fx.squadID, leader),
+				})
+				f.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, issueID)
+				if _, err := svc.CompleteTask(ctx, parseUUID(leader), []byte(`{"output":"done"}`), "", "", "", false, "", ""); err != nil {
+					t.Fatalf("complete leader: %v", err)
+				}
+			}
+
+			if mode == "cancel_side_after_leader_done" {
+				cancelSide()
+			}
+			if _, err := sweepPendingIssueNotifications(ctx, testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+
+			gotReceipts := countInboxRowsByType(t, userID, issueID, "new_comment")
+			gotAlerts := countInboxRowsByType(t, userID, issueID, "task_failed")
+			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatalf("get cursor: %v", err)
+			}
+			if gotReceipts != wantReceipts || gotAlerts != wantAlerts || (cur.LastSettledCommentID == parseUUID(report)) != (wantReceipts == 1) {
+				t.Fatalf("%s: new_comment=%d (want %d), task_failed=%d (want %d), settled=%t, pending=%t",
+					mode, gotReceipts, wantReceipts, gotAlerts, wantAlerts, cur.LastSettledCommentID == parseUUID(report), cur.PendingCommentID.Valid)
+			}
+		})
+	}
 }

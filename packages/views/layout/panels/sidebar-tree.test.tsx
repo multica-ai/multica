@@ -544,6 +544,48 @@ describe("SidebarIssueList", () => {
     });
   }
 
+  for (const dedicated of [false, true]) {
+    it(`refreshes the waiting label away from the expired first continuation (dedicated=${dedicated})`, () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        const past = new Date(now - 60_000).toISOString();
+        const soon = new Date(now + 5_000).toISOString();
+        const later = new Date(now + 3_600_000).toISOString();
+        const wakeups = [soon, later].map((next_fire_at, i) => ({
+          id: `w${i}`,
+          issue_id: "issue-1",
+          agent_id: `a${i}`,
+          agent_name: i === 0 ? "First agent" : "Second agent",
+          kind: "at" as const,
+          mode: "once" as const,
+          event_types: [],
+          next_fire_at,
+          active_count: 2,
+          event_count: 0,
+        }));
+        renderList({
+          total: 1,
+          unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+          wakeups,
+          waiting: dedicated ? [{ ...wakeups[0], waiting_source: "self", waiting_until: later }] : null,
+        });
+        const row = screen.getByRole("link", { name: /Issue 1/ });
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("First agent");
+        expect(row.querySelector(".bg-brand")).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(5_100);
+        });
+        expect(row.querySelector(".bg-brand")).toBeNull();
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).not.toContain("First agent");
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("Second agent");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
   it("collapses the row from the keyboard", () => {
     const { onCollapse } = renderList();
     fireEvent.keyDown(rows()[0]!, { key: "ArrowLeft" });

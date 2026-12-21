@@ -353,6 +353,21 @@ func taskBelongsToPendingChain(
 	return false
 }
 
+// taskAbortedBeforeComment reports whether abortedTask ended before comment was
+// written (excluding comment's own authoring task). Shared between event
+// listeners (handleAbortedTaskTurn) and lock-internal settlement
+// (checkAbortedTurnForPending) so a late-arriving event from an earlier task in
+// the same thread can never clear a newer deliverable (MUL-11687).
+func taskAbortedBeforeComment(abortedTask db.AgentTaskQueue, comment db.Comment) bool {
+	if comment.SourceTaskID.Valid && abortedTask.ID == comment.SourceTaskID {
+		return false
+	}
+	if abortedTask.CompletedAt.Valid {
+		return abortedTask.CompletedAt.Time.Before(comment.CreatedAt.Time)
+	}
+	return abortedTask.CreatedAt.Time.Before(comment.CreatedAt.Time)
+}
+
 // taskAbortsPending reports whether a failed or cancelled task aborted the turn
 // that produced pending (MUL-11687).
 func taskAbortsPending(
@@ -362,6 +377,21 @@ func taskAbortsPending(
 	abortedTask db.AgentTaskQueue,
 	pending db.Comment,
 ) bool {
+	if taskAbortedBeforeComment(abortedTask, pending) {
+		return false
+	}
+
+	// An intermediate failure that spawned an automatic retry is never the
+	// terminal outcome of its retry chain; the retry descendant decides.
+	if abortedTask.Status == "failed" {
+		if hasRetry, err := q.TaskHasRetryAttempt(ctx, db.TaskHasRetryAttemptParams{
+			IssueID: pending.IssueID,
+			TaskID:  abortedTask.ID,
+		}); err == nil && hasRetry {
+			return false
+		}
+	}
+
 	if taskBelongsToPendingChain(ctx, q, wsUUID, abortedTask, pending) {
 		return true
 	}
@@ -389,13 +419,15 @@ func taskAbortsPending(
 		return false
 	}
 
-	// If pending already has a direct causal follow-up task that completed
-	// cleanly (for example a squad leader evaluating no_action), an unlinked
-	// aborted task belongs to an unrelated parallel track.
-	if completed, err := q.HasCompletedTaskForTriggerComment(ctx, db.HasCompletedTaskForTriggerCommentParams{
-		IssueID:   pending.IssueID,
-		CommentID: pending.ID,
-	}); err == nil && completed {
+	// If pending already has a direct causal handler task that is active or
+	// completed cleanly (for example a squad leader currently running on or
+	// having completed no_action for pending), an unlinked aborted run (such as
+	// cancelling a separate issue-level rerun) belongs to an unrelated track.
+	if handled, err := q.HasTrackedTaskForComment(ctx, db.HasTrackedTaskForCommentParams{
+		IssueID:       pending.IssueID,
+		ExcludeTaskID: abortedTask.ID,
+		CommentID:     pending.ID,
+	}); err == nil && handled {
 		return false
 	}
 
@@ -434,11 +466,13 @@ func checkAbortedTurnForPending(
 
 	if pending.SourceTaskID.Valid {
 		srcTask, taskErr := q.GetAgentTask(ctx, pending.SourceTaskID)
-		if taskErr == nil {
-			if dec, err := evaluate(srcTask); err != nil || dec != abortedPendingNone {
-				return dec, err
+		if taskErr == nil && (srcTask.Status == "failed" || srcTask.Status == "cancelled") {
+			if taskAbortsPending(ctx, q, wsUUID, srcTask, pending) {
+				if dec, err := evaluate(srcTask); err != nil || dec != abortedPendingNone {
+					return dec, err
+				}
 			}
-		} else if !errors.Is(taskErr, pgx.ErrNoRows) {
+		} else if taskErr != nil && !errors.Is(taskErr, pgx.ErrNoRows) {
 			return abortedPendingNone, taskErr
 		}
 	}
@@ -448,14 +482,6 @@ func checkAbortedTurnForPending(
 		return abortedPendingNone, err
 	}
 	for _, t := range abortedTasks {
-		if t.ID != pending.SourceTaskID {
-			if t.CompletedAt.Valid && t.CompletedAt.Time.Before(pending.CreatedAt.Time) {
-				continue
-			}
-			if !t.CompletedAt.Valid && t.CreatedAt.Time.Before(pending.CreatedAt.Time) {
-				continue
-			}
-		}
 		if !taskAbortsPending(ctx, q, wsUUID, t, pending) {
 			continue
 		}

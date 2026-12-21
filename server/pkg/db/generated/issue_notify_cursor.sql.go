@@ -82,34 +82,39 @@ func (q *Queries) GetIssueNotifySweepState(ctx context.Context) (GetIssueNotifyS
 	return i, err
 }
 
-const hasCompletedTaskForTriggerComment = `-- name: HasCompletedTaskForTriggerComment :one
+const hasTrackedTaskForComment = `-- name: HasTrackedTaskForComment :one
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue
     WHERE issue_id = $1::uuid
-      AND status = 'completed'
+      AND id <> $2::uuid
+      AND status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory', 'completed')
       AND (
-          trigger_comment_id = $2::uuid
-          OR $2::uuid = ANY(delivered_comment_ids)
-          OR $2::uuid = ANY(coalesced_comment_ids)
+          trigger_comment_id = $3::uuid
+          OR $3::uuid = ANY(delivered_comment_ids)
+          OR $3::uuid = ANY(coalesced_comment_ids)
       )
-)::boolean AS has_completed
+)::boolean AS has_handler
 `
 
-type HasCompletedTaskForTriggerCommentParams struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	CommentID pgtype.UUID `json:"comment_id"`
+type HasTrackedTaskForCommentParams struct {
+	IssueID       pgtype.UUID `json:"issue_id"`
+	ExcludeTaskID pgtype.UUID `json:"exclude_task_id"`
+	CommentID     pgtype.UUID `json:"comment_id"`
 }
 
-// Reports whether a task directly triggered by or consuming @comment_id has
-// already completed cleanly (e.g. a squad leader evaluating no_action on a
-// worker wrap-up comment), distinguishing an already-finished track from an
-// unlinked follow-up run on the issue (MUL-11687).
-func (q *Queries) HasCompletedTaskForTriggerComment(ctx context.Context, arg HasCompletedTaskForTriggerCommentParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasCompletedTaskForTriggerComment, arg.IssueID, arg.CommentID)
-	var has_completed bool
-	err := row.Scan(&has_completed)
-	return has_completed, err
+// Reports whether any live or completed task on @issue_id (other than
+// @exclude_task_id) directly handles @comment_id via trigger_comment_id,
+// delivered_comment_ids, or coalesced_comment_ids (for example a squad leader
+// currently running on or having completed no_action for a worker wrap-up
+// comment). When such a handler exists, cancelling or failing an unlinked run
+// (such as a separate issue-level rerun) does not abort @comment_id
+// (MUL-11687).
+func (q *Queries) HasTrackedTaskForComment(ctx context.Context, arg HasTrackedTaskForCommentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasTrackedTaskForComment, arg.IssueID, arg.ExcludeTaskID, arg.CommentID)
+	var has_handler bool
+	err := row.Scan(&has_handler)
+	return has_handler, err
 }
 
 const issueHasActiveWork = `-- name: IssueHasActiveWork :one
@@ -357,18 +362,29 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 }
 
 const listAbortedTasksForIssue = `-- name: ListAbortedTasksForIssue :many
-SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
-FROM agent_task_queue
-WHERE issue_id = $1::uuid
-  AND status IN ('failed', 'cancelled')
-ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
+SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at
+FROM agent_task_queue t
+WHERE t.issue_id = $1::uuid
+  AND t.status IN ('failed', 'cancelled')
+  AND NOT (
+      t.status = 'failed'
+      AND EXISTS (
+          SELECT 1
+          FROM agent_task_queue r
+          WHERE r.issue_id = t.issue_id
+            AND r.retry_of_task_id = t.id
+      )
+  )
+ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
 LIMIT 50
 `
 
-// Lists recent failed/cancelled tasks on @issue_id so turn settlement can
-// check inside the advisory lock whether the pending comment's own task chain
-// terminated in failure or cancellation without conflating unrelated parallel
-// tracks on the same issue (MUL-11687).
+// Lists recent terminally failed/cancelled tasks on @issue_id so turn
+// settlement can check inside the advisory lock whether the pending comment's
+// own task chain ended in failure or cancellation without conflating unrelated
+// parallel tracks on the same issue. Failed attempts that spawned an automatic
+// retry (retry_of_task_id) are intermediate attempts whose outcome is decided
+// by the retry chain's final task (MUL-11687).
 func (q *Queries) ListAbortedTasksForIssue(ctx context.Context, issueID pgtype.UUID) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, listAbortedTasksForIssue, issueID)
 	if err != nil {
@@ -619,4 +635,26 @@ func (q *Queries) TaskHasActiveDelegatedRecovery(ctx context.Context, taskID pgt
 	var has_recovery bool
 	err := row.Scan(&has_recovery)
 	return has_recovery, err
+}
+
+const taskHasRetryAttempt = `-- name: TaskHasRetryAttempt :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue r
+    WHERE r.issue_id = $1::uuid
+      AND r.retry_of_task_id = $2::uuid
+)::boolean AS has_retry
+`
+
+type TaskHasRetryAttemptParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	TaskID  pgtype.UUID `json:"task_id"`
+}
+
+// Reports whether @task_id spawned an automatic retry attempt on @issue_id.
+func (q *Queries) TaskHasRetryAttempt(ctx context.Context, arg TaskHasRetryAttemptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHasRetryAttempt, arg.IssueID, arg.TaskID)
+	var has_retry bool
+	err := row.Scan(&has_retry)
+	return has_retry, err
 }
