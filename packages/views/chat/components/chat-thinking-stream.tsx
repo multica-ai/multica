@@ -451,7 +451,7 @@ export function ChatThinkingStream({
                       animateDoneCheck && "chat-think__check--live",
                     )}
                   >
-                    <circle cx="8" cy="8" r="6.5" fill="var(--brand)" />
+                    <circle cx="8" cy="8" r="6.5" className="chat-think__check-circle" />
                     <path
                       d="M5.4 8.3l1.75 1.75L10.7 6.4"
                       className={cn(

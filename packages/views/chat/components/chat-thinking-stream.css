@@ -23,7 +23,7 @@
 .chat-think__pixel {
   display: block;
   border-radius: 0.75px;
-  background: var(--brand);
+  background: color-mix(in oklab, var(--foreground) 72%, transparent);
 }
 
 .chat-think__pixel--live {
@@ -31,12 +31,13 @@
 }
 
 .chat-think__pixel--settled {
-  opacity: 0.88;
+  background: var(--muted-foreground);
+  opacity: 0.7;
 }
 
 .chat-think__pixel--static {
   background: var(--muted-foreground);
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 /* Connected timeline rail between consecutive nodes. */
@@ -84,7 +85,7 @@
   padding-bottom: 2px;
 }
 
-/* Step dots: quiet gray circle when finished, pulsing brand circle when active. */
+/* Step dots: quiet gray circle when finished, restrained monochrome pulse when active. */
 .chat-think__dot {
   width: 5px;
   height: 5px;
@@ -98,9 +99,9 @@
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background: var(--brand);
+  background: color-mix(in oklab, var(--foreground) 72%, transparent);
   opacity: 1;
-  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--brand) 18%, transparent);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--foreground) 12%, transparent);
   animation: chat-think-pulse 1.1s ease-in-out infinite;
 }
 
@@ -154,11 +155,15 @@ button.chat-think__chip:hover {
   color: var(--foreground);
 }
 
-/* Brand check badge on the completion terminator row. */
+/* Monochrome check badge on the completion terminator row. */
 .chat-think__check {
   width: 16px;
   height: 16px;
   flex: none;
+}
+
+.chat-think__check-circle {
+  fill: color-mix(in oklab, var(--foreground) 72%, transparent);
 }
 
 .chat-think__check--live {
@@ -167,7 +172,7 @@ button.chat-think__chip:hover {
 
 .chat-think__check-path {
   fill: none;
-  stroke: var(--brand-foreground);
+  stroke: var(--background);
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
