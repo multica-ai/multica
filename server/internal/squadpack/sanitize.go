@@ -31,8 +31,25 @@ var (
 	httpURLRe     = regexp.MustCompile(`https?://[^\s<>()\[\]"'` + "`" + `]+`)
 	emailRe       = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9._%+\-]|\\_)*@[a-z0-9.\-]+\.[a-z]{2,}\b`)
 	uuidRe        = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	jwtRe         = regexp.MustCompile(`\bey(?:[A-Za-z0-9_-]|\\_){10,}\.(?:[A-Za-z0-9_-]|\\_){10,}\.(?:[A-Za-z0-9_-]|\\_){10,}\b`)
-	bearerRe      = regexp.MustCompile(`(?i)\bBearer\s+((?:[A-Za-z0-9\-._~+/]|\\_){16,}=*)\b`)
+	jwtRe    = regexp.MustCompile(`\bey(?:[A-Za-z0-9_-]|\\_){10,}\.(?:[A-Za-z0-9_-]|\\_){10,}\.(?:[A-Za-z0-9_-]|\\_){10,}\b`)
+	bearerRe = regexp.MustCompile(`(?i)\bBearer\s+((?:[A-Za-z0-9\-._~+/]|\\_){16,}=*)\b`)
+
+	// Matches credential key assignments (`DB_PASSWORD=...`, `password: ...`,
+	// `"api_key": "..."`, `token := "..."`, including Markdown-escaped keys
+	// such as `DB\_PASSWORD=...`) on a single line. Right-hand values are then
+	// classified by isCredentialLiteralValue so safe env lookups / code
+	// expressions (e.g. `token = os.environ["API_TOKEN"]`, `password: ${DB_PASSWORD}`)
+	// stay untouched while plaintext credential literals are caught consistently
+	// by both export preview and export serialization.
+	credentialAssignRe = regexp.MustCompile(
+		`(?i)(["']?\b(?:[A-Z0-9_]|\\_)*(?:API(?:\\?_)?KEY|API(?:\\?_)?SECRET|SECRET(?:\\?_)?KEY|SECRET|ACCESS(?:\\?_)?TOKEN|AUTH(?:\\?_)?TOKEN|PRIVATE(?:\\?_)?KEY|DATABASE(?:\\?_)?URL|DB(?:\\?_)?PASSWORD|DB(?:\\?_)?URL|REDIS(?:\\?_)?URL|PASSWORD|PASSWD|TOKEN)["']?[ \t]*(?::=|[:=])[ \t]*)` +
+			`("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s,;#\r\n` + "`" + `]+)`,
+	)
+	envTemplateRefRe = regexp.MustCompile(`^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]+\}|\$\{\{[^}]+\}\}|\{\{[^}]+\}\}|%[A-Za-z_][A-Za-z0-9_]*%)$`)
+	codeCallExprRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.:-]*\(`)
+	codeIndexExprRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*\[`)
+	codeEnvAccessRe  = regexp.MustCompile(`^(?:process\.env\.|import\.meta\.env\.|os\.environ\b|os\.getenv\b|env\.|std::env::|self\.|this\.|args\.|opts\.|options\.|cfg\.|config\.|settings\.|props\.|ctx\.|req\.|params\.|flags\.)`)
+	redactedMarkerRe = regexp.MustCompile(`^\[REDACTED(?:[ _][A-Z0-9_ ]+)?\]$`)
 )
 
 // IsProseFilePath reports whether a bundled skill supporting file is prose or
@@ -106,6 +123,178 @@ func isPlaceholderBearerValue(val string) bool {
 	return hasUpper && !hasLower && !hasDigit && strings.Contains(unescaped, "_")
 }
 
+type credentialSpan struct {
+	valStart int
+	valEnd   int
+	quote    byte // '"', '\'', or 0 when unquoted
+}
+
+// isCredentialLiteralValue distinguishes plaintext credential literals (such as
+// `hunter2`, `"my-secret-pass"`, `s3cr3t!`) from safe code expressions,
+// environment variable lookups, template variables, type annotations, and
+// already-redacted markers. Shared by both SanitizeText (prose redaction) and
+// InspectUnsafeFileContent (preview + export blocking for configs/scripts).
+func isCredentialLiteralValue(rawVal string) bool {
+	if rawVal == "" || strings.HasPrefix(rawVal, "=") {
+		return false
+	}
+
+	quoted := len(rawVal) >= 2 &&
+		((rawVal[0] == '"' && rawVal[len(rawVal)-1] == '"') ||
+			(rawVal[0] == '\'' && rawVal[len(rawVal)-1] == '\''))
+
+	inner := rawVal
+	if quoted {
+		inner = rawVal[1 : len(rawVal)-1]
+	}
+	trimmed := strings.TrimSpace(inner)
+	if trimmed == "" {
+		return false
+	}
+	if redactedMarkerRe.MatchString(trimmed) {
+		return false
+	}
+	if envTemplateRefRe.MatchString(trimmed) {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") && len(trimmed) > 2 {
+		return false
+	}
+	// Masked bullets / asterisks / ellipsis placeholders (`***`, `••••`, `...`).
+	if strings.Trim(trimmed, "*•.") == "" {
+		return false
+	}
+
+	upper := strings.ToUpper(strings.ReplaceAll(trimmed, `\_`, "_"))
+	for _, prefix := range []string{"YOUR_", "REPLACE_", "EXAMPLE_", "DUMMY_", "PLACEHOLDER"} {
+		if strings.HasPrefix(upper, prefix) {
+			return false
+		}
+	}
+
+	if !quoted {
+		// Unquoted code expressions (function calls, index lookups, env/config access).
+		if codeCallExprRe.MatchString(trimmed) ||
+			codeIndexExprRe.MatchString(trimmed) ||
+			codeEnvAccessRe.MatchString(trimmed) {
+			return false
+		}
+		// Unquoted language literals & type annotations (`None`, `null`, `string`, `str`, `bool`).
+		switch strings.ToLower(trimmed) {
+		case "null", "nil", "none", "undefined", "true", "false", "~",
+			"string", "str", "bytes", "bool", "boolean", "int", "integer",
+			"number", "float", "any", "unknown", "never", "object",
+			"optional", "dict", "list", "array", "map":
+			return false
+		}
+	}
+
+	return true
+}
+
+// findCredentialLiteralSpans returns the exact byte ranges of plaintext
+// credential literal values in text using the shared credential-literal rules.
+func findCredentialLiteralSpans(text string) []credentialSpan {
+	locs := credentialAssignRe.FindAllStringSubmatchIndex(text, -1)
+	if len(locs) == 0 {
+		return nil
+	}
+	var spans []credentialSpan
+	for _, loc := range locs {
+		// loc[2]:loc[3] = prefix (`key = `), loc[4]:loc[5] = value
+		valStart, valEnd := loc[4], loc[5]
+		if valStart < 0 || valEnd <= valStart {
+			continue
+		}
+		rawVal := text[valStart:valEnd]
+		// If a match stopped at `[REDACTED` followed by a space (e.g. `[REDACTED GITHUB TOKEN]`),
+		// check the full bracketed marker in text so already-redacted values are never re-flagged.
+		if strings.HasPrefix(rawVal, "[REDACTED") {
+			if closeIdx := strings.IndexByte(text[valStart:], ']'); closeIdx > 0 {
+				full := text[valStart : valStart+closeIdx+1]
+				if redactedMarkerRe.MatchString(full) {
+					continue
+				}
+			}
+		}
+		// Skip `auth_token: Bearer [REDACTED]` or `auth_token: Bearer ${TOKEN}`
+		// where the Bearer token itself is handled by bearerRe / env lookup.
+		if strings.EqualFold(rawVal, "bearer") {
+			rest := strings.TrimLeft(text[valEnd:], " \t")
+			if strings.HasPrefix(rest, "[REDACTED") || strings.HasPrefix(rest, "$") || strings.HasPrefix(rest, "{") || strings.HasPrefix(rest, "<") {
+				continue
+			}
+		}
+
+		var quote byte
+		if len(rawVal) >= 2 &&
+			((rawVal[0] == '"' && rawVal[len(rawVal)-1] == '"') ||
+				(rawVal[0] == '\'' && rawVal[len(rawVal)-1] == '\'')) {
+			quote = rawVal[0]
+		} else {
+			// Peel trailing prose sentence punctuation / closing delimiters from
+			// unquoted values unless they balance an opening delimiter in rawVal.
+			for len(rawVal) > 0 {
+				last := rawVal[len(rawVal)-1]
+				if last == '.' {
+					rawVal = rawVal[:len(rawVal)-1]
+					valEnd--
+					continue
+				}
+				if last == ')' && !strings.ContainsRune(rawVal, '(') {
+					rawVal = rawVal[:len(rawVal)-1]
+					valEnd--
+					continue
+				}
+				if last == ']' && !strings.ContainsRune(rawVal, '[') {
+					rawVal = rawVal[:len(rawVal)-1]
+					valEnd--
+					continue
+				}
+				if last == '}' && !strings.ContainsRune(rawVal, '{') {
+					rawVal = rawVal[:len(rawVal)-1]
+					valEnd--
+					continue
+				}
+				break
+			}
+		}
+
+		if !isCredentialLiteralValue(rawVal) {
+			continue
+		}
+		spans = append(spans, credentialSpan{
+			valStart: valStart,
+			valEnd:   valEnd,
+			quote:    quote,
+		})
+	}
+	return spans
+}
+
+func scrubCredentialLiterals(text string) string {
+	spans := findCredentialLiteralSpans(text)
+	if len(spans) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	prev := 0
+	for _, sp := range spans {
+		b.WriteString(text[prev:sp.valStart])
+		if sp.quote != 0 {
+			b.WriteByte(sp.quote)
+			b.WriteString("[REDACTED CREDENTIAL]")
+			b.WriteByte(sp.quote)
+		} else {
+			b.WriteString("[REDACTED CREDENTIAL]")
+		}
+		prev = sp.valEnd
+	}
+	b.WriteString(text[prev:])
+	return b.String()
+}
+
 func scrubHighPrecisionSecrets(text string) string {
 	out := text
 	if matches := redact.FindBoundedMarkdownEscaped(out, 0); len(matches) > 0 {
@@ -119,6 +308,7 @@ func scrubHighPrecisionSecrets(text string) string {
 		}
 		return "Bearer [REDACTED]"
 	})
+	out = scrubCredentialLiterals(out)
 	return out
 }
 
@@ -133,6 +323,9 @@ func findHighPrecisionSecretRule(text string) (string, bool) {
 		if len(parts) == 2 && !isPlaceholderBearerValue(parts[1]) {
 			return "bearer_token", true
 		}
+	}
+	if len(findCredentialLiteralSpans(text)) > 0 {
+		return "credential_literal", true
 	}
 	return "", false
 }

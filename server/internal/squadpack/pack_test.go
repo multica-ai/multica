@@ -248,8 +248,9 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		"Clone git@github.com:multica-ai/multica.git or browse https://github.com/multica-ai/multica.",
 		"Bad creds: https://user:secretpass@github.com/org/repo and https://api.example.com/hook?token=tok123&mode=fast#access_token=frag999.",
 		"Token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD and escaped ghp\\_abcdefghijklmnopqrstuvwxyz1234567890ABCD.",
+		"Plaintext creds: DB_PASSWORD=plain-db-secret-987 and password: plain-yaml-secret-654 and `API_KEY=\"plain-quoted-321\"`.",
 		"JWT Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_val_1234567890.",
-		`Safe code example: token = os.environ["API_TOKEN"]`,
+		`Safe code example: token = os.environ["API_TOKEN"] and password: ${DB_PASSWORD}`,
 		"Link [@Owner](mention://member/" + humanID + ") and [/review](slash://skill/" + otherUUID + ").",
 	}, "\n")
 
@@ -271,6 +272,9 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		"ghp_1234567890",
 		"ghp\\_abcdefghij",
 		"abcdefghijklmnopqrstuvwxyz1234567890ABCD",
+		"plain-db-secret-987",
+		"plain-yaml-secret-654",
+		"plain-quoted-321",
 		"eyJhbGciOiJIUzI1NiJ9",
 		"mention://",
 		"slash://",
@@ -288,9 +292,13 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		"@decision-maker",
 		"<redacted-id>",
 		"[REDACTED_EMAIL]",
+		"DB_PASSWORD=[REDACTED CREDENTIAL]",
+		"password: [REDACTED CREDENTIAL]",
+		"`API_KEY=\"[REDACTED CREDENTIAL]\"`",
 		"git@github.com:multica-ai/multica.git",
 		"https://github.com/multica-ai/multica",
 		`token = os.environ["API_TOKEN"]`,
+		"password: ${DB_PASSWORD}",
 		"$review",
 	} {
 		if !strings.Contains(out, keep) {
@@ -325,9 +333,13 @@ func TestInspectUnsafeFileContent_PreservesSafeScriptsAndBlocksSecrets(t *testin
 		t.Fatalf("expected code/config files to NOT be classified as prose files")
 	}
 
-	safeScript := "import os\n\ntoken = os.environ[\"API_TOKEN\"]\npassword = os.getenv(\"DB_PASSWORD\", \"\")\nprint(bool(token and password))\n"
+	safeScript := "import os\n\ntoken = os.environ[\"API_TOKEN\"]\npassword = os.getenv(\"DB_PASSWORD\", \"\")\napi_key = process.env.API_KEY if False else \"\"\nprint(bool(token and password and api_key))\n"
 	if reason, unsafe := InspectUnsafeFileContent(safeScript, ctx); unsafe {
 		t.Fatalf("expected safe python script to pass untouched, got unsafe reason: %q", reason)
+	}
+	safeConfig := "database:\n  host: localhost\n  password: ${DB_PASSWORD}\n  api_key: \"\"\n"
+	if reason, unsafe := InspectUnsafeFileContent(safeConfig, ctx); unsafe {
+		t.Fatalf("expected safe config.yaml using env var ref to pass untouched, got unsafe reason: %q", reason)
 	}
 
 	unsafeCases := []struct {
@@ -336,6 +348,9 @@ func TestInspectUnsafeFileContent_PreservesSafeScriptsAndBlocksSecrets(t *testin
 	}{
 		{"raw github token", `token = "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"`},
 		{"escaped github token", `token = "ghp\_1234567890abcdefghijklmnopqrstuvwxyzABCD"`},
+		{"yaml plaintext password", "database:\n  password: super-secret-yaml-pass\n"},
+		{"env plaintext db password", "DB_PASSWORD=super-secret-env-pass\n"},
+		{"script quoted password literal", `password = "super-secret-script-pass"`},
 		{"bound runtime uuid", `RUNTIME_ID = "` + runtimeID + `"`},
 		{"workspace uuid", `WS_ID = "` + wsID + `"`},
 		{"member email", `OWNER = "dev@localhost"`},
