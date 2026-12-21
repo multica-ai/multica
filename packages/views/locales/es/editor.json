@@ -117,7 +117,7 @@
     "view_notebook": "Cuaderno",
     "spreadsheet_sheets": "Hojas",
     "spreadsheet_truncated": "Mostrando las primeras {{max}} filas",
-    "docx_empty": "Este documento está vacío.",
+    "docx_frame_title": "Vista previa del documento de Word",
     "archive_empty": "Este archivo comprimido está vacío.",
     "archive_filter": "Filtrar archivos...",
     "archive_no_matches": "No hay archivos coincidentes",
