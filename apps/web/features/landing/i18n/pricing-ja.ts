@@ -49,6 +49,7 @@ export const jaPricingCopy: PricingDict = {
         { label: "無料ゲスト最大 50 人" },
         { label: "エージェントとランタイムを特定のメンバーに共有" },
         { label: "チームのアプリアカウント" },
+        { label: "コメントのシークレットスキャン" },
         { label: "オートパイロットの実行 1 人あたり月 3,000 回" },
         { label: "アプリ呼び出し 1 人あたり月 1,500 回" },
         { label: "1 人あたり 100 GB のストレージ" },
@@ -130,6 +131,11 @@ export const jaPricingCopy: PricingDict = {
         title: "セキュリティと管理者",
         rows: [
           { label: "管理者ロール", cells: [true, true, true, true] },
+          {
+            label: "コメントのシークレットスキャン",
+            hint: "コメントに貼られたキーやトークンを検出し、通知またはマスク",
+            cells: [false, false, true, true],
+          },
           { label: "SAML SSO と SCIM", cells: [false, false, false, true] },
           { label: "監査ログ", cells: [false, false, false, true] },
           { label: "データの保持・削除と IP 許可リスト", cells: [false, false, false, true] },
@@ -167,7 +173,7 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "トライアルが終わるとどうなりますか？",
         answer:
-          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。既存のワークスペースも、「請求とプラン」から同じトライアルを始められます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。",
+          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。既存のワークスペースも、「請求とプラン」から同じトライアルを始められます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。コメントのシークレットスキャンは、アップグレードするまで停止します。",
       },
       {
         question: "席はどのように請求されますか？",
