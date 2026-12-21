@@ -84,6 +84,7 @@ import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
+import { ChatMessageTopicChip } from "./chat-message-topic-chip";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -143,6 +144,12 @@ interface ChatMessageListProps {
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
   /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
   wakeups?: ChatWakeup[];
+  /**
+   * The messages are a placeholder: the previous topic filter's, kept on
+   * screen while the new filter's first page loads. The list dims and takes
+   * no input, so nothing acts on rows that are about to be replaced.
+   */
+  stale?: boolean;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -284,6 +291,7 @@ export function ChatMessageList({
   quickActionsPendingMessageId = null,
   annotations,
   wakeups,
+  stale = false,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -449,7 +457,15 @@ export function ChatMessageList({
      *  pinned above the composer instead of scrolling with the rows. */}
     <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col">
     {annotations?.popup}
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-stale={stale || undefined}
+      aria-busy={stale || undefined}
+      inert={stale || undefined}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+        stale && "opacity-60",
+      )}
+    >
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root
@@ -667,6 +683,7 @@ const MessageBubble = memo(function MessageBubble({
 
   if (message.role === "user") {
     return (
+      <>
       <div className="flex justify-end">
         <div
           data-mc="chat-bubble"
@@ -690,6 +707,12 @@ const MessageBubble = memo(function MessageBubble({
           />
         </div>
       </div>
+      {message.topic_id && (
+        <div className="mt-0.5 flex justify-end">
+          <ChatMessageTopicChip message={message} />
+        </div>
+      )}
+      </>
     );
   }
 
@@ -1138,9 +1161,10 @@ function MessageFooter({
   const copyContent = extractCopyText(message, timeline, transformContent);
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
   const timeLabel = formatMessageTime(message.created_at, locale);
-  if (message.elapsed_ms == null && !showCopy && !timeLabel) return null;
+  if (message.elapsed_ms == null && !showCopy && !timeLabel && !message.topic_id) return null;
   return (
     <div className="flex items-center gap-1.5">
+      <ChatMessageTopicChip message={message} />
       {message.elapsed_ms != null ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}

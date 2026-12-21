@@ -596,6 +596,7 @@ type AgentTaskResponse struct {
 	ChatMessage              string               `json:"chat_message,omitempty"`                // user message for chat tasks
 	ChatSkillMessage         *string              `json:"chat_skill_message,omitempty"`          // verified member-authored input eligible for explicit skill selection
 	ChatResumeMessage        *string              `json:"chat_resume_message,omitempty"`         // excludes guidance already delivered to the resumed session
+	ChatTopicContext         string               `json:"chat_topic_context,omitempty"`          // rendered [Topic] block for a chat with topics; daemons that predate it ignore it and still resume the topic's own session
 	ChatMessageAttachments   []ChatAttachmentMeta `json:"chat_message_attachments,omitempty"`    // attachments on the user message — agent calls `multica attachment download <id>` per entry
 	ChatIntro                bool                 `json:"chat_intro,omitempty"`                  // legacy compatibility for historical is_agent_intro sessions; new agent creation no longer creates these chats
 	AutopilotRunID           string               `json:"autopilot_run_id,omitempty"`            // non-empty for autopilot-spawned tasks

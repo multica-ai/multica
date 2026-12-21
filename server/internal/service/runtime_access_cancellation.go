@@ -35,7 +35,7 @@ func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 		if !task.ChatSessionID.Valid {
 			continue
 		}
-		if err := qtx.AdvanceCancelledChatSessionPointer(ctx, task.ID); err != nil {
+		if err := AdvanceCancelledChatTurnPointer(ctx, qtx, task.ID); err != nil {
 			return nil, fmt.Errorf("advance cancelled chat pointer: %w", err)
 		}
 		if _, err := qtx.MarkChatFinalizeDeferred(ctx, task.ID); err != nil {

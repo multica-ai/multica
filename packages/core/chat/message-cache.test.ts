@@ -1,7 +1,7 @@
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { chatKeys } from "./queries";
-import { upsertChatMessageToCaches } from "./message-cache";
+import { setChatMessageTopicInCaches, upsertChatMessageToCaches } from "./message-cache";
 import type { ChatMessage, ChatMessagesPage } from "../types";
 
 const sessionId = "session-1";
@@ -136,5 +136,39 @@ describe("upsertChatMessageToCaches", () => {
 
     expect(flatIds(qc)).toEqual(["msg-1"]);
     expect(pageIds(qc)).toEqual([["msg-1"]]);
+  });
+});
+
+describe("topic-filtered pages", () => {
+  const topicKey = (filter: string) => chatKeys.messagesPageForTopic(sessionId, filter);
+  const ids = (qc: QueryClient, key: readonly unknown[]) =>
+    qc.getQueryData<InfiniteData<ChatMessagesPage>>(key)?.pages.map((p) => p.messages.map((m) => m.id));
+  const seed = (qc: QueryClient, key: readonly unknown[], messages: ChatMessage[]) =>
+    qc.setQueryData<InfiniteData<ChatMessagesPage>>(key, { pages: [page(messages)], pageParams: [null] });
+
+  it("adds a new message only to the page of its own topic", () => {
+    const qc = qcWith([], [page([])]);
+    seed(qc, topicKey("t1"), []);
+    seed(qc, topicKey("t2"), []);
+
+    upsertChatMessageToCaches(qc, sessionId, message({ topic_id: "t1", topic_filed_by: "person" }));
+
+    expect(pageIds(qc)).toEqual([["msg-1"]]);
+    expect(ids(qc, topicKey("t1"))).toEqual([["msg-1"]]);
+    expect(ids(qc, topicKey("t2"))).toEqual([[]]);
+  });
+
+  it("moves a message out of its old topic's page and retags the whole-chat caches", () => {
+    const moved = message({ topic_id: "t1", topic_filed_by: "router" });
+    const qc = qcWith([moved], [page([moved])]);
+    seed(qc, topicKey("t1"), [moved]);
+
+    setChatMessageTopicInCaches(qc, sessionId, "msg-1", "t2", "move");
+
+    expect(ids(qc, topicKey("t1"))).toEqual([[]]);
+    expect(qc.getQueryData<ChatMessage[]>(flatKey)?.[0]).toMatchObject({ topic_id: "t2", topic_filed_by: "move" });
+    expect(
+      qc.getQueryData<InfiniteData<ChatMessagesPage>>(pageKey)?.pages[0]?.messages[0],
+    ).toMatchObject({ topic_id: "t2", topic_filed_by: "move" });
   });
 });

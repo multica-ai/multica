@@ -123,6 +123,11 @@ import { refetchChatSessionsAfterCommit } from "../chat/session-list";
 import { connectedAppsKeys } from "../connected-apps/queries";
 import { upsertChatMessageToCaches } from "../chat/message-cache";
 import {
+  applyChatMessageTopicChangedToCache,
+  applyChatTopicChangedToCache,
+  applyChatTopicNoteChangedToCache,
+} from "../chat/topics";
+import {
   promotePendingChatTask,
   removePendingChatTask,
 } from "../chat/pending";
@@ -177,6 +182,9 @@ import type {
   ChatWakeup,
   ChatMessage,
   ChatMessageEventPayload,
+  ChatMessageTopicChangedPayload,
+  ChatTopicChangedPayload,
+  ChatTopicNoteChangedPayload,
   ChatPendingTask,
   ChatMessagesPage,
   ChatSession,
@@ -276,6 +284,11 @@ export function applyChatMessageToCache(
       content: payload.content ?? "",
       task_id: payload.task_id ?? null,
       created_at: payload.created_at ?? new Date().toISOString(),
+      // Older servers send no topic: leave it unknown (undefined) rather than
+      // claiming the general stream, so a filtered view waits for the refetch.
+      ...(payload.topic_id !== undefined
+        ? { topic_id: payload.topic_id, topic_filed_by: payload.topic_filed_by ?? null }
+        : {}),
     });
   }
   invalidateChatMessageQueries(qc, sessionId);
@@ -306,6 +319,9 @@ export function applyChatDoneToCache(
       ...(payload.quick_actions !== undefined
         ? { quick_actions: payload.quick_actions }
         : {}),
+      // Lands the reply in an open topic view at once, not only after the
+      // refetch below.
+      ...(payload.topic_id ? { topic_id: payload.topic_id } : {}),
     };
     // Idempotent against reconnect replay and against a refetch that already
     // landed this row.
@@ -1337,6 +1353,7 @@ export function useRealtimeSync(
       // Chat events are handled explicitly below; do not double-invalidate.
       "chat:message", "chat:done", "chat:reply_notification", "chat:quick_actions", "chat:cancel_finalized", "chat:wakeup_changed", "chat:session_read",
       "chat:session_created", "chat:session_deleted", "chat:session_updated",
+      "chat:topic_changed", "chat:topic_note_changed", "chat:message_topic_changed",
       // task:message stays out of the prefix path because it fires per
       // streamed message during a long run — invalidating the snapshot on
       // every message would flood the network. Specific chat handlers below
@@ -2332,6 +2349,26 @@ export function useRealtimeSync(
       }
     });
 
+    // Chat topics: the rail, notes and message chips patch in place.
+    const unsubChatTopicChanged = ws.on("chat:topic_changed", (p) => {
+      const payload = p as ChatTopicChangedPayload;
+      chatWsLogger.info("chat:topic_changed (global)", {
+        chat_session_id: payload.chat_session_id,
+        topic_id: payload.topic?.id,
+      });
+      applyChatTopicChangedToCache(qc, payload);
+    });
+    const unsubChatTopicNoteChanged = ws.on("chat:topic_note_changed", (p) => {
+      const payload = p as ChatTopicNoteChangedPayload;
+      chatWsLogger.info("chat:topic_note_changed (global)", payload);
+      applyChatTopicNoteChangedToCache(qc, payload);
+    });
+    const unsubChatMessageTopicChanged = ws.on("chat:message_topic_changed", (p) => {
+      const payload = p as ChatMessageTopicChangedPayload;
+      chatWsLogger.info("chat:message_topic_changed (global)", payload);
+      applyChatMessageTopicChangedToCache(qc, payload);
+    });
+
     // A wakeup's row shows how its report turn is going (last_task_status),
     // so task lifecycle in a conversation with started wakeups refreshes it.
     const refreshWakeupTurns = (sessionId: string) => {
@@ -2562,6 +2599,9 @@ export function useRealtimeSync(
       releaseSyncTarget();
       unsubAny();
       unsubChatWakeupChanged();
+      unsubChatTopicChanged();
+      unsubChatTopicNoteChanged();
+      unsubChatMessageTopicChanged();
       for (const unsub of unsubProjectResourceEvents) unsub();
       unsubGitHubInstallationCreated();
       unsubRuntimeRateLimitsUpdated();

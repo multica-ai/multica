@@ -677,6 +677,27 @@ describe("applyWorkspaceUpdatedToCache", () => {
 });
 
 
+describe("applyChatDoneToCache topic views", () => {
+  it("adds a topic reply to that topic's filtered page at once", () => {
+    const qc = createQueryClient();
+    const topicKey = chatKeys.messagesPageForTopic(sessionId, "topic-1");
+    const otherKey = chatKeys.messagesPageForTopic(sessionId, "general");
+    for (const key of [topicKey, otherKey]) {
+      qc.setQueryData<InfiniteData<ChatMessagesPage>>(key, {
+        pages: [{ messages: [], limit: 50, has_more: false, next_cursor: null }],
+        pageParams: [null],
+      });
+    }
+
+    applyChatDoneToCache(qc, donePayload({ topic_id: "topic-1" }));
+
+    const ids = (key: readonly unknown[]) =>
+      qc.getQueryData<InfiniteData<ChatMessagesPage>>(key)?.pages[0]?.messages.map((m) => m.id);
+    expect(ids(topicKey)).toEqual(["msg-assistant"]);
+    expect(ids(otherKey)).toEqual([]);
+  });
+});
+
 describe("applyChatDoneToCache paged messages", () => {
   it("patches page zero and skips older pages without duplicating replayed events", () => {
     const qc = createQueryClient();

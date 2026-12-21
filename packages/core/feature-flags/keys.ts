@@ -16,3 +16,6 @@ export const DASHBOARD_HISTORY_365D_FLAG = "dashboard_history_365d";
 // reducible either way, and the plan then decides through the
 // "skill_access_members" paid feature.
 export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
+// Topics inside a chat: the rail, filtering, notes and chips. Off by default;
+// a server that predates it does not publish the key, which reads as off.
+export const CHAT_TOPICS_FLAG = "chat_topics";
