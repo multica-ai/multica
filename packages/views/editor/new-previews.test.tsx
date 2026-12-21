@@ -326,6 +326,83 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     expect(open).toHaveBeenCalledWith("https://example.com/guide", "_blank", "noopener,noreferrer");
   });
 
+  it("DocxPreview turns HYPERLINK fields into links and exposes Word headings as headings", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const fieldRun = (inner: string) => `<w:r>${inner}</w:r>`;
+    const data = buildDocx({
+      body:
+        `<w:p><w:pPr><w:pStyle w:val="Custom1"/></w:pPr><w:r><w:t>Section Heading</w:t></w:r></w:p>` +
+        `<w:p><w:pPr><w:pStyle w:val="Sub"/></w:pPr><w:r><w:t>Sub Heading</w:t></w:r></w:p>` +
+        `<w:p>` +
+        fieldRun(`<w:fldChar w:fldCharType="begin"/>`) +
+        fieldRun(`<w:instrText xml:space="preserve"> HYPERLINK "https://example.org/form" </w:instrText>`) +
+        fieldRun(`<w:fldChar w:fldCharType="separate"/>`) +
+        `<w:r><w:t>Open Form</w:t></w:r>` +
+        fieldRun(`<w:fldChar w:fldCharType="end"/>`) +
+        `</w:p>` +
+        `<w:p>` +
+        fieldRun(`<w:fldChar w:fldCharType="begin"/>`) +
+        fieldRun(`<w:instrText xml:space="preserve"> HYPERLINK "javascript:alert(1)" </w:instrText>`) +
+        fieldRun(`<w:fldChar w:fldCharType="separate"/>`) +
+        `<w:r><w:t>Script Field</w:t></w:r>` +
+        fieldRun(`<w:fldChar w:fldCharType="end"/>`) +
+        `</w:p>`,
+      documentRels: `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+      files: {
+        "word/styles.xml":
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+          `<w:style w:type="paragraph" w:styleId="Custom1"><w:name w:val="heading 1"/></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="Sub"><w:name w:val="My Subheading"/><w:basedOn w:val="H2"/></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="H2"><w:name w:val="heading 2"/></w:style>` +
+          `</w:styles>`,
+      },
+    });
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    const doc = await renderedDocxFrame();
+    const form = [...doc.querySelectorAll("a")].find((a) => a.textContent === "Open Form");
+    expect(form?.getAttribute("href")).toBe("https://example.org/form");
+    const script = [...doc.querySelectorAll("a")].find((a) => a.textContent === "Script Field");
+    expect(script?.hasAttribute("href")).toBe(false);
+    fireEvent.click(form!);
+    expect(open).toHaveBeenCalledWith("https://example.org/form", "_blank", "noopener,noreferrer");
+
+    const headings = [...doc.querySelectorAll('[role="heading"]')].map((el) => [
+      el.textContent,
+      el.getAttribute("aria-level"),
+    ]);
+    expect(headings).toEqual([
+      ["Section Heading", "1"],
+      ["Sub Heading", "2"],
+    ]);
+  });
+
+  it("DocxPreview splits pages where Word last paginated the document", async () => {
+    const data = buildDocx({
+      body:
+        docxParagraph("Page one") +
+        `<w:p><w:r><w:lastRenderedPageBreak/><w:t>Page two</w:t></w:r></w:p>`,
+    });
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    const doc = await renderedDocxFrame();
+    const pages = [...doc.querySelectorAll("section.docx")].map((page) => page.textContent);
+    expect(pages).toEqual(["Page one", "Page two"]);
+  });
+
   it("DocxPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {
     vi.spyOn(zipBudget, "assertZipUnpackBudget").mockRejectedValueOnce(
       new zipBudget.PreviewBudgetExceededError(),
