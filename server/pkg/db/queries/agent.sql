@@ -1137,31 +1137,43 @@ RETURNING *;
 
 -- name: MarkPendingReceiptsForLeadClear :many
 -- Stamps project_lead_cleared onto already-stopped or already-failed turns on
--- a Project's main chat that are still awaiting a late daemon cancel-ack,
--- supplement ack/reject, or retained-retry settlement. Even if the owner later
--- re-binds Lead A or Lead B before that receipt arrives, undelivered
--- supplements can only restore to draft once and delivered supplements stay in
--- history without ever re-enqueueing.
+-- a Project's main chat that could still receive a late daemon cancel-ack,
+-- supplement ack/reject, or automatic retry (for example between
+-- RecoverOrphanedTasksForRuntime / sweeper failing a task and
+-- HandleFailedTasks -> MaybeRetryFailedTask, even when the turn has no
+-- supplements or all supplements are already delivered). Even if the owner
+-- later re-binds Lead A or Lead B before that receipt or auto-retry runs,
+-- stale work never restarts: undelivered supplements only restore to draft
+-- once and delivered supplements stay in history.
 UPDATE agent_task_queue t
 SET context = COALESCE(t.context, '{}'::jsonb) || '{"project_lead_cleared": true}'::jsonb
 WHERE t.chat_session_id = $1
-  AND t.status IN ('cancelled', 'failed')
+  AND NOT COALESCE((t.context->>'project_lead_cleared')::boolean, false)
   AND (
-      t.chat_finalize_deferred_at IS NOT NULL
-      OR EXISTS (
-          SELECT 1 FROM chat_task_supplement s
-          WHERE s.task_id = t.id
-            AND (
-                s.status IN ('pending', 'delivering')
-                OR (
-                    t.status = 'failed'
-                    AND s.status = 'withdrawn'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM agent_task_queue child
-                        WHERE child.retry_of_task_id = t.id
-                    )
-                )
-            )
+      (
+          t.status = 'cancelled'
+          AND (
+              t.chat_finalize_deferred_at IS NOT NULL
+              OR EXISTS (
+                  SELECT 1 FROM chat_task_supplement s
+                  WHERE s.task_id = t.id
+                    AND s.status IN ('pending', 'delivering')
+              )
+          )
+      )
+      OR (
+          t.status = 'failed'
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM agent_task_queue child
+                  WHERE child.retry_of_task_id = t.id
+              )
+              OR EXISTS (
+                  SELECT 1 FROM chat_task_supplement s
+                  WHERE s.task_id = t.id
+                    AND s.status IN ('pending', 'delivering')
+              )
+          )
       )
   )
 RETURNING *;

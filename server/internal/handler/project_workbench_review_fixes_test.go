@@ -2041,3 +2041,156 @@ func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandof
 		}
 	})
 }
+
+// TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppressesRetry
+// verifies Round 6 Must-fix (P1): when a daemon restarts while Lead A is
+// running and RecoverOrphanedTasksForRuntime marks the turn failed BEFORE
+// HandleFailedTasks -> MaybeRetryFailedTask runs, clearing Lead and re-binding
+// Lead A must suppress the pending auto-retry for BOTH zero-supplement turns
+// and turns whose supplements were all already delivered, while normal recovery
+// without clearing Lead still retries exactly once.
+func TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppressesRetry(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	type tc struct {
+		name               string
+		withConfirmedSup   bool
+		clearAndRebindSame bool
+	}
+	cases := []tc{
+		{name: "no_supplements_clear_then_rebind_A_suppresses_retry", withConfirmedSup: false, clearAndRebindSame: true},
+		{name: "all_confirmed_supplements_clear_then_rebind_A_suppresses_retry", withConfirmedSup: true, clearAndRebindSame: true},
+		{name: "control_no_supplements_normal_recovery_retries_once", withConfirmedSup: false, clearAndRebindSame: false},
+		{name: "control_all_confirmed_supplements_normal_recovery_retries_once", withConfirmedSup: true, clearAndRebindSame: false},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, _ := newWorkbenchHandler(t, true)
+			rtA := dbfx.Runtime(t, "r6-p1-rt-a-"+c.name, testutil.Cols{"provider": "codex"})
+			agentA := dbfx.Agent(t, "R6 P1 Lead A "+c.name, rtA)
+
+			var proj ProjectResponse
+			testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+				"title":         "R6 P1 " + c.name,
+				"lead_agent_id": agentA,
+			}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+			cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+			sessionID := *proj.ChatSessionID
+
+			rootText := "Original prompt " + c.name
+			supText := "Confirmed guidance " + c.name
+
+			taskID := dbfx.Task(t, agentA, testutil.Cols{
+				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
+				"attempt": 1, "max_attempts": 2,
+			})
+			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id, originator_user_id=$2, accountable_user_id=$2, initiator_user_id=$2, originator_source='direct_human' WHERE id=$1`, taskID, testUserID)
+			dbfx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": rootText,
+			})
+			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			}), "taskId", taskID)).Want(http.StatusOK)
+
+			var supMsgID string
+			if c.withConfirmedSup {
+				var sent SendChatMessageResponse
+				testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+					"content": supText, "steer": true,
+				}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent)
+				if !sent.Steered {
+					t.Fatalf("expected supplement to steer into %s", taskID)
+				}
+				supMsgID = sent.MessageID
+				var claimed struct {
+					MessageID string `json:"comment_id"`
+				}
+				testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskID)).Want(http.StatusOK).JSON(&claimed)
+				if claimed.MessageID != supMsgID {
+					t.Fatalf("claimed supplement = %q, want %q", claimed.MessageID, supMsgID)
+				}
+				testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}), "taskId", taskID, "commentId", supMsgID)).Want(http.StatusOK)
+			}
+
+			claimA := func() *AgentTaskResponse {
+				var body struct {
+					Task *AgentTaskResponse `json:"task"`
+				}
+				testutil.Call(t, h.ClaimTaskByRuntime, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+rtA+"/tasks/claim", nil), "runtimeId", rtA)).Want(http.StatusOK).JSON(&body)
+				return body.Task
+			}
+
+			if c.clearAndRebindSame {
+				// Step 1 of RecoverOrphanedTasks: daemon restart marks T1 failed
+				// with runtime_recovery before retry scheduling runs.
+				failedRows, err := h.TaskService.RecoverOrphanedTasksForRuntime(ctx, parseUUID(rtA))
+				if err != nil {
+					t.Fatalf("RecoverOrphanedTasksForRuntime: %v", err)
+				}
+				if len(failedRows) != 1 || uuidToString(failedRows[0].ID) != taskID {
+					t.Fatalf("recovered rows = %+v, want single task %s", failedRows, taskID)
+				}
+
+				// Interleaved window: owner clears Lead, then re-binds Lead A.
+				testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+					"lead_agent_id": nil,
+				}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+				testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+					"lead_agent_id": agentA,
+				}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+				// Step 2 of RecoverOrphanedTasks: HandleFailedTasks -> MaybeRetryFailedTask.
+				if retried := h.TaskService.HandleFailedTasks(ctx, failedRows); retried != 0 {
+					t.Fatalf("HandleFailedTasks retried = %d after clear+rebind A, want 0", retried)
+				}
+
+				var activeCount int
+				_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID).Scan(&activeCount)
+				if activeCount != 0 {
+					t.Fatalf("expected 0 queued/active tasks after clear+rebind A, got %d", activeCount)
+				}
+				if got := claimA(); got != nil {
+					t.Fatalf("re-bound Lead A claimed stale retry %s (%q), want nil", got.ID, got.ChatMessage)
+				}
+				restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+				if err != nil || len(restores) != 0 {
+					t.Fatalf("restores = %+v (err=%v), want 0 (no undelivered supplements)", restores, err)
+				}
+				if c.withConfirmedSup {
+					var inHistory int
+					_ = testPool.QueryRow(ctx, `SELECT count(*) FROM chat_message WHERE id = $1`, supMsgID).Scan(&inHistory)
+					if inHistory != 1 {
+						t.Fatalf("confirmed supplement must remain in history, count=%d", inHistory)
+					}
+				}
+			} else {
+				// Control: normal daemon restart recovery without Lead clear retries once.
+				var recoverResp struct {
+					Orphaned int `json:"orphaned"`
+					Retried  int `json:"retried"`
+				}
+				testutil.Call(t, h.RecoverOrphanedTasks, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+rtA+"/recover-orphans", nil), "runtimeId", rtA)).Want(http.StatusOK).JSON(&recoverResp)
+				if recoverResp.Orphaned != 1 || recoverResp.Retried != 1 {
+					t.Fatalf("RecoverOrphanedTasks = %+v, want orphaned=1 retried=1", recoverResp)
+				}
+				got := claimA()
+				if got == nil {
+					t.Fatal("expected normal recovery retry to be claimed by Lead A")
+				}
+				if !strings.Contains(got.ChatMessage, rootText) {
+					t.Fatalf("normal recovery retry ChatMessage = %q, want original prompt %q", got.ChatMessage, rootText)
+				}
+				if c.withConfirmedSup && !strings.Contains(got.ChatMessage, supText) {
+					t.Fatalf("same-Lead normal cold recovery retry ChatMessage = %q, want confirmed guidance %q preserved", got.ChatMessage, supText)
+				}
+				if second := claimA(); second != nil {
+					t.Fatalf("expected only 1 retry claimed, got second task %s", second.ID)
+				}
+			}
+		})
+	}
+}
