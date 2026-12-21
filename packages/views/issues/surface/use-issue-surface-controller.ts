@@ -844,6 +844,7 @@ export function useIssueSurfaceController({
     query: tableQuerySpec,
     statuses: serverStatuses,
     facets: tableFacetsQuery.data,
+    facetsUpdatedAt: tableFacetsQuery.dataUpdatedAt,
     facetsPending: tableFacetsQuery.isPending,
     facetsFetching: tableFacetsQuery.isFetching,
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
