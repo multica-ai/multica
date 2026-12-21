@@ -400,6 +400,22 @@ describe("PanelStickyCollapse", () => {
     }
   });
 
+  it("pins when the bar's top first touches the scrollport's bottom edge", () => {
+    const report = stubIntersectionObserver();
+    try {
+      const { sticky, sentinel } = renderActiveBar();
+      report({ bar: { el: sticky, top: 450 }, sentinel: { el: sentinel, top: 720 } });
+      expect(sticky).toHaveAttribute("data-stuck", "false");
+
+      // Edge-adjacent is the observer's last word until the bar leaves again.
+      report({ bar: { el: sticky, top: 400 }, sentinel: { el: sentinel, top: 680 } }, [sticky]);
+      expect(sticky).toHaveAttribute("data-stuck", "true");
+      expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("pulls scroll position back when collapsing while scrolled below the list head", () => {
     function Harness() {
       const [expanded, setExpanded] = useState(true);

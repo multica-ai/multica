@@ -255,9 +255,13 @@ export function PanelStickyCollapse({
         const root = scroller.getBoundingClientRect();
         if (root.height <= 0) return;
         const bar = stickyEl.getBoundingClientRect();
+        // Edge-adjacent counts as showing, as it does for the observer: a bar
+        // whose top rests exactly on the bottom edge gets no further callback
+        // as it slides fully into view. The sentinel stays strict, so the
+        // list's exact end still releases the bar.
         const next =
-          bar.bottom > root.top &&
-          bar.top < root.bottom &&
+          bar.bottom >= root.top &&
+          bar.top <= root.bottom &&
           sentinelEl.getBoundingClientRect().top > root.bottom;
         if (next !== last) {
           last = next;
