@@ -197,13 +197,17 @@ export function useIssueStatusBranches({
         : [],
     [activeCursorState.cursors, enabled, statuses],
   );
+  const scopeIdentity = useMemo(
+    () => JSON.stringify({ wsId, scope: query.scope }),
+    [query.scope, wsId],
+  );
   const headPlaceholderRef = useRef(
     new Map<IssueStatus, IssueTableRowsResponse>(),
   );
-  const placeholderWorkspaceRef = useRef(wsId);
-  if (placeholderWorkspaceRef.current !== wsId) {
+  const placeholderScopeRef = useRef(scopeIdentity);
+  if (placeholderScopeRef.current !== scopeIdentity) {
     headPlaceholderRef.current.clear();
-    placeholderWorkspaceRef.current = wsId;
+    placeholderScopeRef.current = scopeIdentity;
   }
   const pageQueries = useMemo(
     () =>
@@ -434,16 +438,32 @@ export function useIssueStatusBranches({
   );
   const isTotalKnown = facets !== undefined;
   const total = facets?.total ?? issues.length;
-  // Surface-level loading reflects only each branch's HEAD page. A tail page
-  // (load-more) is pending/fetching while the already-rendered rows stay on
-  // screen, so it must never re-trigger the full-surface skeleton or the
-  // global refreshing indicator — the per-branch sentinel owns "loading more".
+  const settledScopeRef = useRef<string | null>(null);
+  // Surface-level loading reflects only each branch's HEAD page on the initial
+  // load of this scope. Once the surface has settled, incrementally observing
+  // another status branch (expanding a collapsed List group or unhiding a
+  // hidden column) must keep the surface mounted while that branch renders its
+  // own inline loading state, instead of unmounting the whole view into a
+  // full-surface skeleton (MUL-11745). Tail (load-more) pages remain owned by
+  // each branch's sentinel.
   const headsPending = statuses.some(
     (status) => branchData.get(status)?.headPending,
   );
   const headsFetching = statuses.some(
     (status) => branchData.get(status)?.headFetching,
   );
+  const isInitialSettle = enabled && !facetsPending && !headsPending;
+  useEffect(() => {
+    if (!enabled) {
+      settledScopeRef.current = null;
+    } else if (isInitialSettle) {
+      settledScopeRef.current = scopeIdentity;
+    }
+  }, [enabled, isInitialSettle, scopeIdentity]);
+
+  const hasSettled = enabled && settledScopeRef.current === scopeIdentity;
+  const isLoading =
+    enabled && (facetsPending || (!hasSettled && headsPending));
 
   return {
     enabled,
@@ -451,11 +471,10 @@ export function useIssueStatusBranches({
     pagination,
     total,
     isTotalKnown,
-    isLoading: enabled && (facetsPending || headsPending),
+    isLoading,
     isRefreshing:
       enabled &&
-      !facetsPending &&
-      !headsPending &&
-      (facetsFetching || headsFetching),
+      !isLoading &&
+      (facetsFetching || headsPending || headsFetching),
   };
 }

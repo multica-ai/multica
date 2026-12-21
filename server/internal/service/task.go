@@ -3672,8 +3672,8 @@ func (s *TaskService) CancelQueuedChatTasks(ctx context.Context, sessionID, agen
 // writer agrees or none of them are safe.
 //
 // ErrNoRows means there is nothing to lock — a non-chat task, or one whose
-// session was already deleted (the FK NULLs the column) — and the caller then
-// has no session write to protect either.
+// session was already deleted (the delete detaches the task) — and the caller
+// then has no session write to protect either.
 func lockChatSessionForTaskWrite(ctx context.Context, qtx *db.Queries, taskID pgtype.UUID) error {
 	if _, err := qtx.LockChatSessionForTask(ctx, taskID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("lock chat session for task write: %w", err)
@@ -4066,7 +4066,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		changed = true
 		task = claimed
 		if sessionGone {
-			// The session cascaded away (its FK NULLs the column below anyway):
+			// The session was deleted (its delete detaches the task anyway):
 			// there is no transcript to settle and nowhere to put a restore. The
 			// claim above still cleared the marker, so the sweeper stops retrying.
 			return nil

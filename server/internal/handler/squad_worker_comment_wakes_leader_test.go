@@ -377,7 +377,7 @@ func TestCreateComment_WorkerAgentCommentWakesPrivateSquadLeader_MUL4015(t *test
 			t.Fatalf("failed to create private agent %q: %v", name, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+			testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 		})
 		return agentID
 	}

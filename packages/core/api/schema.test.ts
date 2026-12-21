@@ -1811,6 +1811,13 @@ describe("workspace subscription contract", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: false } }, 201);
+    await client.startWorkspaceTrial("member_limit");
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial?trigger_source=member_limit",
+      expect.objectContaining({ method: "POST" }),
+    );
+
     stubFetchJson({ error: "this workspace cannot start a trial", code: "trial_unavailable" }, 409);
     const err = await client.startWorkspaceTrial().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);

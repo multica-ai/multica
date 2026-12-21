@@ -318,15 +318,11 @@ DELETE FROM task_token WHERE agent_id = $1;
 -- The task half of this step now lives in DetachTaskBatchReferences, which runs
 -- once per bounded batch instead of once for a whole workspace's task set.
 --
--- webhook_delivery.replayed_from_delivery_id needs no step here: migration 906
--- dropped its foreign key, and DeleteWorkspaceLeafData deletes every delivery
--- of the workspace in one statement, replays together with their originals.
-WITH detached_comments AS (
-    UPDATE comment
-    SET parent_id = NULL
-    WHERE comment.workspace_id = $1
-      AND parent_id IS NOT NULL
-)
+-- Two self-references need no step here, because their foreign keys are gone
+-- and teardown deletes the replies along with everything else of the
+-- workspace: webhook_delivery.replayed_from_delivery_id (migration 906,
+-- DeleteWorkspaceLeafData) and comment.parent_id (migration 974,
+-- DeleteWorkspaceComments).
 UPDATE issue
 SET parent_issue_id = NULL
 WHERE issue.workspace_id = $1

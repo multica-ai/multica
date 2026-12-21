@@ -59,7 +59,7 @@ func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string
 			testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, *chatSessionID)
+			testPool.Exec(ctx, testutil.DeleteChatSessionByID, *chatSessionID)
 		}
 		testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_resource WHERE project_id = $1`, projectID)

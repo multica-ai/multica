@@ -652,9 +652,7 @@ DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 -- name: LockChatMessagesBySession :many
 -- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
 -- a writer that locked a message to bind a file, so the attachment delete
--- that follows sees what that writer committed. The files go before the
--- messages: while attachment.chat_message_id still cascades, deleting the
--- messages first would take the files with them before their URLs are read.
+-- that follows sees what that writer committed.
 SELECT id FROM chat_message WHERE chat_session_id = $1
 FOR UPDATE;
 
@@ -984,10 +982,8 @@ RETURNING task.*;
 -- name: LockUserChatInputByTask :many
 -- Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
 -- delete with DeleteChatMessagesByID. Locking first lets the caller delete the
--- input's files before the rows (MUL-11572): while attachment.chat_message_id
--- still cascades, deleting a row first would take its files with it before
--- their URLs are read, and once it no longer does, the lock waits for a
--- writer binding a file to it.
+-- input's files before the rows (MUL-11572): the lock waits for a writer
+-- binding a file to it, so the file delete sees what that writer committed.
 --
 -- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 -- first real turn owns two user rows — the member's message and the adopted
@@ -1876,8 +1872,8 @@ WHERE chat_session_id = $1;
 
 -- name: LockChatSessionForTask :one
 -- The finalizer's half of the protocol. No rows means the session is already
--- gone (its cascade NULLs agent_task_queue.chat_session_id), so there is nothing
--- to lock and nothing to restore into.
+-- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
+-- nothing to lock and nothing to restore into.
 SELECT cs.id
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id

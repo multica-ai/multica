@@ -1043,7 +1043,7 @@ RETURNING id
 		t.Fatalf("create private Agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, privateAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, privateAgentID)
 	})
 	req, err = http.NewRequest(http.MethodGet, testServer.URL+"/api/agents/"+privateAgentID+"/dingtalk/groups", nil)
 	if err != nil {

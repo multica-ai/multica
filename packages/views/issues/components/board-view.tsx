@@ -540,27 +540,24 @@ function BoardViewImpl({
     }),
     [activeHandlerLabel, activeIssue?.status, activeProject, activeStatusWorkflow, activeWorkflow, scopeProject, t, workflows],
   );
-  // Shared drag/settle primitive: owns the local column mirror, the
-  // dragging/settling locks, the post-move animation-frame throttle, and the
-  // settle callback. Shared with list-view (and swimlane) so the surfaces
-  // can't drift apart. Local columns follow TQ between drags via the resync
-  // effect below; during a drag/settle they are frozen by the locks.
+  // Shared drag/settle primitive (see use-drag-settle) — derives columns
+  // synchronously from TQ between drags; during a drag/settle they stay
+  // frozen by the locks.
+  const derivedColumns = useMemo(
+    () => buildColumns(groupedIssues, groups, grouping, groupingOptionIds),
+    [groupedIssues, groups, grouping, groupingOptionIds],
+  );
   const {
     columns,
     setColumns,
+    clearColumns,
+    beginDrag,
     columnsRef,
     isDraggingRef,
     isSettlingRef,
     recentlyMovedRef,
-    settleVersion,
     beginSettle,
-  } = useDragSettle(() => buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-
-  useEffect(() => {
-    if (!isDraggingRef.current && !isSettlingRef.current) {
-      setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-    }
-  }, [groupedIssues, groups, grouping, groupingOptionIds, settleVersion, setColumns, isDraggingRef, isSettlingRef]);
+  } = useDragSettle(derivedColumns);
 
   // --- Issue map ---
   // Frozen during drag so BoardColumn/DraggableBoardCard props stay
@@ -606,11 +603,11 @@ function BoardViewImpl({
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
       skipDropAnimationRef.current = false;
-      isDraggingRef.current = true;
+      beginDrag();
       const issue = issueMapRef.current.get(event.active.id as string) ?? null;
       setActiveIssue(issue);
     },
-    [isDraggingRef],
+    [beginDrag],
   );
 
   const handleDragOver = useCallback(
@@ -658,7 +655,7 @@ function BoardViewImpl({
 
       const resetColumns = () => {
         skipDropAnimationRef.current = true;
-        setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
+        clearColumns();
       };
 
       if (!over) {
@@ -829,7 +826,7 @@ function BoardViewImpl({
       );
       applyPropertyGroupValue(finalGroup, activeId);
     },
-    [groupedIssues, groups, grouping, groupingOptionIds, onMoveIssue, groupIds, groupMap, sortBy, beginSettle, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
+    [onMoveIssue, groupIds, groupMap, sortBy, beginSettle, clearColumns, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
   );
 
   // An aborted drag (pointercancel, window resize, tab hide, Escape) fires
@@ -840,8 +837,8 @@ function BoardViewImpl({
     skipDropAnimationRef.current = true;
     isDraggingRef.current = false;
     setActiveIssue(null);
-    setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-  }, [groupedIssues, groups, grouping, groupingOptionIds, setColumns, isDraggingRef]);
+    clearColumns();
+  }, [clearColumns, isDraggingRef]);
 
   return (
     <BoardWorkflowContext.Provider value={boardWorkflow}>
@@ -1022,6 +1019,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
       childProgressMap={childProgressMap}
       projectMap={projectMap}
       totalCount={page?.total ?? group.totalCount}
+      isLoading={page?.isLoading}
       projectId={projectId}
       onCreateIssue={onCreateIssue}
       sortLabel={sortLabel}

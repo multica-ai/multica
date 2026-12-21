@@ -493,7 +493,7 @@ func TestDocTaskRunsHideDetailsOfAgentsTheViewerCannotSee(t *testing.T) {
 	})
 	stamp := time.Now().UnixNano()
 	private := dbfx.Agent(t, fmt.Sprintf("Doc Private %d", stamp), handlerTestRuntimeID(t), testutil.Cols{"visibility": "private"})
-	t.Cleanup(func() { testPool.Exec(context.Background(), "DELETE FROM agent WHERE id = $1", private) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, private) })
 	colleague := dbfx.User(t, "He Yu", fmt.Sprintf("he-yu-%d@example.test", stamp))
 	dbfx.Member(t, testWorkspaceID, colleague, "member")
 	thread := "01a20000-0000-7000-8000-000000000001"

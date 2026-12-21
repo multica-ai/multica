@@ -1124,6 +1124,7 @@ export function CreateIssuePanel({
         <StorageLimitNotice
           refusal={storageRefusal}
           onDismiss={dismissStorageRefusal}
+          onRetry={(file) => descEditorRef.current?.uploadFile(file)}
           className="mx-5 mb-2"
         />
       )}
