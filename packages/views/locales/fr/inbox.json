@@ -90,8 +90,7 @@
     "autopilot_quota_portal_action": "Gérer la facturation",
     "autopilot_quota_contact_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail de changer de forfait.",
     "autopilot_quota_contact_addon": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions.",
-    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait.",
-    "mark_done": "Terminer"
+    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait."
   },
   "types": {
     "issue_assigned": "Assigné",

@@ -90,8 +90,7 @@
     "autopilot_quota_portal_action": "Gerenciar faturamento",
     "autopilot_quota_contact_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para atualizar o plano.",
     "autopilot_quota_contact_addon": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções.",
-    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano.",
-    "mark_done": "Concluir"
+    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano."
   },
   "types": {
     "issue_assigned": "Atribuída",
