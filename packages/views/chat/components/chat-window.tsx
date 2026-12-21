@@ -198,7 +198,7 @@ export function ChatWindow() {
       }
     : { width: renderWidth, height: renderHeight };
 
-  const contextItems = useChatContextItems(wsId);
+  const contextItems = useChatContextItems(wsId, isOpen);
   const pageContext = contextItems.find((item) => item.group === "current") ?? null;
 
   const showRestore = isExpanded || isAtMax;
