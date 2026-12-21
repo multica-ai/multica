@@ -12,6 +12,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuShortcut,
+  ContextMenuTrigger,
 } from "@multica/ui/components/ui/context-menu";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
@@ -866,9 +867,10 @@ export function ChatInput({
       submitModeOverrideRef.current = null;
     });
   }, [canChooseRunMode, effectiveRunMode, submit]);
-  // The send button's context menu (right-click, Ctrl+click, the Menu key or
-  // Shift+F10 on the focused button) sends this one message in the other mode.
-  const sendButtonRef = useRef<HTMLSpanElement>(null);
+  // The send button's context menu (right-click, Ctrl+click, touch long-press,
+  // or the Menu key / Shift+F10 on the focused button) sends this one message
+  // in the other mode.
+  const sendButtonRef = useRef<HTMLDivElement>(null);
   const [sendMenuOpen, setSendMenuOpen] = useState(false);
   const canOfferAlternate = canChooseRunMode && !hasNothingToSend && !submitting && !gate.uploading;
   if (sendMenuOpen && !canOfferAlternate) setSendMenuOpen(false);
@@ -1112,82 +1114,82 @@ export function ChatInput({
                 <Scan />
               </IconButton>
             )}
-            <span
-              ref={sendButtonRef}
-              data-slot="chat-send-button"
-              className="inline-flex"
-              onContextMenu={(event) => {
-                if (!canOfferAlternate) return;
-                event.preventDefault();
-                setSendMenuOpen(true);
-              }}
+            <ContextMenu
+              open={sendMenuOpen}
+              onOpenChange={setSendMenuOpen}
+              disabled={!canOfferAlternate}
             >
-              <SubmitButton
-                onClick={submit}
-                disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
-                loading={submitting}
-                busy={gate.uploading}
-                // Only a queueing Send looks different from idle: the user
-                // changed the default, or this turn cannot take guidance.
-                sendIcon={primaryQueues ? <ListEnd /> : undefined}
-                // Queue-capable runs reuse this one action slot: an empty composer
-                // offers Stop, while live content swaps it to Send. Older
-                // servers cannot accept follow-ups, so they remain stop-only. An
-                // upload blocks submit, so it also falls back to Stop rather than
-                // removing chat's only cancellation path; the attachment node
-                // remains the visible upload-progress surface in the editor.
-                running={
-                  !!isRunning &&
-                  (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
-                }
-                onStop={onStop}
-                // While blocked, the placeholder copy is exactly the reason.
-                disabledReason={gate.uploading
-                  ? tEditor(($) => $.upload.in_progress)
-                  : disabled || noAgent
-                    ? placeholder
-                    : undefined}
-                tooltip={(() => {
-                  const label = sendsWhileRunning
-                    ? (primaryQueues ? afterRunLabel : steerLabel)
-                    : t(($) => $.input.send_tooltip);
-                  if (!alternateLabel && !forcedQueueReason) {
-                    return sendShortcut ? (
-                      <>
-                        {label}
-                        <ShortcutKeycaps shortcut={sendShortcut} decorative />
-                      </>
-                    ) : label;
+              <ContextMenuTrigger
+                ref={sendButtonRef}
+                render={<span />}
+                data-slot="chat-send-button"
+                className="inline-flex"
+              >
+                <SubmitButton
+                  onClick={submit}
+                  disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
+                  loading={submitting}
+                  busy={gate.uploading}
+                  // Only a queueing Send looks different from idle: the user
+                  // changed the default, or this turn cannot take guidance.
+                  sendIcon={primaryQueues ? <ListEnd /> : undefined}
+                  // Queue-capable runs reuse this one action slot: an empty composer
+                  // offers Stop, while live content swaps it to Send. Older
+                  // servers cannot accept follow-ups, so they remain stop-only. An
+                  // upload blocks submit, so it also falls back to Stop rather than
+                  // removing chat's only cancellation path; the attachment node
+                  // remains the visible upload-progress surface in the editor.
+                  running={
+                    !!isRunning &&
+                    (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
                   }
-                  return (
-                    <span className="flex max-w-64 flex-col gap-0.5">
-                      <span className="flex items-center justify-between gap-3">
-                        <span>{label}</span>
-                        {sendShortcut && <ShortcutKeycaps shortcut={sendShortcut} decorative />}
-                      </span>
-                      {alternateLabel && (
-                        <span className="flex items-center justify-between gap-3 opacity-70">
-                          <span>{alternateLabel}</span>
-                          {altSendShortcut && <ShortcutKeycaps shortcut={altSendShortcut} decorative />}
+                  onStop={onStop}
+                  // While blocked, the placeholder copy is exactly the reason.
+                  disabledReason={gate.uploading
+                    ? tEditor(($) => $.upload.in_progress)
+                    : disabled || noAgent
+                      ? placeholder
+                      : undefined}
+                  tooltip={(() => {
+                    const label = sendsWhileRunning
+                      ? (primaryQueues ? afterRunLabel : steerLabel)
+                      : t(($) => $.input.send_tooltip);
+                    if (!alternateLabel && !forcedQueueReason) {
+                      return sendShortcut ? (
+                        <>
+                          {label}
+                          <ShortcutKeycaps shortcut={sendShortcut} decorative />
+                        </>
+                      ) : label;
+                    }
+                    return (
+                      <span className="flex max-w-64 flex-col gap-0.5">
+                        <span className="flex items-center justify-between gap-3">
+                          <span>{label}</span>
+                          {sendShortcut && <ShortcutKeycaps shortcut={sendShortcut} decorative />}
                         </span>
-                      )}
-                      {forcedQueueReason && (
-                        <span className="text-micro opacity-80">{forcedQueueReason}</span>
-                      )}
-                    </span>
-                  );
-                })()}
-                ariaLabel={gate.uploading
-                  ? tEditor(($) => $.upload.in_progress)
-                  : primaryQueues
-                    ? t(($) => $.input.queue_send_tooltip)
-                    : t(($) => $.input.send_tooltip)}
-                stopTooltip={t(($) => $.input.stop_tooltip)}
-                stopAriaLabel={t(($) => $.input.stop_tooltip)}
-              />
-            </span>
-            {canChooseRunMode && (
-              <ContextMenu open={sendMenuOpen} onOpenChange={setSendMenuOpen}>
+                        {alternateLabel && (
+                          <span className="flex items-center justify-between gap-3 opacity-70">
+                            <span>{alternateLabel}</span>
+                            {altSendShortcut && <ShortcutKeycaps shortcut={altSendShortcut} decorative />}
+                          </span>
+                        )}
+                        {forcedQueueReason && (
+                          <span className="text-micro opacity-80">{forcedQueueReason}</span>
+                        )}
+                      </span>
+                    );
+                  })()}
+                  ariaLabel={gate.uploading
+                    ? tEditor(($) => $.upload.in_progress)
+                    : primaryQueues
+                      ? t(($) => $.input.queue_send_tooltip)
+                      : t(($) => $.input.send_tooltip)}
+                  stopTooltip={t(($) => $.input.stop_tooltip)}
+                  stopAriaLabel={t(($) => $.input.stop_tooltip)}
+                />
+              </ContextMenuTrigger>
+              {canChooseRunMode && (
                 <ContextMenuContent
                   anchor={sendButtonRef}
                   side="top"
@@ -1195,6 +1197,10 @@ export function ChatInput({
                   sideOffset={6}
                   alignOffset={0}
                   className="w-auto"
+                  // The menu has no focusable trigger of its own: hand the
+                  // caret back to the draft so typing continues right away.
+                  finalFocus={() =>
+                    editorAreaRef.current?.querySelector<HTMLElement>('[contenteditable="true"]') ?? true}
                 >
                   <ContextMenuItem
                     onClick={() => {
@@ -1211,8 +1217,8 @@ export function ChatInput({
                     )}
                   </ContextMenuItem>
                 </ContextMenuContent>
-              </ContextMenu>
-            )}
+              )}
+            </ContextMenu>
           </div>
         </div>
         {uploadEnabled && isDragOver && <FileDropOverlay />}

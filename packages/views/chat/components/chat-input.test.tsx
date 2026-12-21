@@ -1144,6 +1144,16 @@ describe("ChatInput project context", () => {
     expect(onSend).toHaveBeenLastCalledWith("also check the tests", undefined, expect.any(Function), []);
   });
 
+  it("opens the same menu on a touch long-press of Send", async () => {
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "queue this from a tablet" } });
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.touchStart(send, { touches: [{ clientX: 10, clientY: 10 }] });
+    expect(await screen.findByRole("menuitem", { name: /Start after this run/ }, { timeout: 2000 })).toBeInTheDocument();
+    fireEvent.touchEnd(send);
+  });
+
   it("honors the runningAgentReply preference and steers one message from the context menu", async () => {
     useCommentComposerStore.setState({ runningAgentReply: "after_run" });
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
