@@ -1,6 +1,17 @@
 import { api } from "../api";
-import type { SearchDocsResponse, SearchIssuesResponse, SearchProjectsResponse } from "../types";
+import type {
+  IssueStatus,
+  ProjectStatus,
+  SearchDocsResponse,
+  SearchIssuesResponse,
+  SearchProjectsResponse,
+} from "../types";
 import { LocalSearchIndexClient, startSearchIndexWorker } from "./client";
+import type {
+  SearchIssuesLiteResponse,
+  SearchProjectsLiteResponse,
+  SearchScope,
+} from "./engine";
 
 let client: LocalSearchIndexClient | null = null;
 
@@ -10,7 +21,8 @@ export function getLocalSearchIndex(): LocalSearchIndexClient {
   return client;
 }
 
-type SearchParams = Parameters<typeof api.searchIssues>[0];
+type SearchParams = Parameters<typeof api.searchIssues>[0] & { scope?: SearchScope };
+type ProjectSearchParams = Parameters<typeof api.searchProjects>[0] & { scope?: SearchScope };
 
 /**
  * Issue search that answers from the local index when it can and asks the
@@ -18,13 +30,66 @@ type SearchParams = Parameters<typeof api.searchIssues>[0];
  */
 export async function searchIssues(params: SearchParams): Promise<SearchIssuesResponse> {
   const local = await getLocalSearchIndex().searchIssues(params);
-  return local ?? api.searchIssues(params);
+  if (local) return local;
+  if (params.signal?.aborted) return { issues: [] };
+  const { scope: _scope, ...apiParams } = params;
+  return api.searchIssues(apiParams);
 }
 
 /** Project search with the same local-first behavior as `searchIssues`. */
-export async function searchProjects(params: Parameters<typeof api.searchProjects>[0]): Promise<SearchProjectsResponse> {
+export async function searchProjects(params: ProjectSearchParams): Promise<SearchProjectsResponse> {
   const local = await getLocalSearchIndex().searchProjects(params);
-  return local ?? api.searchProjects(params);
+  if (local) return local;
+  if (params.signal?.aborted) return { projects: [] };
+  const { scope: _scope, ...apiParams } = params;
+  return api.searchProjects(apiParams);
+}
+
+/**
+ * RAM-only title/identifier issue search for inline `@` / `#` pickers.
+ * Skips comments, descriptions, and IndexedDB reads when the local index is
+ * serving; falls back cleanly to `api.searchIssues` otherwise.
+ */
+export async function searchIssuesLite(params: SearchParams): Promise<SearchIssuesLiteResponse> {
+  const local = await getLocalSearchIndex().searchIssuesLite(params);
+  if (local) return local;
+  if (params.signal?.aborted) return { issues: [] };
+  const { scope: _scope, ...apiParams } = params;
+  const remote = await api.searchIssues(apiParams);
+  return {
+    issues: remote.issues.map((issue) => ({
+      id: issue.id,
+      identifier: issue.identifier,
+      number: issue.number,
+      title: issue.title,
+      status: issue.status as IssueStatus,
+      ...(issue.status_category ? { status_category: issue.status_category } : {}),
+      ...(issue.match_source ? { match_source: issue.match_source } : {}),
+    })),
+  };
+}
+
+/**
+ * RAM-only project title search for inline `@` pickers.
+ * Skips descriptions and IndexedDB reads when the local index is serving;
+ * falls back cleanly to `api.searchProjects` otherwise.
+ */
+export async function searchProjectsLite(params: ProjectSearchParams): Promise<SearchProjectsLiteResponse> {
+  const local = await getLocalSearchIndex().searchProjectsLite(params);
+  if (local) return local;
+  if (params.signal?.aborted) return { projects: [] };
+  const { scope: _scope, ...apiParams } = params;
+  const remote = await api.searchProjects(apiParams);
+  return {
+    projects: remote.projects.map((project) => ({
+      id: project.id,
+      title: project.title,
+      icon: project.icon ?? null,
+      status: project.status as ProjectStatus,
+      archived_at: project.archived_at ?? null,
+      ...(project.match_source ? { match_source: project.match_source } : {}),
+    })),
+  };
 }
 
 /**

@@ -505,3 +505,60 @@ describe("text budget accounting", () => {
     expect(engine.textBytes).toBe(0);
   });
 });
+
+describe("SearchIndexEngine lightweight title/identifier search (MUL-11685)", () => {
+  it("skips comments and descriptions in searchIssuesLite and scope=title, eliminating comment noise", () => {
+    const titleHit = issue({ number: 11685, identifier: "MUL-11685", title: "优化搜索性能" });
+    const descOnly = issue({ number: 10001, identifier: "MUL-10001", title: "无关标题", description: "这里提到搜索和 Lambda" });
+    const commentOnly = issue({ number: 10002, identifier: "MUL-10002", title: "另一个无关标题" });
+    const engine = engineWith(
+      [descOnly, commentOnly, titleHit],
+      [comment(commentOnly.id, "评论里提到了搜索和 Lambda", "2026-01-01T00:00:00Z")],
+    );
+
+    const lite = engine.searchIssuesLite({ q: "搜索", include_closed: true });
+    expect(lite.map((item) => item.id)).toEqual([titleHit.id]);
+    expect(lite[0]).toMatchObject({
+      id: titleHit.id,
+      identifier: "MUL-11685",
+      number: 11685,
+      title: "优化搜索性能",
+      status: "todo",
+      match_source: "title",
+    });
+
+    // scope: "title" on searchIssues shares the same comment/description exclusion.
+    expect(engine.searchIssues({ q: "搜索", scope: "title", include_closed: true }).map((h) => h.id)).toEqual([
+      titleHit.id,
+    ]);
+    // Full-text Cmd+K search still finds all three.
+    expect(engine.searchIssues({ q: "搜索", include_closed: true })).toHaveLength(3);
+  });
+
+  it("supports partial identifiers and cached pinyin in searchIssuesLite and searchProjectsLite", () => {
+    const i1 = issue({ number: 11685, identifier: "MUL-11685", title: "优化 comment 中 @ 搜索性能" });
+    const i2 = issue({ number: 1168, identifier: "MUL-1168", title: "历史任务" });
+    const p1 = project({ title: "搜索与索引引擎", icon: "🔎", description: "不该命中 descOnly" });
+    const p2 = project({ title: "其他项目", description: "描述里含搜索" });
+    const engine = engineWith([i1, i2]);
+    engine.upsertProject(p1);
+    engine.upsertProject(p2);
+
+    // Partial identifier prefix matches MUL-11685 while exact MUL-1168 ranks first.
+    expect(engine.searchIssuesLite({ q: "MUL-1168", include_closed: true }).map((i) => i.identifier)).toEqual([
+      "MUL-1168",
+      "MUL-11685",
+    ]);
+    // Pinyin matches full Chinese title in worker RAM.
+    expect(engine.searchIssuesLite({ q: "sousuo", include_closed: true }).map((i) => i.identifier)).toEqual([
+      "MUL-11685",
+    ]);
+    // Project lite search matches title + pinyin and skips description-only matches.
+    expect(engine.searchProjectsLite({ q: "搜索", include_closed: true, include_archived: true }).map((p) => p.id)).toEqual([
+      p1.id,
+    ]);
+    expect(engine.searchProjectsLite({ q: "suoyin", include_closed: true, include_archived: true })).toEqual([
+      expect.objectContaining({ id: p1.id, title: "搜索与索引引擎", icon: "🔎", match_source: "title" }),
+    ]);
+  });
+});

@@ -1,5 +1,18 @@
 import type { SearchIssuesResponse, SearchProjectsResponse } from "../types";
-import type { IssueSearchParams } from "./engine";
+import type {
+  IssueSearchParams,
+  SearchIssuesLiteResponse,
+  SearchProjectsLiteResponse,
+} from "./engine";
+
+export type SearchKind = "issues" | "projects" | "issues-lite" | "projects-lite";
+
+export type SearchResultPayload =
+  | SearchIssuesResponse
+  | SearchProjectsResponse
+  | SearchIssuesLiteResponse
+  | SearchProjectsLiteResponse
+  | null;
 
 /** Messages between a tab and the search index worker (MUL-7754). */
 
@@ -23,7 +36,7 @@ export type TabMessage =
   | { type: "close" }
   | { type: "poke" }
   | { type: "ping" }
-  | { type: "search"; id: number; kind: "issues" | "projects"; params: IssueSearchParams }
+  | { type: "search"; id: number; kind: SearchKind; params: IssueSearchParams }
   | { type: "fetch-result"; id: number; ok: true; data: unknown }
   | { type: "fetch-result"; id: number; ok: false; status?: number; code?: string; message: string }
   | { type: "wipe"; id: number }
@@ -42,5 +55,5 @@ export type WorkerMessage =
       workspaceSlug: string;
       params: { afterNumber?: number; cursor?: string; limit?: number };
     }
-  | { type: "search-result"; id: number; result: SearchIssuesResponse | SearchProjectsResponse | null }
+  | { type: "search-result"; id: number; result: SearchResultPayload }
   | { type: "wiped"; id: number };

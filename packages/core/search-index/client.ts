@@ -6,8 +6,19 @@ import type {
   SearchIssuesResponse,
   SearchProjectsResponse,
 } from "../types";
-import type { IssueSearchParams } from "./engine";
-import { indexTargetKey, type IndexTarget, type TabMessage, type WorkerMessage } from "./protocol";
+import type {
+  IssueSearchParams,
+  SearchIssuesLiteResponse,
+  SearchProjectsLiteResponse,
+} from "./engine";
+import {
+  indexTargetKey,
+  type IndexTarget,
+  type SearchKind,
+  type SearchResultPayload,
+  type TabMessage,
+  type WorkerMessage,
+} from "./protocol";
 import { deleteAllSearchIndexDatabases, deleteSearchIndexDatabases } from "./store";
 
 /**
@@ -42,7 +53,7 @@ export class LocalSearchIndexClient {
   private target: IndexTarget | null = null;
   private serving = false;
   private nextId = 1;
-  private readonly searches = new Map<number, (result: SearchIssuesResponse | SearchProjectsResponse | null) => void>();
+  private readonly searches = new Map<number, (result: SearchResultPayload) => void>();
   private readonly wipes = new Map<number, () => void>();
 
   constructor(
@@ -90,6 +101,14 @@ export class LocalSearchIndexClient {
 
   searchProjects(params: IssueSearchParams): Promise<SearchProjectsResponse | null> {
     return this.search("projects", params) as Promise<SearchProjectsResponse | null>;
+  }
+
+  searchIssuesLite(params: IssueSearchParams): Promise<SearchIssuesLiteResponse | null> {
+    return this.search("issues-lite", params) as Promise<SearchIssuesLiteResponse | null>;
+  }
+
+  searchProjectsLite(params: IssueSearchParams): Promise<SearchProjectsLiteResponse | null> {
+    return this.search("projects-lite", params) as Promise<SearchProjectsLiteResponse | null>;
   }
 
   /**
@@ -150,11 +169,11 @@ export class LocalSearchIndexClient {
     return this.helloReceived && !this.failed ? this.channel : null;
   }
 
-  private search(kind: "issues" | "projects", params: IssueSearchParams) {
+  private search(kind: SearchKind, params: IssueSearchParams) {
     const channel = this.channel;
     if (!channel || !this.target || !this.isServing()) return Promise.resolve(null);
     const id = this.nextId++;
-    return new Promise<SearchIssuesResponse | SearchProjectsResponse | null>((resolve) => {
+    return new Promise<SearchResultPayload>((resolve) => {
       const timer = setTimeout(() => {
         this.searches.delete(id);
         resolve(null);
@@ -167,8 +186,20 @@ export class LocalSearchIndexClient {
         if (result === null) this.serving = false;
         resolve(result);
       });
-      const { q, limit, offset, include_closed, include_archived } = params;
-      channel.post({ type: "search", id, kind, params: { q, limit, offset, include_closed, include_archived } });
+      const { q, limit, offset, include_closed, include_archived, scope } = params;
+      channel.post({
+        type: "search",
+        id,
+        kind,
+        params: {
+          q,
+          limit,
+          offset,
+          include_closed,
+          include_archived,
+          ...(scope ? { scope } : {}),
+        },
+      });
     });
   }
 

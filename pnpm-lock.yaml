@@ -914,6 +914,9 @@ importers:
       micromark-util-sanitize-uri:
         specifier: 'catalog:'
         version: 2.0.1
+      pinyin-pro:
+        specifier: 3.26.0
+        version: 3.26.0
       posthog-js:
         specifier: 'catalog:'
         version: 1.369.3
