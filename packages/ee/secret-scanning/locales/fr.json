@@ -46,6 +46,7 @@
   "rule_multica_token": "jeton Multica",
   "rule_google_api_key": "clé d'API Google",
   "rule_stripe_key": "clé Stripe",
+  "rule_huggingface_token": "jeton Hugging Face",
   "rule_connection_string_password": "mot de passe de base de données",
   "rule_unknown": "secret"
 }
