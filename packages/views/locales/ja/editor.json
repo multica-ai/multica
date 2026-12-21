@@ -113,7 +113,7 @@
     "view_notebook": "ノートブック",
     "spreadsheet_sheets": "シート",
     "spreadsheet_truncated": "先頭 {{max}} 行を表示",
-    "docx_empty": "このドキュメントは空です。",
+    "docx_frame_title": "Word ドキュメントのプレビュー",
     "archive_empty": "このアーカイブは空です。",
     "archive_filter": "ファイルを絞り込み...",
     "archive_no_matches": "一致するファイルがありません",

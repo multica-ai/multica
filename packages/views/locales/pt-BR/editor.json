@@ -117,7 +117,7 @@
     "view_notebook": "Caderno",
     "spreadsheet_sheets": "Planilhas",
     "spreadsheet_truncated": "Mostrando as primeiras {{max}} linhas",
-    "docx_empty": "Este documento está vazio.",
+    "docx_frame_title": "Pré-visualização do documento do Word",
     "archive_empty": "Este arquivo compactado está vazio.",
     "archive_filter": "Filtrar arquivos...",
     "archive_no_matches": "Nenhum arquivo correspondente",
