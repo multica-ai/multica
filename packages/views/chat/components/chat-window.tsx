@@ -41,7 +41,7 @@ import {
 import { useUpdateChatSession } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
-import { useChatInputFocus } from "./use-chat-input-focus";
+import { useChatInputFocus, useComposerFocusRequest } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatConversationBody } from "./chat-conversation-body";
 import { ChatWakeupStrip } from "./chat-wakeups";
@@ -76,7 +76,7 @@ export function ChatWindow() {
   // `ChatConversationBody`. `isOpen` gates everything that assumes the user is
   // looking, while `ChatWindowMessages` inside `ChatConversationBody` owns the
   // sole `messagesPage` query observer and drops it cleanly when closed.
-  const c = useChatWorkspaceController({ isActive: isOpen });
+  const c = useChatWorkspaceController({ isActive: isOpen, focusSurface: "window" });
   const { wsId, activeSessionId, currentSession, activeAgent, pendingTaskId } = c;
 
   // The window adds its own focus moments — opening it, and Ask Multica starting
@@ -84,6 +84,16 @@ export function ChatWindow() {
   const windowRef = useRef<HTMLDivElement>(null);
   const newChatRequest = useChatStore((s) => s.newChatRequest);
   const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
+  // A switch to a chat in the window (its history menu, a bottom-bar chip)
+  // leaves a composer focus request for the window; it is taken once the
+  // window shows that chat with its draft loaded.
+  const composerFocus = useComposerFocusRequest({
+    surface: "window",
+    isActive: isOpen,
+    sessionId: activeSessionId,
+    ready: !!currentSession && c.agentsSettled,
+    disabled: c.conversation.inputDisabled,
+  });
 
   // Mount / unmount logging. ChatWindow lives in DashboardLayout, so this
   // fires on layout mount (login / workspace switch / fresh page load).
@@ -347,7 +357,10 @@ export function ChatWindow() {
         showMinimap={false}
         onNewChat={c.handleNewChat}
         onMessagesReady={markContentReady}
-        extraFocusRequest={openFocusRequest}
+        extraFocusRequest={openFocusRequest + composerFocus.focusRequest}
+        appliedFocusRequest={composerFocus.appliedFocusRequest}
+        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+        onComposerDraftLoaded={composerFocus.onDraftLoaded}
         inputHidden={!isOpen}
         emptyState={
           <EmptyState
