@@ -413,6 +413,13 @@
     "admin_body_no_figures": "添付ファイルの保存容量が上限に達しました。既存の添付ファイルには影響しません。",
     "business_seats": "有料の席を追加すると、1 席につき {{storage}} 増えます。誰も使っていない席は更新されないため、追加した容量は更新時に減ります。",
     "member_body": "添付ファイルの保存容量が上限に達しました。管理者に容量の追加を依頼してください。",
+    "trial_body_other": "Business を {{count}} 日間無料で試すと保存容量が増えます。カード登録は不要です。",
+    "start_trial_other": "{{count}} 日間無料で試す",
+    "trial_started_title": "Business トライアルを開始しました",
+    "trial_started_retry_body": "{{filename}} はまだアップロードされていません。今すぐ再アップロードできます。",
+    "trial_started_body": "ファイルをもう一度追加するとアップロードできます。",
+    "trial_started_copy_body": "サブタスクをもう一度作成すると添付ファイルをコピーできます。",
+    "retry": "再アップロード",
     "dismiss": "閉じる"
   },
   "autopilot_addon": {

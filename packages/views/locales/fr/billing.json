@@ -428,6 +428,15 @@
     "admin_body_no_figures": "Le stockage des pièces jointes est plein. Les pièces jointes existantes ne sont pas affectées.",
     "business_seats": "Chaque siège payant ajoute {{storage}}. Les sièges inutilisés ne sont pas renouvelés : cet espace supplémentaire prend fin au renouvellement.",
     "member_body": "Le stockage des pièces jointes est plein. Demandez plus d’espace à un administrateur.",
+    "trial_body_one": "Essayez Business gratuitement pendant {{count}} jour pour plus de stockage, sans carte.",
+    "trial_body_other": "Essayez Business gratuitement pendant {{count}} jours pour plus de stockage, sans carte.",
+    "start_trial_one": "Essayer gratuitement {{count}} jour",
+    "start_trial_other": "Essayer gratuitement {{count}} jours",
+    "trial_started_title": "Votre essai Business a commencé",
+    "trial_started_retry_body": "{{filename}} n'est pas encore importé. Vous pouvez l'importer à nouveau.",
+    "trial_started_body": "Ajoutez à nouveau le fichier pour l'importer.",
+    "trial_started_copy_body": "Créez à nouveau le sous-ticket pour copier ses pièces jointes.",
+    "retry": "Importer à nouveau",
     "dismiss": "Fermer"
   },
   "autopilot_addon": {

@@ -413,6 +413,13 @@
     "admin_body_no_figures": "첨부 파일 저장 공간이 가득 찼습니다. 기존 첨부 파일에는 영향이 없습니다.",
     "business_seats": "유료 좌석을 추가하면 좌석당 {{storage}}가 늘어납니다. 아무도 쓰지 않는 좌석은 갱신되지 않으므로, 늘어난 저장 공간은 갱신 시점에 줄어듭니다.",
     "member_body": "첨부 파일 저장 공간이 가득 찼습니다. 관리자에게 저장 공간 추가를 요청하세요.",
+    "trial_body_other": "Business를 {{count}}일 동안 무료로 체험하면 저장 공간이 늘어납니다. 카드는 필요 없습니다.",
+    "start_trial_other": "{{count}}일 무료 체험",
+    "trial_started_title": "Business 체험이 시작되었습니다",
+    "trial_started_retry_body": "{{filename}}은(는) 아직 업로드되지 않았습니다. 지금 다시 업로드할 수 있습니다.",
+    "trial_started_body": "파일을 다시 추가하면 업로드됩니다.",
+    "trial_started_copy_body": "하위 이슈를 다시 만들면 첨부 파일이 복사됩니다.",
+    "retry": "다시 업로드",
     "dismiss": "닫기"
   },
   "autopilot_addon": {

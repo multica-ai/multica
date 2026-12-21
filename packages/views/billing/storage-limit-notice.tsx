@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Paperclip, X } from "@multica/ui/icons";
+import { CircleCheck, Paperclip, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
@@ -20,30 +20,42 @@ import {
 import { useOptionalNavigation } from "../navigation";
 import { useT } from "../i18n";
 import { StorageCleanupDialog } from "./storage-cleanup-dialog";
+import { LAUNCH_TRIAL_DAYS, useStartTrialAction } from "./launch-offer";
 
 /** An upload the storage limit refused, as the notice shows it. */
 export interface StorageLimitRefusal extends StorageLimitReached {
   filename: string;
   /** "copy" when a sub-issue's copy of its source attachments was refused. */
   kind?: "upload" | "copy";
+  /** The refused file, kept so it can be uploaded again once there is room. */
+  file?: File;
 }
 
 /** The refusal behind error, or null when error is any other failure. */
-export function storageLimitRefusal(error: unknown, filename: string): StorageLimitRefusal | null {
+export function storageLimitRefusal(
+  error: unknown,
+  filename: string,
+  file?: File,
+): StorageLimitRefusal | null {
   const reached = storageLimitReachedFromError(error);
-  return reached ? { ...reached, filename } : null;
+  return reached ? { ...reached, filename, ...(file ? { file } : {}) } : null;
 }
 
 type UpgradeAction =
   | { kind: "upgrade_pro" | "upgrade_business" | "manage" | "view_plans"; href: string }
+  // A Free workspace that may still start its Business trial (MUL-10771).
+  // `href` is Billing, whose trial card comes first; `upgradeHref` is the
+  // Pro checkout the notice still offers next to the trial.
+  | { kind: "start_trial"; href: string; upgradeHref: string }
   | { kind: "add_seats"; href: string; bytesPerSeat: number };
 
 /**
  * What an admin can do about a full workspace (MUL-9489). Storage grows with
  * seats, so a Business workspace adds seats in billing; Pro upgrades to
  * Business (MUL-11338: a seat is a person, so a Pro workspace is not told to
- * buy seats for storage); Free upgrades. Members, and anyone outside a
- * workspace, get no action: they ask an admin.
+ * buy seats for storage); Free starts its Business trial while it still may,
+ * and otherwise upgrades. Members, and anyone outside a workspace, get no
+ * action: they ask an admin.
  */
 function storageLimitAction(
   workspaceSlug: string | null,
@@ -54,6 +66,13 @@ function storageLimitAction(
   const billing = `${paths.workspace(workspaceSlug).settings()}?tab=billing`;
   switch (summary?.entitlement.plan) {
     case "free":
+      if (summary.availableActions.startTrial) {
+        return {
+          kind: "start_trial",
+          href: `${billing}&from=storage_limit`,
+          upgradeHref: `${billing}&upgrade=pro`,
+        };
+      }
       return { kind: "upgrade_pro", href: `${billing}&upgrade=pro` };
     case "pro":
       return { kind: "upgrade_business", href: `${billing}&upgrade=business` };
@@ -89,6 +108,14 @@ function purchasableBytesPerSeat(summary: WorkspaceSubscriptionSummary): number 
   return limit / seats;
 }
 
+/**
+ * Appends a sentence to the notice body. Chinese and Japanese sentences end
+ * in full-width punctuation and are not separated by a space.
+ */
+function appendSentence(body: string, sentence: string): string {
+  return /[。！？]$/.test(body) ? body + sentence : `${body} ${sentence}`;
+}
+
 function useStorageLimitCopy() {
   const { t, i18n } = useT("billing");
   const locale = i18n.language;
@@ -109,14 +136,18 @@ function useStorageLimitCopy() {
       } else {
         body = t(($) => $.storage_limit.admin_body_no_figures);
       }
-      if (action?.kind === "add_seats") {
-        body += " " + t(($) => $.storage_limit.business_seats, {
+      if (action?.kind === "start_trial") {
+        body = appendSentence(body, t(($) => $.storage_limit.trial_body, { count: LAUNCH_TRIAL_DAYS }));
+      } else if (action?.kind === "add_seats") {
+        body = appendSentence(body, t(($) => $.storage_limit.business_seats, {
           storage: formatStorageBytes(action.bytesPerSeat, locale),
-        });
+        }));
       }
+      const upgradeProLabel = t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.pro) });
       const label = action
         ? {
-            upgrade_pro: t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.pro) }),
+            start_trial: t(($) => $.storage_limit.start_trial, { count: LAUNCH_TRIAL_DAYS }),
+            upgrade_pro: upgradeProLabel,
             upgrade_business: t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.business) }),
             add_seats: t(($) => $.workspace.actions.add_seats),
             manage: t(($) => $.workspace.actions.manage),
@@ -126,7 +157,9 @@ function useStorageLimitCopy() {
       // Admins can also free space, by deleting old attachments of closed
       // issues, instead of buying more (MUL-11338).
       const cleanupLabel = action ? t(($) => $.storage_cleanup.action) : null;
-      return { title, body, label, cleanupLabel };
+      // The trial comes first; Pro stays one click away beside it.
+      const upgradeLabel = action?.kind === "start_trial" ? upgradeProLabel : null;
+      return { title, body, label, upgradeLabel, cleanupLabel };
     },
     [locale, t],
   );
@@ -147,14 +180,21 @@ function useStorageLimitAction(): UpgradeAction | null {
 /**
  * The card a composer shows under its editor when the storage limit refused
  * a file. The file was not uploaded; everything already attached stays.
+ *
+ * A Free workspace that may still start its Business trial starts it right
+ * here (MUL-10771); the card then says so and, when the composer passes
+ * `onRetry`, uploads the refused file again on request.
  */
 export function StorageLimitNotice({
   refusal,
   onDismiss,
+  onRetry,
   className,
 }: {
   refusal: StorageLimitRefusal;
   onDismiss: () => void;
+  /** Uploads the refused file again, the way the composer attaches one. */
+  onRetry?: (file: File) => void;
   className?: string;
 }) {
   const { t } = useT("billing");
@@ -162,9 +202,15 @@ export function StorageLimitNotice({
   const navigation = useOptionalNavigation();
   const describe = useStorageLimitCopy();
   const action = useStorageLimitAction();
-  const { title, body, label, cleanupLabel } = describe(refusal, action);
+  const { title, body, label, upgradeLabel, cleanupLabel } = describe(refusal, action);
   const trackedRef = useRef<StorageLimitRefusal | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const { start: startTrial, isPending: trialPending } = useStartTrialAction(
+    workspace?.id ?? "",
+    "storage_limit",
+  );
+  // The refusal the trial was started for: a later refusal is a new notice.
+  const [trialStartedFor, setTrialStartedFor] = useState<StorageLimitRefusal | null>(null);
 
   useEffect(() => {
     if (trackedRef.current === refusal) return;
@@ -177,6 +223,80 @@ export function StorageLimitNotice({
       triggerSource: "storage_limit",
     });
   }, [refusal, workspace?.id]);
+
+  const dismissButton = (
+    <Button
+      type="button"
+      size="icon-xs"
+      variant="ghost"
+      aria-label={t(($) => $.storage_limit.dismiss)}
+      className="text-muted-foreground"
+      onClick={onDismiss}
+    >
+      <X />
+    </Button>
+  );
+
+  if (trialStartedFor === refusal) {
+    const retryFile = refusal.kind !== "copy" && onRetry ? refusal.file : undefined;
+    return (
+      <div
+        role="status"
+        className={cn(
+          "flex items-start gap-3 rounded-md border border-success/30 bg-success/5 px-3 py-2",
+          className,
+        )}
+      >
+        <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body font-medium text-foreground">
+            {t(($) => $.storage_limit.trial_started_title)}
+          </p>
+          <p className="text-caption text-muted-foreground">
+            {retryFile
+              ? t(($) => $.storage_limit.trial_started_retry_body, { filename: refusal.filename })
+              : refusal.kind === "copy"
+                ? t(($) => $.storage_limit.trial_started_copy_body)
+                : t(($) => $.storage_limit.trial_started_body)}
+          </p>
+          {retryFile && onRetry ? (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  // Dismiss first: the retry may be refused again, and that
+                  // refusal must not be cleared by this click.
+                  onDismiss();
+                  onRetry(retryFile);
+                }}
+              >
+                {t(($) => $.storage_limit.retry)}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        {dismissButton}
+      </div>
+    );
+  }
+
+  const primary =
+    action?.kind === "start_trial" && workspace
+      ? {
+          label,
+          onClick: async () => {
+            if (await startTrial()) setTrialStartedFor(refusal);
+          },
+        }
+      : action && label && navigation
+        ? { label, onClick: () => navigation.push(action.href) }
+        : null;
+  const upgrade =
+    action?.kind === "start_trial" && upgradeLabel && navigation
+      ? { label: upgradeLabel, onClick: () => navigation.push(action.upgradeHref) }
+      : null;
   return (
     <div
       role="alert"
@@ -190,31 +310,44 @@ export function StorageLimitNotice({
         <p className="truncate text-body font-medium text-foreground">{title}</p>
         <p className="text-caption text-muted-foreground">{body}</p>
         {/* Actions sit under the copy so a narrow composer keeps it readable. */}
-        {(cleanupLabel && workspace) || (action && label && navigation) ? (
+        {(cleanupLabel && workspace) || primary ? (
           <div className="mt-2 flex flex-wrap gap-2">
-            {action && label && navigation ? (
-              <Button type="button" size="sm" onClick={() => navigation.push(action.href)}>
-                {label}
+            {primary ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={trialPending}
+                onClick={() => void primary.onClick()}
+              >
+                {primary.label}
+              </Button>
+            ) : null}
+            {upgrade ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={trialPending}
+                onClick={upgrade.onClick}
+              >
+                {upgrade.label}
               </Button>
             ) : null}
             {cleanupLabel && workspace ? (
-              <Button type="button" size="sm" variant="outline" onClick={() => setCleanupOpen(true)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={trialPending}
+                onClick={() => setCleanupOpen(true)}
+              >
                 {cleanupLabel}
               </Button>
             ) : null}
           </div>
         ) : null}
       </div>
-      <Button
-        type="button"
-        size="icon-xs"
-        variant="ghost"
-        aria-label={t(($) => $.storage_limit.dismiss)}
-        className="text-muted-foreground"
-        onClick={onDismiss}
-      >
-        <X />
-      </Button>
+      {dismissButton}
       {cleanupOpen && workspace ? (
         <StorageCleanupDialog wsId={workspace.id} open={cleanupOpen} onOpenChange={setCleanupOpen} />
       ) : null}

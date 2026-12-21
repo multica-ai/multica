@@ -4942,6 +4942,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   <StorageLimitNotice
                     refusal={descStorageRefusal}
                     onDismiss={dismissDescStorageRefusal}
+                    onRetry={(file) => descEditorRef.current?.uploadFile(file)}
                     className="mt-2"
                   />
                 )}
