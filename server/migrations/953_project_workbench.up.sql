@@ -1,4 +1,4 @@
--- Project Workbench V0 (MUL-11612):
+-- Project Workbench (MUL-11612):
 -- Expand-only schema additions keeping all legacy Project / Chat / Autopilot
 -- paths 100% backward compatible. No foreign keys per Multica migration rules.
 
