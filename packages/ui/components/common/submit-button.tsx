@@ -15,11 +15,6 @@ interface SubmitButtonProps {
   onClick: () => void;
   disabled?: boolean;
   loading?: boolean;
-  /**
-   * Visual emphasis for the send state. Running (Stop) always stays neutral
-   * `"default"` so an active stop action never looks like a brand CTA.
-   */
-  variant?: "default" | "brand";
   /** Replaces the default ArrowUp glyph while in send state (e.g. ListEnd when queuing). */
   sendIcon?: ReactNode;
   /**
@@ -65,7 +60,6 @@ function SubmitButton({
   onClick,
   disabled,
   loading,
-  variant = "default",
   sendIcon,
   busy,
   running,
@@ -86,7 +80,6 @@ function SubmitButton({
   const button = (
     <Button
       size="icon-sm"
-      variant={running ? "default" : variant}
       className={cn(
         // eslint-disable-next-line no-restricted-syntax -- composer send button, the one round button
         "rounded-full",

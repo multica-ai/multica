@@ -22,7 +22,8 @@
     "file_too_large_message": "檔案必須小於 100 MB。",
     "working": "AI 代理正在處理…",
     "message": "訊息…",
-    "steer": "插話到目前執行"
+    "steer": "插話到目前執行",
+    "after_run": "本輪結束後開始"
   },
   "empty": {
     "greeting": "你好，我是 {{name}}",
