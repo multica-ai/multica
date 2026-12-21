@@ -8,6 +8,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/publiclinks"
 	"github.com/multica-ai/multica/server/internal/storage"
 )
 
@@ -131,6 +132,31 @@ type AppConfig struct {
 	// would write — so clients must fail closed when this is absent.
 	IssueBatchOpsSupported bool `json:"issue_batch_ops_supported"`
 
+	// Self-hosted public links and entry-point switches (see
+	// internal/publiclinks). Every field is omitted when unset so the
+	// default response, and therefore the default client behavior (official
+	// links, all entry points shown), is unchanged.
+	//
+	// DocsURL is the documentation root in-app help links should use instead
+	// of the official docs: MULTICA_DOCS_URL, or "/docs" when the frontend
+	// proxies a self-hosted docs site (DOCS_URL). Absolute when the frontend
+	// origin is configured; otherwise a same-origin path the client resolves
+	// against its own origin.
+	DocsURL string `json:"docs_url,omitempty"`
+	// SupportEmail mirrors a valid MULTICA_SUPPORT_EMAIL.
+	SupportEmail string `json:"support_email,omitempty"`
+	// FeedbackURL replaces the public issue tracker link in the feedback
+	// dialog (MULTICA_FEEDBACK_URL); FeedbackDisabled hides the feedback
+	// entry points (MULTICA_FEEDBACK_DISABLED).
+	FeedbackURL      string `json:"feedback_url,omitempty"`
+	FeedbackDisabled bool   `json:"feedback_disabled,omitempty"`
+	// OfficialLinksHidden hides official pricing, download, changelog and
+	// community (Discord) entry points (MULTICA_HIDE_OFFICIAL_LINKS).
+	OfficialLinksHidden bool `json:"official_links_hidden,omitempty"`
+	// GitHubStarsDisabled tells clients to skip the GitHub star-count request
+	// and hide star prompts (MULTICA_GITHUB_STARS_DISABLED).
+	GitHubStarsDisabled bool `json:"github_stars_disabled,omitempty"`
+
 	// ServerVersion is the running API build version, so self-hosted
 	// operators can confirm what's deployed and include it in bug reports.
 	// Only emitted on self-hosted deployments — omitted on the managed cloud,
@@ -173,6 +199,12 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config.DaemonSetupTarget = "self_host"
 	config.VCSIntegrationAvailable = h.cfg.VCSIntegrationEnabled
 	config.ThemeStoreEnabled = h.ThemeStore != nil
+	config.DocsURL = publiclinks.DocsURL()
+	config.SupportEmail = publiclinks.ConfiguredSupportEmail()
+	config.FeedbackURL = publiclinks.FeedbackURL()
+	config.FeedbackDisabled = publiclinks.FeedbackDisabled()
+	config.OfficialLinksHidden = publiclinks.OfficialLinksHidden()
+	config.GitHubStarsDisabled = publiclinks.GitHubStarsDisabled()
 	config.FeatureFlags = featureflags.EvaluateFrontendPublicFlags(r.Context(), h.FeatureFlags)
 	config.FeatureFlags[WorkspaceGuestsConfigKey] = h.guestsReleased(r.Context())
 	config.FeatureFlags[SkillMemberAccessConfigKey] = h.skillAccessReleased(r.Context())

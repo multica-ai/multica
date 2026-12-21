@@ -13,7 +13,7 @@ import {
   splitLandingLocale,
   stripLandingLocale,
 } from "./lib/landing-locale-path";
-import { runtimeRewriteDestination } from "./config/runtime-urls";
+import { isLandingPageDisabled, runtimeRewriteDestination } from "./config/runtime-urls";
 import { isOfficialMarketingHost } from "./lib/public-host";
 
 // Old workspace-scoped route segments that existed before the URL refactor
@@ -85,6 +85,28 @@ function routeLandingLocale(
   }
   const resolved = resolveLocale(req);
   return nextWithLocale(req, landingPathLocale(resolved) === "en" ? resolved : "en");
+}
+
+// With the marketing site disabled (MULTICA_LANDING_PAGE_DISABLED), every
+// marketing page — in any language — goes to /login, which already sends a
+// signed-in visitor on to their workspace. A workspace that took a language
+// prefix as its slug keeps its bare root for its members, as above.
+function redirectDisabledLanding(
+  req: NextRequest,
+  hasSession: boolean,
+  lastSlug: string | undefined,
+): NextResponse | null {
+  const { pathname } = req.nextUrl;
+  const prefixed = splitLandingLocale(pathname);
+  if (prefixed) {
+    if (prefixed.path === "/" && hasSession && lastSlug === pathname.slice(1)) return null;
+  } else if (!isLandingPath(pathname)) {
+    return null;
+  }
+  const url = req.nextUrl.clone();
+  url.pathname = "/login";
+  url.search = "";
+  return NextResponse.redirect(url);
 }
 
 /** Root files AI crawlers read; they pass through untouched and are only observed. */
@@ -185,6 +207,11 @@ function routeRequest(req: NextRequest): NextResponse {
     const url = req.nextUrl.clone();
     url.pathname = `/${lastSlug}/issues`;
     return NextResponse.redirect(url);
+  }
+
+  if (isLandingPageDisabled(process.env)) {
+    const disabled = redirectDisabledLanding(req, hasSession, lastSlug);
+    if (disabled) return disabled;
   }
 
   const landing = routeLandingLocale(req, hasSession, lastSlug);

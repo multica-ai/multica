@@ -26,7 +26,9 @@ import {
   type FeedbackKind,
 } from "@multica/core/feedback";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { OFFICIAL_FEEDBACK_URL } from "@multica/core/config";
 import { useT } from "../i18n";
+import { useFeedbackUrl } from "../common/public-links";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { currentPath, useOptionalNavigation } from "../navigation";
@@ -64,6 +66,12 @@ export function FeedbackModal({
   const sendShortcut = useShortcut("send");
   const { t } = useT("modals");
   const { t: tEditor } = useT("editor");
+  const feedbackUrl = useFeedbackUrl();
+  // A configured destination is named by its host, not "GitHub".
+  const feedbackLinkLabel =
+    feedbackUrl === OFFICIAL_FEEDBACK_URL
+      ? t(($) => $.feedback.github_hint_link)
+      : new URL(feedbackUrl).host;
   const workspace = useCurrentWorkspace();
   const navigation = useOptionalNavigation();
   const draft = useFeedbackDraftStore((s) => s.draft);
@@ -155,12 +163,12 @@ export function FeedbackModal({
           <p className="mt-1 text-caption text-muted-foreground">
             {t(($) => $.feedback.github_hint_prefix)}
             <a
-              href="https://github.com/multica-ai/multica/issues"
+              href={feedbackUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
             >
-              {t(($) => $.feedback.github_hint_link)}
+              {feedbackLinkLabel}
             </a>
           </p>
         </DialogHeader>

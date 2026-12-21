@@ -805,3 +805,99 @@ func TestGetConfigDashboardHistory365dFlagCanBeTurnedOff(t *testing.T) {
 		t.Fatalf("dashboard_history_365d: want published false when turned off, got published=%v enabled=%v", published, enabled)
 	}
 }
+
+func TestGetConfigSelfHostLinks(t *testing.T) {
+	origStorage := testHandler.Storage
+	testHandler.Storage = &mockStorage{}
+	defer func() { testHandler.Storage = origStorage }()
+
+	keys := []string{
+		"MULTICA_DOCS_URL", "DOCS_URL", "MULTICA_APP_URL", "FRONTEND_ORIGIN",
+		"MULTICA_SUPPORT_EMAIL", "MULTICA_FEEDBACK_URL", "MULTICA_FEEDBACK_DISABLED",
+		"MULTICA_HIDE_OFFICIAL_LINKS", "MULTICA_GITHUB_STARS_DISABLED",
+	}
+	for _, k := range keys {
+		t.Setenv(k, "")
+	}
+
+	fetchRaw := func() map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		w := httptest.NewRecorder()
+		testHandler.GetConfig(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		return raw
+	}
+
+	// Nothing configured: none of the fields appear, so clients keep the
+	// official links and every entry point.
+	raw := fetchRaw()
+	for _, field := range []string{
+		"docs_url", "support_email", "feedback_url", "feedback_disabled",
+		"official_links_hidden", "github_stars_disabled",
+	} {
+		if _, ok := raw[field]; ok {
+			t.Errorf("%s must be omitted by default, got %v", field, raw[field])
+		}
+	}
+
+	// A frontend proxying self-hosted docs implies same-origin /docs.
+	t.Setenv("DOCS_URL", "http://docs:3000")
+	if got := fetchRaw()["docs_url"]; got != "/docs" {
+		t.Fatalf("docs_url with DOCS_URL = %v, want /docs", got)
+	}
+
+	t.Setenv("MULTICA_APP_URL", "https://app.example.test/")
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "help@example.test")
+	t.Setenv("MULTICA_FEEDBACK_URL", "https://git.example.test/org/repo/issues")
+	t.Setenv("MULTICA_FEEDBACK_DISABLED", "true")
+	t.Setenv("MULTICA_HIDE_OFFICIAL_LINKS", "1")
+	t.Setenv("MULTICA_GITHUB_STARS_DISABLED", "true")
+
+	var cfg AppConfig
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	w := httptest.NewRecorder()
+	testHandler.GetConfig(w, req)
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	type links struct {
+		DocsURL, SupportEmail, FeedbackURL                         string
+		FeedbackDisabled, OfficialLinksHidden, GitHubStarsDisabled bool
+	}
+	want := links{
+		DocsURL:             "https://app.example.test/docs",
+		SupportEmail:        "help@example.test",
+		FeedbackURL:         "https://git.example.test/org/repo/issues",
+		FeedbackDisabled:    true,
+		OfficialLinksHidden: true,
+		GitHubStarsDisabled: true,
+	}
+	got := links{
+		DocsURL:             cfg.DocsURL,
+		SupportEmail:        cfg.SupportEmail,
+		FeedbackURL:         cfg.FeedbackURL,
+		FeedbackDisabled:    cfg.FeedbackDisabled,
+		OfficialLinksHidden: cfg.OfficialLinksHidden,
+		GitHubStarsDisabled: cfg.GitHubStarsDisabled,
+	}
+	if got != want {
+		t.Fatalf("self-host links:\n got %+v\nwant %+v", got, want)
+	}
+
+	// Invalid values are dropped rather than served to anonymous callers.
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "not an email")
+	t.Setenv("MULTICA_FEEDBACK_URL", "javascript:alert(1)")
+	raw = fetchRaw()
+	for _, field := range []string{"support_email", "feedback_url"} {
+		if _, ok := raw[field]; ok {
+			t.Errorf("%s must be omitted for an invalid value, got %v", field, raw[field])
+		}
+	}
+}

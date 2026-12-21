@@ -13,6 +13,7 @@ import {
   useStarPromptStore,
 } from "@multica/core/star-prompt";
 import type { User } from "@multica/core/types";
+import { configStore, DEFAULT_PUBLIC_LINKS } from "@multica/core/config";
 import enCommon from "../locales/en/common.json";
 import enLayout from "../locales/en/layout.json";
 import enOnboarding from "../locales/en/onboarding.json";
@@ -177,6 +178,20 @@ afterEach(() => {
 });
 
 describe("StarPrompt", () => {
+  it("never surfaces nor asks GitHub when the deployment disabled star prompts", async () => {
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, githubStarsDisabled: true });
+    try {
+      renderPrompt();
+      await userCompletesThreeAgentIssues();
+
+      expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
+      expect(claimStarPromptShowing).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
+    }
+  });
+
   it("celebrates the agent after the user completes 3 distinct issues (web fallback mode)", async () => {
     renderPrompt();
     await userCompletesThreeAgentIssues();

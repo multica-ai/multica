@@ -89,6 +89,20 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 자체 호스팅 배포에서는 `FRONTEND_ORIGIN`을 설정해야 합니다. 없으면 초대 링크, cookie 보안 속성, WebSocket origin 검증이 실제 도메인과 맞지 않을 수 있습니다.
 </Callout>
 
+### 셀프 호스팅 링크와 진입점 [#self-hosted-links]
+
+선택 사항입니다. 백엔드가 `/api/config`로 제공하므로 변경하면 백엔드를 다시 시작해야 하지만 웹을 다시 빌드할 필요는 없습니다. 비워 두면 공식 링크와 모든 진입점이 유지되며, 잘못된 값은 무시됩니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_DOCS_URL` | 비어 있음 | 앱 내 도움말 링크와 서버가 작성하는 문서 링크(예: 속도 제한 오류)에 쓰는 문서 루트: 절대 HTTP/HTTPS URL 또는 `/docs` 같은 동일 출처 경로. 비어 있고 `DOCS_URL`이 설정되어 있으면 `/docs`로 정해집니다(이때 웹이 `/docs`를 문서 사이트로 프록시합니다). `MULTICA_APP_URL` 또는 `FRONTEND_ORIGIN`이 설정되어 있으면 동일 출처 경로는 절대 URL로 제공됩니다 |
+| `MULTICA_SUPPORT_EMAIL` | 비어 있음 | 계정 관련 이메일에 표시할 연락처 주소 |
+| `MULTICA_FEEDBACK_URL` | 비어 있음 | 피드백 대화 상자에서 공개 이슈 트래커 대신 보여 줄 링크 |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | `true`이면 피드백 진입점을 숨깁니다 |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | `true`이면 공식 요금제, 다운로드, 변경 기록, Discord 진입점을 숨깁니다 |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | `true`이면 브라우저가 GitHub API에 스타 수를 조회하지 않고 스타 안내도 숨깁니다 |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | 백엔드가 아니라 웹이 읽습니다. `true`이면 마케팅 페이지(홈, 요금제, 다운로드, 약관 등, 모든 언어) 방문자를 `/login`으로 보냅니다. 로그인한 사용자가 `/`에 접속하면 계속 마지막 워크스페이스로 이동합니다 |
+
 ## 이메일과 로그인
 
 ### Resend

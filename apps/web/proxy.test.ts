@@ -439,3 +439,59 @@ describe("proxy AI visit log", () => {
     expect(info).not.toHaveBeenCalled();
   });
 });
+
+describe("proxy with the marketing site disabled", () => {
+  function withLandingDisabled(value: string | undefined, run: () => void) {
+    const previous = process.env.MULTICA_LANDING_PAGE_DISABLED;
+    restoreEnv("MULTICA_LANDING_PAGE_DISABLED", value);
+    try {
+      withoutRuntimeUpstreams(run);
+    } finally {
+      restoreEnv("MULTICA_LANDING_PAGE_DISABLED", previous);
+    }
+  }
+
+  it.each(["/", "/pricing", "/download", "/terms", "/zh", "/ja/pricing", "/?ref=x"])(
+    "sends logged-out visitors from %s to /login",
+    (path) => {
+      withLandingDisabled("true", () => {
+        expect(redirectLocation(path)).toBe("https://app.multica.test/login");
+      });
+    },
+  );
+
+  it("accepts 1 as an enabled switch", () => {
+    withLandingDisabled("1", () => {
+      expect(redirectLocation("/")).toBe("https://app.multica.test/login");
+    });
+  });
+
+  it("still sends a signed-in visitor at / to their last workspace", () => {
+    withLandingDisabled("true", () => {
+      expect(
+        redirectLocation("/", { multica_logged_in: "1", last_workspace_slug: "acme" }),
+      ).toBe("https://app.multica.test/acme/issues");
+    });
+  });
+
+  it("keeps a language-prefix workspace root for its members", () => {
+    withLandingDisabled("true", () => {
+      expect(
+        redirectLocation("/zh", { multica_logged_in: "1", last_workspace_slug: "zh" }),
+      ).toBeNull();
+    });
+  });
+
+  it.each(["/login", "/acme/issues", "/docs"])("leaves %s alone", (path) => {
+    withLandingDisabled("true", () => {
+      expect(redirectLocation(path)).toBeNull();
+    });
+  });
+
+  it.each([undefined, "false", "0", "yes"])("serves the marketing site when the switch is %s", (value) => {
+    withLandingDisabled(value, () => {
+      expect(redirectLocation("/")).toBeNull();
+      expect(redirectLocation("/pricing")).toBeNull();
+    });
+  });
+});

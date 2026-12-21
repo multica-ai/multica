@@ -71,6 +71,10 @@ function LoginPageContent() {
     (state) => state.allowPrivateCliCallback,
   );
   const configStatus = useConfigStore((state) => state.configStatus);
+  // Self-hosted deployments can hide the official download entry.
+  const officialLinksHidden = useConfigStore(
+    (state) => state.publicLinks.officialLinksHidden,
+  );
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
@@ -288,15 +292,17 @@ function LoginPageContent() {
       }
       onTokenObtained={setLoggedInCookie}
       extra={
-        <span className="text-caption text-muted-foreground">
-          {t(($) => $.web.prefer_desktop)}{" "}
-          <Link
-            href="/download"
-            className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70"
-          >
-            {t(($) => $.web.download)}
-          </Link>
-        </span>
+        officialLinksHidden ? undefined : (
+          <span className="text-caption text-muted-foreground">
+            {t(($) => $.web.prefer_desktop)}{" "}
+            <Link
+              href="/download"
+              className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70"
+            >
+              {t(($) => $.web.download)}
+            </Link>
+          </span>
+        )
       }
     />
   );

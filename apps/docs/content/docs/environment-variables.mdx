@@ -89,6 +89,20 @@ When the frontend and API run on different hosts and the browser talks to the AP
 Self-hosted deployments must set `FRONTEND_ORIGIN`. Without it, invitation links, cookie security attributes, and WebSocket origin checks can all disagree with your actual domain.
 </Callout>
 
+### Self-hosted links and entry points [#self-hosted-links]
+
+Optional. The backend serves these through `/api/config`, so changing them needs a backend restart but no web rebuild. Empty values keep the official links and every entry point; invalid values are ignored.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_DOCS_URL` | empty | Docs root for in-app help links and for docs links the server writes (for example in rate-limit errors): an absolute HTTP or HTTPS URL, or a same-origin path such as `/docs`. Empty derives `/docs` when `DOCS_URL` is set (the web app then proxies `/docs` to your docs site). A same-origin path is sent as an absolute URL when `MULTICA_APP_URL` or `FRONTEND_ORIGIN` is set |
+| `MULTICA_SUPPORT_EMAIL` | empty | Contact address in account emails |
+| `MULTICA_FEEDBACK_URL` | empty | Link shown in the feedback dialog instead of the public issue tracker |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | `true` hides the feedback entry points |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | `true` hides the official pricing, download, changelog, and Discord entries |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | `true` stops browsers from querying the GitHub API for the star count and hides the star prompts |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | Read by the web app, not the backend. `true` sends visitors of the marketing pages (home, pricing, download, terms, and the rest, in every language) to `/login`; signed-in visitors at `/` still go to their last workspace |
+
 ## Email and sign-in
 
 ### Resend

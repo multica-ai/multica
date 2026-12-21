@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useModalStore } from "@multica/core/modals";
+import { configStore, DEFAULT_PUBLIC_LINKS } from "@multica/core/config";
 
 const captured = vi.hoisted(() => ({
   calls: [] as Array<{
@@ -37,6 +38,10 @@ vi.mock("./rename-issue", async () => {
     },
   };
 });
+
+vi.mock("./feedback", () => ({
+  FeedbackModal: () => <div data-testid="mock-feedback" />,
+}));
 
 vi.mock("./limit-recovery-dialog", () => ({
   LimitRecoveryDialog: () => null,
@@ -117,5 +122,26 @@ describe("ModalRegistry exit animation retention", () => {
       staleComplete?.(false);
     });
     expect(screen.getByTestId("mock-rename-issue")).toHaveAttribute("data-open", "true");
+  });
+});
+
+describe("ModalRegistry feedback switch", () => {
+  afterEach(() => {
+    cleanup();
+    useModalStore.setState({ modal: null, data: null });
+    configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
+  });
+
+  it("opens the feedback modal by default", () => {
+    render(<ModalRegistry />);
+    act(() => useModalStore.getState().open("feedback"));
+    expect(screen.getByTestId("mock-feedback")).toBeInTheDocument();
+  });
+
+  it("renders no feedback modal when the deployment disabled feedback", () => {
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, feedbackDisabled: true });
+    render(<ModalRegistry />);
+    act(() => useModalStore.getState().open("feedback"));
+    expect(screen.queryByTestId("mock-feedback")).not.toBeInTheDocument();
   });
 });

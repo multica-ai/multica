@@ -89,6 +89,20 @@ Lorsque le frontend et l'API s'exécutent sur des hôtes différents et que le n
 Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette variable, les liens d'invitation, les attributs de sécurité des cookies et les vérifications d'origine WebSocket peuvent tous diverger de votre domaine réel.
 </Callout>
 
+### Liens et points d’entrée en auto-hébergement [#self-hosted-links]
+
+Facultatif. Le backend les transmet via `/api/config` : les modifier demande un redémarrage du backend, sans reconstruire l’application web. Laissés vides, ils conservent les liens officiels et tous les points d’entrée ; les valeurs invalides sont ignorées.
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `MULTICA_DOCS_URL` | vide | Racine de la documentation pour les liens d’aide de l’application et les liens que le serveur écrit (par exemple dans les erreurs de limitation de débit) : une URL HTTP ou HTTPS absolue, ou un chemin de même origine comme `/docs`. Vide, elle vaut `/docs` lorsque `DOCS_URL` est défini (l’application web relaie alors `/docs` vers votre site de documentation). Un chemin de même origine est envoyé en URL absolue lorsque `MULTICA_APP_URL` ou `FRONTEND_ORIGIN` est défini |
+| `MULTICA_SUPPORT_EMAIL` | vide | Adresse de contact dans les e-mails liés au compte |
+| `MULTICA_FEEDBACK_URL` | vide | Lien affiché dans la boîte de dialogue de retour à la place du suivi public des issues |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | `true` masque les points d’entrée de retour |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | `true` masque les entrées officielles de tarifs, de téléchargement, du journal des modifications et de Discord |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | `true` empêche les navigateurs d’interroger l’API GitHub pour le nombre d’étoiles et masque les invitations à mettre une étoile |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | Lu par l’application web, pas par le backend. `true` redirige les visiteurs des pages marketing (accueil, tarifs, téléchargement, conditions, etc., dans toutes les langues) vers `/login` ; un utilisateur connecté qui ouvre `/` arrive toujours dans son dernier espace de travail |
+
 ## E-mail et connexion
 
 ### Resend

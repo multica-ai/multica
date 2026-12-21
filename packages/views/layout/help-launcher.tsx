@@ -27,7 +27,12 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useAuthStore } from "@multica/core/auth";
 import { useModalStore } from "@multica/core/modals";
 import { useConfigStore } from "@multica/core/config";
-import { formatStarCount, githubStarsOptions, MULTICA_GITHUB_URL } from "@multica/core/github/stars";
+import {
+  formatStarCount,
+  githubStarsOptions,
+  MULTICA_GITHUB_URL,
+  useGithubStarsEnabled,
+} from "@multica/core/github/stars";
 import { createLogger } from "@multica/core/logger";
 import { markStarPromptStarred } from "@multica/core/star-prompt";
 import { isDesktopShell } from "../platform/local-directory";
@@ -43,8 +48,14 @@ import { DISCORD_URL, DiscordIcon } from "./discord";
 import { GitHubIcon } from "../onboarding/components/brand-icons";
 import { useT } from "../i18n";
 import { docsLocalePrefix } from "../common/docs-locale";
+import {
+  useDocsBaseUrl,
+  useFeedbackDisabled,
+  useOfficialLinksHidden,
+  usePublicLinks,
+} from "../common/public-links";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+import { CHANGELOG_URL, DOWNLOAD_URL } from "./help-links";
 import { useWhatsNewMenuPanel, WhatsNewMenuPanel } from "../whats-new/whats-new-menu-panel";
 
 const logger = createLogger("help-launcher");
@@ -52,6 +63,13 @@ const logger = createLogger("help-launcher");
 export function HelpLauncher() {
   const { t, i18n } = useT("layout");
   const serverVersion = useConfigStore((state) => state.serverVersion);
+  const docsBaseUrl = useDocsBaseUrl();
+  const officialLinksHidden = useOfficialLinksHidden();
+  const feedbackDisabled = useFeedbackDisabled();
+  // Star entries hide only on an explicit opt-out; the GitHub request also
+  // waits for the config so an opted-out deployment never sends it.
+  const starsHidden = usePublicLinks().githubStarsDisabled;
+  const starsEnabled = useGithubStarsEnabled();
   // Web-only: offering "download the desktop app" inside the desktop app is
   // nonsense, and this rail is shared — apps/desktop renders the same app
   // shell as the web dashboard, so the entry has to be gated here.
@@ -81,12 +99,12 @@ export function HelpLauncher() {
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const localStarStatus = useGithubStarLocalStore((s) => s.status);
   // Asked only once the menu opens, so closed sessions never call GitHub.
-  const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: open });
+  const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: open && starsEnabled });
 
   // Probe once per menu open and keep this menu's own probe grant isolated
   // from StarPrompt so neither surface can overwrite the other's target machine.
   useEffect(() => {
-    if (!open || !userId) {
+    if (!open || !userId || starsHidden) {
       setProbeGrant(null);
       return;
     }
@@ -116,7 +134,7 @@ export function HelpLauncher() {
     return () => {
       cancelled = true;
     };
-  }, [open, userId]);
+  }, [open, userId, starsHidden]);
 
   const isVerifiedStarred = localStarStatus === "starred";
   const canDirectStar =
@@ -167,7 +185,7 @@ export function HelpLauncher() {
           sideOffset={8}
           className="min-w-40 max-w-56"
         >
-          {!desktop && (
+          {!desktop && !officialLinksHidden && (
             <>
               <DropdownMenuItem
                 render={
@@ -188,7 +206,7 @@ export function HelpLauncher() {
           <DropdownMenuItem
             render={
               <a
-                href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
+                href={`${docsBaseUrl}${docsLocalePrefix(i18n.language)}`}
                 target="_blank"
                 rel="noopener noreferrer"
               />
@@ -212,29 +230,33 @@ export function HelpLauncher() {
               )}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            render={
-              <a
-                href={CHANGELOG_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              />
-            }
-          >
-            <History className="h-3.5 w-3.5" />
-            {t(($) => $.help.changelog)}
-            <ArrowUpRight className="size-3 translate-y-px text-faint-foreground" />
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            render={
-              <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" />
-            }
-          >
-            <DiscordIcon className="h-3.5 w-3.5" />
-            {t(($) => $.help.discord)}
-            <ArrowUpRight className="size-3 translate-y-px text-faint-foreground" />
-          </DropdownMenuItem>
-          {isVerifiedStarred ? (
+          {!officialLinksHidden && (
+            <>
+              <DropdownMenuItem
+                render={
+                  <a
+                    href={CHANGELOG_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  />
+                }
+              >
+                <History className="h-3.5 w-3.5" />
+                {t(($) => $.help.changelog)}
+                <ArrowUpRight className="size-3 translate-y-px text-faint-foreground" />
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                render={
+                  <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" />
+                }
+              >
+                <DiscordIcon className="h-3.5 w-3.5" />
+                {t(($) => $.help.discord)}
+                <ArrowUpRight className="size-3 translate-y-px text-faint-foreground" />
+              </DropdownMenuItem>
+            </>
+          )}
+          {starsHidden ? null : isVerifiedStarred ? (
             <DropdownMenuItem
               render={
                 <a href={MULTICA_GITHUB_URL} target="_blank" rel="noopener noreferrer" />
@@ -284,12 +306,14 @@ export function HelpLauncher() {
               )}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            onClick={() => useModalStore.getState().open("feedback")}
-          >
-            <MessageCircle className="h-3.5 w-3.5" />
-            {t(($) => $.help.feedback)}
-          </DropdownMenuItem>
+          {!feedbackDisabled && (
+            <DropdownMenuItem
+              onClick={() => useModalStore.getState().open("feedback")}
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              {t(($) => $.help.feedback)}
+            </DropdownMenuItem>
+          )}
           {serverVersion && (
             <>
               <DropdownMenuSeparator />

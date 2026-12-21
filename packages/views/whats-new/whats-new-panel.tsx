@@ -6,6 +6,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { CHANGELOG_URL } from "../layout/help-links";
+import { useOfficialLinksHidden } from "../common/public-links";
 import { HighlightActionButton } from "./highlight-action";
 import { highlightCopy, type WhatsNewRelease } from "./releases";
 
@@ -37,6 +38,7 @@ export function WhatsNewPanel({
 }) {
   const { t, i18n } = useT("layout");
   const serverVersion = useConfigStore((state) => state.serverVersion);
+  const officialLinksHidden = useOfficialLinksHidden();
 
   return (
     <div className="flex flex-col" data-slot="whats-new-panel">
@@ -91,15 +93,17 @@ export function WhatsNewPanel({
                   );
                 })}
               </ul>
-              <a
-                href={releaseAnchor(release.version)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3.5 inline-flex items-center gap-0.5 text-caption font-medium text-muted-foreground hover:text-foreground"
-              >
-                {t(($) => $.whats_new.panel.release_notes, { version: release.version })}
-                <ArrowUpRight className="size-3 text-faint-foreground" />
-              </a>
+              {!officialLinksHidden && (
+                <a
+                  href={releaseAnchor(release.version)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3.5 inline-flex items-center gap-0.5 text-caption font-medium text-muted-foreground hover:text-foreground"
+                >
+                  {t(($) => $.whats_new.panel.release_notes, { version: release.version })}
+                  <ArrowUpRight className="size-3 text-faint-foreground" />
+                </a>
+              )}
             </section>
           );
         })}
@@ -111,15 +115,17 @@ export function WhatsNewPanel({
             {t(($) => $.help.server_version, { version: serverVersion })}
           </span>
         )}
-        <a
-          href={CHANGELOG_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-label font-medium hover:underline"
-        >
-          {t(($) => $.whats_new.panel.full_changelog)}
-          <ArrowUpRight className="size-3.5 text-faint-foreground" />
-        </a>
+        {!officialLinksHidden && (
+          <a
+            href={CHANGELOG_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-label font-medium hover:underline"
+          >
+            {t(($) => $.whats_new.panel.full_changelog)}
+            <ArrowUpRight className="size-3.5 text-faint-foreground" />
+          </a>
+        )}
       </div>
     </div>
   );

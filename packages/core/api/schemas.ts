@@ -1109,6 +1109,15 @@ export interface AppConfigResponse {
    * /api/theme-store. Off when the operator turned it off, and absent on older
    * servers, so the app shows no Browse entry and makes no store requests. */
   theme_store_enabled?: boolean;
+  /** Self-hosted public links and entry-point switches. Every field is absent
+   * when the operator configured nothing, which keeps the official links and
+   * every entry point (see `@multica/core/config` public links). */
+  docs_url?: string;
+  support_email?: string;
+  feedback_url?: string;
+  feedback_disabled?: boolean;
+  official_links_hidden?: boolean;
+  github_stars_disabled?: boolean;
   server_version?: string;
 }
 
@@ -1470,6 +1479,12 @@ export const AppConfigSchema = z.object({
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
+  docs_url: OptionalStringSchema,
+  support_email: OptionalStringSchema,
+  feedback_url: OptionalStringSchema,
+  feedback_disabled: BooleanWithDefaultSchema(false),
+  official_links_hidden: BooleanWithDefaultSchema(false),
+  github_stars_disabled: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
 }).loose();
 
@@ -1499,6 +1514,10 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
   theme_store_enabled: false,
+  // Unreadable config keeps the upstream defaults: official links shown.
+  feedback_disabled: false,
+  official_links_hidden: false,
+  github_stars_disabled: false,
   feature_flags: {},
 };
 

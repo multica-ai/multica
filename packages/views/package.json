@@ -14,6 +14,7 @@
     "./common/actor-avatar": "./common/actor-avatar.tsx",
     "./common/appearance-sync": "./common/appearance-sync.tsx",
     "./common/cli-install-command": "./common/cli-install-command.tsx",
+    "./common/public-links": "./common/public-links.ts",
     "./common/context-menu-scope": "./common/context-menu-scope.tsx",
     "./common/menu-primitives": "./common/menu-primitives.ts",
     "./common/motion-provider": "./common/motion-provider.tsx",

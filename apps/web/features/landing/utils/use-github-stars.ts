@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchGithubStars } from "@multica/core/github/stars";
+import { fetchGithubStars, useGithubStarsEnabled } from "@multica/core/github/stars";
 
 export { formatStarCount } from "@multica/core/github/stars";
 
@@ -36,8 +36,12 @@ async function loadStars(): Promise<number | null> {
 
 export function useGithubStars(): number | null {
   const [stars, setStars] = useState<number | null>(cachedStars ?? null);
+  // Waits for /api/config; a deployment that disabled star counts never
+  // sends the GitHub request and the button keeps its plain label.
+  const enabled = useGithubStarsEnabled();
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     void loadStars().then((count) => {
       if (active && count != null) setStars(count);
@@ -45,7 +49,7 @@ export function useGithubStars(): number | null {
     return () => {
       active = false;
     };
-  }, []);
+  }, [enabled]);
 
-  return stars;
+  return enabled ? stars : null;
 }

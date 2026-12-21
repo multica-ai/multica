@@ -201,6 +201,27 @@ backend:
     # official registry.
     themeStore:
       registryUrl: ""
+    # Self-hosted public links and entry points, served to the apps through
+    # /api/config. Every default keeps the upstream behavior (official links,
+    # all entry points shown).
+    publicLinks:
+      # Docs root for in-app help links and server-written docs links
+      # (MULTICA_DOCS_URL): an absolute http(s) URL or a same-origin path.
+      # Empty derives "/docs" when frontend.config.docsUrl is set.
+      docsUrl: ""
+      # Contact address in account emails (MULTICA_SUPPORT_EMAIL). Empty
+      # keeps the upstream support address.
+      supportEmail: ""
+      # Link shown in the feedback dialog instead of the public issue tracker
+      # (MULTICA_FEEDBACK_URL); feedbackDisabled hides the feedback entry.
+      feedbackUrl: ""
+      feedbackDisabled: false
+      # Hide the official pricing, download, changelog and Discord entries
+      # (MULTICA_HIDE_OFFICIAL_LINKS).
+      hideOfficialLinks: false
+      # Stop the browser from querying GitHub for the star count and hide the
+      # star prompts (MULTICA_GITHUB_STARS_DISABLED).
+      githubStarsDisabled: false
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
     # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
@@ -249,6 +270,9 @@ frontend:
     remoteApiUrl: ""
     # Optional docs origin used by the frontend runtime proxy for /docs.
     docsUrl: ""
+    # Send visitors of the marketing pages (/, pricing, download, terms…) to
+    # /login instead (MULTICA_LANDING_PAGE_DISABLED).
+    landingPageDisabled: false
     # Optional browser-visible split-origin overrides. Leave empty for the
     # default same-origin frontend proxy.
     publicApiUrl: ""

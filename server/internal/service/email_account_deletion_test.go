@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccountDeletionCodeEmailStatesConsequencesBeforeTheCode(t *testing.T) {
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "")
 	subject, body := buildAccountDeletionCodeEmail(AccountDeletionCodeEmail{
 		To:                   "alex@example.com",
 		Code:                 "482915",
@@ -94,5 +95,26 @@ func TestAccountDeletionCodeIsLoggedOnlyWithoutAnEmailBackend(t *testing.T) {
 	})
 	if !strings.Contains(out, "654321") {
 		t.Fatalf("dev fallback should print the code, got %q", out)
+	}
+}
+
+func TestAccountDeletionEmailsUseTheConfiguredSupportEmail(t *testing.T) {
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "help@example.test")
+	_, codeBody := buildAccountDeletionCodeEmail(AccountDeletionCodeEmail{To: "a@example.com", Code: "111111"})
+	_, doneBody := buildAccountDeletedEmail(AccountDeletedEmail{To: "a@example.com"})
+	for name, body := range map[string]string{"code": codeBody, "done": doneBody} {
+		if !strings.Contains(body, "mailto:help@example.test") {
+			t.Errorf("%s email should link the configured support address", name)
+		}
+		if strings.Contains(body, "support@multica.ai") {
+			t.Errorf("%s email should not mention the upstream support address", name)
+		}
+	}
+
+	// An invalid value falls back instead of being rendered into the email.
+	t.Setenv("MULTICA_SUPPORT_EMAIL", `x"><script>@example.test`)
+	_, body := buildAccountDeletedEmail(AccountDeletedEmail{To: "a@example.com"})
+	if !strings.Contains(body, "support@multica.ai") || strings.Contains(body, "<script>") {
+		t.Fatal("an invalid support address must fall back to the default")
 	}
 }

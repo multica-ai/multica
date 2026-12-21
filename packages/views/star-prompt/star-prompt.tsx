@@ -14,8 +14,10 @@ import {
   githubStarsOptions,
   MULTICA_GITHUB_REPO,
   MULTICA_GITHUB_URL,
+  useGithubStarsEnabled,
 } from "@multica/core/github/stars";
 import { createLogger } from "@multica/core/logger";
+import { usePublicLinks } from "../common/public-links";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useDevPromptStore, useSessionPromptStore } from "@multica/core/session-prompt";
 import {
@@ -92,8 +94,16 @@ function isAlreadyStarred(): boolean {
  * (Desktop), probes star state silently first (retiring already-starred users
  * without spending a showing), re-verifies the quiet window before and after
  * claiming, and lets users star in place with one click.
+ *
+ * Renders nothing when the deployment disabled GitHub star prompts.
  */
 export function StarPrompt() {
+  const disabled = usePublicLinks().githubStarsDisabled;
+  if (disabled) return null;
+  return <StarPromptCard />;
+}
+
+function StarPromptCard() {
   const { t } = useT("layout");
   const titleId = useId();
   // Shells mount this while the workspace slug is still resolving.
@@ -111,7 +121,11 @@ export function StarPrompt() {
     floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
   const [showing, setShowing] = useState<Showing | null>(null);
   const [starDelta, setStarDelta] = useState(0);
-  const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: showing !== null });
+  const starsEnabled = useGithubStarsEnabled();
+  const { data: stars } = useQuery({
+    ...githubStarsOptions(),
+    enabled: showing !== null && starsEnabled,
+  });
 
   const mountedRef = useRef(true);
   const showingRef = useRef<Showing | null>(null);

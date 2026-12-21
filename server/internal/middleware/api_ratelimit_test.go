@@ -301,7 +301,7 @@ func TestAPIRateLimitLeakyBucketHeadersAndRefusal(t *testing.T) {
 		t.Fatalf("body: %v", err)
 	}
 	if body.Code != APIRateLimitCode || !strings.Contains(body.Error, "personal access tokens") ||
-		!strings.Contains(body.Error, "2 requests per hour") || !strings.Contains(body.Error, APIRateLimitDocsURL) {
+		!strings.Contains(body.Error, "2 requests per hour") || !strings.Contains(body.Error, APIRateLimitDocsURL()) {
 		t.Fatalf("body = %+v", body)
 	}
 
