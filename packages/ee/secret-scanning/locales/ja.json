@@ -46,6 +46,7 @@
   "rule_multica_token": "Multica トークン",
   "rule_google_api_key": "Google API キー",
   "rule_stripe_key": "Stripe キー",
+  "rule_huggingface_token": "Hugging Face トークン",
   "rule_connection_string_password": "データベースのパスワード",
   "rule_unknown": "シークレット"
 }

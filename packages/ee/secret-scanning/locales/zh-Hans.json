@@ -46,6 +46,7 @@
   "rule_multica_token": "Multica Token",
   "rule_google_api_key": "Google API Key",
   "rule_stripe_key": "Stripe Key",
+  "rule_huggingface_token": "Hugging Face Token",
   "rule_connection_string_password": "数据库密码",
   "rule_unknown": "密钥"
 }
