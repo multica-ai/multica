@@ -660,7 +660,7 @@
     "ask_agent_last_used": "El último usado"
   },
   "issue": {
-    "description": "Elige qué campos mantiene cada diálogo de creación en su barra de herramientas. Los campos ocultos siguen disponibles en el menú ⋯ y reaparecen mientras tengan un valor.",
+    "description": "Elige qué campos mantiene el diálogo de creación en su barra de herramientas. Los campos ocultos siguen disponibles en el menú ⋯ y reaparecen mientras tengan un valor.",
     "fields": {
       "status": "Estado",
       "priority": "Prioridad",

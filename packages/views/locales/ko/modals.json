@@ -194,6 +194,17 @@
     "lead_agent_offline_hint": "오프라인입니다. 메시지를 남길 수 있습니다."
   },
   "create_issue": {
+    "sr_dialog": "새 태스크",
+    "dialog_breadcrumb": "새 태스크",
+    "title_placeholder_auto": "제목 (비워 두면 자동 요약)",
+    "title_placeholder_auto_fallback": "제목 (비워 두면 첫 문장으로 생성)",
+    "source_context_description_placeholder": "이 컨텍스트를 바탕으로 할 작업을 설명하세요...",
+    "content_required": "만들려면 제목이나 설명을 입력하세요",
+    "assign_to": "담당자",
+    "frequent_assignees_aria": "자주 지정하는 담당자",
+    "all_assignees_tooltip": "모든 멤버, 에이전트와 스쿼드",
+    "clear_assignee_aria": "담당자 해제",
+    "pick_assignee": "담당자 선택...",
     "sr_manual": "새 태스크",
     "sr_agent": "에이전트로 태스크 만들기",
     "manual_breadcrumb": "직접 만들기",

@@ -194,6 +194,17 @@
     "lead_agent_offline_hint": "当前离线，可以先留言。"
   },
   "create_issue": {
+    "sr_dialog": "新建任务",
+    "dialog_breadcrumb": "新建任务",
+    "title_placeholder_auto": "标题（留空自动总结）",
+    "title_placeholder_auto_fallback": "标题（留空截取首句）",
+    "source_context_description_placeholder": "描述要基于这段上下文做什么...",
+    "content_required": "请输入标题或描述后再创建",
+    "assign_to": "指派给",
+    "frequent_assignees_aria": "常用负责人",
+    "all_assignees_tooltip": "全部成员、智能体和小队",
+    "clear_assignee_aria": "清除负责人",
+    "pick_assignee": "选择负责人...",
     "sr_manual": "新建任务",
     "sr_agent": "通过智能体创建任务",
     "manual_breadcrumb": "手动创建",
