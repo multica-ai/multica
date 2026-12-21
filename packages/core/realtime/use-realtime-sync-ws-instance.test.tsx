@@ -1856,3 +1856,84 @@ describe("useRealtimeSync — coalesced 30d agent activity and run-count refresh
     }
   });
 });
+
+describe("useRealtimeSync — coalesced squad member-status refreshes", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  function mountRealtime() {
+    const ws = createMockWs();
+    const stores = createStores();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    return {
+      emit: (type: string, payload: unknown = {}) =>
+        act(() => {
+          onAny({ type, payload } as never);
+        }),
+    };
+  }
+
+  it("coalesces squad member-status refetches across daemon, agent, and task events, defers while hidden, and leaves the static squad list alone", async () => {
+    const { emit } = mountRealtime();
+    const memberStatusKey = workspaceKeys.squadMemberStatus("ws-1", "squad-1");
+    const squadsListKey = workspaceKeys.squads("ws-1");
+    const memberStatusFn = vi.fn(async () => []);
+    const squadsListFn = vi.fn(async () => []);
+    qc.setQueryData(memberStatusKey, []);
+    qc.setQueryData(squadsListKey, []);
+    const unsubStatus = new QueryObserver(qc, { queryKey: memberStatusKey, queryFn: memberStatusFn }).subscribe(() => {});
+    const unsubList = new QueryObserver(qc, { queryKey: squadsListKey, queryFn: squadsListFn }).subscribe(() => {});
+
+    try {
+      // Mixed daemon + agent + task lifecycle events within 1s coalesce into 1 refetch.
+      emit("daemon:register", { runtime_id: "rt-1" });
+      emit("agent:status", { agent: { id: "a-1", status: "working" } });
+      emit("task:dispatch", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" });
+      emit("task:completed", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(memberStatusFn).toHaveBeenCalledTimes(1);
+      expect(squadsListFn).not.toHaveBeenCalled();
+
+      // task:usage must not trigger squad member-status refreshes.
+      emit("task:usage", { task_id: "t-2", issue_id: "i-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(memberStatusFn).toHaveBeenCalledTimes(1);
+
+      // Hidden tab performs 0 refetches and catches up once when shown.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      emit("daemon:register", { runtime_id: "rt-1" });
+      emit("agent:status", { agent: { id: "a-1", status: "idle" } });
+      emit("task:completed", { task_id: "t-3", agent_id: "a-1", issue_id: "i-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expect(memberStatusFn).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(memberStatusFn).toHaveBeenCalledTimes(2);
+      expect(squadsListFn).not.toHaveBeenCalled();
+    } finally {
+      unsubStatus();
+      unsubList();
+    }
+  });
+});

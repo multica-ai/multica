@@ -927,18 +927,11 @@ const NON_ACTIVITY_TASK_EVENTS = new Set([
   "task:coalesced",
 ]);
 
-function invalidateSquadMemberStatusQueries(qc: QueryClient, wsId: string): void {
-  qc.invalidateQueries({
-    predicate: (query) => {
-      const key = query.queryKey;
-      return (
-        key[0] === "workspaces" &&
-        key[1] === wsId &&
-        key[2] === "squads" &&
-        key[4] === "members-status"
-      );
-    },
-  });
+function squadMemberStatusQueryFilter(wsId: string): QueryFilters {
+  return {
+    queryKey: workspaceKeys.squads(wsId),
+    predicate: (query) => query.queryKey[4] === "members-status",
+  };
 }
 
 export interface RealtimeSyncStores {
@@ -1000,17 +993,8 @@ export function useRealtimeSync(
         // item is restored from the archive.
         void onInboxSummaryInvalidate(qc);
       },
-      // The agent list itself refreshes through the coalesced refresh in onAny.
-      agent: () => {
-        const wsId = getCurrentWsId();
-        if (wsId) {
-          // Squad members status is derived per agent, so any agent
-          // change (status flip, archive, runtime swap) needs to refresh the
-          // per-squad members-status cache without refetching the static squad
-          // list summary.
-          invalidateSquadMemberStatusQueries(qc, wsId);
-        }
-      },
+      // Agent and squad members-status queries refresh through the coalesced
+      // refresh in onAny.
       member: () => {
         const wsId = getCurrentWsId();
         if (wsId) qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
@@ -1132,17 +1116,8 @@ export function useRealtimeSync(
           predicate: (query) => qc.isMutating({ mutationKey: query.queryKey, exact: true }) === 0,
         });
       },
-      // The runtime and agent lists refresh through the coalesced refresh in
-      // onAny.
-      daemon: () => {
-        const wsId = getCurrentWsId();
-        if (wsId) {
-          // Runtime online/offline transitions move the derived status
-          // for every agent that hosts on this runtime, which shifts the
-          // working/idle/offline pill on the squad page.
-          invalidateSquadMemberStatusQueries(qc, wsId);
-        }
-      },
+      // Runtime, agent, and squad members-status queries refresh through the
+      // coalesced refresh in onAny.
       autopilot: () => {
         const wsId = getCurrentWsId();
         if (wsId) qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
@@ -1189,9 +1164,7 @@ export function useRealtimeSync(
         // 30d activity series and 30d run counts refresh in onAny via
         // markForCoalescedRefresh, narrowed to mutating task events.
         // Per-agent run history is refreshed in onAny, scoped to the run's agent.
-        // Squad members-status reads the same task lifecycle to flip
-        // working ↔ idle for each agent member.
-        invalidateSquadMemberStatusQueries(qc, wsId);
+        // Squad members-status refreshes through the coalesced refresh in onAny.
         // Comment trigger previews answer "who would a send wake right
         // now" — the pending-task dedup guard makes that answer
         // queue-dependent, so any task lifecycle change must refresh an
@@ -1484,6 +1457,16 @@ export function useRealtimeSync(
           qc.invalidateQueries({ queryKey: taskUsageKeys.detail(wsId, taskId) });
         }
         return;
+      }
+      if (prefix === "agent" || prefix === "daemon" || prefix === "task") {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          // Squad members-status derives each agent's working/idle/offline
+          // pill from agent, runtime, and task lifecycle transitions. Share a
+          // single workspace coalesced batch across all three prefixes without
+          // refetching the static squad list summary.
+          markForCoalescedRefresh(qc, wsId, [squadMemberStatusQueryFilter(wsId)]);
+        }
       }
       if (prefix === "task") {
         const wsId = getCurrentWsId();
