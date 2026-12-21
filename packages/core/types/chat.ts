@@ -31,9 +31,11 @@ export type ChatMessageKind =
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
- * the UI while `prompt` is the full text sent back to the agent. At most one
- * action should be primary; clients still render safely if an older or future
- * server sends more than one.
+ * the UI and sent verbatim to the agent; `prompt` mirrors `label` on
+ * server-generated follow-ups for mixed-version client compatibility (while
+ * product-authored onboarding starter cards still pass their own full prompt).
+ * At most one action should be primary; clients still render safely if an older
+ * or future server sends more than one.
  */
 export interface ChatQuickAction {
   label: string;
