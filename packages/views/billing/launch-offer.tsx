@@ -89,14 +89,14 @@ export function resolveLimitsMode(
  * Starts the trial and reports the outcome. Resolves true once the trial
  * started, and also when Cloud refused because the offer was out of date
  * (another manager started it, the workspace paid): either way there is
- * nothing left to offer.
+ * nothing left to offer. `triggerSource` names the surface offering it.
  */
-export function useStartTrialAction(wsId: string) {
+export function useStartTrialAction(wsId: string, triggerSource?: string) {
   const { t } = useT("billing");
   const mutation = useStartWorkspaceTrial(wsId);
   const start = async (): Promise<boolean> => {
     try {
-      await mutation.mutateAsync();
+      await mutation.mutateAsync(triggerSource);
       toast.success(t(($) => $.launch.started, { count: LAUNCH_TRIAL_DAYS }));
       return true;
     } catch (error) {
@@ -141,7 +141,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
   const shownTrackedRef = useRef<string | null>(null);
-  const { start, isPending } = useStartTrialAction(wsId);
+  const { start, isPending } = useStartTrialAction(wsId, "launch_offer");
 
   useEffect(() => {
     if (seen || !eligible || blocked) {

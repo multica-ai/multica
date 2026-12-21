@@ -13,8 +13,10 @@ const h = vi.hoisted(() => ({
   plan: "free" as string | undefined,
   purchased: 0,
   canAddSeats: false,
+  canStartTrial: false,
   push: vi.fn(),
   toastError: vi.fn(),
+  startTrial: vi.fn(),
 }));
 
 function summary() {
@@ -25,13 +27,15 @@ function summary() {
       limits: { storageBytes: { mode: "limited", limit: 50_000_000_000 } },
     },
     seatCapacity: h.purchased ? { purchased: h.purchased } : null,
-    availableActions: { purchaseSeats: h.canAddSeats },
+    availableActions: { purchaseSeats: h.canAddSeats, startTrial: h.canStartTrial },
   };
 }
 
 beforeEach(() => {
   h.purchased = 0;
   h.canAddSeats = false;
+  h.canStartTrial = false;
+  h.startTrial.mockReset();
 });
 
 vi.mock("@multica/core/paths", async () => {
@@ -64,7 +68,11 @@ vi.mock("@tanstack/react-query", async () => {
     },
   };
 });
-vi.mock("sonner", () => ({ toast: { error: h.toastError } }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: h.toastError, success: vi.fn() }) }));
+vi.mock("@multica/core/billing", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/billing")>()),
+  useStartWorkspaceTrial: () => ({ mutateAsync: h.startTrial, isPending: false }),
+}));
 vi.mock("./storage-cleanup-dialog", () => ({
   StorageCleanupDialog: ({ wsId, open }: { wsId: string; open: boolean }) =>
     open ? <div role="dialog" aria-label={`Free up attachment storage in ${wsId}`} /> : null,
@@ -161,6 +169,69 @@ describe("StorageLimitNotice", () => {
     expect(screen.queryByRole("button", { name: /Upgrade|Manage billing|View plans|Free up space/ })).toBeNull();
   });
 
+  describe("when the workspace may still start its Business trial", () => {
+    const file = new File(["x"], "design-v3.fig");
+
+    beforeEach(() => {
+      h.canStartTrial = true;
+    });
+
+    it("offers the trial first, with Pro and cleanup beside it", () => {
+      renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+
+      expect(screen.getByText(/Existing attachments aren't affected\. Try Business free for 14 days for more storage, with no card\./)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Free up space" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+      expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=pro");
+      expect(h.startTrial).not.toHaveBeenCalled();
+    });
+
+    it("joins the trial sentence without a space after full-width punctuation", () => {
+      renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />, { locale: "zh-Hans" });
+
+      expect(screen.getByText(/不受影响。免费试用 Business 14 天/)).toBeTruthy();
+    });
+
+    it("starts the trial in place and uploads the refused file again on request", async () => {
+      h.startTrial.mockResolvedValue({});
+      const onDismiss = vi.fn();
+      const onRetry = vi.fn();
+      renderWithI18n(
+        <StorageLimitNotice refusal={{ ...refusal, file }} onDismiss={onDismiss} onRetry={onRetry} />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await screen.findByText("Your Business trial has started");
+      expect(h.startTrial).toHaveBeenCalledWith("storage_limit");
+      expect(h.push).not.toHaveBeenCalled();
+      expect(screen.getByText("design-v3.fig isn't uploaded yet. You can upload it again now.")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Upload again" }));
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      expect(onRetry).toHaveBeenCalledWith(file);
+      expect(onDismiss.mock.invocationCallOrder[0]).toBeLessThan(onRetry.mock.invocationCallOrder[0]!);
+    });
+
+    it("asks for the file again when the composer cannot retry it", async () => {
+      h.startTrial.mockResolvedValue({});
+      renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, file }} onDismiss={() => {}} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await screen.findByText("Add the file again to upload it.");
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+    });
+
+    it("keeps the refusal when the trial does not start", async () => {
+      h.startTrial.mockRejectedValue(new Error("network"));
+      renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Couldn't start the trial. Try again."));
+      expect(screen.queryByText("Your Business trial has started")).toBeNull();
+      expect(screen.getByText("design-v3.fig wasn't uploaded")).toBeTruthy();
+    });
+  });
+
   it("names a refused sub-issue copy instead of a file", () => {
     renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, kind: "copy" }} onDismiss={() => {}} />);
     expect(screen.getByText("The sub-issue wasn't created: its source attachments couldn't be copied")).toBeTruthy();
@@ -182,6 +253,11 @@ describe("storageLimitRefusal", () => {
       usedBytes: 1_000_000_000,
       limitBytes: 1_000_000_000,
     });
+  });
+
+  it("keeps the refused file for a retry", () => {
+    const file = new File(["x"], "a.png");
+    expect(storageLimitRefusal(storageError(), "a.png", file)?.file).toBe(file);
   });
 });
 
@@ -247,6 +323,18 @@ describe("useStorageLimitToast", () => {
         action: expect.objectContaining({ label: "Add seats" }),
       }),
     ));
+  });
+
+  it("sends a Free admin who may start the trial to Billing, where the trial card comes first", async () => {
+    h.canStartTrial = true;
+    const { result } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(seededClient()) });
+    result.current(storageError(), "a.png");
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
+    const options = h.toastError.mock.calls[0]![1] as { description: string; action: { label: string; onClick: () => void } };
+    expect(options.description).toContain("Try Business free for 14 days for more storage");
+    expect(options.action.label).toBe("Try free for 14 days");
+    options.action.onClick();
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&from=storage_limit");
   });
 
   it("gives a member the ask-an-admin copy without an action", async () => {

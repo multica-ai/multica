@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -834,6 +837,60 @@ func TestCloudWorkspaceSubscriptionTrialRequiresManagerAndPassesCloudRefusalThro
 	}
 	if proxy.req.Method != http.MethodPost || proxy.req.Body != nil || proxy.req.UserID == "" {
 		t.Fatalf("upstream request = %+v", proxy.req)
+	}
+}
+
+// policyRefreshSpy records RefreshPolicy calls, and whether the client had
+// already been answered when each one ran.
+type policyRefreshSpy struct {
+	entitlement.Provider
+	w         *httptest.ResponseRecorder
+	refreshed []uuid.UUID
+	answered  []bool
+}
+
+func (s *policyRefreshSpy) RefreshPolicy(_ context.Context, workspaceID uuid.UUID) {
+	s.refreshed = append(s.refreshed, workspaceID)
+	s.answered = append(s.answered, s.w.Code != http.StatusOK || s.w.Body.Len() > 0)
+}
+
+func TestCloudWorkspaceSubscriptionTrialRefreshesPolicyBeforeAnswering(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	spy := &policyRefreshSpy{Provider: entitlementtest.New()}
+	prior := testHandler.Entitlements
+	testHandler.Entitlements = spy
+	t.Cleanup(func() { testHandler.Entitlements = prior })
+
+	refusal := `{"error":"this workspace cannot start a trial","code":"trial_unavailable"}`
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{
+		StatusCode: http.StatusConflict,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(refusal),
+	}}
+	useCloudProxy(t, proxy)
+	spy.w = httptest.NewRecorder()
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+	testHandler.StartCloudWorkspaceSubscriptionTrial(spy.w, req)
+	if spy.w.Code != http.StatusConflict || len(spy.refreshed) != 0 {
+		t.Fatalf("refusal: status = %d, refreshed = %v; a refused trial changes no plan", spy.w.Code, spy.refreshed)
+	}
+
+	proxy.resp = &cloudclient.Response{
+		StatusCode: http.StatusCreated,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(`{"trial":{"plan":"business","state":"active"}}`),
+	}
+	spy.w = httptest.NewRecorder()
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial?trigger_source=member_limit", nil), "owner")
+	testHandler.StartCloudWorkspaceSubscriptionTrial(spy.w, req)
+	if spy.w.Code != http.StatusCreated || !strings.Contains(spy.w.Body.String(), `"state":"active"`) {
+		t.Fatalf("started: status = %d, body = %s", spy.w.Code, spy.w.Body.String())
+	}
+	if len(spy.refreshed) != 1 || spy.refreshed[0] != uuid.MustParse(testWorkspaceID) || spy.answered[0] {
+		t.Fatalf("refreshed = %v, answered first = %v; want one refresh of the workspace before the answer", spy.refreshed, spy.answered)
+	}
+	if proxy.req.Path != "/api/v1/subscriptions/"+testWorkspaceID+"/trial" {
+		t.Fatalf("upstream path = %q; the trigger source stays in Multica", proxy.req.Path)
 	}
 }
 

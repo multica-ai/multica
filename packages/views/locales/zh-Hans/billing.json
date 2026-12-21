@@ -413,6 +413,13 @@
     "admin_body_no_figures": "附件存储已满，已有附件不受影响。",
     "business_seats": "每增加一个付费席位可扩容 {{storage}}。没人使用的席位不会续费，续费时这部分容量会随之减少。",
     "member_body": "附件存储已满。请联系管理员扩容。",
+    "trial_body_other": "免费试用 Business {{count}} 天可获得更大的存储容量，不需要绑卡。",
+    "start_trial_other": "免费试用 {{count}} 天",
+    "trial_started_title": "Business 试用已开始",
+    "trial_started_retry_body": "{{filename}} 还没有上传，现在可以重新上传。",
+    "trial_started_body": "重新添加文件即可上传。",
+    "trial_started_copy_body": "重新创建子任务即可复制附件。",
+    "retry": "重新上传",
     "dismiss": "关闭"
   },
   "autopilot_addon": {

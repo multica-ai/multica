@@ -863,7 +863,12 @@ export function AgentCreatePanel({
         </div>
 
         {storageRefusal && (
-          <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mx-5 mb-2" />
+          <StorageLimitNotice
+            refusal={storageRefusal}
+            onDismiss={dismissStorageRefusal}
+            onRetry={(file) => editorRef.current?.uploadFile(file)}
+            className="mx-5 mb-2"
+          />
         )}
         {storageCopyRefusal && (
           <StorageLimitNotice

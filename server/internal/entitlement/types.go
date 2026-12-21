@@ -148,6 +148,15 @@ type FreshRefresher interface {
 	RefreshGateNow(ctx context.Context, workspaceID uuid.UUID, name GateName) Decision
 }
 
+// PolicyRefresher re-reads a workspace's whole policy from Cloud now. A
+// handler that has just changed the workspace's plan through Cloud (starting
+// a trial) calls it, so the gates this instance resolves next answer from the
+// new plan instead of the policy cached before the change. A failed fetch
+// leaves the cache as it was.
+type PolicyRefresher interface {
+	RefreshPolicy(ctx context.Context, workspaceID uuid.UUID)
+}
+
 // FeatureName is a stable paid-feature key. Unlike a GateName it meters
 // nothing: it says whether a workspace may add to the feature's configuration.
 type FeatureName string

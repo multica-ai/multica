@@ -428,6 +428,15 @@
     "admin_body_no_figures": "Attachment storage is full. Existing attachments aren't affected.",
     "business_seats": "Each paid seat adds {{storage}}. Seats nobody uses aren't renewed, so that extra storage ends at renewal.",
     "member_body": "Attachment storage is full. Ask an admin for more storage.",
+    "trial_body_one": "Try Business free for {{count}} day for more storage, with no card.",
+    "trial_body_other": "Try Business free for {{count}} days for more storage, with no card.",
+    "start_trial_one": "Try free for {{count}} day",
+    "start_trial_other": "Try free for {{count}} days",
+    "trial_started_title": "Your Business trial has started",
+    "trial_started_retry_body": "{{filename}} isn't uploaded yet. You can upload it again now.",
+    "trial_started_body": "Add the file again to upload it.",
+    "trial_started_copy_body": "Create the sub-issue again to copy its attachments.",
+    "retry": "Upload again",
     "dismiss": "Dismiss"
   },
   "autopilot_addon": {
