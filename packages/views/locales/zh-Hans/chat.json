@@ -51,7 +51,9 @@
     "queue": "排队",
     "queue_send_tooltip": "加入队列",
     "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
-    "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。"
+    "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。",
+    "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。",
+    "steer_waiting": "插话 · 等待读取"
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",
@@ -66,7 +68,17 @@
     "fallback": "排队消息",
     "action_failed_toast": "无法更新排队消息",
     "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
-    "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。"
+    "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。",
+    "queued_badge": "排队中",
+    "editing_badge": "正在输入框中编辑...",
+    "send_now_short": "立即发送",
+    "show_more": "展开其余 {{count}} 条",
+    "show_less": "收起",
+    "editing_inline_badge": "编辑中",
+    "move_up": "上移",
+    "move_down": "下移",
+    "save_edit": "保存",
+    "cancel_edit": "取消"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
@@ -110,7 +122,14 @@
     "quick_actions_heading": "后续提问",
     "quick_actions_aria": "后续提问建议",
     "quick_actions_regenerate": "重新生成建议",
-    "quick_actions_regenerate_failed": "无法重新生成建议，请重试。"
+    "quick_actions_regenerate_failed": "无法重新生成建议，请重试。",
+    "replying": "正在回复",
+    "worked_for_steps": "已处理 {{elapsed}} · {{steps}}",
+    "worklog_group_calls_other": "{{count}} 次",
+    "retry_action": "重试",
+    "resend_action": "重发",
+    "expand_message": "展开全部",
+    "collapse_message": "收起"
   },
   "session_history": {
     "untitled": "无标题",
@@ -262,7 +281,8 @@
     "rename": "重命名对话",
     "delete": "删除对话",
     "archive": "归档对话",
-    "unarchive": "取消归档"
+    "unarchive": "取消归档",
+    "title_menu_hint": "单击展开菜单，双击重命名"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 已就绪",
@@ -323,5 +343,12 @@
     },
     "queue_label": "唤醒：{{title}}",
     "queue_fallback": "唤醒"
+  },
+  "minimap": {
+    "aria_label": "对话大纲",
+    "heading": "对话大纲 · {{count}} 轮",
+    "empty_turn": "消息",
+    "jump_top": "回到顶部",
+    "jump_bottom": "跳到底部"
   }
 }

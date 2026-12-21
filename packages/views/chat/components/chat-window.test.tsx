@@ -82,7 +82,6 @@ vi.mock("./chat-input", () => ({
     return null;
   },
 }));
-vi.mock("./chat-queue", () => ({ ChatQueue: () => null }));
 vi.mock("./chat-empty-state", () => ({ EmptyState: () => null }));
 vi.mock("./session-history-list", () => ({ SessionHistoryList: () => null }));
 vi.mock("./chat-resize-handles", () => ({ ChatResizeHandles: () => null }));

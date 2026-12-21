@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "@multica/ui/lib/utils";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
@@ -17,10 +18,11 @@ import {
   ChatMessageList,
   ChatMessageSkeleton,
   type ChatMessageEnterTransition,
+  type ChatMessageListScrollHandle,
 } from "./chat-message-list";
-import { ChatQueue } from "./chat-queue";
 import { ChatWindowMessages } from "./chat-window-messages";
 import { CollapsibleSlot } from "./collapsible-slot";
+import type { InlineChatQueueProps } from "./chat-inline-queue";
 import { NoAgentBanner } from "./no-agent-banner";
 import { OfflineBanner } from "./offline-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
@@ -34,9 +36,11 @@ import {
   type ChatConversationStageInput,
   type ChatStatusBannerKind,
 } from "./use-chat-conversation";
+import { useChatFocusRedirect } from "./use-chat-focus-redirect";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
+const EMPTY_PROMPTS: string[] = [];
 
 function ChatStatusBanner({
   kind,
@@ -87,7 +91,7 @@ export interface ChatConversationBodyProps {
   hideWakeupCards?: boolean;
   /** Stage label overrides for Space kickoff turns. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
-  /** Optional slot between AppRequests and ChatQueue (normal Chat's ChatWakeupStrip). */
+  /** Optional slot between AppRequests and Composer (normal Chat's ChatWakeupStrip). */
   beforeQueueSlot?: ReactNode;
   /** Stable CollapsibleSlot key for the status banner. */
   statusBannerSlotKey?: string;
@@ -95,6 +99,12 @@ export interface ChatConversationBodyProps {
   extraFocusRequest?: number;
   /** Mounted inside a hidden overlay (turns off voice input while floating chat is closed). */
   inputHidden?: boolean;
+  /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
+  showMinimap?: boolean;
+  /** Center the empty hero and composer together vertically before the first message (full-page new chat U1). */
+  centerEmptyComposer?: boolean;
+  /** Allow type-anywhere/paste-anywhere when focus is on document.body (true for full-page Chat, false for Space split). */
+  allowBodyFocusRedirect?: boolean;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
   inputContextItems?: MentionItem[];
@@ -110,14 +120,12 @@ export interface ChatConversationBodyProps {
  * Shared headerless conversation stage used by full-page Chat, floating Chat,
  * and Space left main chat.
  *
- * Renders the vertical conversation stack directly inside the caller's flex
- * `@container` (no extra wrapper DOM node) so all three surfaces share one
- * source of truth for:
- * - Message feed + quick-action lifecycle + selection annotations
- * - Enlarged image direct reply (scoped strictly to this conversation stage)
- * - Status banner priority + AppRequests + optional middle slot
- * - Queue strip with non-destructive edit lock
- * - Composer with unified send/stop/queue/draft-restore wiring
+ * Single source of truth across all three surfaces for:
+ * - Message feed + incremental streaming + temporal WorkLog + inline dashed queue
+ * - Right-edge turn outline minimap (wide panes with ≥3 turns)
+ * - 0ms optimistic send + live-end stick-to-bottom + session scroll/fold memory
+ * - Type-anywhere / Paste-anywhere / single Esc stop / Alt+ArrowUp / ArrowUp history / PageUp-Down
+ * - Selection annotations + enlarged image direct reply + status banners + AppRequests
  */
 export function ChatConversationBody({
   conversation,
@@ -132,6 +140,9 @@ export function ChatConversationBody({
   statusBannerSlotKey = "chat-status-banner",
   extraFocusRequest = 0,
   inputHidden = false,
+  showMinimap = true,
+  centerEmptyComposer = false,
+  allowBodyFocusRedirect = false,
   inputLeftAdornment,
   inputContextItems,
   inputPageContext,
@@ -153,6 +164,7 @@ export function ChatConversationBody({
     statusBannerKind,
     messages = EMPTY_MESSAGES,
     visibleMessages = EMPTY_MESSAGES,
+    optimisticMessages = EMPTY_MESSAGES,
     showSkeleton = false,
     hasMessages = false,
     firstItemIndex = 0,
@@ -162,12 +174,20 @@ export function ChatConversationBody({
     messagePagesSource,
     wakeups,
     handleSend,
+    handleStop,
     insertIntoDraft,
   } = conversation;
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const scrollHandleRef = useRef<ChatMessageListScrollHandle | null>(null);
   const isMessagesVisible = unmountMessagesWhenInactive ? isActive : true;
   const [windowMessagesSource, setWindowMessagesSource] =
     useState<ChatAnnotationPagesSource | null>(null);
+  const [windowPromptHistory, setWindowPromptHistory] = useState<string[]>(EMPTY_PROMPTS);
+  const [inlineEditRequest, setInlineEditRequest] = useState<{
+    taskId: string;
+    nonce: number;
+  } | null>(null);
 
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId ?? ""),
@@ -196,16 +216,104 @@ export function ChatConversationBody({
 
   const quickActionsDisabled = Boolean(pendingTaskId) || !canSend;
   const quickActionsPendingMessageId = quickActionsPending?.message_id ?? null;
-  const handleRegenerateQuickActions = (message: ChatMessage) =>
-    sessionId
-      ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
-      : undefined;
+  const handleRegenerateQuickActions = useCallback(
+    (message: ChatMessage) =>
+      sessionId
+        ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
+        : undefined,
+    [regenerateQuickActions, sessionId],
+  );
 
   const isKickoffTurn = isProjectKickoffTurn(
     messages,
     visibleMessages,
     pendingTaskId,
     Boolean(kickoffStatusLabels),
+  );
+
+  const directPromptHistory = useMemo(
+    () =>
+      messages
+        .filter(
+          (m) =>
+            m.role === "user" &&
+            (!m.message_kind || m.message_kind === "message") &&
+            m.content.trim().length > 0,
+        )
+        .map((m) => m.content),
+    [messages],
+  );
+  const promptHistory = unmountMessagesWhenInactive
+    ? windowPromptHistory
+    : directPromptHistory;
+
+  const handleEditLatestQueued = useCallback(() => {
+    const list = conversation.displayQueuedTasks;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const task = list[i]!;
+      if (!task.wakeup_id && !task.task_id.startsWith("optimistic:")) {
+        setInlineEditRequest((prev) => ({
+          taskId: task.task_id,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+        return;
+      }
+    }
+  }, [conversation.displayQueuedTasks]);
+
+  const handlePageScroll = useCallback(
+    (direction: "up" | "down") => scrollHandleRef.current?.pageScroll(direction) ?? false,
+    [],
+  );
+
+  const handleResendMessage = useCallback(
+    (content: string) => handleSend(content),
+    [handleSend],
+  );
+
+  useChatFocusRedirect({
+    active: isActive && !inputHidden,
+    canType: canSend && !conversation.inputDisabled && !conversation.inputNoAgent,
+    allowBodyTarget: allowBodyFocusRedirect,
+    containerRef: stageRef,
+    inputRef: conversation.inputRef,
+    canStop: Boolean(conversation.isRunning || conversation.canStopInFlightSend),
+    onStop: handleStop,
+    onEditLatestQueued:
+      conversation.displayQueuedTasks.length > 0 ? handleEditLatestQueued : undefined,
+  });
+
+  const inlineQueue = useMemo<InlineChatQueueProps>(
+    () => ({
+      tasks: conversation.displayQueuedTasks,
+      wakeups,
+      headStatus: pendingTask?.status,
+      editingTaskId: conversation.editingQueuedTaskId,
+      restoring: conversation.isRestoringQueuedEdit,
+      sendNowDisabled: conversation.isAgentAccessRevoked,
+      inlineEditRequest,
+      onSendNow: conversation.handleSendQueuedTaskNow,
+      onEdit: conversation.handleEditQueuedTask,
+      onUpdate: conversation.handleUpdateQueuedTask,
+      onMove: conversation.handleMoveQueuedTask,
+      onRemove: conversation.handleRemoveQueuedTask,
+      onClear: conversation.handleClearQueuedTasks,
+    }),
+    [
+      conversation.displayQueuedTasks,
+      conversation.editingQueuedTaskId,
+      conversation.handleClearQueuedTasks,
+      conversation.handleEditQueuedTask,
+      conversation.handleMoveQueuedTask,
+      conversation.handleRemoveQueuedTask,
+      conversation.handleSendQueuedTaskNow,
+      conversation.handleUpdateQueuedTask,
+      conversation.isAgentAccessRevoked,
+      conversation.isRestoringQueuedEdit,
+      inlineEditRequest,
+      pendingTask?.status,
+      wakeups,
+    ],
   );
 
   const statusBanner = (
@@ -218,127 +326,163 @@ export function ChatConversationBody({
 
   const focusRequest = conversation.focusInputRequest + extraFocusRequest;
 
+  // Keep the same ChatMessageList instance mounted when a brand-new chat
+  // (`null`) receives its newly created server sessionId while optimistic
+  // messages are already on screen, preventing a blank remount flash.
+  const stableListKeyRef = useRef<{ sessionId: string | null; key: string }>({
+    sessionId,
+    key: sessionId ?? "__new__",
+  });
+  if (stableListKeyRef.current.sessionId !== sessionId) {
+    const promotedFromNew =
+      stableListKeyRef.current.sessionId === null &&
+      sessionId !== null &&
+      hasMessages;
+    stableListKeyRef.current = {
+      sessionId,
+      key: promotedFromNew ? stableListKeyRef.current.key : (sessionId ?? "__new__"),
+    };
+  }
+  const messageListKey = stableListKeyRef.current.key;
+  const isCenteredEmptyStage = Boolean(
+    centerEmptyComposer && !unmountMessagesWhenInactive && !showSkeleton && !hasMessages,
+  );
+
   return (
     <ImageReplyContext value={imageReplyValue}>
-      {unmountMessagesWhenInactive ? (
-        <AnimatePresence initial={false}>
-          {isActive && (
-            <ChatWindowMessages
-              sessionId={sessionId}
-              pendingTask={pendingTask}
-              pendingTaskLoading={pendingTaskLoading}
-              availability={availability}
-              wakeups={wakeups}
-              onQuickAction={(action) => handleSend(action.prompt)}
-              onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
-              quickActionsDisabled={quickActionsDisabled}
-              onRegenerateQuickActions={handleRegenerateQuickActions}
-              quickActionsPendingMessageId={quickActionsPendingMessageId}
-              onReady={onMessagesReady}
-              onMessagesSourceChange={setWindowMessagesSource}
-              annotations={annotations}
-              hideWakeupCards={hideWakeupCards}
-              listHeader={listHeader}
-              kickoffStatusLabels={kickoffStatusLabels}
-            >
-              {emptyState}
-            </ChatWindowMessages>
-          )}
-        </AnimatePresence>
-      ) : showSkeleton ? (
-        <ChatMessageSkeleton />
-      ) : hasMessages ? (
-        <ChatMessageList
-          key={sessionId}
-          revealKey={sessionId}
-          enterTransition={enterTransition}
-          messages={messages}
-          pendingTask={pendingTask}
-          availability={availability}
-          firstItemIndex={firstItemIndex}
-          hasOlderMessages={hasOlderMessages}
-          isFetchingOlderMessages={isFetchingOlderMessages}
-          onLoadOlderMessages={() => void fetchOlderMessages?.()}
-          onQuickAction={(action) => handleSend(action.prompt)}
-          onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
-          quickActionsDisabled={quickActionsDisabled}
-          onRegenerateQuickActions={handleRegenerateQuickActions}
-          quickActionsPendingMessageId={quickActionsPendingMessageId}
-          annotations={annotations}
-          wakeups={wakeups}
-          hideWakeupCards={hideWakeupCards}
-          listHeader={listHeader}
-          statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
-        />
-      ) : (
-        emptyState
-      )}
+      <div
+        ref={stageRef}
+        data-centered-empty={isCenteredEmptyStage ? "true" : undefined}
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col",
+          isCenteredEmptyStage && "justify-center-safe overflow-y-auto",
+        )}
+      >
+        {unmountMessagesWhenInactive ? (
+          <AnimatePresence initial={false}>
+            {isActive && (
+              <ChatWindowMessages
+                sessionId={sessionId}
+                pendingTask={pendingTask}
+                pendingTaskLoading={pendingTaskLoading}
+                availability={availability}
+                optimisticMessages={optimisticMessages}
+                optimisticBaselineById={conversation.optimisticBaselineById}
+                wakeups={wakeups}
+                onQuickAction={(action) => handleSend(action.prompt)}
+                onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
+                quickActionsDisabled={quickActionsDisabled}
+                onRegenerateQuickActions={handleRegenerateQuickActions}
+                quickActionsPendingMessageId={quickActionsPendingMessageId}
+                onReady={onMessagesReady}
+                onMessagesSourceChange={setWindowMessagesSource}
+                onPromptHistoryChange={setWindowPromptHistory}
+                annotations={annotations}
+                hideWakeupCards={hideWakeupCards}
+                listHeader={listHeader}
+                kickoffStatusLabels={kickoffStatusLabels}
+                queue={inlineQueue}
+                onResendMessage={handleResendMessage}
+                sendScrollNonce={conversation.sendScrollNonce}
+                scrollHandleRef={scrollHandleRef}
+                showMinimap={showMinimap}
+              >
+                {emptyState}
+              </ChatWindowMessages>
+            )}
+          </AnimatePresence>
+        ) : showSkeleton ? (
+          <ChatMessageSkeleton />
+        ) : hasMessages ? (
+          <ChatMessageList
+            key={messageListKey}
+            revealKey={sessionId}
+            enterTransition={enterTransition}
+            messages={messages}
+            pendingTask={pendingTask}
+            availability={availability}
+            firstItemIndex={firstItemIndex}
+            hasOlderMessages={hasOlderMessages}
+            isFetchingOlderMessages={isFetchingOlderMessages}
+            onLoadOlderMessages={() => void fetchOlderMessages?.()}
+            onQuickAction={(action) => handleSend(action.prompt)}
+            onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
+            quickActionsDisabled={quickActionsDisabled}
+            onRegenerateQuickActions={handleRegenerateQuickActions}
+            quickActionsPendingMessageId={quickActionsPendingMessageId}
+            annotations={annotations}
+            wakeups={wakeups}
+            hideWakeupCards={hideWakeupCards}
+            listHeader={listHeader}
+            statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
+            queue={inlineQueue}
+            onResendMessage={handleResendMessage}
+            sendScrollNonce={conversation.sendScrollNonce}
+            scrollHandleRef={scrollHandleRef}
+            showMinimap={showMinimap}
+          />
+        ) : (
+          emptyState
+        )}
 
-      <CollapsibleSlot slotKey={statusBannerSlotKey} visible={statusBannerKind !== null}>
-        {statusBanner}
-      </CollapsibleSlot>
+        <CollapsibleSlot slotKey={statusBannerSlotKey} visible={statusBannerKind !== null}>
+          {statusBanner}
+        </CollapsibleSlot>
 
-      <ChatAppRequests sessionId={sessionId} />
+        <ChatAppRequests sessionId={sessionId} />
 
-      {beforeQueueSlot}
+        {beforeQueueSlot}
 
-      <ChatQueue
-        tasks={conversation.displayQueuedTasks}
-        restoring={conversation.isRestoringQueuedEdit}
-        wakeups={wakeups}
-        headStatus={pendingTask?.status}
-        onSendNow={conversation.handleSendQueuedTaskNow}
-        sendNowDisabled={conversation.isAgentAccessRevoked}
-        onEdit={conversation.handleEditQueuedTask}
-        onRemove={conversation.handleRemoveQueuedTask}
-        onClear={conversation.handleClearQueuedTasks}
-      />
-
-      <ReplyComposer reply={imageReply}>
-        <ChatInput
-          ref={conversation.inputRef}
-          hidden={inputHidden}
-          onSend={async (...args) => {
-            const close = imageReply.dismiss.current;
-            const accepted = await handleSend(...args);
-            if (accepted) close?.();
-            return accepted;
-          }}
-          restoreDraftRequest={conversation.restoreDraftRequest}
-          restoreDeferredMessage={conversation.restoreDeferredMessage}
-          onRestoreDraftApplied={conversation.handleRestoreDraftApplied}
-          conversationStarterRequest={conversation.conversationStarterRequest}
-          onConversationStarterApplied={conversation.handleConversationStarterApplied}
-          draftInsertRequest={conversation.draftInsertRequest}
-          onDraftInsertApplied={conversation.handleDraftInsertApplied}
-          uploadEnabled={conversation.uploadEnabled}
-          onStop={conversation.handleStop}
-          isRunning={conversation.isRunning}
-          canStopSubmitting={conversation.canStopInFlightSend}
-          allowSubmitWhileRunning={conversation.allowSubmitWhileRunning}
-          canSteerWhileRunning={conversation.canSteerWhileRunning}
-          hasOrderedFollowUps={conversation.hasOrderedFollowUps}
-          disabled={conversation.inputDisabled}
-          noAgent={conversation.inputNoAgent}
-          agentArchived={conversation.isAgentArchived}
-          agentAccessRevoked={conversation.isAgentAccessRevoked}
-          agentRuntimeRequired={conversation.isAgentRuntimeRequired}
-          agentName={agent?.name}
-          slashSkills={conversation.slashSkills}
-          leftAdornment={inputLeftAdornment}
-          contextItems={inputContextItems}
-          pageContext={inputPageContext}
-          projects={inputProjects}
-          projectId={inputProjectId}
-          onProjectChange={onInputProjectChange}
-          projectContextUnsupported={inputProjectContextUnsupported}
-          isProjectUpdating={inputIsProjectUpdating}
-          focusRequest={focusRequest}
-          draftKeyOverride={conversation.draftKeyOverride}
-          editorKeyOverride={conversation.editorKeyOverride}
-          annotations={annotations}
-        />
-      </ReplyComposer>
+        <ReplyComposer reply={imageReply}>
+          <ChatInput
+            ref={conversation.inputRef}
+            hidden={inputHidden}
+            optimisticClear
+            centered={isCenteredEmptyStage}
+            promptHistory={promptHistory}
+            onPageScroll={handlePageScroll}
+            onSend={async (...args) => {
+              const close = imageReply.dismiss.current;
+              const accepted = await handleSend(...args);
+              if (accepted) close?.();
+              return accepted;
+            }}
+            restoreDraftRequest={conversation.restoreDraftRequest}
+            restoreDeferredMessage={conversation.restoreDeferredMessage}
+            onRestoreDraftApplied={conversation.handleRestoreDraftApplied}
+            conversationStarterRequest={conversation.conversationStarterRequest}
+            onConversationStarterApplied={conversation.handleConversationStarterApplied}
+            draftInsertRequest={conversation.draftInsertRequest}
+            onDraftInsertApplied={conversation.handleDraftInsertApplied}
+            uploadEnabled={conversation.uploadEnabled}
+            onStop={handleStop}
+            isRunning={conversation.isRunning}
+            canStopSubmitting={conversation.canStopInFlightSend}
+            allowSubmitWhileRunning={conversation.allowSubmitWhileRunning}
+            canSteerWhileRunning={conversation.canSteerWhileRunning}
+            hasOrderedFollowUps={conversation.hasOrderedFollowUps}
+            disabled={conversation.inputDisabled}
+            noAgent={conversation.inputNoAgent}
+            agentArchived={conversation.isAgentArchived}
+            agentAccessRevoked={conversation.isAgentAccessRevoked}
+            agentRuntimeRequired={conversation.isAgentRuntimeRequired}
+            agentName={agent?.name}
+            slashSkills={conversation.slashSkills}
+            leftAdornment={inputLeftAdornment}
+            contextItems={inputContextItems}
+            pageContext={inputPageContext}
+            projects={inputProjects}
+            projectId={inputProjectId}
+            onProjectChange={onInputProjectChange}
+            projectContextUnsupported={inputProjectContextUnsupported}
+            isProjectUpdating={inputIsProjectUpdating}
+            focusRequest={focusRequest}
+            draftKeyOverride={conversation.draftKeyOverride}
+            editorKeyOverride={conversation.editorKeyOverride}
+            annotations={annotations}
+          />
+        </ReplyComposer>
+      </div>
     </ImageReplyContext>
   );
 }

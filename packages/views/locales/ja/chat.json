@@ -51,7 +51,9 @@
     "queue": "キュー",
     "queue_send_tooltip": "キューに追加",
     "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
-    "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。"
+    "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。",
+    "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。",
+    "steer_waiting": "割り込み · 読み取り待ち"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
@@ -66,7 +68,17 @@
     "fallback": "キュー内のメッセージ",
     "action_failed_toast": "キュー内のメッセージを更新できませんでした",
     "finish_draft": "編集中の下書きを送信または消去してから、待機中のメッセージを編集してください。",
-    "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。"
+    "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。",
+    "queued_badge": "待機中",
+    "editing_badge": "入力欄で編集中...",
+    "send_now_short": "今すぐ送信",
+    "show_more": "ほか {{count}} 件を表示",
+    "show_less": "折りたたむ",
+    "editing_inline_badge": "編集中",
+    "move_up": "上へ移動",
+    "move_down": "下へ移動",
+    "save_edit": "保存",
+    "cancel_edit": "キャンセル"
   },
   "message_list": {
     "jump_to_latest": "最新に移動",
@@ -110,7 +122,14 @@
     "quick_actions_heading": "フォローアップ質問",
     "quick_actions_aria": "フォローアップの候補",
     "quick_actions_regenerate": "候補を再生成",
-    "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。"
+    "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。",
+    "replying": "返信中",
+    "worked_for_steps": "{{elapsed}} 処理 · {{steps}}",
+    "worklog_group_calls_other": "{{count}}回",
+    "retry_action": "再試行",
+    "resend_action": "再送信",
+    "expand_message": "すべて表示",
+    "collapse_message": "折りたたむ"
   },
   "session_history": {
     "untitled": "無題",
@@ -262,7 +281,8 @@
     "rename": "名前を変更",
     "delete": "チャットを削除",
     "archive": "チャットをアーカイブ",
-    "unarchive": "アーカイブを解除"
+    "unarchive": "アーカイブを解除",
+    "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 件準備完了",
@@ -323,5 +343,12 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "minimap": {
+    "aria_label": "会話アウトライン",
+    "heading": "会話 · {{count}} ターン",
+    "empty_turn": "メッセージ",
+    "jump_top": "先頭へ",
+    "jump_bottom": "末尾へ"
   }
 }

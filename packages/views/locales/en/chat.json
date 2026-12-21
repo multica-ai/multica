@@ -53,7 +53,9 @@
     "queue": "Queue",
     "queue_send_tooltip": "Queue message",
     "run_mode_queue_reason_skill": "Messages with an explicit skill run in their own turn.",
-    "run_mode_queue_reason_unsupported": "Steering is unavailable right now. Your message will start after this run."
+    "run_mode_queue_reason_unsupported": "Steering is unavailable right now. Your message will start after this run.",
+    "send_failed_copy_hint": "Failed to send message — your new draft was kept.",
+    "steer_waiting": "Steer · Waiting to be read"
   },
   "queue": {
     "title_one": "{{count}} queued message",
@@ -69,7 +71,17 @@
     "fallback": "Queued message",
     "action_failed_toast": "Couldn't update the queued message",
     "finish_draft": "Send or clear the current draft before editing another message.",
-    "edit_waiting": "The queued message will appear here when you send or clear your draft."
+    "edit_waiting": "The queued message will appear here when you send or clear your draft.",
+    "queued_badge": "Queued",
+    "editing_badge": "Editing in composer...",
+    "send_now_short": "Send now",
+    "show_more": "Show {{count}} more",
+    "show_less": "Show fewer",
+    "editing_inline_badge": "Editing",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "save_edit": "Save",
+    "cancel_edit": "Cancel"
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",
@@ -115,7 +127,15 @@
     "quick_actions_heading": "Follow-up questions",
     "quick_actions_aria": "Suggested follow-ups",
     "quick_actions_regenerate": "Regenerate suggestions",
-    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again."
+    "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again.",
+    "replying": "Replying",
+    "worked_for_steps": "Worked {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} call",
+    "worklog_group_calls_other": "{{count}} calls",
+    "retry_action": "Retry",
+    "resend_action": "Resend",
+    "expand_message": "Show full message",
+    "collapse_message": "Show less"
   },
   "session_history": {
     "untitled": "Untitled",
@@ -267,7 +287,8 @@
     "rename": "Rename chat",
     "archive": "Archive chat",
     "unarchive": "Unarchive chat",
-    "delete": "Delete chat"
+    "delete": "Delete chat",
+    "title_menu_hint": "Click for options, double-click to rename"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} ready",
@@ -328,5 +349,12 @@
     },
     "queue_label": "Wakeup: {{title}}",
     "queue_fallback": "Wakeup"
+  },
+  "minimap": {
+    "aria_label": "Conversation outline",
+    "heading": "Conversation · {{count}} turns",
+    "empty_turn": "Message",
+    "jump_top": "Jump to top",
+    "jump_bottom": "Jump to bottom"
   }
 }

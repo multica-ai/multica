@@ -57,7 +57,9 @@
     "queue": "В очередь",
     "queue_send_tooltip": "В очередь",
     "run_mode_queue_reason_skill": "Сообщения с явным навыком выполняются в отдельном запуске.",
-    "run_mode_queue_reason_unsupported": "Сейчас добавить сообщение к ответу нельзя. Оно будет обработано после этого запуска."
+    "run_mode_queue_reason_unsupported": "Сейчас добавить сообщение к ответу нельзя. Оно будет обработано после этого запуска.",
+    "send_failed_copy_hint": "Не удалось отправить — ваш новый черновик сохранён.",
+    "steer_waiting": "Вклиниться · Ожидает прочтения"
   },
   "queue": {
     "title_one": "{{count}} сообщение в очереди",
@@ -75,7 +77,17 @@
     "title_few": "{{count}} сообщения в очереди",
     "title_many": "{{count}} сообщений в очереди",
     "finish_draft": "Перед редактированием сообщения в очереди отправьте или очистите черновик.",
-    "edit_waiting": "Сообщение из очереди вернётся в поле ввода, когда вы отправите или очистите черновик."
+    "edit_waiting": "Сообщение из очереди вернётся в поле ввода, когда вы отправите или очистите черновик.",
+    "queued_badge": "В очереди",
+    "editing_badge": "Редактируется в поле ввода...",
+    "send_now_short": "Отправить сейчас",
+    "show_more": "Показать ещё {{count}}",
+    "show_less": "Свернуть",
+    "editing_inline_badge": "Редактирование",
+    "move_up": "Переместить выше",
+    "move_down": "Переместить ниже",
+    "save_edit": "Сохранить",
+    "cancel_edit": "Отмена"
   },
   "message_list": {
     "jump_to_latest": "К последним сообщениям",
@@ -125,7 +137,17 @@
     "tools_few": "{{count}} инструмента",
     "tools_many": "{{count}} инструментов",
     "process_steps_few": "{{count}} шага",
-    "process_steps_many": "{{count}} шагов"
+    "process_steps_many": "{{count}} шагов",
+    "replying": "Отвечает",
+    "worked_for_steps": "Выполнено за {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} вызов",
+    "worklog_group_calls_few": "{{count}} вызова",
+    "worklog_group_calls_many": "{{count}} вызовов",
+    "worklog_group_calls_other": "{{count}} вызова",
+    "retry_action": "Повторить",
+    "resend_action": "Отправить снова",
+    "expand_message": "Показать полностью",
+    "collapse_message": "Свернуть"
   },
   "session_history": {
     "untitled": "Без названия",
@@ -277,7 +299,8 @@
     "rename": "Переименовать чат",
     "archive": "Архивировать чат",
     "unarchive": "Разархивировать чат",
-    "delete": "Удалить чат"
+    "delete": "Удалить чат",
+    "title_menu_hint": "Нажмите для меню, двойной клик для переименования"
   },
   "wakeup": {
     "ready": "Готово {{ready}}/{{total}}",
@@ -338,5 +361,12 @@
     },
     "queue_label": "Напоминание: {{title}}",
     "queue_fallback": "Напоминание"
+  },
+  "minimap": {
+    "aria_label": "Структура диалога",
+    "heading": "Диалог · {{count}} раундов",
+    "empty_turn": "Сообщение",
+    "jump_top": "В начало",
+    "jump_bottom": "В конец"
   }
 }

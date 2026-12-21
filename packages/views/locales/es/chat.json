@@ -53,7 +53,9 @@
     "queue": "En cola",
     "queue_send_tooltip": "Poner en cola",
     "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
-    "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución."
+    "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución.",
+    "send_failed_copy_hint": "Error al enviar — conservamos tu nuevo borrador.",
+    "steer_waiting": "Guiar · Esperando lectura"
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",
@@ -69,7 +71,17 @@
     "fallback": "Mensaje en cola",
     "action_failed_toast": "No se ha podido actualizar el mensaje en cola",
     "finish_draft": "Envía o borra tu borrador antes de editar el mensaje en cola.",
-    "edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador."
+    "edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador.",
+    "queued_badge": "En cola",
+    "editing_badge": "Editando en el editor...",
+    "send_now_short": "Enviar ahora",
+    "show_more": "Mostrar {{count}} más",
+    "show_less": "Mostrar menos",
+    "editing_inline_badge": "Editando",
+    "move_up": "Subir",
+    "move_down": "Bajar",
+    "save_edit": "Guardar",
+    "cancel_edit": "Cancelar"
   },
   "message_list": {
     "jump_to_latest": "Ir a lo más reciente",
@@ -115,7 +127,15 @@
     "quick_actions_heading": "Preguntas de seguimiento",
     "quick_actions_aria": "Seguimientos sugeridos",
     "quick_actions_regenerate": "Regenerar sugerencias",
-    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo."
+    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
+    "replying": "Respondiendo",
+    "worked_for_steps": "Procesado {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} llamada",
+    "worklog_group_calls_other": "{{count}} llamadas",
+    "retry_action": "Reintentar",
+    "resend_action": "Reenviar",
+    "expand_message": "Ver mensaje completo",
+    "collapse_message": "Mostrar menos"
   },
   "session_history": {
     "untitled": "Sin título",
@@ -267,7 +287,8 @@
     "archive": "Archivar chat",
     "unarchive": "Desarchivar chat",
     "delete": "Eliminar chat",
-    "agent_settings": "Ajustes del agente"
+    "agent_settings": "Ajustes del agente",
+    "title_menu_hint": "Clic para opciones, doble clic para renombrar"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} listos",
@@ -328,5 +349,12 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "minimap": {
+    "aria_label": "Esquema de conversación",
+    "heading": "Conversación · {{count}} turnos",
+    "empty_turn": "Mensaje",
+    "jump_top": "Ir arriba",
+    "jump_bottom": "Ir abajo"
   }
 }

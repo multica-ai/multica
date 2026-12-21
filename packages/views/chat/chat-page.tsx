@@ -27,6 +27,7 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useChatContextItems } from "./components/use-chat-context-items";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
@@ -66,6 +67,7 @@ export function ChatPage() {
     activeSessionId: c.activeSessionId,
     isActive: isSurfaceActive,
   });
+  const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -310,14 +312,24 @@ export function ChatPage() {
       <ChatConversationBody
         conversation={c.conversation}
         enterTransition={activeTransition}
+        centerEmptyComposer={!c.activeSessionId && !isCompact}
+        allowBodyFocusRedirect
+        inputContextItems={contextItems}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+            className={cn(
+              "flex flex-col",
+              !c.activeSessionId && !isCompact
+                ? "shrink-0"
+                : "min-h-0 flex-1 overflow-hidden",
+              emptyEnterClass,
+            )}
           >
             <EmptyState
               agent={c.activeAgent}
               hasSessions={c.sessions.length > 0}
+              compact={!c.activeSessionId && !isCompact}
               onPickPrompt={c.sendConversationStarter}
             />
           </div>
@@ -355,7 +367,7 @@ export function ChatPage() {
       return (
         <div className="flex flex-1 flex-col min-h-0">
           {!c.currentSession && (
-            <div className="flex h-12 shrink-0 items-center border-b px-2">
+            <div className="flex h-12 shrink-0 items-center px-2">
               <Button
                 variant="ghost"
                 size="sm"

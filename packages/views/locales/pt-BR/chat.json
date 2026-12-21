@@ -53,7 +53,9 @@
     "queue": "Na fila",
     "queue_send_tooltip": "Enfileirar mensagem",
     "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
-    "run_mode_queue_reason_unsupported": "Não é possível direcionar agora. A mensagem será processada após esta execução."
+    "run_mode_queue_reason_unsupported": "Não é possível direcionar agora. A mensagem será processada após esta execução.",
+    "send_failed_copy_hint": "Falha ao enviar — mantivemos seu novo rascunho.",
+    "steer_waiting": "Guiar · Aguardando leitura"
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
@@ -69,7 +71,17 @@
     "fallback": "Mensagem na fila",
     "action_failed_toast": "Não foi possível atualizar a mensagem na fila",
     "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
-    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho."
+    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho.",
+    "queued_badge": "Na fila",
+    "editing_badge": "Editando no campo...",
+    "send_now_short": "Enviar agora",
+    "show_more": "Mostrar mais {{count}}",
+    "show_less": "Mostrar menos",
+    "editing_inline_badge": "Editando",
+    "move_up": "Mover para cima",
+    "move_down": "Mover para baixo",
+    "save_edit": "Salvar",
+    "cancel_edit": "Cancelar"
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",
@@ -115,7 +127,15 @@
     "quick_actions_heading": "Perguntas de acompanhamento",
     "quick_actions_aria": "Perguntas sugeridas",
     "quick_actions_regenerate": "Gerar novas sugestões",
-    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente."
+    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente.",
+    "replying": "Respondendo",
+    "worked_for_steps": "Trabalhou {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} chamada",
+    "worklog_group_calls_other": "{{count}} chamadas",
+    "retry_action": "Tentar novamente",
+    "resend_action": "Reenviar",
+    "expand_message": "Mostrar mensagem completa",
+    "collapse_message": "Mostrar menos"
   },
   "session_history": {
     "untitled": "Sem título",
@@ -267,7 +287,8 @@
     "rename": "Renomear chat",
     "archive": "Arquivar chat",
     "unarchive": "Desarquivar chat",
-    "delete": "Excluir chat"
+    "delete": "Excluir chat",
+    "title_menu_hint": "Clique para opções, clique duplo para renomear"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} prontos",
@@ -328,5 +349,12 @@
     },
     "queue_label": "Retomada: {{title}}",
     "queue_fallback": "Retomada"
+  },
+  "minimap": {
+    "aria_label": "Resumo da conversa",
+    "heading": "Conversa · {{count}} turnos",
+    "empty_turn": "Mensagem",
+    "jump_top": "Ir para o topo",
+    "jump_bottom": "Ir para o fim"
   }
 }

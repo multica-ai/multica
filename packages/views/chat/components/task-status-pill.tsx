@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { ThinkingSpinner } from "./thinking-spinner";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
@@ -52,20 +52,28 @@ type ToolKey =
   | "searching_web"
   | "fallback";
 
-// Tool slug → translation key. Unknown tools fall back to "Working".
-const TOOL_KEY_BY_SLUG: Record<string, Exclude<ToolKey, "fallback">> = {
-  bash: "running_command",
-  exec: "running_command",
-  read: "reading_files",
-  glob: "reading_files",
-  grep: "searching_code",
-  write: "making_edits",
-  edit: "making_edits",
-  multi_edit: "making_edits",
-  multiedit: "making_edits",
-  web_search: "searching_web",
-  websearch: "searching_web",
-};
+// Unified regex-based tool classification covering Claude, Codex, Gemini/Agy,
+// and MCP tool naming conventions. Unknown tools fall back to "Working".
+export function classifyToolKey(toolName: string | undefined): ToolKey {
+  const name = (toolName ?? "").trim().toLowerCase();
+  if (!name) return "fallback";
+  if (/(?:^|[_.:/-])(web_?search|web_?fetch|search_?web|read_?url|fetch_?url|browse)/.test(name)) {
+    return "searching_web";
+  }
+  if (/(?:^|[_.:/-])(bash|shell|exec|exec_?command|run_?command|terminal|cmd|command_status)/.test(name)) {
+    return "running_command";
+  }
+  if (/(?:^|[_.:/-])(write|edit|multi_?edit|patch|apply_?patch|replace|create_?file|delete_?file)/.test(name)) {
+    return "making_edits";
+  }
+  if (/(?:^|[_.:/-])(grep|search|find_?by_?name|ripgrep|rg|code_?search)/.test(name)) {
+    return "searching_code";
+  }
+  if (/(?:^|[_.:/-])(read|view_?file|glob|list_?dir|ls|cat|inspect|outline)/.test(name)) {
+    return "reading_files";
+  }
+  return "fallback";
+}
 
 // Pure stage decision returning translation keys. The hook below maps these
 // keys into localized labels — keeping the decision pure makes it easy to
@@ -125,8 +133,7 @@ export function pickStageKeys(
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
-    const tool = (latest.tool ?? "").toLowerCase();
-    const toolKey = TOOL_KEY_BY_SLUG[tool] ?? "fallback";
+    const toolKey = classifyToolKey(latest.tool);
     // tool_use is technically still "thinking + tool" — surface the tool
     // label in the toolKey channel; main stage label uses the tool one.
     return { stageKey: "thinking", toolKey };
@@ -238,7 +245,7 @@ export function TaskStatusPill({
       aria-live="polite"
     >
       {!stage.static && (
-        <MulticaIcon mode="think" size={16} />
+        <ThinkingSpinner size={14} />
       )}
       <span className="inline-flex min-w-0 items-center truncate">
         <AnimatePresence mode="wait" initial={false}>
@@ -262,7 +269,8 @@ export function TaskStatusPill({
             </ShimmerText>
           </motion.span>
         </AnimatePresence>
-        <span className="shrink-0 opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+        <span aria-hidden="true" className="mx-1 shrink-0 text-faint-foreground">·</span>
+        <span className="shrink-0 opacity-70 tabular-nums">{formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

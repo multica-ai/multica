@@ -8,7 +8,6 @@ import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatMessage, ChatPendingTask, ChatQuickAction, ChatWakeup } from "@multica/core/types";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
-import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import type { TaskStatusPillStageOverrides } from "./task-status-pill";
 import { useChatWakeups } from "./chat-wakeups";
@@ -17,7 +16,10 @@ import {
   CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX,
   isProjectKickoffTurn,
   isVisibleChatMessage,
+  mergeOptimisticMessages,
 } from "./use-chat-conversation";
+
+const EMPTY_OPTIMISTIC: ChatMessage[] = [];
 
 /** Message-only observers leave with the fading list; the composer stays alive. */
 export function ChatWindowMessages({
@@ -25,6 +27,8 @@ export function ChatWindowMessages({
   pendingTask,
   pendingTaskLoading,
   availability,
+  optimisticMessages = EMPTY_OPTIMISTIC,
+  optimisticBaselineById,
   onQuickAction,
   onEditQuickAction,
   quickActionsDisabled,
@@ -33,16 +37,24 @@ export function ChatWindowMessages({
   wakeups: wakeupsProp,
   onReady,
   onMessagesSourceChange,
+  onPromptHistoryChange,
   annotations,
   hideWakeupCards,
   listHeader,
   kickoffStatusLabels,
+  queue,
+  onResendMessage,
+  sendScrollNonce,
+  scrollHandleRef,
+  showMinimap = false,
   children,
 }: {
   sessionId: string | null;
   pendingTask: ChatPendingTask | null | undefined;
   pendingTaskLoading: boolean;
   availability: AgentAvailability | undefined;
+  optimisticMessages?: readonly ChatMessage[];
+  optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
   onQuickAction: (action: ChatQuickAction) => void | Promise<unknown>;
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
@@ -53,12 +65,19 @@ export function ChatWindowMessages({
   onReady?: () => void;
   /** Publishes this list's sole `messagesPage` query handle to sibling annotations. */
   onMessagesSourceChange?: (source: ChatAnnotationPagesSource | null) => void;
+  /** Publishes plain user prompts (oldest → newest) for composer ArrowUp recall. */
+  onPromptHistoryChange?: (prompts: string[]) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   hideWakeupCards?: boolean;
   /** Optional permanent conversation-start header placed at the top of the message list. */
   listHeader?: ReactNode;
   /** Optional stage label overrides applied to the native status row during a project kickoff turn. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
+  queue?: ComponentProps<typeof ChatMessageList>["queue"];
+  onResendMessage?: ComponentProps<typeof ChatMessageList>["onResendMessage"];
+  sendScrollNonce?: ComponentProps<typeof ChatMessageList>["sendScrollNonce"];
+  scrollHandleRef?: ComponentProps<typeof ChatMessageList>["scrollHandleRef"];
+  showMinimap?: boolean;
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
@@ -72,7 +91,6 @@ export function ChatWindowMessages({
   }
   const fetchedWakeups = useChatWakeups(wakeupsProp ? null : sessionId);
   const wakeups = wakeupsProp ?? fetchedWakeups;
-  const regenerateQuickActions = useRegenerateChatQuickActions();
   const {
     data,
     isLoading,
@@ -97,18 +115,52 @@ export function ChatWindowMessages({
     },
     [onMessagesSourceChange],
   );
-  const pages = sessionId ? data?.pages ?? [] : [];
-  const messages = hideQueuedChatMessages(
-    [...pages].reverse().flatMap((page) => page.messages),
-    pendingTask ?? undefined,
+  const pages = useMemo(
+    () => (sessionId ? data?.pages ?? [] : []),
+    [data?.pages, sessionId],
   );
+  const messages = useMemo(
+    () =>
+      mergeOptimisticMessages(
+        hideQueuedChatMessages(
+          [...pages].reverse().flatMap((page) => page.messages),
+          pendingTask ?? undefined,
+        ),
+        optimisticMessages,
+        {
+          baselineById: optimisticBaselineById,
+          serverQueuedTasks: pendingTask?.queued_tasks,
+        },
+      ),
+    [optimisticBaselineById, optimisticMessages, pages, pendingTask],
+  );
+  const promptHistory = useMemo(
+    () =>
+      messages
+        .filter(
+          (m) =>
+            m.role === "user" &&
+            (!m.message_kind || m.message_kind === "message") &&
+            m.content.trim().length > 0,
+        )
+        .map((m) => m.content),
+    [messages],
+  );
+  useEffect(() => {
+    onPromptHistoryChange?.(promptHistory);
+  }, [onPromptHistoryChange, promptHistory]);
+
   // Older pages prepend rows without changing the newest window's indices.
-  const olderMessageCount = pages.slice(1).reduce(
-    (count, page) => count + page.messages.length,
-    0,
+  const olderMessageCount = useMemo(
+    () => pages.slice(1).reduce((count, page) => count + page.messages.length, 0),
+    [pages],
   );
-  const showSkeleton = !!sessionId && (isLoading || pendingTaskLoading);
-  const visibleMessages = messages.filter(isVisibleChatMessage);
+  const showSkeleton =
+    !!sessionId && optimisticMessages.length === 0 && (isLoading || pendingTaskLoading);
+  const visibleMessages = useMemo(
+    () => messages.filter(isVisibleChatMessage),
+    [messages],
+  );
   const pendingTaskId = pendingTask?.task_id ?? null;
   const showList = !showSkeleton && (visibleMessages.length > 0 || !!pendingTaskId);
   const isKickoffTurn = isProjectKickoffTurn(
@@ -136,7 +188,7 @@ export function ChatWindowMessages({
         <ChatMessageSkeleton />
       ) : showList ? (
         <ChatMessageList
-          key={sessionId}
+          key={sessionId ?? "__new__"}
           active={isPresent}
           revealKey={sessionId}
           enterTransition={sessionReveal.isSwitch ? "fade" : null}
@@ -153,19 +205,18 @@ export function ChatWindowMessages({
           onQuickAction={onQuickAction}
           onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
-          onRegenerateQuickActions={
-            onRegenerateQuickActions ??
-            ((message) =>
-              sessionId
-                ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
-                : undefined)
-          }
+          onRegenerateQuickActions={onRegenerateQuickActions}
           quickActionsPendingMessageId={quickActionsPendingMessageId}
           annotations={annotations}
           wakeups={wakeups}
           hideWakeupCards={hideWakeupCards}
           listHeader={listHeader}
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
+          queue={queue}
+          onResendMessage={onResendMessage}
+          sendScrollNonce={sendScrollNonce}
+          scrollHandleRef={scrollHandleRef}
+          showMinimap={showMinimap}
         />
       ) : children}
     </motion.div>

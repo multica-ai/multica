@@ -1666,6 +1666,7 @@ SELECT
     task.id,
     task.agent_id,
     task.status,
+    task.priority,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
@@ -1745,6 +1746,28 @@ SELECT
     LIMIT 1
   )::uuid AS active_task_id
 FROM prioritized;
+
+-- name: UpdateQueuedChatTaskOrder :exec
+-- Reorders queued follow-ups without creating priority tiers above existing
+-- tasks or disturbing the session's positional head. Callers hold
+-- GetAgentForClaimUpdate so ClaimNextTask cannot interleave mid-permutation.
+UPDATE agent_task_queue
+SET priority = sqlc.arg('priority'),
+    created_at = sqlc.arg('created_at')
+WHERE id = sqlc.arg('id')
+  AND chat_session_id = sqlc.arg('chat_session_id')
+  AND status = 'queued';
+
+-- name: UpdateQueuedChatMessageContent :one
+-- Edits the user prompt of a still-queued follow-up in place without
+-- cancelling the task or touching the caller's active composer draft.
+UPDATE chat_message
+SET content = sqlc.arg('content')
+WHERE id = sqlc.arg('id')
+  AND chat_session_id = sqlc.arg('chat_session_id')
+  AND role = 'user'
+  AND message_kind = 'message'
+RETURNING id, content, created_at;
 
 -- name: ListPendingChatTasksByCreator :many
 -- Aggregate view of all in-flight chat tasks owned by a given creator in a

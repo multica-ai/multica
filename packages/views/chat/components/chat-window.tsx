@@ -7,7 +7,7 @@ import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil,
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { Spinner } from "@multica/ui/components/ui/spinner";
+import { ThinkingSpinner } from "./thinking-spinner";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
   Popover,
@@ -51,6 +51,7 @@ import { SessionHistoryList } from "./session-history-list";
 import { chatActivity } from "./chat-bar-sessions";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
+import { useChatSessionPrefetch } from "./use-chat-session-prefetch";
 import { useChatResize } from "./use-chat-resize";
 import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -200,6 +201,12 @@ export function ChatWindow() {
 
   const contextItems = useChatContextItems(wsId, isOpen);
   const pageContext = contextItems.find((item) => item.group === "current") ?? null;
+  const prefetchSession = useChatSessionPrefetch({
+    wsId,
+    sessions: c.sessions,
+    activeSessionId,
+    isActive: isOpen,
+  });
 
   const showRestore = isExpanded || isAtMax;
   const newChatLabel = t(($) => $.window.new_chat_tooltip);
@@ -245,7 +252,7 @@ export function ChatWindow() {
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
       {/* Header — ⊕ new + session dropdown | window tools */}
-      <div className="flex items-center justify-between border-b px-4 py-2.5 gap-2">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <div className="flex items-center gap-1 min-w-0">
           <Tooltip>
             <TooltipTrigger
@@ -271,6 +278,7 @@ export function ChatWindow() {
             activeSessionId={activeSessionId}
             onSelectSession={c.handleSelectSession}
             onArchiveSession={handleArchiveSession}
+            onPrefetchSession={prefetchSession}
           />
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -332,10 +340,11 @@ export function ChatWindow() {
         </div>
       </div>
 
-      {/* Shared conversation stage: message feed, banners, app requests, wakeups, queue, composer */}
+      {/* Shared conversation stage: message feed, banners, app requests, wakeups, inline queue, composer */}
       <ChatConversationBody
         conversation={c.conversation}
         unmountMessagesWhenInactive
+        showMinimap={false}
         onMessagesReady={markContentReady}
         extraFocusRequest={openFocusRequest}
         inputHidden={!isOpen}
@@ -538,12 +547,14 @@ function SessionDropdown({
   activeSessionId,
   onSelectSession,
   onArchiveSession,
+  onPrefetchSession,
 }: {
   sessions: ChatSession[];
   agents: Agent[];
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
   onArchiveSession: (session: ChatSession) => void;
+  onPrefetchSession?: (sessionId: string) => void;
 }) {
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
@@ -755,6 +766,12 @@ function SessionDropdown({
         key={session.id}
         aria-current={isCurrent ? "true" : undefined}
         tabIndex={0}
+        onPointerEnter={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
+        onFocus={() => {
+          if (!isConfirmingAction) onPrefetchSession?.(session.id);
+        }}
         onClick={() => {
           if (isRenaming || isConfirmingAction) return;
           handleSelectSession(session);
@@ -845,7 +862,7 @@ function SessionDropdown({
           ) : (
             <div className="flex shrink-0 items-center">
               <div className="flex h-7 items-center justify-end gap-1.5 text-caption text-muted-foreground [@media(hover:hover)]:group-hover/history-row:hidden [@media(hover:hover)]:group-focus-within/history-row:hidden">
-                {isRunning && <Spinner aria-hidden className="size-3" />}
+                {isRunning && <ThinkingSpinner size={12} />}
                 {showCompleted && !isRunning && <Check className="size-3 text-success" />}
                 {showUnread && !isRunning && !showCompleted && (
                   <span
@@ -914,10 +931,13 @@ function SessionDropdown({
             )}
             <span className="min-w-0 truncate text-body font-medium">{title}</span>
             {currentSessionRunning && (
-              <Spinner
+              <span
+                role="status"
                 aria-label={t(($) => $.session_history.row_subtitle.working)}
-                className="size-3 text-muted-foreground"
-              />
+                className="inline-flex shrink-0 items-center text-muted-foreground"
+              >
+                <ThinkingSpinner size={12} />
+              </span>
             )}
             <ChevronDown className="size-3 text-muted-foreground shrink-0" />
           </PopoverTrigger>
@@ -927,7 +947,7 @@ function SessionDropdown({
               title={t(($) => $.window.another_running)}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium text-muted-foreground"
             >
-              <Spinner aria-hidden className="size-3" />
+              <ThinkingSpinner size={12} />
               {otherRunningCount > 1 && <span>{otherRunningCount}</span>}
             </span>
           ) : otherUnreadCount > 0 ? (

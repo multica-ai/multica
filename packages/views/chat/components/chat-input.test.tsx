@@ -474,6 +474,148 @@ describe("ChatInput annotations", () => {
     expect(useCommentDraftStore.getState().getAnnotations(key)).toHaveLength(1);
   });
 
+  it("restores full text and annotations on rejected send under optimisticClear without duplicating quotes", async () => {
+    let attempt = 0;
+    const onSend = vi.fn<ChatInputOnSend>(() => {
+      attempt += 1;
+      return attempt > 1;
+    });
+    renderInput({ onSend, annotations: slot, optimisticClear: true });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Also check retries" } });
+    fireEvent.click(lastButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // Full snapshot restored cleanly: raw draft text + structured annotation.
+    await waitFor(() =>
+      expect(useCommentDraftStore.getState().getAnnotations(key)).toHaveLength(1),
+    );
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBe("Also check retries");
+    expect(editorState.adopted).toContain("Also check retries");
+
+    // Retrying sends the exact composed annotated reply once without doubling quotes.
+    fireEvent.click(lastButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1]![0]).toBe(
+      composeAnnotatedReply("Also check retries", [annotation]),
+    );
+  });
+
+  it("restores annotation-only draft under optimisticClear without flattening quote into editor text", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => false);
+    renderInput({ onSend, annotations: slot, optimisticClear: true });
+
+    await waitFor(() => expect(lastButton()).not.toBeDisabled());
+    fireEvent.click(lastButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(useCommentDraftStore.getState().getAnnotations(key)).toHaveLength(1),
+    );
+    expect(useChatStore.getState().inputDrafts["session-1"] ?? "").toBe("");
+    expect(editorState.adopted).toEqual([]);
+  });
+
+  it("protects a newly typed draft when an optimisticClear send with annotations rejects", async () => {
+    let rejectSend!: (accepted: boolean) => void;
+    const onSend = vi.fn<ChatInputOnSend>(
+      () => new Promise<boolean>((resolve) => { rejectSend = resolve; }),
+    );
+    renderInput({ onSend, annotations: slot, optimisticClear: true });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Old message" } });
+    fireEvent.click(lastButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBeUndefined();
+
+    // User immediately begins typing a brand-new draft before the failed send settles.
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Fresh draft" } });
+
+    await act(async () => {
+      rejectSend(false);
+    });
+
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBe("Fresh draft");
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toEqual([]);
+    expect(editorState.adopted).toEqual([]);
+  });
+
+  it("restores draft on Stop before server dispatch, and skips local rollback when owner suppresses it", async () => {
+    // Case 1: Stop clicked while send has not reached server (no suppressLocalRollback).
+    useCommentDraftStore.setState({ drafts: {} });
+    let resolveFirst!: (accepted: boolean) => void;
+    const onSendFirst = vi.fn<ChatInputOnSend>(
+      () => new Promise<boolean>((resolve) => { resolveFirst = resolve; }),
+    );
+    const onStop = vi.fn();
+    const firstRender = renderInput({
+      onSend: onSendFirst,
+      onStop,
+      canStopSubmitting: false,
+      optimisticClear: true,
+    });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Unsent first turn" } });
+    fireEvent.click(lastButton());
+    await waitFor(() => expect(onSendFirst).toHaveBeenCalledTimes(1));
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBeUndefined();
+
+    // Once the send is in flight, controller enables canStopSubmitting so Stop is clickable.
+    firstRender.rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatInput
+          onSend={onSendFirst}
+          onStop={onStop}
+          canStopSubmitting
+          optimisticClear
+        />
+      </I18nProvider>,
+    );
+
+    // Click Stop button while in-flight -> resolves false without suppressLocalRollback.
+    fireEvent.click(screen.getByRole("button", { name: enChat.input.stop_tooltip }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst(false);
+    });
+    await waitFor(() =>
+      expect(useChatStore.getState().inputDrafts["session-1"]).toBe("Unsent first turn"),
+    );
+    expect(editorState.adopted).toContain("Unsent first turn");
+    firstRender.unmount();
+
+    // Case 2: Server cancel/restore owns rollback (suppressLocalRollback: true) — same for Stop button and Esc.
+    editorState.adopted.length = 0;
+    let resolveSecond!: (accepted: boolean) => void;
+    const onSendSecond = vi.fn<ChatInputOnSend>(
+      (_content, _ids, commitInput) =>
+        new Promise<boolean>((resolve) => {
+          resolveSecond = (accepted) => {
+            commitInput({ suppressLocalRollback: true });
+            resolve(accepted);
+          };
+        }),
+    );
+    renderInput({
+      onSend: onSendSecond,
+      onStop,
+      canStopSubmitting: false,
+      optimisticClear: true,
+    });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Server owned stop" } });
+    fireEvent.click(lastButton());
+    await waitFor(() => expect(onSendSecond).toHaveBeenCalledTimes(1));
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBeUndefined();
+
+    await act(async () => {
+      resolveSecond(false);
+    });
+    expect(useChatStore.getState().inputDrafts["session-1"]).toBeUndefined();
+    expect(editorState.adopted).toEqual([]);
+  });
+
   it("leaves sends untouched without an annotation slot", async () => {
     const onSend = vi.fn<ChatInputOnSend>(() => true);
     renderInput({ onSend });

@@ -243,11 +243,11 @@ export function ProjectWorkbenchChat({
       data-testid="project-workbench-chat"
       className="flex h-full min-h-0 min-w-0 flex-col bg-page-canvas @container"
     >
-      {/* 48px Header — aligned pixel-for-pixel with PageHeader & IssueDetail peek */}
+      {/* 48px Header — aligned with PageHeader */}
       <header
         ref={headerRef}
         className={cn(
-          "flex h-12 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 @min-[425px]:px-3 @min-[568px]:gap-2 @min-[568px]:px-4",
+          "flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 @min-[425px]:px-3 @min-[568px]:gap-2 @min-[568px]:px-4",
           titleBar.className,
         )}
         style={titleBar.style}

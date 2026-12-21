@@ -78,6 +78,7 @@ import {
   trimTrailingPendingFenceOpener,
   type FenceInfo,
 } from "./streaming-fence";
+import { splitMarkdownBlocks } from "./streaming-blocks";
 import { remarkRepairCjkStrongTrailingWhitespace } from "./cjk-emphasis";
 import {
   CodeBlockShell,
@@ -452,7 +453,13 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return <code {...props}>{children}</code>;
   }
 
-  return <StaticCodeBody language={language} body={codeChildrenToText(children)} />;
+  return (
+    <StaticCodeBody
+      language={language}
+      body={codeChildrenToText(children)}
+      cacheHighlight={!(phase === "streaming" && !fence?.closed)}
+    />
+  );
 }
 
 /**
@@ -845,16 +852,15 @@ function PlainTextContent(props: RichContentProps) {
   );
 }
 
-function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
-  // Subscribed, not read once. The CDN config is fetched asynchronously after
-  // auth, so content that renders first would otherwise keep its legacy CDN
-  // links as plain anchors permanently — the preprocess step that turns them
-  // into file cards had already run against an empty domain and nothing would
-  // re-run it. Subscribing puts the value in the memo dependencies below, so a
-  // late config arrival reprocesses exactly once.
-  const cdnDomain = useConfigStore((s) => s.cdnDomain);
-
+const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
+  content,
+  cdnDomain,
+  phase,
+}: {
+  content: string;
+  cdnDomain: string;
+  phase: RichContentPhase;
+}) {
   const settled = phase === "settled";
   const { processed, fences, element } = useMemo(
     () =>
@@ -866,6 +872,61 @@ function MarkdownContent(props: RichContentProps) {
   const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
   const fenceGate = useMemo<FenceGateContextValue>(() => ({ fences, phase }), [fences, phase]);
 
+  return useMemo(
+    () => (
+      <FenceGateContext.Provider value={fenceGate}>
+        <RichTableSourceContext.Provider value={tableSource}>
+          {element}
+        </RichTableSourceContext.Provider>
+      </FenceGateContext.Provider>
+    ),
+    [element, fenceGate, tableSource],
+  );
+});
+
+function MarkdownContent(props: RichContentProps) {
+  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
+  // Subscribed, not read once. The CDN config is fetched asynchronously after
+  // auth, so content that renders first would otherwise keep its legacy CDN
+  // links as plain anchors permanently — the preprocess step that turns them
+  // into file cards had already run against an empty domain and nothing would
+  // re-run it. Subscribing puts the value in the memo dependencies below, so a
+  // late config arrival reprocesses exactly once.
+  const cdnDomain = useConfigStore((s) => s.cdnDomain);
+
+  // Latch whether this mounted instance ever streamed. While streaming we
+  // split into independent top-level blocks so completed prefix blocks stay
+  // frozen (O(1) per token instead of O(N^2)). When the same mounted instance
+  // transitions from streaming → settled, keep the block tree intact so
+  // prefix DOM nodes and active text selections never tear down on completion.
+  const hasStreamedRef = useRef(phase === "streaming");
+  if (phase === "streaming") hasStreamedRef.current = true;
+  const useBlockMode = hasStreamedRef.current;
+
+  const blocks = useMemo(
+    () => (useBlockMode ? splitMarkdownBlocks(content) : null),
+    [content, useBlockMode],
+  );
+
+  const settled = phase === "settled";
+  const singlePass = useMemo(
+    () =>
+      useBlockMode
+        ? null
+        : settled
+          ? cachedRenderMarkdown(content, cdnDomain)
+          : renderMarkdown(content, cdnDomain, true),
+    [content, cdnDomain, settled, useBlockMode],
+  );
+  const tableSource = useMemo(
+    () => (singlePass ? { source: content, rendered: singlePass.processed } : null),
+    [content, singlePass],
+  );
+  const fenceGate = useMemo<FenceGateContextValue | null>(
+    () => (singlePass ? { fences: singlePass.fences, phase } : null),
+    [singlePass, phase],
+  );
+
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
 
@@ -876,16 +937,29 @@ function MarkdownContent(props: RichContentProps) {
   // highlighted innerHTML even though the string is byte-identical, tearing
   // down every hljs <span> and collapsing any active text selection inside a
   // code block (MUL-3621). A stable element reference lets React bail out.
-  const markdown = useMemo(
-    () => (
+  const markdown = useMemo(() => {
+    if (blocks) {
+      return blocks.map((block, index) => {
+        const isTail = index === blocks.length - 1;
+        return (
+          <MemoizedMarkdownBlock
+            key={index}
+            content={block}
+            cdnDomain={cdnDomain}
+            phase={isTail ? phase : "settled"}
+          />
+        );
+      });
+    }
+    if (!singlePass || !fenceGate || !tableSource) return null;
+    return (
       <FenceGateContext.Provider value={fenceGate}>
         <RichTableSourceContext.Provider value={tableSource}>
-          {element}
+          {singlePass.element}
         </RichTableSourceContext.Provider>
       </FenceGateContext.Provider>
-    ),
-    [element, fenceGate, tableSource],
-  );
+    );
+  }, [blocks, cdnDomain, fenceGate, phase, singlePass, tableSource]);
 
   return (
     <AttachmentDownloadProvider attachments={attachments} loading={attachmentsLoading}>

@@ -65,6 +65,10 @@ vi.mock("./components/chat-message-list", () => ({
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
+const mockChatContextItems = vi.hoisted(() => vi.fn(() => []));
+vi.mock("./components/use-chat-context-items", () => ({
+  useChatContextItems: mockChatContextItems,
+}));
 vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
     activeSessionId,
@@ -275,6 +279,8 @@ vi.mock("./components/use-chat-controller", async () => {
         cancelChatTask: vi.fn(),
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
       };
@@ -325,6 +331,8 @@ vi.mock("./components/use-chat-controller", async () => {
         handleStop,
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
         uploadEnabled: true,
@@ -436,12 +444,14 @@ describe("ChatPage URL synchronization", () => {
     (pathname) => {
       const { replace, rerender } = renderPage("session=session-1");
       expect(storeRef.current.activeSessionId).toBe("session-1");
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", true);
       mockSetActiveSession.mockClear();
 
       // App Router can retain the outgoing page after the shared navigation
       // adapter has already published the destination URL.
       rerender({ pathname, search: "" });
 
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", false);
       expect(replace).not.toHaveBeenCalled();
       expect(mockSetActiveSession).not.toHaveBeenCalled();
     },

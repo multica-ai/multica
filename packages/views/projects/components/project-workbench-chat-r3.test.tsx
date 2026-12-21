@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   listChatWakeups: vi.fn(),
   listChatMessagesPage: vi.fn(),
   cancelTaskById: vi.fn(),
-  chatQueueProps: { last: null as Record<string, unknown> | null },
   messageListProps: { last: null as Record<string, unknown> | null },
   imageReplyAgent: { last: null as string | null },
   editorProps: {
@@ -139,12 +138,6 @@ vi.mock("../../chat/components/use-chat-annotations", () => ({
     popup: null,
     revealSourceRef: { current: null },
   }),
-}));
-vi.mock("../../chat/components/chat-queue", () => ({
-  ChatQueue: (props: Record<string, unknown>) => {
-    mocks.chatQueueProps.last = props;
-    return null;
-  },
 }));
 vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],
@@ -495,6 +488,12 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
   it("MUL-11728: surfaces revoked invoke permission up front with banner and blocks sends in Space", async () => {
     const qc = makeQueryClient();
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), {
+      task_id: "11111111-1111-4111-8111-111111111111",
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [],
+    });
     renderWorkbenchChat(qc, { ...PROJECT_BASE, lead_agent_id: "agent-revoked" });
 
     expect(
@@ -507,7 +506,9 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       mocks.editorProps.last?.onSubmit?.();
     });
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
-    expect(mocks.chatQueueProps.last?.sendNowDisabled).toBe(true);
+    expect(
+      (mocks.messageListProps.last?.queue as Record<string, unknown> | undefined)?.sendNowDisabled,
+    ).toBe(true);
   });
 
   it("MUL-11728: wires selection annotations, image lightbox reply, and system-turn queue filtering in Space", async () => {
@@ -542,7 +543,11 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     expect(await screen.findByTestId("mock-chat-messages")).toBeInTheDocument();
     expect(mocks.messageListProps.last?.annotations).toBeTruthy();
     expect(mocks.imageReplyAgent.last).toBe("Lead A");
-    expect((mocks.chatQueueProps.last?.tasks as Array<{ task_id: string }>).map((t) => t.task_id)).toEqual([
+    expect(
+      (
+        ((mocks.messageListProps.last?.queue as { tasks?: Array<{ task_id: string }> } | undefined)?.tasks) ?? []
+      ).map((t) => t.task_id),
+    ).toEqual([
       "task-human",
     ]);
   });

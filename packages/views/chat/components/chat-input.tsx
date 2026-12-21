@@ -15,6 +15,7 @@ import {
   ContextMenuTrigger,
 } from "@multica/ui/components/ui/context-menu";
 import { toast } from "sonner";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import {
   ContentEditor,
@@ -88,7 +89,17 @@ function isAttachmentReferenced(content: string, attachment: Attachment): boolea
 export interface ChatInputHandle {
   /** Include local edits still inside the editor debounce before starting a queue edit. */
   hasDraft: () => boolean;
+  /** Focus the composer editor directly. */
+  focus: () => void;
+  /** Focus the composer and insert typed or pasted text (used by type/paste-anywhere). */
+  focusAndInsertText: (text: string) => void;
+  /** Upload dropped or pasted files directly into the composer. */
+  uploadFiles: (files: File[]) => void;
+  /** True when `node` lives inside the composer card DOM subtree. */
+  containsNode: (node: Node) => boolean;
 }
+
+const STOP_CLICK_GUARD_MS = 500;
 
 interface ChatInputProps {
   ref?: Ref<ChatInputHandle>;
@@ -97,7 +108,11 @@ interface ChatInputProps {
   onSend: (
     content: string,
     attachmentIds: string[] | undefined,
-    commitInput: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
+    commitInput: (options?: {
+      extraDraftKeys?: string[];
+      clearEditor?: boolean;
+      suppressLocalRollback?: boolean;
+    }) => void,
     draftAttachments: Attachment[],
     options?: ChatSendOptions,
   ) => void | boolean | Promise<void | boolean>;
@@ -211,6 +226,18 @@ interface ChatInputProps {
   hidden?: boolean;
   /** Saved quotes from this session's replies, sent ahead of the typed text. */
   annotations?: Pick<ChatAnnotations, "draftKey" | "composer" | "editAnnotation">;
+  /**
+   * Clear the editor at 0ms when submitting (before the server acks) so the
+   * user can keep typing without draft concatenation, with non-clobbering
+   * rollback if the send fails. Enabled by ChatConversationBody.
+   */
+  optimisticClear?: boolean;
+  /** Prior user prompts in this session (oldest → newest) for ArrowUp/ArrowDown recall. */
+  promptHistory?: readonly string[];
+  /** Scroll the message list directly on composer PageUp/PageDown when the editor cannot scroll further. */
+  onPageScroll?: (direction: "up" | "down") => boolean;
+  /** Vertically centered new-chat presentation (adds balanced breathing room and prevents flex shrink). */
+  centered?: boolean;
 }
 
 const PAGE_CONTEXT_SHORTCUT = {
@@ -256,6 +283,10 @@ export function ChatInput({
   editorKeyOverride,
   hidden = false,
   annotations: annotationSlot,
+  optimisticClear = false,
+  promptHistory,
+  onPageScroll,
+  centered = false,
 }: ChatInputProps) {
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
@@ -558,12 +589,49 @@ export function ChatInput({
       editorRef.current?.hasActiveUploads?.()
     );
   }, [annotationDraftKey, commitDraft, draftKey]);
+  const stopGuardUntilRef = useRef(0);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const historySavedDraftRef = useRef("");
+  useEffect(() => {
+    setHistoryIndex(null);
+    historySavedDraftRef.current = "";
+  }, [draftKey]);
+
+  const handleStopWithGuard = useCallback(() => {
+    stopGuardUntilRef.current = Date.now() + STOP_CLICK_GUARD_MS;
+    onStop?.();
+  }, [onStop]);
+
   useImperativeHandle(ref, () => ({
     // A focus change can commit DOM text before the editor processes its
     // mutation. Only the preflight may veto on this non-reactive signal.
     hasDraft: () => hasDraft() ||
       !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
-  }), [hasDraft]);
+    focus: () => {
+      editorRef.current?.focus("end");
+    },
+    focusAndInsertText: (text: string) => {
+      editorRef.current?.focus("end");
+      if (!text) return;
+      const inserted = editorRef.current?.insertText(text);
+      if (inserted) {
+        setIsEmpty(false);
+        return;
+      }
+      // Fallback if the editor had not finished mounting yet.
+      const current = useChatStore.getState().inputDrafts[editorDraftKeyRef.current] ?? "";
+      const next = `${current}${text}`;
+      commitDraft(editorDraftKeyRef.current, next);
+      editorRef.current?.adoptContent(next);
+      setIsEmpty(!next.trim());
+    },
+    uploadFiles: (files: File[]) => {
+      for (const file of files) {
+        editorRef.current?.uploadFile(file);
+      }
+    },
+    containsNode: (node: Node) => Boolean(composerRef.current?.contains(node)),
+  }), [commitDraft, hasDraft]);
 
   useEffect(() => {
     if (!restoreDraftRequest) {
@@ -669,9 +737,13 @@ export function ChatInput({
       editorScrubbedRef.current = false;
       // Same tick as `normalize`, so this is exactly what `content` quotes.
       const annotationKeyAtSend = annotationDraftKey;
-      const sentAnnotationIds = annotationKeyAtSend
-        ? useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).map((a) => a.id)
+      const sentAnnotationsSnapshot = annotationKeyAtSend
+        ? [...useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend)]
         : [];
+      const sentAnnotationIds = sentAnnotationsSnapshot.map((a) => a.id);
+      if (Date.now() < stopGuardUntilRef.current) {
+        return false;
+      }
       // These states disable the SubmitButton, but Mod+Enter bypasses it — so a
       // read-only or busy composer must still refuse the keyboard path.
       if (disabled || noAgent || (isRunning && !allowSubmitWhileRunning)) {
@@ -717,11 +789,32 @@ export function ChatInput({
       const pendingFlush = editorRef.current?.flushPendingUpdate?.();
       if (pendingFlush != null) commitDraft(editorDraftKeyRef.current, pendingFlush);
       const draftValueAtSend = useChatStore.getState().inputDrafts[keyAtSend];
+      const draftUploadsSnapshot = [
+        ...(useChatStore.getState().inputDraftAttachments[keyAtSend] ?? EMPTY_UPLOADS),
+      ];
       // Context is for the message it went with; the next one starts without.
       const pageKeyAtSend = attachedPage ? attachedPageKey : null;
       let committed = false;
-      const commitInput = (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => {
-        if (committed) return;
+      let optimisticallyCleared = false;
+      let localRollbackSuppressed = false;
+      const commitInput = (options?: {
+        extraDraftKeys?: string[];
+        clearEditor?: boolean;
+        suppressLocalRollback?: boolean;
+      }) => {
+        if (options?.suppressLocalRollback) {
+          localRollbackSuppressed = true;
+        }
+        if (committed) {
+          // Even when already cleared optimistically at 0ms, still clear any
+          // extraDraftKeys the server session resolution produced.
+          if (getCurrentWsId() === workspaceIdAtSend) {
+            for (const key of options?.extraDraftKeys ?? []) {
+              if (key !== keyAtSend) clearInputDraft(key);
+            }
+          }
+          return;
+        }
         committed = true;
         // The success fallback below also calls commitInput. Draft keys can
         // match across workspaces even when the drafts have different owners.
@@ -748,6 +841,8 @@ export function ChatInput({
           // showing a DIFFERENT draft the user may be typing into.
           editorScrubbedRef.current = true;
           setIsEmpty(true);
+          setHistoryIndex(null);
+          historySavedDraftRef.current = "";
         }
         // The sent draft's data is cleared only when untouched — the message
         // is on its way, but a draft replaced since the snapshot is NEWER work
@@ -790,14 +885,120 @@ export function ChatInput({
       const skill = hasActiveSkillRef(content);
       const queue = (isRunning && (canSteerWhileRunning !== true || skill)) ||
         (forcedMode ? forcedMode === "after_run" : queueByDefault);
-      const accepted = await onSend(...sendArgs, {
-        queue: !!queue,
-        preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
-      });
+
+      // 0ms optimistic clear on real chat surfaces: clear composer before HTTP
+      // RTT so typing a follow-up immediately never concatenates with the sent
+      // message. If the send fails or is stopped before reaching the server,
+      // roll back the complete snapshot (text + uploads + annotations + page
+      // context) non-destructively without overwriting any newer draft.
+      const handleRejectedSend = () => {
+        if (
+          !optimisticallyCleared ||
+          localRollbackSuppressed ||
+          getCurrentWsId() !== workspaceIdAtSend
+        ) {
+          return;
+        }
+        const sameDraftSlot = editorDraftKeyRef.current === keyAtSend;
+        const pendingLive = editorRef.current?.flushPendingUpdate?.();
+        if (pendingLive != null) commitDraft(editorDraftKeyRef.current, pendingLive);
+        const liveStore = useChatStore.getState();
+        const hasLiveText = Boolean(
+          liveStore.inputDrafts[keyAtSend]?.trim() ||
+            editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
+        );
+        const hasLiveUploads = Boolean(
+          liveStore.inputDraftAttachments[keyAtSend]?.length ||
+            editorRef.current?.hasActiveUploads?.(),
+        );
+        const hasLiveAnnotations = Boolean(
+          annotationKeyAtSend &&
+            useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).length > 0,
+        );
+        const composerStillEmpty =
+          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations;
+        if (composerStillEmpty) {
+          // When annotations were attached, `content` has already been composed
+          // with markdown blockquotes — restore the raw editor draft plus the
+          // structured ReplyAnnotations separately so retrying does not drop or
+          // duplicate quotes.
+          const restoredText =
+            sentAnnotationsSnapshot.length > 0
+              ? (draftValueAtSend ?? "")
+              : (draftValueAtSend ?? content);
+          if (restoredText) {
+            setInputDraft(keyAtSend, restoredText);
+            editorRef.current?.adoptContent(restoredText);
+          }
+          setIsEmpty(!restoredText.trim());
+          if (draftUploadsSnapshot.length > 0) {
+            setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
+          }
+          if (annotationKeyAtSend && sentAnnotationsSnapshot.length > 0) {
+            const commentDraftStore = useCommentDraftStore.getState();
+            for (const annotation of sentAnnotationsSnapshot) {
+              commentDraftStore.addAnnotation(annotationKeyAtSend, annotation);
+            }
+          }
+          if (pageKeyAtSend) {
+            setAttachedPageKey((current) => current ?? pageKeyAtSend);
+          }
+          editorRef.current?.focus("end");
+        } else {
+          toast.error(t(($) => $.input.send_failed_copy_hint), {
+            action: {
+              label: t(($) => $.message_list.copy_action),
+              onClick: () => {
+                void copyText(sent);
+              },
+            },
+          });
+        }
+      };
+
+      if (optimisticClear) {
+        commitInput({ clearEditor: true });
+        optimisticallyCleared = true;
+        requestAnimationFrame(() => {
+          editorRef.current?.focus();
+        });
+      }
+
+      const sendPromise = Promise.resolve(
+        onSend(...sendArgs, {
+          queue: !!queue,
+          preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+        }),
+      );
+
+      // For rapid-fire follow-up Steer/Queue bursts while a run is already
+      // active, release useComposerSubmit immediately after 0ms optimistic
+      // clear so the user can type and fire the next follow-up without being
+      // locked behind the previous HTTP RTT. Ordering on the wire is enforced
+      // by useChatConversationCore's per-session FIFO send chain.
+      if (optimisticClear && isRunning && allowSubmitWhileRunning) {
+        void sendPromise.then(
+          (accepted) => {
+            if (accepted === false) handleRejectedSend();
+            else if (!committed) commitInput();
+          },
+          () => {
+            handleRejectedSend();
+          },
+        );
+        return true;
+      }
+
+      const accepted = await sendPromise;
       // Owner rejected the send (or threw, which useComposerSubmit also treats
       // as a rejection): the draft was never committed, so it stays put for
-      // retry. Only a commit — here or by the owner — clears it.
-      if (accepted === false) return false;
+      // retry. If we already cleared optimistically and this was NOT an
+      // explicit user Stop (which restores via the authoritative cancel/durable
+      // restore pipeline), roll back without ever overwriting newer text.
+      if (accepted === false) {
+        handleRejectedSend();
+        return false;
+      }
       if (!committed) commitInput();
       return true;
     },
@@ -937,10 +1138,15 @@ export function ChatInput({
     : null;
   const submitAlternate = useCallback(() => {
     if (!canChooseRunMode) return;
-    submitModeOverrideRef.current = primaryQueues ? "steer" : "after_run";
-    void submit().finally(() => {
+    const mode: RunningAgentReply = primaryQueues ? "steer" : "after_run";
+    submitModeOverrideRef.current = mode;
+    void submit();
+    // onSubmit consumes submitModeOverrideRef synchronously before any await;
+    // clear it right here in case submit() returned early (empty/blocked) so
+    // an unused override can never leak into a later normal submit.
+    if (submitModeOverrideRef.current === mode) {
       submitModeOverrideRef.current = null;
-    });
+    }
   }, [canChooseRunMode, primaryQueues, submit]);
   // The send button's context menu (right-click, Ctrl+click, touch long-press,
   // or the Menu key / Shift+F10 on the focused button) sends this one message
@@ -976,11 +1182,9 @@ export function ChatInput({
         // user resizes or expands the window. The wrapper must be a flex
         // column for the card below to shrink into that cap instead of
         // spilling out of it.
-        "flex max-h-[50%] min-h-0 flex-col pb-3 pt-0",
+        "flex max-h-[50%] min-h-0 flex-col pt-0",
+        centered ? "shrink-0 pb-6" : "pb-3",
         CHAT_GUTTER,
-        // Static elevation, NOT queue-conditional: ChatQueue tucks its bottom
-        // edge under this surface (z-0 + negative margin on its side), and the
-        // composer simply always paints on top. Its own chrome never varies.
         "relative z-10",
         // Outer wrapper carries the disabled cursor. Inner card sets
         // pointer-events-none, which suppresses hover (and therefore
@@ -1000,7 +1204,7 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-lg border border-surface-border bg-surface transition-[border-color,box-shadow] focus-within:border-brand focus-within:ring-2 focus-within:ring-ring/20",
+          "relative flex min-h-16 max-h-96 flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead
@@ -1013,13 +1217,97 @@ export function ChatInput({
         ref={voice.rootRef}
         onFocusCapture={voice.onFocusCapture}
         onKeyDown={(event) => {
+          if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+          const inEditor =
+            event.target instanceof Node && Boolean(editorAreaRef.current?.contains(event.target));
+
+          // PageUp / PageDown inside composer scrolls the conversation feed
+          // directly when the editor itself has no vertical room left.
+          if (
+            inEditor &&
+            (event.key === "PageUp" || event.key === "PageDown") &&
+            !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
+            onPageScroll
+          ) {
+            const area = editorAreaRef.current;
+            const direction = event.key === "PageUp" ? "up" : "down";
+            const canEditorScroll =
+              area &&
+              area.scrollHeight > area.clientHeight + 2 &&
+              (direction === "up"
+                ? area.scrollTop > 1
+                : area.scrollTop + area.clientHeight < area.scrollHeight - 1);
+            if (!canEditorScroll && onPageScroll(direction)) {
+              event.preventDefault();
+              return;
+            }
+          }
+
+          // ArrowUp / ArrowDown prompt history recall when composer is empty
+          // or actively cycling history (without interfering with multi-line
+          // editing or @ / $ pickers, which preventDefault before bubbling).
+          if (
+            inEditor &&
+            (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+            !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
+            promptHistory &&
+            promptHistory.length > 0 &&
+            editorDraftKeyRef.current === draftKey
+          ) {
+            const currentMd = editorRef.current?.getMarkdown() ?? inputDraft;
+            if (event.key === "ArrowUp") {
+              if (historyIndex === null) {
+                if (currentMd.trim().length === 0) {
+                  event.preventDefault();
+                  historySavedDraftRef.current = currentMd;
+                  const nextIdx = promptHistory.length - 1;
+                  const text = promptHistory[nextIdx]!;
+                  setHistoryIndex(nextIdx);
+                  commitDraft(draftKey, text);
+                  editorRef.current?.adoptContent(text);
+                  setIsEmpty(!text.trim());
+                  editorRef.current?.focus("end");
+                  return;
+                }
+              } else if (historyIndex > 0) {
+                event.preventDefault();
+                const nextIdx = historyIndex - 1;
+                const text = promptHistory[nextIdx]!;
+                setHistoryIndex(nextIdx);
+                commitDraft(draftKey, text);
+                editorRef.current?.adoptContent(text);
+                setIsEmpty(!text.trim());
+                editorRef.current?.focus("end");
+                return;
+              }
+            } else if (event.key === "ArrowDown" && historyIndex !== null) {
+              event.preventDefault();
+              if (historyIndex < promptHistory.length - 1) {
+                const nextIdx = historyIndex + 1;
+                const text = promptHistory[nextIdx]!;
+                setHistoryIndex(nextIdx);
+                commitDraft(draftKey, text);
+                editorRef.current?.adoptContent(text);
+                setIsEmpty(!text.trim());
+                editorRef.current?.focus("end");
+              } else {
+                const restored = historySavedDraftRef.current;
+                setHistoryIndex(null);
+                commitDraft(draftKey, restored);
+                editorRef.current?.adoptContent(restored);
+                setIsEmpty(!restored.trim());
+                editorRef.current?.focus("end");
+              }
+              return;
+            }
+          }
+
           // Tab is the editor's when it wants it (list indent, the @ and $
           // pickers): those handle the key first and prevent its default.
           // Only an unclaimed Tab typed in the editor toggles the page.
           if (
             event.key !== "Tab" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
-            event.defaultPrevented || event.nativeEvent.isComposing || !pageContext ||
-            !(event.target instanceof Node) || !editorAreaRef.current?.contains(event.target)
+            !pageContext || !inEditor
           ) return;
           event.preventDefault();
           togglePageContext();
@@ -1094,7 +1382,16 @@ export function ChatInput({
             value={inputDraft}
             placeholder={placeholder}
             onUpdate={(md) => {
+              // Explicit user typing immediately lifts the post-stop click guard.
+              stopGuardUntilRef.current = 0;
               setIsEmpty(!md.trim());
+              if (
+                historyIndex !== null &&
+                promptHistory &&
+                md !== promptHistory[historyIndex]
+              ) {
+                setHistoryIndex(null);
+              }
               // The LOADED key, not the selected one: while an upload pins the
               // document this fires for the source draft's body — including the
               // upload's own completion dispatch.
@@ -1220,7 +1517,7 @@ export function ChatInput({
                       (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)) ||
                     Boolean(canStopSubmitting && onStop)
                   }
-                  onStop={onStop}
+                  onStop={onStop ? handleStopWithGuard : undefined}
                   // While blocked, the placeholder copy is exactly the reason.
                   disabledReason={gate.uploading
                     ? tEditor(($) => $.upload.in_progress)

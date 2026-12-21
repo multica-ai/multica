@@ -2920,6 +2920,7 @@ SELECT
     task.id,
     task.agent_id,
     task.status,
+    task.priority,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
@@ -2959,6 +2960,7 @@ type ListPendingChatTasksForSessionRow struct {
 	ID               pgtype.UUID        `json:"id"`
 	AgentID          pgtype.UUID        `json:"agent_id"`
 	Status           string             `json:"status"`
+	Priority         int32              `json:"priority"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	WaitReason       pgtype.Text        `json:"wait_reason"`
 	AutopilotRunID   pgtype.UUID        `json:"autopilot_run_id"`
@@ -2990,6 +2992,7 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 			&i.ID,
 			&i.AgentID,
 			&i.Status,
+			&i.Priority,
 			&i.CreatedAt,
 			&i.WaitReason,
 			&i.AutopilotRunID,
@@ -4565,6 +4568,66 @@ func (q *Queries) UpdateChatSessionTitleIfCurrent(ctx context.Context, arg Updat
 		&i.IsProjectMain,
 	)
 	return i, err
+}
+
+const updateQueuedChatMessageContent = `-- name: UpdateQueuedChatMessageContent :one
+UPDATE chat_message
+SET content = $1
+WHERE id = $2
+  AND chat_session_id = $3
+  AND role = 'user'
+  AND message_kind = 'message'
+RETURNING id, content, created_at
+`
+
+type UpdateQueuedChatMessageContentParams struct {
+	Content       string      `json:"content"`
+	ID            pgtype.UUID `json:"id"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+type UpdateQueuedChatMessageContentRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	Content   string             `json:"content"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Edits the user prompt of a still-queued follow-up in place without
+// cancelling the task or touching the caller's active composer draft.
+func (q *Queries) UpdateQueuedChatMessageContent(ctx context.Context, arg UpdateQueuedChatMessageContentParams) (UpdateQueuedChatMessageContentRow, error) {
+	row := q.db.QueryRow(ctx, updateQueuedChatMessageContent, arg.Content, arg.ID, arg.ChatSessionID)
+	var i UpdateQueuedChatMessageContentRow
+	err := row.Scan(&i.ID, &i.Content, &i.CreatedAt)
+	return i, err
+}
+
+const updateQueuedChatTaskOrder = `-- name: UpdateQueuedChatTaskOrder :exec
+UPDATE agent_task_queue
+SET priority = $1,
+    created_at = $2
+WHERE id = $3
+  AND chat_session_id = $4
+  AND status = 'queued'
+`
+
+type UpdateQueuedChatTaskOrderParams struct {
+	Priority      int32              `json:"priority"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	ChatSessionID pgtype.UUID        `json:"chat_session_id"`
+}
+
+// Reorders queued follow-ups without creating priority tiers above existing
+// tasks or disturbing the session's positional head. Callers hold
+// GetAgentForClaimUpdate so ClaimNextTask cannot interleave mid-permutation.
+func (q *Queries) UpdateQueuedChatTaskOrder(ctx context.Context, arg UpdateQueuedChatTaskOrderParams) error {
+	_, err := q.db.Exec(ctx, updateQueuedChatTaskOrder,
+		arg.Priority,
+		arg.CreatedAt,
+		arg.ID,
+		arg.ChatSessionID,
+	)
+	return err
 }
 
 const upsertChatSessionAgentState = `-- name: UpsertChatSessionAgentState :exec
