@@ -30,6 +30,7 @@ import {
   ChevronDown,
   ChevronLeft,
   FileQuestion,
+  ListTree,
   Loader2,
   Lock,
   Milestone,
@@ -164,6 +165,7 @@ import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { DeliverablesSection } from "./deliverables/deliverables-section";
 import { IssueAppsSection } from "./issue-apps-section";
 import { DeliverablesOverview } from "./deliverables/deliverables-overview";
+import { IssueTreeDialog } from "./issue-tree-dialog";
 import {
   DESCRIPTION_BLOCK_ID,
   useDeliverableDetails,
@@ -1462,6 +1464,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sidebarOpen = isMobile ? mobileSidebarOpen : previewing ? !dock.collapsed : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
+  const [treeOpen, setTreeOpen] = useState(false);
+  useEffect(() => setTreeOpen(false), [id]);
   // An empty section the reader picked from the add row, shown until its form closes.
   const [sidebarReveal, setSidebarReveal] = useState<IssueSidebarAddable | null>(null);
   useEffect(() => setSidebarReveal(null), [id]);
@@ -4177,7 +4181,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     parent: parentIssue && (
         <div>
           <IssueSidebarSectionHeader title={t(($) => $.detail.section_parent_issue)} open={parentIssueOpen} onOpenChange={setParentIssueOpen}
-            actions={<IconButton size="icon-xs" label={t(($) => $.actions.remove_parent_issue)} onClick={() => actions.removeParent()}><Unlink /></IconButton>} />
+            actions={
+              <>
+                <IconButton size="icon-xs" label={t(($) => $.detail.task_tree_view)} onClick={() => setTreeOpen(true)}>
+                  <ListTree className="size-3.5" />
+                </IconButton>
+                <IconButton size="icon-xs" label={t(($) => $.actions.remove_parent_issue)} onClick={() => actions.removeParent()}>
+                  <Unlink />
+                </IconButton>
+              </>
+            } />
           <IssueSidebarCollapsible open={parentIssueOpen}><div className="px-2">
             <div className="flex items-center gap-0.5 rounded-md px-2 hover:bg-accent/50 transition-colors group">
               <AppLink
@@ -5103,17 +5116,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   <button
                     type="button"
                     onClick={() => setSubIssuesCollapsed((v) => !v)}
-                    className="flex items-center gap-1.5 text-body font-medium text-foreground hover:text-foreground/80 transition-colors"
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-body font-medium text-foreground hover:text-foreground/80 transition-colors motion-reduce:transition-none"
                   >
                     <ChevronDown
                       className={cn(
-                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                        "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                         subIssuesCollapsed && "-rotate-90",
                       )}
                     />
                     <span>{t(($) => $.detail.sub_issues_label)}</span>
                   </button>
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
+                  <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
                     <ProgressRing done={doneChildCount} total={childIssues.length} size={11} animated={childCountKnown} />
                     <span className="text-micro text-muted-foreground tabular-nums font-medium">
                       {doneChildCount}/{childIssues.length}
@@ -5139,7 +5152,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
-                  <div className="ml-auto flex items-center gap-0.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors motion-reduce:transition-none"
+                            onClick={() => setTreeOpen(true)}
+                            aria-label={t(($) => $.detail.task_tree_view)}
+                          >
+                            <ListTree className="h-3.5 w-3.5" />
+                          </button>
+                        }
+                      />
+                      <TooltipContent side="bottom">{t(($) => $.detail.task_tree_view)}</TooltipContent>
+                    </Tooltip>
                     <SubIssueDisplayPopover workspaceProperties={activeWorkspaceProperties} />
                     {!guest && <Tooltip>
                       <TooltipTrigger
@@ -5659,6 +5687,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           commentById={commentById}
           onLocate={locateOrigin}
           onCopyLink={copyDeliverableLink}
+        />
+        <IssueTreeDialog
+          wsId={wsId}
+          issueId={id}
+          rootIdentifierHint={parentIssue?.identifier ?? issue.identifier}
+          open={treeOpen}
+          onOpenChange={setTreeOpen}
         />
       </PreviewSequenceProvider>
     </ImageReplyContext>

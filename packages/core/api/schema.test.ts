@@ -1193,6 +1193,45 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("getIssueTree", () => {
+    it("parses valid tree payload with lenient optional node defaults", async () => {
+      stubFetchJson({
+        root_id: "root-1",
+        current_id: "cur-1",
+        nodes: [
+          {
+            id: "root-1",
+            workspace_id: "ws-1",
+            number: 1,
+            identifier: "TES-1",
+            title: "Root",
+            status: "in_progress",
+            future_field: "ignored",
+          },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.getIssueTree("cur-1");
+      expect(res).toMatchObject({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+      });
+      expect(res.nodes[0]).toMatchObject({
+        id: "root-1",
+        identifier: "TES-1",
+        parent_issue_id: null,
+        priority: "none",
+      });
+    });
+
+    it("throws on malformed tree response missing root_id or current_id", async () => {
+      stubFetchJson({ nodes: [] });
+      const client = new ApiClient("https://api.example.test");
+      await expect(client.getIssueTree("cur-1")).rejects.toThrow("malformed");
+    });
+  });
+
   describe("listIssueDuplicates", () => {
     it("falls back to an empty relation when the body is null", async () => {
       stubFetchJson(null);

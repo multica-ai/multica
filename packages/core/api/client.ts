@@ -48,6 +48,7 @@ import type {
   BatchIssuePropertyOps,
   BatchUpdateIssuesResponse,
   IssueDuplicates,
+  IssueTreeResponse,
   ListIssuesResponse,
   SearchIssuesResponse,
   SearchProjectsResponse,
@@ -375,6 +376,7 @@ import {
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
+  IssueTreeResponseSchema,
   IssueDuplicatesResponseSchema,
   ChildIssueProgressResponseSchema,
   CommentsListSchema,
@@ -2307,6 +2309,28 @@ export class ApiClient {
     return parseWithFallback(raw, ChildIssuesResponseSchema, { issues: [] }, {
       endpoint: "GET /api/issues/:id/children",
     });
+  }
+
+  async getIssueTree(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<IssueTreeResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(id)}/tree`,
+      options?.signal ? { signal: options.signal } : undefined,
+    );
+    const tree = parseWithFallback<IssueTreeResponse | null>(
+      raw,
+      IssueTreeResponseSchema,
+      null,
+      {
+        endpoint: "GET /api/issues/:id/tree",
+      },
+    );
+    if (!tree) {
+      throw new Error("GET /api/issues/:id/tree returned a malformed response");
+    }
+    return tree;
   }
 
   /** Batched variant — returns children for multiple parents in one request.

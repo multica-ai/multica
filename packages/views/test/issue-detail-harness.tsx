@@ -344,6 +344,7 @@ export interface IssueDetailMockApi {
   rerunIssue: Mock;
   listTaskMessages: Mock;
   listChildIssues: Mock;
+  getIssueTree: Mock;
   getChildIssueProgress: Mock;
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
@@ -387,6 +388,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   rerunIssue: vi.fn(),
   listTaskMessages: vi.fn().mockResolvedValue([]),
   listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
+  getIssueTree: vi.fn().mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false }),
   getChildIssueProgress: vi.fn().mockResolvedValue({ progress: [] }),
   getAgentTaskSnapshot: vi.fn().mockResolvedValue([]),
   // The sub-issues header chip reads this narrowed to the parent issue.
@@ -909,6 +911,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.listIssueReactions.mockResolvedValue([]);
   mockApiObj.listIssueSubscribers.mockResolvedValue([]);
   mockApiObj.listChildIssues.mockResolvedValue({ issues: [] });
+  mockApiObj.getIssueTree.mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false });
   mockApiObj.getChildIssueProgress.mockResolvedValue({ progress: [] });
   mockApiObj.listIssueSystemWakeups.mockResolvedValue([]);
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);

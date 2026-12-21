@@ -149,6 +149,8 @@ Larger work can be split into sub-issues: the parent issue keeps the overall goa
 
 An issue's direct children are listed under **Sub-issues** below its description, with progress counting all children. Open a child from there.
 
+When an issue has a parent issue or sub-issues, the **Parent issue** sidebar section header and the **Sub-issues** list header below the description provide a **View issue tree** button to inspect the full ancestor-to-leaf hierarchy, highlight the current issue, collapse branches, and jump to any issue.
+
 Creating a sub-issue from a parent prefills its project and, when set, its assignee. **Copy parent fields** in the create dialog lets you choose priority, labels, dates, or individual custom properties to copy. Only the selected values replace your form values, once; later parent changes do not sync. The child keeps its own description and status.
 
 Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: assigned sub-issues in auto-start statuses (such as `todo`) start automatically once earlier stages finish, while sub-issues left in a parked status or unassigned (in a status with no workflow handoff) hold and wake the parent's assignee to review and promote or assign them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
