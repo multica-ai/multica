@@ -154,6 +154,520 @@ describe("useIssueStatusBranches", () => {
     queryClient.clear();
   });
 
+  it("relocates a live-patched status change atomically without vanishing or blinking across staggered refetches", async () => {
+    const todoIssue = { ...makeIssue("issue-1"), status: "todo" as IssueStatus, position: 1 };
+    const existingInProgress = {
+      ...makeIssue("issue-2"),
+      status: "in_progress" as IssueStatus,
+      position: 2,
+    };
+
+    let serverTodoRows = [{ issue: todoIssue, direct_child_count: 0 }];
+    let serverInProgressRows = [{ issue: existingInProgress, direct_child_count: 0 }];
+    let resolveInProgressRefetch: (() => void) | null = null;
+    let holdInProgressRefetch = false;
+
+    const listIssueTableRows = vi.fn(async (request: IssueTableRowsRequest) => {
+      if (request.group_key === "status:in_progress" && holdInProgressRefetch) {
+        await new Promise<void>((resolve) => {
+          resolveInProgressRefetch = resolve;
+        });
+      }
+      const rows =
+        request.group_key === "status:todo"
+          ? serverTodoRows
+          : request.group_key === "status:in_progress"
+            ? serverInProgressRows
+            : [];
+      return {
+        query_fingerprint: "test",
+        group_key: request.group_key,
+        parent_id: null,
+        total: rows.length,
+        rows,
+        branch_total: rows.length,
+        next_cursor: null,
+      };
+    });
+    setApiInstance({
+      listIssueTableRows,
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+    } as unknown as ApiClient);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+
+    const initialFacets = {
+      query_fingerprint: "test",
+      total: 2,
+      facets: [
+        {
+          kind: "status" as const,
+          values: [
+            { key: "todo", count: 1 },
+            { key: "in_progress", count: 1 },
+          ],
+        },
+      ],
+    };
+
+    const { result, rerender } = renderHook(
+      ({ facets, facetsUpdatedAt }: { facets: typeof initialFacets; facetsUpdatedAt: number }) =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query,
+          statuses: ["todo", "in_progress"],
+          facets,
+          facetsUpdatedAt,
+          facetsPending: false,
+          facetsFetching: false,
+          relocateLiveStatusPatches: true,
+          enabled: true,
+        }),
+      {
+        initialProps: { facets: initialFacets, facetsUpdatedAt: 100 },
+        wrapper: wrapper(queryClient),
+      },
+    );
+
+    await waitFor(() => expect(result.current.issues).toHaveLength(2));
+    expect(result.current.pagination.todo.total).toBe(1);
+    expect(result.current.pagination.in_progress.total).toBe(1);
+
+    // Simulate WS `issue:updated` / optimistic `applyIssueChange` patching `todo`
+    // branch cache in place before coalesced refetch runs.
+    const movedIssue = { ...todoIssue, status: "in_progress" as IssueStatus };
+    const todoEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:todo"));
+    expect(todoEntry).toBeDefined();
+
+    act(() => {
+      queryClient.setQueryData(todoEntry!.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:todo",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: movedIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    // Immediately relocated into `in_progress` with atomic counts (0 and 2).
+    await waitFor(() => {
+      expect(result.current.pagination.todo.total).toBe(0);
+      expect(result.current.pagination.todo.loaded).toBe(0);
+      expect(result.current.pagination.in_progress.total).toBe(2);
+      expect(result.current.pagination.in_progress.loaded).toBe(2);
+      expect(
+        result.current.issues
+          .filter((i) => i.status === "in_progress")
+          .map((i) => i.id),
+      ).toEqual(["issue-1", "issue-2"]);
+    });
+
+    // Now simulate staggered refetch: `status:todo` returns empty BEFORE
+    // `status:in_progress` finishes refetching. The relocated issue must NOT
+    // blink out of `in_progress`.
+    serverTodoRows = [];
+    serverInProgressRows = [
+      { issue: movedIssue, direct_child_count: 0 },
+      { issue: existingInProgress, direct_child_count: 0 },
+    ];
+    holdInProgressRefetch = true;
+    await act(async () => {
+      void queryClient.invalidateQueries({ queryKey: todoEntry!.queryKey });
+    });
+    await waitFor(() => expect(listIssueTableRows).toHaveBeenCalledTimes(3));
+    expect(result.current.pagination.in_progress.loaded).toBe(2);
+    expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+
+    // Now facets and `status:in_progress` settle cleanly without duplicates.
+    const inProgressEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:in_progress"));
+    act(() => {
+      void queryClient.invalidateQueries({ queryKey: inProgressEntry!.queryKey });
+      rerender({
+        facets: {
+          query_fingerprint: "test",
+          total: 2,
+          facets: [
+            {
+              kind: "status" as const,
+              values: [{ key: "in_progress", count: 2 }],
+            },
+          ],
+        },
+        facetsUpdatedAt: 200,
+      });
+    });
+    await act(async () => {
+      resolveInProgressRefetch?.();
+    });
+    await waitFor(() => {
+      expect(result.current.pagination.todo.total).toBe(0);
+      expect(result.current.pagination.in_progress.total).toBe(2);
+      expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+    });
+
+    queryClient.clear();
+  });
+
+  it("evicts a relocated bridge entry on rollback and respects status filters and collapsed destinations", async () => {
+    const todoIssue = { ...makeIssue("issue-1"), status: "todo" as IssueStatus, position: 1 };
+    setApiInstance({
+      listIssueTableRows: async (request: IssueTableRowsRequest) => ({
+        query_fingerprint: "test",
+        group_key: request.group_key,
+        parent_id: null,
+        total: request.group_key === "status:todo" ? 1 : 0,
+        rows:
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : [],
+        branch_total: request.group_key === "status:todo" ? 1 : 0,
+        next_cursor: null,
+      }),
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+    } as unknown as ApiClient);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+
+    const initialFacets = {
+      query_fingerprint: "test",
+      total: 1,
+      facets: [
+        {
+          kind: "status" as const,
+          values: [
+            { key: "todo", count: 1 },
+            { key: "done", count: 2 },
+          ],
+        },
+      ],
+    };
+
+    // `done` is collapsed (absent from `statuses`), so moving `todo -> done`
+    // must still decrement `todo.total` and increment `done.total` without
+    // mounting rows in collapsed `done`.
+    const { result } = renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query,
+          statuses: ["todo"],
+          facets: initialFacets,
+          facetsUpdatedAt: 100,
+          facetsPending: false,
+          facetsFetching: false,
+          relocateLiveStatusPatches: true,
+          enabled: true,
+        }),
+      { wrapper: wrapper(queryClient) },
+    );
+
+    await waitFor(() => expect(result.current.issues).toHaveLength(1));
+    const todoEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:todo"))!;
+
+    act(() => {
+      queryClient.setQueryData(todoEntry.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:todo",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: { ...todoIssue, status: "done" }, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.issues).toHaveLength(0);
+      expect(result.current.pagination.todo.total).toBe(0);
+      expect(result.current.pagination.done.total).toBe(3);
+    });
+
+    // Rollback restores the original status -> bridge evicts cleanly.
+    act(() => {
+      queryClient.setQueryData(todoEntry.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:todo",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: todoIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1"]);
+      expect(result.current.pagination.todo.total).toBe(1);
+      expect(result.current.pagination.done.total).toBe(2);
+    });
+
+    queryClient.clear();
+  });
+
+  it("keeps relocated rows across concurrent destination setQueryData patches and preserves count deltas when both branches refetch before facets", async () => {
+    const todoIssue = { ...makeIssue("issue-1"), status: "todo" as IssueStatus, position: 1 };
+    const inProgressIssue = {
+      ...makeIssue("issue-2"),
+      status: "in_progress" as IssueStatus,
+      title: "Original title",
+      position: 2,
+    };
+
+    let serverTodoRows = [{ issue: todoIssue, direct_child_count: 0 }];
+    let serverInProgressRows = [{ issue: inProgressIssue, direct_child_count: 0 }];
+
+    const listIssueTableRows = vi.fn(async (request: IssueTableRowsRequest) => {
+      const rows =
+        request.group_key === "status:todo"
+          ? serverTodoRows
+          : request.group_key === "status:in_progress"
+            ? serverInProgressRows
+            : [];
+      return {
+        query_fingerprint: "test",
+        group_key: request.group_key,
+        parent_id: null,
+        total: rows.length,
+        rows,
+        branch_total: rows.length,
+        next_cursor: null,
+      };
+    });
+    setApiInstance({
+      listIssueTableRows,
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+    } as unknown as ApiClient);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+
+    const initialFacets = {
+      query_fingerprint: "test",
+      total: 2,
+      facets: [
+        {
+          kind: "status" as const,
+          values: [
+            { key: "todo", count: 1 },
+            { key: "in_progress", count: 1 },
+          ],
+        },
+      ],
+    };
+
+    const { result, rerender } = renderHook(
+      ({ facets, facetsUpdatedAt }: { facets: typeof initialFacets; facetsUpdatedAt: number }) =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query,
+          statuses: ["todo", "in_progress"],
+          facets,
+          facetsUpdatedAt,
+          facetsPending: false,
+          facetsFetching: false,
+          relocateLiveStatusPatches: true,
+          enabled: true,
+        }),
+      {
+        initialProps: { facets: initialFacets, facetsUpdatedAt: 100 },
+        wrapper: wrapper(queryClient),
+      },
+    );
+
+    await waitFor(() => expect(result.current.issues).toHaveLength(2));
+
+    const todoEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:todo"))!;
+    const inProgressEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:in_progress"))!;
+
+    // 1. Live patch moves issue-1 from todo -> in_progress.
+    const movedIssue = { ...todoIssue, status: "in_progress" as IssueStatus };
+    act(() => {
+      queryClient.setQueryData(todoEntry.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:todo",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: movedIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.pagination.todo.total).toBe(0);
+      expect(result.current.pagination.in_progress.total).toBe(2);
+      expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+    });
+
+    // 2. Concurrent edit to ANOTHER issue's title in `in_progress` before
+    //    server refetch: `setQueryData` bumps `dataUpdatedAt` with `manual: true`,
+    //    which must NOT evict the relocated issue.
+    const renamedInProgress = { ...inProgressIssue, title: "Renamed concurrently" };
+    act(() => {
+      queryClient.setQueryData(inProgressEntry.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:in_progress",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: renamedInProgress, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.issues.find((i) => i.id === "issue-2")?.title).toBe(
+        "Renamed concurrently",
+      );
+    });
+    expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+    expect(result.current.pagination.todo.total).toBe(0);
+    expect(result.current.pagination.in_progress.total).toBe(2);
+
+    // 3. Both branch row queries refetch from the server BEFORE facets return:
+    //    row placement settles natively (0/2) while count deltas MUST stay
+    //    active (0/2, never reverting to pre-patch 1/1).
+    serverTodoRows = [];
+    serverInProgressRows = [
+      { issue: movedIssue, direct_child_count: 0 },
+      { issue: renamedInProgress, direct_child_count: 0 },
+    ];
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: todoEntry.queryKey });
+      await queryClient.refetchQueries({ queryKey: inProgressEntry.queryKey });
+    });
+
+    expect(result.current.pagination.todo.loaded).toBe(0);
+    expect(result.current.pagination.in_progress.loaded).toBe(2);
+    expect(result.current.pagination.todo.total).toBe(0);
+    expect(result.current.pagination.in_progress.total).toBe(2);
+    expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+
+    // 4. Facets finally settle -> bridge evicts cleanly with no double-count.
+    rerender({
+      facets: {
+        query_fingerprint: "test",
+        total: 2,
+        facets: [
+          {
+            kind: "status" as const,
+            values: [{ key: "in_progress", count: 2 }],
+          },
+        ],
+      },
+      facetsUpdatedAt: 200,
+    });
+
+    expect(result.current.pagination.todo.total).toBe(0);
+    expect(result.current.pagination.in_progress.total).toBe(2);
+    expect(result.current.issues.map((i) => i.id)).toEqual(["issue-1", "issue-2"]);
+
+    queryClient.clear();
+  });
+
+  it("does not relocate or adjust facet counts when relocateLiveStatusPatches is false (Board mode)", async () => {
+    const todoIssue = { ...makeIssue("issue-1"), status: "todo" as IssueStatus, position: 1 };
+    const inProgressIssue = {
+      ...makeIssue("issue-2"),
+      status: "in_progress" as IssueStatus,
+      position: 2,
+    };
+    setApiInstance({
+      listIssueTableRows: async (request: IssueTableRowsRequest) => ({
+        query_fingerprint: "test",
+        group_key: request.group_key,
+        parent_id: null,
+        total: 1,
+        rows:
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : request.group_key === "status:in_progress"
+              ? [{ issue: inProgressIssue, direct_child_count: 0 }]
+              : [],
+        branch_total: 1,
+        next_cursor: null,
+      }),
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+    } as unknown as ApiClient);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+
+    const { result } = renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query,
+          statuses: ["todo", "in_progress"],
+          facets: {
+            query_fingerprint: "test",
+            total: 2,
+            facets: [
+              {
+                kind: "status" as const,
+                values: [
+                  { key: "todo", count: 1 },
+                  { key: "in_progress", count: 1 },
+                ],
+              },
+            ],
+          },
+          facetsUpdatedAt: 100,
+          facetsPending: false,
+          facetsFetching: false,
+          enabled: true,
+        }),
+      { wrapper: wrapper(queryClient) },
+    );
+
+    await waitFor(() => expect(result.current.issues).toHaveLength(2));
+    const todoEntry = queryClient
+      .getQueryCache()
+      .findAll()
+      .find((q) => JSON.stringify(q.queryKey).includes("status:todo"))!;
+
+    act(() => {
+      queryClient.setQueryData(todoEntry.queryKey, {
+        query_fingerprint: "test",
+        group_key: "status:todo",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: { ...todoIssue, status: "in_progress" }, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await waitFor(() => expect(result.current.issues.map((i) => i.id)).toEqual(["issue-2"]));
+    expect(result.current.pagination.todo.total).toBe(1);
+    expect(result.current.pagination.in_progress.total).toBe(1);
+
+    queryClient.clear();
+  });
+
   // MUL-11745: expanding a collapsed group (or unhiding a status column) adds
   // a cold status branch after initial settle. Surface-level `isLoading` must
   // stay false so the list/board stays mounted while that single branch loads.

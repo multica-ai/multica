@@ -513,3 +513,317 @@ describe("ListView custom statuses", () => {
     expect(screen.getByText("Waiting on the reporter")).toBeInTheDocument();
   });
 });
+
+describe("ListView live motion transitions", () => {
+  function installMockWaapi() {
+    const calls: Array<{
+      slot: string | null;
+      text: string;
+      rowCountAtStart: number;
+      keyframes: Keyframe[];
+      finish: () => void;
+    }> = [];
+    const origAnimate = HTMLElement.prototype.animate;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const slot = this.getAttribute("data-slot");
+      let height = 36;
+      if (slot === "animated-status-group") {
+        const rows = this.querySelectorAll('[data-slot="issue-list-row"]').length;
+        height = 40 + (rows > 0 ? rows * 36 : 64);
+      } else if (slot === "animated-list-row") {
+        height = this.querySelector('[data-slot="issue-list-row"]') ? 36 : 64;
+      }
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 300,
+        bottom: height,
+        width: 300,
+        height,
+        toJSON: () => {},
+      } as DOMRect;
+    };
+
+    HTMLElement.prototype.animate = function (keyframes) {
+      const kf = Array.isArray(keyframes) ? (keyframes as Keyframe[]) : [];
+      const anim: Partial<Animation> = {
+        startTime: 0,
+        onfinish: null,
+        cancel: vi.fn(),
+      };
+      calls.push({
+        slot: this.getAttribute("data-slot"),
+        text: this.textContent ?? "",
+        rowCountAtStart: this.querySelectorAll('[data-slot="issue-list-row"]').length,
+        keyframes: kf,
+        finish: () => {
+          (anim.onfinish as ((ev?: unknown) => void) | null)?.();
+        },
+      });
+      return anim as Animation;
+    };
+
+    return {
+      calls,
+      restore: () => {
+        HTMLElement.prototype.animate = origAnimate;
+        HTMLElement.prototype.getBoundingClientRect = origRect;
+      },
+    };
+  }
+
+  function renderTrackedListView(props: {
+    issues: Issue[];
+    visibleStatuses: IssueStatus[];
+    statusPagination: IssueStatusPagination;
+    compact?: boolean;
+    querySignature?: string;
+    isRefreshing?: boolean;
+  }) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    queryClient.setQueryData(issueStatusKeys.list("ws-1"), { statuses: [] });
+    const ui = (p: typeof props) => (
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider resources={TEST_RESOURCES} locale="en">
+          <IssueContextMenuProvider>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <ListView
+                issues={p.issues}
+                visibleStatuses={p.visibleStatuses}
+                statusPagination={p.statusPagination}
+                compact={p.compact}
+                querySignature={p.querySignature}
+                isRefreshing={p.isRefreshing}
+                onMoveIssue={vi.fn()}
+              />
+            </ScrollRestorationProvider>
+          </IssueContextMenuProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+    const view = render(ui(props));
+    return {
+      ...view,
+      update: (next: typeof props) => view.rerender(ui(next)),
+    };
+  }
+
+  beforeEach(() => {
+    mockViewState.sortBy = "position";
+    mockViewState.sortDirection = "asc";
+    mockViewState.listCollapsedStatuses = [];
+    mockViewState.cardProperties = { priority: true };
+  });
+
+  it("mounts a compact 0->1 group with its first row immediately and measures actual row height instead of an empty placeholder", () => {
+    const waapi = installMockWaapi();
+    try {
+      const onlyIssue = ISSUES[0]!;
+      const view = renderTrackedListView({
+        compact: true,
+        visibleStatuses: ["todo", "in_progress"],
+        issues: [onlyIssue],
+        statusPagination: {
+          todo: { ...emptyPage, total: 1, loaded: 1 },
+          in_progress: { ...emptyPage, total: 0, loaded: 0 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      expect(screen.getByText("First todo issue")).toBeInTheDocument();
+      expect(screen.queryByText(enIssues.list.empty_status)).not.toBeInTheDocument();
+
+      const movedIssue = { ...onlyIssue, status: "in_progress" as IssueStatus };
+      view.update({
+        compact: true,
+        visibleStatuses: ["todo", "in_progress"],
+        issues: [movedIssue],
+        statusPagination: {
+          todo: { ...emptyPage, total: 0, loaded: 0 },
+          in_progress: { ...emptyPage, total: 1, loaded: 1 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      // Compact 0->1 group must never flash "No issues in this status" on mount.
+      expect(screen.queryByText(enIssues.list.empty_status)).not.toBeInTheDocument();
+
+      const groupEnter = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-status-group" &&
+          c.keyframes[0]?.height === "0px",
+      );
+      expect(groupEnter).toBeDefined();
+      expect(groupEnter!.rowCountAtStart).toBe(1);
+      // 40px header + 36px first row = 76px (not 40px + 64px empty placeholder).
+      expect(groupEnter!.keyframes[1]?.height).toBe("76px");
+
+      const groupExit = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-status-group" &&
+          c.keyframes[1]?.height === "0px",
+      );
+      expect(groupExit).toBeDefined();
+      expect(groupExit!.rowCountAtStart).toBe(1);
+    } finally {
+      waapi.restore();
+    }
+  });
+
+  it("preserves the last leaving row's exit transition alongside empty-state entry in non-compact lists", () => {
+    const waapi = installMockWaapi();
+    try {
+      const onlyIssue = ISSUES[0]!;
+      const view = renderTrackedListView({
+        compact: false,
+        visibleStatuses: ["todo", "in_progress"],
+        issues: [onlyIssue],
+        statusPagination: {
+          todo: { ...emptyPage, total: 1, loaded: 1 },
+          in_progress: { ...emptyPage, total: 0, loaded: 0 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      waapi.calls.length = 0;
+
+      const movedIssue = { ...onlyIssue, status: "in_progress" as IssueStatus };
+      view.update({
+        compact: false,
+        visibleStatuses: ["todo", "in_progress"],
+        issues: [movedIssue],
+        statusPagination: {
+          todo: { ...emptyPage, total: 0, loaded: 0 },
+          in_progress: { ...emptyPage, total: 1, loaded: 1 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      // The last row leaving `todo` remains mounted as an exiting animated row
+      // (with its exit WAAPI tween running) instead of snapping out immediately.
+      const rowExit = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-list-row" &&
+          c.rowCountAtStart === 1 &&
+          c.keyframes[0]?.height === "36px" &&
+          c.keyframes[1]?.height === "0px",
+      );
+      expect(rowExit).toBeDefined();
+
+      // And the empty-state placeholder inside `todo` animates in smoothly.
+      const emptyEnter = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-list-row" &&
+          c.rowCountAtStart === 0 &&
+          c.keyframes[0]?.height === "0px" &&
+          c.keyframes[1]?.height === "64px",
+      );
+      expect(emptyEnter).toBeDefined();
+
+      // Meanwhile `in_progress` collapses its empty placeholder and expands the new row.
+      const emptyExit = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-list-row" &&
+          c.rowCountAtStart === 0 &&
+          c.keyframes[0]?.height === "64px" &&
+          c.keyframes[1]?.height === "0px",
+      );
+      expect(emptyExit).toBeDefined();
+
+      const rowEnter = waapi.calls.find(
+        (c) =>
+          c.slot === "animated-list-row" &&
+          c.rowCountAtStart === 1 &&
+          c.keyframes[0]?.height === "0px" &&
+          c.keyframes[1]?.height === "36px",
+      );
+      expect(rowEnter).toBeDefined();
+
+      // Completing exits cleanly removes the exiting wrappers.
+      act(() => {
+        for (const call of waapi.calls) call.finish();
+      });
+      expect(
+        view.container.querySelectorAll('[data-exiting="true"]'),
+      ).toHaveLength(0);
+    } finally {
+      waapi.restore();
+    }
+  });
+
+  it("stays completely silent when switching to a cached filter result with no loading state", () => {
+    const waapi = installMockWaapi();
+    try {
+      const issueA = ISSUES[0]!;
+      const issueB = ISSUES[1]!;
+      const issueC = {
+        ...ISSUES[0]!,
+        id: "issue-3",
+        identifier: "MUL-3",
+        title: "Live arrival under filter B",
+        position: 3,
+      } as Issue;
+
+      const view = renderTrackedListView({
+        compact: false,
+        querySignature: "filter-a",
+        isRefreshing: false,
+        visibleStatuses: ["todo"],
+        issues: [issueA],
+        statusPagination: {
+          todo: { ...emptyPage, total: 1, loaded: 1 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      waapi.calls.length = 0;
+
+      // Switch querySignature AND issues simultaneously (cached result B, no loading).
+      view.update({
+        compact: false,
+        querySignature: "filter-b",
+        isRefreshing: false,
+        visibleStatuses: ["todo"],
+        issues: [issueB],
+        statusPagination: {
+          todo: { ...emptyPage, total: 1, loaded: 1 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      expect(screen.getByText("Second todo issue")).toBeInTheDocument();
+      expect(
+        view.container.querySelectorAll('[data-slot="issue-row-arrival-highlight"]'),
+      ).toHaveLength(0);
+      expect(
+        waapi.calls.filter((c) => c.slot === "animated-list-row"),
+      ).toHaveLength(0);
+
+      // A real live insert after settling on filter B still animates and highlights.
+      view.update({
+        compact: false,
+        querySignature: "filter-b",
+        isRefreshing: false,
+        visibleStatuses: ["todo"],
+        issues: [issueB, issueC],
+        statusPagination: {
+          todo: { ...emptyPage, total: 2, loaded: 2 },
+        } as unknown as IssueStatusPagination,
+      });
+
+      expect(
+        view.container.querySelectorAll('[data-slot="issue-row-arrival-highlight"]'),
+      ).toHaveLength(1);
+      expect(
+        waapi.calls.some(
+          (c) =>
+            c.slot === "animated-list-row" &&
+            c.keyframes[0]?.height === "0px" &&
+            c.keyframes[1]?.height === "36px",
+        ),
+      ).toBe(true);
+    } finally {
+      waapi.restore();
+    }
+  });
+});

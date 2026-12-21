@@ -13,7 +13,7 @@ import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import {
   workspaceWaitingSummariesOptions,
   workspaceWakeupSummariesOptions,
@@ -324,6 +324,10 @@ function IssueSurfaceContent({
     () => ({ controller, issues, canCreate }),
     [controller, issues, canCreate],
   );
+  const listQuerySignature = useMemo(
+    () => hashKey([controller.tableQuerySpec]),
+    [controller.tableQuerySpec],
+  );
   const openCreateIssue = useCallback(
     (defaults?: IssueCreateDefaults) => {
       controller.openCreateIssue(defaults);
@@ -420,6 +424,8 @@ function IssueSurfaceContent({
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
                 compact={compact}
+                querySignature={listQuerySignature}
+                isRefreshing={controller.isRefreshing}
                 onMoveIssue={controller.moveIssue}
                 onCreateIssue={canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination!}
