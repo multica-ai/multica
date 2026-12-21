@@ -667,7 +667,7 @@
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."
     },
-    "description": "Escolha quais campos cada caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
+    "description": "Escolha quais campos a caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
     "fields": {
       "status": "Status",
       "priority": "Prioridade",

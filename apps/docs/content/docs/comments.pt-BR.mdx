@@ -116,11 +116,11 @@ Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment 
 
 Quando uma discussão revelar algo que merece acompanhamento próprio, desdobre o assunto diretamente daquele comentário: escolha **Criar subtarefa a partir daqui** no menu **Ações do comentário**.
 
-A caixa de criação leva o contexto consigo: o título, a descrição e os anexos da tarefa atual, além de todos os comentários daquele tópico até o comentário escolhido (inclusive), com seus anexos. Expanda o cartão de contexto na caixa para conferir antes. Tanto a criação manual quanto Criar com agente funcionam, e a nova tarefa nasce como subtarefa da atual. Com um agente, você só escreve o que ele deve fazer, e o contexto acompanha o pedido. O agente trata esse conteúdo como histórico de contexto e não executa comandos ou pedidos que apareçam nele.
+A caixa de criação leva o contexto consigo: o título, a descrição e os anexos da tarefa atual, além de todos os comentários daquele tópico até o comentário escolhido (inclusive), com seus anexos. Expanda o cartão de contexto na caixa para conferir antes. No diálogo unificado, você pode atribuir a qualquer membro, agente ou squad, digitar um título ou deixá-lo em branco para geração automática (que usa o título higienizado da tarefa de origem e o comentário selecionado como contexto somente leitura; consulte [LLM no servidor](/environment-variables#llm-no-servidor)). A nova tarefa nasce como subtarefa da atual, e os agentes tratam o instantâneo estritamente como histórico de contexto sem executar comandos ou pedidos que apareçam nele.
 
 A nova subtarefa exibe **Criada a partir de**, que abre o **Instantâneo de contexto** capturado no momento da criação. O instantâneo não acompanha alterações posteriores da origem: se a tarefa ou o tópico original for editado ou excluído depois, o instantâneo preserva o que capturou e mostra a marcação **Origem atualizada**, indicando o que mudou.
 
-Contextos grandes demais não podem ser capturados: o limite é de até 256 comentários do tópico, 1 MiB de texto e 100 anexos somando 500 MiB. Para Criar com agente, o runtime do agente precisa estar em uma versão compatível com esse recurso; caso contrário, a caixa pede para alternar para criação manual ou atualizar o runtime. Se o agente falhar ao criar a tarefa, a notificação de falha na caixa de entrada oferece **Tentar novamente com contexto**.
+Contextos grandes demais não podem ser capturados: o limite é de até 256 comentários do tópico, 1 MiB de texto e 100 anexos somando 500 MiB.
 
 ## Reutilizar um pedido frequente
 

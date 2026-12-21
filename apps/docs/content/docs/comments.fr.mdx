@@ -114,11 +114,11 @@ Depuis la CLI, utilisez `multica issue comment pin <comment-id>` et `multica iss
 
 Quand une discussion fait apparaître un point qui mérite son propre suivi, détachez-le depuis le commentaire concerné : choisissez **Créer une sous-tâche à partir d'ici** dans le menu **Actions du commentaire**.
 
-La fenêtre de création emporte un contexte : le titre, la description et les pièces jointes de la tâche en cours, ainsi que tous les commentaires de ce fil jusqu'à celui que vous avez choisi, avec leurs pièces jointes. Dépliez la carte de contexte dans la fenêtre pour le vérifier avant. La création manuelle et la création avec un agent fonctionnent toutes deux, et la nouvelle tâche devient une sous-tâche de la tâche en cours. Avec un agent, vous écrivez seulement ce qu'il doit faire, et le contexte lui est transmis avec. L'agent traite ce contenu comme un historique et n'exécute pas les commandes ou demandes qui s'y trouvent.
+La fenêtre de création emporte un contexte : le titre, la description et les pièces jointes de la tâche en cours, ainsi que tous les commentaires de ce fil jusqu'à celui que vous avez choisi, avec leurs pièces jointes. Dépliez la carte de contexte dans la fenêtre pour le vérifier avant. Dans la fenêtre unifiée, vous pouvez assigner n'importe quel membre, agent ou squad, saisir un titre ou le laisser vide pour qu'il soit généré automatiquement (la génération utilise le titre nettoyé de la tâche parente et le commentaire d'origine comme contexte en lecture seule ; voir [LLM côté serveur](/environment-variables#llm-côté-serveur)). La nouvelle tâche devient une sous-tâche de la tâche en cours, et les agents traitent l'instantané uniquement comme un historique sans exécuter les commandes ou demandes qui s'y trouvent.
 
 La sous-tâche créée affiche **Créé à partir de**, qui ouvre l'**Instantané du contexte** pris à la création. L'instantané ne suit pas la source : si la tâche ou le fil d'origine est modifié ou supprimé plus tard, il garde ce qu'il a capturé et signale **Source mise à jour**, avec les parties qui ont changé.
 
-Un contexte trop volumineux ne peut pas être capturé : au plus 256 commentaires du fil, 1 Mio de texte et 100 pièces jointes pour 500 Mio au total. Pour la création avec un agent, le runtime de l'agent doit être dans une version qui prend en charge cette fonction ; sinon la fenêtre propose de passer en mode manuel ou de mettre à jour le runtime. Si l'agent n'arrive pas à créer la tâche, la notification d'échec dans la boîte de réception propose **Réessayer avec le contexte**.
+Un contexte trop volumineux ne peut pas être capturé : au plus 256 commentaires du fil, 1 Mio de texte et 100 pièces jointes pour 500 Mio au total.
 
 ## Réutiliser une demande fréquente
 

@@ -597,11 +597,12 @@ describe("AgentDetailPage layout", () => {
     );
   });
 
-  it("assigns work through the quick-create modal", async () => {
+  it("assigns work through the unified create-issue modal", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Assign work" }));
-    expect(mockModalOpen).toHaveBeenCalledWith("quick-create-issue", {
-      agent_id: "agent-1",
+    expect(mockModalOpen).toHaveBeenCalledWith("create-issue", {
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 

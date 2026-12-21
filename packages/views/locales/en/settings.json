@@ -667,7 +667,7 @@
       "peek": "Side preview",
       "hint": "Shift+Click opens the other one."
     },
-    "description": "Choose which fields each create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
+    "description": "Choose which fields the create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
     "fields": {
       "status": "Status",
       "priority": "Priority",

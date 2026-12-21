@@ -195,6 +195,17 @@
     "lead_agent_offline_hint": "Offline. You can leave a message."
   },
   "create_issue": {
+    "sr_dialog": "New issue",
+    "dialog_breadcrumb": "New issue",
+    "title_placeholder_auto": "Title (auto-generated if empty)",
+    "title_placeholder_auto_fallback": "Title (derived from description if empty)",
+    "source_context_description_placeholder": "Describe what to do with this context...",
+    "content_required": "Enter a title or description to create",
+    "assign_to": "Assign to",
+    "frequent_assignees_aria": "Frequently assigned",
+    "all_assignees_tooltip": "All members, agents, and squads",
+    "clear_assignee_aria": "Clear assignee",
+    "pick_assignee": "Assign to...",
     "sr_manual": "New Issue",
     "sr_agent": "Create issue with agent",
     "manual_breadcrumb": "Create manually",

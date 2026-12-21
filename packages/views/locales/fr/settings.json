@@ -667,7 +667,7 @@
       "peek": "L'aperçu latéral",
       "hint": "Maj+clic ouvre l'autre."
     },
-    "description": "Choisissez les champs que chaque fenêtre de création garde dans sa barre d'outils. Les champs masqués restent accessibles depuis le menu ⋯ et réapparaissent tant qu'ils contiennent une valeur.",
+    "description": "Choisissez les champs que la fenêtre de création garde dans sa barre d'outils. Les champs masqués restent accessibles depuis le menu ⋯ et réapparaissent tant qu'ils contiennent une valeur.",
     "fields": {
       "status": "Statut",
       "priority": "Priorité",

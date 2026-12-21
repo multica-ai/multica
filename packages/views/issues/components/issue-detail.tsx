@@ -1898,10 +1898,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } : undefined, [canAnnotateDescription, t, descriptionAnnotations.addSelection]);
   const openCommentSubIssue = useCallback((commentId: string, prompt?: string) => {
     if (!issue) return;
-    openModal("quick-create-issue", {
+    openModal("create-issue", {
       ...subIssueCreateDefaults(issue),
       anchor_comment_id: commentId,
-      ...(prompt ? { prompt } : {}),
+      ...(prompt ? { initial_description: prompt } : {}),
     });
   }, [issue, openModal]);
 

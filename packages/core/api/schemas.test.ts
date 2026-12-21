@@ -1601,6 +1601,30 @@ describe("AppConfigSchema issue_create_properties_supported drift", () => {
   });
 });
 
+describe("AppConfigSchema issue_auto_title flags drift", () => {
+  it("defaults both flags to false when omitted", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.issue_auto_title_supported).toBe(false);
+    expect(parsed.issue_auto_title_llm_enabled).toBe(false);
+  });
+
+  it("coerces malformed values to false and preserves booleans", () => {
+    const bad = AppConfigSchema.parse({
+      issue_auto_title_supported: "yes",
+      issue_auto_title_llm_enabled: 1,
+    });
+    expect(bad.issue_auto_title_supported).toBe(false);
+    expect(bad.issue_auto_title_llm_enabled).toBe(false);
+
+    const good = AppConfigSchema.parse({
+      issue_auto_title_supported: true,
+      issue_auto_title_llm_enabled: true,
+    });
+    expect(good.issue_auto_title_supported).toBe(true);
+    expect(good.issue_auto_title_llm_enabled).toBe(true);
+  });
+});
+
 describe("AppConfigSchema cdn_signed drift", () => {
   it("defaults cdn_signed to false when the server omits it (pre-MUL-3254 servers)", () => {
     const parsed = AppConfigSchema.parse({ cdn_domain: "cdn.example.com" });
