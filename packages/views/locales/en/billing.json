@@ -427,7 +427,6 @@
     "admin_body": "Attachment storage is full ({{used}} / {{limit}}). Existing attachments aren't affected.",
     "admin_body_no_figures": "Attachment storage is full. Existing attachments aren't affected.",
     "business_seats": "Each paid seat adds {{storage}}. Seats nobody uses aren't renewed, so that extra storage ends at renewal.",
-    "pro_seats": "You can also add seats instead: each paid seat adds {{storage}}, and seats nobody uses aren't renewed.",
     "member_body": "Attachment storage is full. Ask an admin for more storage.",
     "dismiss": "Dismiss"
   },

@@ -35,15 +35,14 @@ export function storageLimitRefusal(error: unknown, filename: string): StorageLi
 }
 
 type UpgradeAction =
-  | { kind: "upgrade_pro" | "manage" | "view_plans"; href: string }
-  // Pro's per-seat storage, when the caller could add seats instead.
-  | { kind: "upgrade_business"; href: string; bytesPerSeat: number | null }
+  | { kind: "upgrade_pro" | "upgrade_business" | "manage" | "view_plans"; href: string }
   | { kind: "add_seats"; href: string; bytesPerSeat: number };
 
 /**
  * What an admin can do about a full workspace (MUL-9489). Storage grows with
- * seats, so a Business workspace adds seats in billing; Pro upgrades, and is
- * also told what a seat adds; Free upgrades. Members, and anyone outside a
+ * seats, so a Business workspace adds seats in billing; Pro upgrades to
+ * Business (MUL-11338: a seat is a person, so a Pro workspace is not told to
+ * buy seats for storage); Free upgrades. Members, and anyone outside a
  * workspace, get no action: they ask an admin.
  */
 function storageLimitAction(
@@ -57,11 +56,7 @@ function storageLimitAction(
     case "free":
       return { kind: "upgrade_pro", href: `${billing}&upgrade=pro` };
     case "pro":
-      return {
-        kind: "upgrade_business",
-        href: `${billing}&upgrade=business`,
-        bytesPerSeat: purchasableBytesPerSeat(summary),
-      };
+      return { kind: "upgrade_business", href: `${billing}&upgrade=business` };
     case "business": {
       // Trial workspaces also report Business; they have no purchased seats.
       const bytesPerSeat = purchasableBytesPerSeat(summary);
@@ -116,10 +111,6 @@ function useStorageLimitCopy() {
       }
       if (action?.kind === "add_seats") {
         body += " " + t(($) => $.storage_limit.business_seats, {
-          storage: formatStorageBytes(action.bytesPerSeat, locale),
-        });
-      } else if (action?.kind === "upgrade_business" && action.bytesPerSeat !== null) {
-        body += " " + t(($) => $.storage_limit.pro_seats, {
           storage: formatStorageBytes(action.bytesPerSeat, locale),
         });
       }
