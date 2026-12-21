@@ -54,18 +54,46 @@ export interface OpenQuestionDockState {
   animateEnter: boolean;
 }
 
+function readBottomInset(container: HTMLElement | null, occludingEl: HTMLElement | null): number {
+  if (!container || !occludingEl) return 0;
+  const cr = container.getBoundingClientRect();
+  const or = occludingEl.getBoundingClientRect();
+  if (cr.height === 0 || or.height === 0) return 0;
+  const visibleOverlay = Math.min(cr.bottom, or.bottom) - Math.max(cr.top, or.top);
+  if (visibleOverlay <= 0) return 0;
+  // Clamp so an unexpectedly tall overlay cannot invert the observed root box.
+  const inset = Math.ceil(cr.bottom - Math.max(cr.top, or.top));
+  return Math.max(0, Math.min(inset, Math.max(0, Math.floor(cr.height - 1))));
+}
+
+function isCardOverlapVisible(overlapHeight: number, cardHeight: number): boolean {
+  if (cardHeight <= 0) return overlapHeight > 0;
+  return overlapHeight >= Math.min(cardHeight * 0.15, 48);
+}
+
+function directionFromBounds(
+  cardTop: number,
+  cardBottom: number,
+  viewTop: number,
+  viewBottom: number,
+): OpenQuestionDirection {
+  if (cardBottom <= viewTop + 1) return "above";
+  if (cardTop >= viewBottom - 1) return "below";
+  return (cardTop + cardBottom) / 2 < (viewTop + viewBottom) / 2 ? "above" : "below";
+}
+
 function measureNodeInContainer(
   node: HTMLElement,
   container: HTMLElement,
+  bottomInset = 0,
 ): { visible: boolean; direction: OpenQuestionDirection } | null {
   const nr = node.getBoundingClientRect();
   const cr = container.getBoundingClientRect();
   if (nr.height === 0 || cr.height === 0) return null;
-  const overlap = Math.min(nr.bottom, cr.bottom) - Math.max(nr.top, cr.top);
-  const minOverlap = Math.min(nr.height * 0.05, 16);
-  const visible = overlap >= minOverlap;
-  const direction: OpenQuestionDirection =
-    nr.bottom <= cr.top + 1 ? "above" : nr.top >= cr.bottom - 1 ? "below" : "above";
+  const visibleBottom = Math.max(cr.top, cr.bottom - bottomInset);
+  const overlap = Math.min(nr.bottom, visibleBottom) - Math.max(nr.top, cr.top);
+  const visible = isCardOverlapVisible(overlap, nr.height);
+  const direction = directionFromBounds(nr.top, nr.bottom, cr.top, visibleBottom);
   return { visible, direction };
 }
 
@@ -79,6 +107,7 @@ export function useOffscreenOpenQuestion({
   issueId,
   openQuestions,
   scrollContainerEl,
+  occludingBottomEl = null,
   targetRowIndex,
   visibleRange,
   timelineItemCount,
@@ -87,6 +116,8 @@ export function useOffscreenOpenQuestion({
   issueId: string;
   openQuestions: readonly TimelineEntry[];
   scrollContainerEl: HTMLElement | null;
+  /** Sticky bottom overlay (e.g. pinned composer) that occludes the lower edge of the scroll viewport. */
+  occludingBottomEl?: HTMLElement | null;
   /** Index of the oldest open question's thread row in the virtualized list, or -1 if hidden/filtered. */
   targetRowIndex: number;
   /** Current Virtuoso visible row range, or null before the timeline has rendered. */
@@ -107,15 +138,34 @@ export function useOffscreenOpenQuestion({
 
   const scrollElRef = useRef(scrollContainerEl);
   scrollElRef.current = scrollContainerEl;
+  const occludingBottomElRef = useRef(occludingBottomEl);
+  occludingBottomElRef.current = occludingBottomEl;
 
   const mountedNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const nodeToIdRef = useRef<Map<HTMLElement, string>>(new Map());
   const visibleIdsRef = useRef<Set<string>>(new Set());
   const observerRef = useRef<IntersectionObserver | null>(null);
 
+  const [bottomInset, setBottomInset] = useState(0);
   const [hasVisibleCard, setHasVisibleCard] = useState(false);
   const [domDirection, setDomDirection] = useState<OpenQuestionDirection | null>(null);
   const [userInteracted, setUserInteracted] = useState(false);
+
+  // Track the live height of any sticky bottom overlay (e.g. sticky composer)
+  // so both initial synchronous checks and IntersectionObserver treat cards
+  // hidden behind it as offscreen.
+  useEffect(() => {
+    const syncInset = () => {
+      const next = readBottomInset(scrollContainerEl, occludingBottomEl);
+      setBottomInset((prev) => (prev === next ? prev : next));
+    };
+    syncInset();
+    if (!scrollContainerEl || !occludingBottomEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncInset);
+    ro.observe(occludingBottomEl);
+    ro.observe(scrollContainerEl);
+    return () => ro.disconnect();
+  }, [scrollContainerEl, occludingBottomEl]);
 
   const recomputeFromRefs = useCallback(() => {
     const activeOpen = openIdsRef.current;
@@ -132,7 +182,8 @@ export function useOffscreenOpenQuestion({
     const container = scrollElRef.current;
     const targetNode = targetId ? mountedNodesRef.current.get(targetId) : undefined;
     if (container && targetNode) {
-      const measured = measureNodeInContainer(targetNode, container);
+      const inset = readBottomInset(container, occludingBottomElRef.current);
+      const measured = measureNodeInContainer(targetNode, container, inset);
       setDomDirection(measured ? measured.direction : null);
     } else {
       setDomDirection(null);
@@ -179,10 +230,11 @@ export function useOffscreenOpenQuestion({
 
     // Synchronous baseline measurement prevents a 1-frame flash when an open
     // card is already in view before IntersectionObserver delivers its first
-    // async callback.
+    // async callback, while still deducting any sticky bottom overlay.
+    const liveInset = readBottomInset(scrollContainerEl, occludingBottomEl);
     for (const [id, node] of mountedNodesRef.current.entries()) {
       if (!openIdsRef.current.has(id)) continue;
-      const measured = measureNodeInContainer(node, scrollContainerEl);
+      const measured = measureNodeInContainer(node, scrollContainerEl, liveInset);
       if (measured?.visible) visibleIdsRef.current.add(id);
       else if (measured) visibleIdsRef.current.delete(id);
     }
@@ -195,7 +247,13 @@ export function useOffscreenOpenQuestion({
         for (const entry of entries) {
           const id = nodeToIdRef.current.get(entry.target as HTMLElement);
           if (!id || !openIdsRef.current.has(id)) continue;
-          if (entry.isIntersecting) {
+          const cardHeight = entry.boundingClientRect.height;
+          const visibleNow = entry.isIntersecting && (
+            cardHeight <= 0
+              ? true
+              : isCardOverlapVisible(entry.intersectionRect.height, cardHeight)
+          );
+          if (visibleNow) {
             visibleIdsRef.current.add(id);
           } else {
             visibleIdsRef.current.delete(id);
@@ -203,8 +261,7 @@ export function useOffscreenOpenQuestion({
           if (id === targetId && entry.rootBounds) {
             const nr = entry.boundingClientRect;
             const cr = entry.rootBounds;
-            if (nr.bottom <= cr.top + 1) setDomDirection("above");
-            else if (nr.top >= cr.bottom - 1) setDomDirection("below");
+            setDomDirection(directionFromBounds(nr.top, nr.bottom, cr.top, cr.bottom));
           }
         }
         let anyVisible = false;
@@ -216,7 +273,11 @@ export function useOffscreenOpenQuestion({
         }
         setHasVisibleCard(anyVisible);
       },
-      { root: scrollContainerEl, threshold: [0.05] },
+      {
+        root: scrollContainerEl,
+        rootMargin: liveInset > 0 ? `0px 0px -${liveInset}px 0px` : "0px",
+        threshold: [0, 0.05, 0.1, 0.15, 0.2],
+      },
     );
     observerRef.current = observer;
 
@@ -228,7 +289,7 @@ export function useOffscreenOpenQuestion({
       observer.disconnect();
       if (observerRef.current === observer) observerRef.current = null;
     };
-  }, [scrollContainerEl, enabled, openQuestions.length, targetId, recomputeFromRefs]);
+  }, [scrollContainerEl, occludingBottomEl, bottomInset, enabled, openQuestions.length, targetId, recomputeFromRefs]);
 
   // Prune visibility whenever the set of open questions changes (e.g. a card
   // was answered or dismissed).
@@ -250,7 +311,8 @@ export function useOffscreenOpenQuestion({
         mountedNodesRef.current.set(commentId, node);
         nodeToIdRef.current.set(node, commentId);
         if (scrollElRef.current && openIdsRef.current.has(commentId)) {
-          const measured = measureNodeInContainer(node, scrollElRef.current);
+          const inset = readBottomInset(scrollElRef.current, occludingBottomElRef.current);
+          const measured = measureNodeInContainer(node, scrollElRef.current, inset);
           if (measured?.visible) visibleIdsRef.current.add(commentId);
         }
         observerRef.current?.observe(node);

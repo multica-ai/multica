@@ -1333,4 +1333,206 @@ describe("IssueDetail (comment navigation)", () => {
     });
   });
 
+  it("scrolls directly to the open question card inside a long root comment when clicking the dock pill", async () => {
+    const longQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-long-root",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Long proposal before question card",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1} of a long proposal.`).join("\n\n"),
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Pick a direction",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Option A", recommended: true },
+              { id: "b", label: "Option B" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([longQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-long-root") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 1231 - scrollTop, 760, 219);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-long-root");
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-long-root"]')).not.toBeNull();
+      });
+
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      // Aligns the question card itself directly below the 44px sticky header + 16px breathing room.
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(1171);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("keeps the dock pill visible when an open question card is occluded by the sticky composer and jumps it into view", async () => {
+    const occludedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-occluded",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Proposal whose card sits behind the sticky composer",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Context before occluded card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Approve?",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([occludedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      // Sticky composer starts at y=677; question card sits at y=707..914 (completely behind it).
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-occluded") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 707 - scrollTop, 760, 207);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-occluded");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(647);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("expands a collapsed thread and aligns directly to a nested reply question card when clicking the dock pill", async () => {
+    useCommentCollapseStore.setState({ collapsedByIssue: { "issue-question-nested": ["comment-1"] } });
+    const nestedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-nested",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Nested reply question",
+      parent_id: "comment-1",
+      created_at: "2026-01-16T01:00:00Z",
+      updated_at: "2026-01-16T01:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Long nested reply context before the card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Confirm nested choice",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, nestedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-nested") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 960 - scrollTop, 760, 220);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-nested");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(container.querySelector('[data-open-question-id="q-nested"]')).toBeNull();
+
+      fireEvent.click(pill);
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-nested"]')).not.toBeNull();
+      });
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-question-nested", "comment-1")).toBe(false);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(900);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
 });

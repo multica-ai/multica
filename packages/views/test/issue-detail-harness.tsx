@@ -573,13 +573,14 @@ const mockVirtualWindow = vi.hoisted(() => ({
 
 vi.mock("react-virtuoso", () => ({
   Virtuoso: forwardRef(function MockVirtuoso(
-    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged }: {
+    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged, rangeChanged }: {
       data: unknown[];
       itemContent: (i: number, item: unknown) => unknown;
       computeItemKey: (i: number, item: unknown) => React.Key;
       customScrollParent?: HTMLElement;
       initialScrollTop?: number;
       totalListHeightChanged?: (height: number) => void;
+      rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
     },
     ref: any,
   ) {
@@ -656,6 +657,11 @@ vi.mock("react-virtuoso", () => ({
     }));
     const start = mockVirtualWindow.enabled ? windowStart : 0;
     const visible = mockVirtualWindow.enabled ? data.slice(start, start + 8) : data;
+    const visibleEnd = visible.length > 0 ? start + visible.length - 1 : -1;
+    useEffect(() => {
+      if (visibleEnd < start) return;
+      rangeChanged?.({ startIndex: start, endIndex: visibleEnd });
+    }, [rangeChanged, start, visibleEnd]);
     return (
       <div data-testid="virtuoso-mock">
         {visible.map((item, i) => (
