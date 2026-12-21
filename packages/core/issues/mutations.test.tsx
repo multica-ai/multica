@@ -28,7 +28,7 @@ import {
   type IssueSortParam,
 } from "./queries";
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
-import { usePendingCommentsStore } from "./stores";
+import { stableCommentKey, usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
 import { inboxKeys, inboxListOptions } from "../inbox/queries";
 import {
@@ -2264,6 +2264,7 @@ describe("useCreateComment — optimistic pending comments, steer receipts & unm
     await waitFor(() =>
       expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
     );
+    expect(stableCommentKey("comment-retried-1")).toBe(failed.clientId);
     expect(
       qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.map((e) => e.id),
     ).toEqual(["comment-retried-1"]);

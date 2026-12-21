@@ -43,7 +43,10 @@ import { refreshSubscribedIssues } from "./subscribed";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
-import { usePendingCommentsStore } from "./stores/pending-comments-store";
+import {
+  recordCommittedCommentId,
+  usePendingCommentsStore,
+} from "./stores/pending-comments-store";
 import { createSafeId } from "../utils";
 import { hasRecordedCleanTask, useStarPromptStore } from "../star-prompt";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueReaction } from "../types";
@@ -1171,6 +1174,7 @@ export function useCreateComment(issueId: string) {
         return sortTimelineEntriesAsc([...old, entry]);
       });
       if (ctx?.clientId) {
+        recordCommittedCommentId(ctx.clientId, comment.id);
         usePendingCommentsStore.getState().remove(issueId, ctx.clientId);
       }
       // A steered turn now lists this comment among its inputs.
