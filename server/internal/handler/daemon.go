@@ -6112,7 +6112,7 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		if actorType != "member" {
 			originatorUserID = uuidToString(h.TaskService.ResolveOriginatorFromTriggerComment(ctx, issue.WorkspaceID, c.ID))
 		}
-		triggers, _ := h.computeCommentAgentTriggers(ctx, issue, c.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+		triggers, mentions := h.computeCommentAgentTriggers(ctx, issue, c.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
 			ExcludeTriggerCommentID: c.ID,
 			AuthoringTaskID:         c.SourceTaskID,
 			OriginatorUserID:        originatorUserID,
@@ -6145,7 +6145,11 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		// Same-head queued input can coalesce into one follow-up. A blocker at
 		// another head cannot accept it, so retain an independent obligation
 		// until a later run delivers it or the input is withdrawn.
-		res := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: c, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)[agentID]
+		results := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: c, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)
+		if accepted {
+			h.notePausedCommentReplay(ctx, issue, c, mentions, results)
+		}
+		res := results[agentID]
 		handled := res.status != DispatchBlocked
 		if !handled {
 			slog.Error("reconcile comments on completion: could not retain input",

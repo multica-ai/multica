@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -74,7 +76,9 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 	var resp ReassignTaskResponse
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID) })
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID)
+	})
 
 	if resp.Coalesced {
 		t.Fatalf("expected fresh replacement task, got coalesced=true")
@@ -137,7 +141,9 @@ func TestReassignTaskByUser_DirectAssignUpdatesAssigneeAndStripsSquad(t *testing
 	var resp ReassignTaskResponse
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID) })
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID)
+	})
 
 	if !resp.AssigneeUpdated {
 		t.Fatalf("expected direct-assign reassign to update issue assignee")
@@ -205,6 +211,80 @@ func TestReassignTaskByUser_CoalescesIntoExistingTargetQueuedTask(t *testing.T) 
 	}
 	if resp.CancelledTask.ReassignedToTaskID != existingTargetTaskID {
 		t.Fatalf("cancelled task reassigned_to_task_id = %s, want %s", resp.CancelledTask.ReassignedToTaskID, existingTargetTaskID)
+	}
+}
+
+func TestReassignTaskByUser_FailurePause(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	sourceID := createHandlerTestAgent(t, "ReassignPauseSource", []byte("[]"))
+	targetID := createHandlerTestAgent(t, "ReassignPauseTarget", []byte("[]"))
+	for _, tc := range []struct {
+		name      string
+		coalesced bool
+		byAgent   bool
+	}{
+		{name: "fresh member replacement resumes only after success"},
+		{name: "joining an automatic run does not make it manual", coalesced: true},
+		{name: "agent cannot reuse a member comment to bypass the pause", byAgent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			issueID := dbfx.Issue(t, "Reassign to paused agent", testutil.Cols{
+				"assignee_type": "agent", "assignee_id": targetID,
+			})
+			for range 3 {
+				dbfx.Task(t, targetID, testutil.Cols{
+					"issue_id": issueID, "runtime_id": testRuntimeID,
+					"status": "failed", "completed_at": testutil.Raw("now() - interval '1 minute'"),
+				})
+			}
+			commentID := dbfx.Comment(t, issueID, "Please review")
+			sourceTaskID := dbfx.Task(t, sourceID, testutil.Cols{
+				"issue_id": issueID, "runtime_id": testRuntimeID, "trigger_comment_id": commentID,
+			})
+			if tc.coalesced {
+				dbfx.Task(t, targetID, testutil.Cols{
+					"issue_id": issueID, "runtime_id": testRuntimeID, "trigger_comment_id": commentID,
+				})
+			}
+			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issueID)
+			req := withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetID))
+			if tc.byAgent {
+				req.Header.Set("X-Agent-ID", sourceID)
+				req.Header.Set("X-Task-ID", createHandlerTestTaskForAgent(t, sourceID))
+				var blocked dispatchBlockedResponse
+				testutil.Call(t, testHandler.ReassignTaskByUser, req).Want(http.StatusConflict).JSON(&blocked)
+				if blocked.ReasonCode != ReasonIssueAgentConsecutiveFailures || blocked.Error == "" {
+					t.Fatalf("agent reassignment to paused target: %+v", blocked)
+				}
+				if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='queued'", sourceTaskID); n != 1 {
+					t.Fatal("blocked reassignment cancelled the source task")
+				}
+				return
+			}
+			issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var resp ReassignTaskResponse
+			testutil.Call(t, testHandler.ReassignTaskByUser, req).Want(http.StatusOK).JSON(&resp)
+			if resp.Coalesced != tc.coalesced {
+				t.Fatalf("coalesced = %v, want %v", resp.Coalesced, tc.coalesced)
+			}
+			if _, err := testHandler.TaskService.EnqueueTaskForIssue(ctx, issue); !errors.Is(err, service.ErrIssueAgentConsecutiveFailures) {
+				t.Fatalf("automatic dispatch before completion: %v", err)
+			}
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", resp.Task.ID)
+			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(resp.Task.ID), []byte("{}"), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			_, err = testHandler.TaskService.EnqueueTaskForIssue(ctx, issue)
+			if tc.coalesced && !errors.Is(err, service.ErrIssueAgentConsecutiveFailures) || !tc.coalesced && err != nil {
+				t.Fatalf("automatic dispatch after completion (coalesced=%v): %v", tc.coalesced, err)
+			}
+		})
 	}
 }
 

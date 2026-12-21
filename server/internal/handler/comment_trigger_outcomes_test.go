@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func findCommentOutcome(t *testing.T, outcomes []CommentTriggerOutcome, targetID string) CommentTriggerOutcome {
@@ -482,5 +485,103 @@ func TestCreateComment_NoAgentRouteFollowsRealMentionDispatch(t *testing.T) {
 	got := postAgentComment(t, issue, worker, task, map[string]any{"content": "All tests passed.", "parent_id": handoff.ID})
 	if !got.NoAgentRoute {
 		t.Fatalf("mention-dispatched worker lost the hint: %+v", got)
+	}
+}
+
+func TestCommentEnqueueFailureReportsIssueAgentPause(t *testing.T) {
+	err := fmt.Errorf("enqueue comment: %w", service.ErrIssueAgentConsecutiveFailures)
+	if got := commentEnqueueFailureReason(err); got != "issue_agent_consecutive_failures" {
+		t.Fatalf("comment trigger reason = %q, want issue_agent_consecutive_failures", got)
+	}
+}
+
+func TestAgentCommentSavesWhenTargetDispatchIsPaused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		delayed bool
+	}{
+		{name: "at submission"},
+		{name: "during deferred delivery", delayed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if testHandler == nil || testPool == nil {
+				t.Skip("database not available")
+			}
+			targetID, runtimeID, _ := createRuntimeGuardAgent(t, t.Context())
+			authorID := dbfx.Agent(t, "Comment author during failure pause", runtimeID, testutil.Cols{
+				"runtime_mode": "local", "visibility": "workspace",
+			})
+			issueID := dbfx.Issue(t, "Comment while automatic dispatch is paused")
+			authorTaskID := dbfx.Task(t, authorID, testutil.Cols{
+				"issue_id": issueID, "runtime_id": runtimeID, "status": "running",
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
+			})
+			content := fmt.Sprintf("[@Target](mention://agent/%s) Please review the results.", targetID)
+			dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issueID)
+			var commentID string
+			var record db.CommentDeliveryObligation
+			if tc.delayed {
+				// Accept the handoff before the target reaches its third failure.
+				commentID = dbfx.Comment(t, issueID, content, testutil.Cols{
+					"author_type": "agent", "author_id": authorID, "source_task_id": authorTaskID,
+				})
+				record = commentDeliveryRecordForTest(t, parseUUID(commentID), parseUUID(targetID))
+			}
+			for _, minutesAgo := range []int{3, 2, 1} {
+				at := time.Now().Add(-time.Duration(minutesAgo) * time.Minute)
+				dbfx.Task(t, targetID, testutil.Cols{
+					"issue_id": issueID, "runtime_id": runtimeID,
+					"status": "failed", "failure_reason": "agent_error.process_failure",
+					"created_at": at, "started_at": at, "completed_at": at,
+				})
+			}
+			if tc.delayed {
+				// A stale second attempt must not repeat the notice.
+				for range 2 {
+					if err := testHandler.drainCommentDeliveryObligation(t.Context(), record); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)
+				req.Header.Set("X-Agent-ID", authorID)
+				req.Header.Set("X-Task-ID", authorTaskID)
+				var response CommentResponse
+				testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated).JSON(&response)
+				if response.ID == "" || response.Content != content {
+					t.Fatalf("saved comment = %s %q", response.ID, response.Content)
+				}
+				if response.NoAgentRoute {
+					t.Fatal("paused explicit target must keep its blocked dispatch outcome, not a missing-route hint")
+				}
+				outcome := findCommentOutcome(t, response.TriggerOutcomes, targetID)
+				if outcome.Status != DispatchBlocked || outcome.ReasonCode != ReasonIssueAgentConsecutiveFailures {
+					t.Fatalf("dispatch outcome = %+v", outcome)
+				}
+				commentID = response.ID
+			}
+			if got := countQueuedCommentTriggerTasks(t, issueID, targetID); got != 0 {
+				t.Fatalf("paused target queued %d comment-triggered runs", got)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation
+				WHERE comment_id=$1 AND agent_id=$2`, commentID, targetID); n != 0 {
+				t.Fatalf("blocked comment left %d inputs for automatic replay", n)
+			}
+			var notice string
+			var notices int
+			if err := testPool.QueryRow(t.Context(), `
+				SELECT count(*), COALESCE(min(content), '') FROM comment
+				WHERE issue_id = $1 AND parent_id = $2 AND author_type = 'system' AND type = 'system'
+			`, issueID, commentID).Scan(&notices, &notice); err != nil {
+				t.Fatalf("load pause notice: %v", err)
+			}
+			if notices != 1 {
+				t.Fatalf("got %d pause notices, want one", notices)
+			}
+			if !strings.Contains(notice, "**Target**: Automatic runs paused after three consecutive failures.") ||
+				!strings.Contains(notice, "Complete a manual run successfully to resume.") {
+				t.Fatalf("pause notice did not explain recovery: %q", notice)
+			}
+		})
 	}
 }

@@ -157,13 +157,18 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	// that route.
 	answerOpts := opts
 	answerOpts.QuestionAnswer = comment.QuestionAnswer != nil
-	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, answerOpts)
+	triggers, targets := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, answerOpts)
 	if reads.err != nil {
 		return reads.err
 	}
 	for _, trigger := range triggers {
 		if trigger.Agent.ID == obligation.AgentID {
-			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+			status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+			if reason == ReasonIssueAgentConsecutiveFailures {
+				h.notePausedCommentReplay(ctx, issue, comment, targets, map[string]commentEnqueueResult{
+					uuidToString(obligation.AgentID): {status: status, reason: reason},
+				})
+			}
 			return nil
 		}
 	}

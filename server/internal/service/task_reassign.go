@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -254,6 +254,11 @@ func (s *TaskService) ReassignQueuedIssueTask(
 			targetTask = merged
 			result.Coalesced = true
 		case errors.Is(mergeErr, pgx.ErrNoRows):
+			// Only the member making the switch can start a manual recovery.
+			// A retained trigger comment may belong to a different actor.
+			if err := guardIssueAgentFailureStreak(ctx, qtx, issue.ID, targetAgentID, actorUserID.Valid); err != nil {
+				return err
+			}
 			created, createErr := qtx.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 				ID:                   dbid.NewV7(),
 				AgentID:              targetAgentID,
@@ -264,6 +269,7 @@ func (s *TaskService) ReassignQueuedIssueTask(
 				CoalescedCommentIds:  effectiveCoalesced,
 				TriggerSummary:       triggerSummary,
 				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
+				ManualIssueDispatch:  pgtype.Bool{Bool: actorUserID.Valid, Valid: actorUserID.Valid},
 				IsLeaderTask:         pgtype.Bool{Bool: false, Valid: true},
 				HandoffNote:          lockedSource.HandoffNote,
 				SquadID:              pgtype.UUID{},
