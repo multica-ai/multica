@@ -486,15 +486,8 @@ func (s *Service) Disconnect(ctx context.Context, userID, connectionID pgtype.UU
 		return nil
 	}
 
-	// Revoke the upstream grant first, then delete the Composio record. Both are
-	// made idempotent against a 404 so a repeated disconnect (or a connection
-	// already removed at Composio) still resolves the local row.
-	if err := s.sdk.RevokeConnection(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return fmt.Errorf("composio: revoke connection: %w", err)
-	}
-	// DeleteConnectedAccount already swallows 404 in the SDK, but guard anyway.
-	if err := s.sdk.DeleteConnectedAccount(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return fmt.Errorf("composio: delete connected account: %w", err)
+	if err := s.removeUpstream(ctx, row.ConnectedAccountID); err != nil {
+		return err
 	}
 
 	if err := s.store.MarkUserComposioConnectionRevoked(ctx, db.MarkUserComposioConnectionRevokedParams{
