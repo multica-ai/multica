@@ -3141,9 +3141,7 @@ FOR UPDATE
 
 // The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
 // a writer that locked a message to bind a file, so the attachment delete
-// that follows sees what that writer committed. The files go before the
-// messages: while attachment.chat_message_id still cascades, deleting the
-// messages first would take the files with them before their URLs are read.
+// that follows sees what that writer committed.
 func (q *Queries) LockChatMessagesBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, lockChatMessagesBySession, chatSessionID)
 	if err != nil {
@@ -3383,8 +3381,8 @@ FOR UPDATE OF cs
 // The single-session delete path needs no new query: it already holds
 // LockChatSessionForDelete (same FOR UPDATE row lock) across its prune.
 // The finalizer's half of the protocol. No rows means the session is already
-// gone (its cascade NULLs agent_task_queue.chat_session_id), so there is nothing
-// to lock and nothing to restore into.
+// gone (its delete detaches the task, DetachTasksFromChatSession), so there is
+// nothing to lock and nothing to restore into.
 func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForTask, id)
 	var id_2 pgtype.UUID
@@ -3472,10 +3470,8 @@ FOR UPDATE OF message
 
 // Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
 // delete with DeleteChatMessagesByID. Locking first lets the caller delete the
-// input's files before the rows (MUL-11572): while attachment.chat_message_id
-// still cascades, deleting a row first would take its files with it before
-// their URLs are read, and once it no longer does, the lock waits for a
-// writer binding a file to it.
+// input's files before the rows (MUL-11572): the lock waits for a writer
+// binding a file to it, so the file delete sees what that writer committed.
 //
 // The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 // first real turn owns two user rows — the member's message and the adopted

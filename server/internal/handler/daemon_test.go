@@ -541,7 +541,7 @@ func TestClaimTaskByRuntime_SkillBundleRefsAndResolve(t *testing.T) {
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM agent_skill WHERE skill_id = $1`, skillID)
 		testPool.Exec(ctx, `DELETE FROM skill_file WHERE skill_id = $1`, skillID)
-		testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, skillID)
+		testPool.Exec(ctx, testutil.DeleteSkillByID, skillID)
 	})
 	dbfx.Exec(t, `INSERT INTO skill_file (skill_id, path, content) VALUES ($1, 'rules.md', 'rules content')`, skillID)
 	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id) VALUES ($1, $2)`, agentID, skillID)
@@ -1994,13 +1994,13 @@ func TestDaemonRegister_MergesAllCaseDuplicateLegacyRuntimes(t *testing.T) {
 		VALUES ($1, 'dup-agent-upper', 'local', '{}'::jsonb, $2, 'workspace', 1)
 		RETURNING id
 	`, testWorkspaceID, legacyUpperID).Scan(&upperAgentID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, upperAgentID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, upperAgentID) })
 	dbfx.QueryRow(t, `
 		INSERT INTO agent (workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks)
 		VALUES ($1, 'dup-agent-lower', 'local', '{}'::jsonb, $2, 'workspace', 1)
 		RETURNING id
 	`, testWorkspaceID, legacyLowerID).Scan(&lowerAgentID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, lowerAgentID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, lowerAgentID) })
 
 	req := newRequest("POST", "/api/daemon/register", map[string]any{
 		"workspace_id":      testWorkspaceID,
@@ -3069,7 +3069,7 @@ func createRuntimeGuardAgent(t *testing.T, ctx context.Context) (agentID, runtim
 		VALUES ($1, $2, 'local', '{}'::jsonb, $3, 'workspace', 3, $4)
 		RETURNING id
 	`, testWorkspaceID, "Runtime Guard Agent "+t.Name(), runtimeID, testUserID).Scan(&agentID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, agentID) })
 
 	return agentID, runtimeID, daemonID
 }
@@ -4115,7 +4115,7 @@ func TestGetChatSessionGCCheck(t *testing.T) {
 	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{
 		"title": "gc-check fixture",
 	})
-	defer testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, sessionID)
+	defer testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID)
 
 	// Cross-workspace daemon token must 404 with no oracle.
 	req := newDaemonTokenRequest("GET", "/api/daemon/chat-sessions/"+sessionID+"/gc-check", nil,
@@ -4141,7 +4141,7 @@ func TestGetChatSessionGCCheck(t *testing.T) {
 
 	// Hard-deleted session: 404 — exactly what the daemon needs to reclaim
 	// the workdir on the next GC pass after a user runs DeleteChatSession.
-	dbfx.Exec(t, `DELETE FROM chat_session WHERE id = $1`, sessionID)
+	dbfx.Exec(t, testutil.DeleteChatSessionByID, sessionID)
 	req = newOwnerDaemonRequest("GET", "/api/daemon/chat-sessions/"+sessionID+"/gc-check", nil)
 	req = withURLParam(req, "sessionId", sessionID)
 	w = testutil.Call(t, testHandler.GetChatSessionGCCheck, req).Want(http.StatusNotFound)

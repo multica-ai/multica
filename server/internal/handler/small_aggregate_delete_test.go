@@ -19,9 +19,9 @@ import (
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 )
 
-// The 16 relationships whose delete paths clean up in code (MUL-11572), before
-// their foreign keys are dropped. The tests below run every path on a database
-// of their own with these keys dropped, so no cascade can do the work.
+// The 16 relationships whose delete paths clean up in code (MUL-11572).
+// Migrations 966-981 dropped their foreign keys (MUL-11576), so no cascade can
+// do the work the tests below check.
 var (
 	chatMessageSessionRef = testutil.Reference{Table: "chat_message", Column: "chat_session_id", Parent: "chat_session"}
 	attachmentSessionRef  = testutil.Reference{Table: "attachment", Column: "chat_session_id", Parent: "chat_session"}
@@ -52,9 +52,8 @@ func smallAggregateRefs() []testutil.Reference {
 	return append(refs, attachmentMessageRef, larkUserMemberRef)
 }
 
-// fkFreeEnv is a handler on a migrated database of the test's own, with the
-// small-aggregate foreign keys dropped (unless kept on purpose) and one
-// workspace in it.
+// fkFreeEnv is a handler and one workspace of the test's own, on a database
+// without the foreign keys the test is about.
 type fkFreeEnv struct {
 	h         *Handler
 	pool      *pgxpool.Pool
@@ -67,22 +66,21 @@ type fkFreeEnv struct {
 	member    db.Member
 }
 
+// newFKFreeEnv sets up a workspace of its own in the shared database, which
+// no longer has the small-aggregate foreign keys.
 func newFKFreeEnv(t *testing.T) *fkFreeEnv {
-	t.Helper()
-	return newSmallAggregateEnv(t, true)
-}
-
-func newSmallAggregateEnv(t *testing.T, dropForeignKeys bool) *fkFreeEnv {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("database not available")
 	}
+	requireNoForeignKeys(t, smallAggregateRefs()...)
 	ctx := context.Background()
-	pool := testutil.IsolatedDB(t, testPool.Config().ConnString())
+	pool := testPool
 	seed := testutil.New(pool, "", "")
 	e := &fkFreeEnv{pool: pool}
-	e.userID = seed.User(t, "FK Free Owner", "fk-free-owner@multica.ai")
-	e.wsID = seed.Workspace(t, "FK Free", "fk-free", testutil.Cols{"issue_prefix": "FKF"})
+	suffix := uuid.NewString()
+	e.userID = seed.User(t, "FK Free Owner", "fk-free-owner-"+suffix+"@multica.test")
+	e.wsID = seed.Workspace(t, "FK Free", "fk-free-"+suffix, testutil.Cols{"issue_prefix": "FKF"})
 	e.fx = testutil.New(pool, e.wsID, e.userID)
 	e.fx.Member(t, e.wsID, e.userID, "owner")
 	e.runtimeID = e.fx.Runtime(t, "FK Free Runtime")
@@ -95,15 +93,6 @@ func newSmallAggregateEnv(t *testing.T, dropForeignKeys bool) *fkFreeEnv {
 		"bot_open_id":          "ou_bot",
 		"installer_user_id":    e.userID,
 	})
-
-	if dropForeignKeys {
-		e.fx.DropForeignKeys(t, smallAggregateRefs()...)
-	}
-	for _, ref := range smallAggregateRefs() {
-		if fk := e.fx.ForeignKey(t, ref); (fk != "") == dropForeignKeys {
-			t.Fatalf("%s: foreign key %q, want dropped=%v", ref, fk, dropForeignKeys)
-		}
-	}
 
 	e.h = New(db.New(pool), pool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
 	member, err := e.h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
@@ -388,7 +377,7 @@ func TestSmallAggregateDeletes_CleanUpWithoutForeignKeys(t *testing.T) {
 	})
 
 	t.Run("member", func(t *testing.T) {
-		leaver := e.fx.User(t, "FK Free Leaver", "fk-free-leaver@multica.ai")
+		leaver := e.fx.User(t, "FK Free Leaver", "fk-free-leaver-"+uuid.NewString()+"@multica.test")
 		memberID := e.fx.Member(t, e.wsID, leaver, "member")
 		binding := func(userID, openID string) {
 			e.fx.Insert(t, "lark_user_binding", testutil.Cols{
@@ -416,94 +405,86 @@ func TestSmallAggregateDeletes_CleanUpWithoutForeignKeys(t *testing.T) {
 	})
 }
 
-// Every delete path that removes files reads their URLs before their rows go,
-// both while the foreign keys still cascade (until MUL-11576 drops them) and
-// once they no longer do. A URL missed here is a stored object nobody deletes.
+// Every delete path that removes files returns their URLs. A URL missed here
+// is a stored object nobody deletes.
 func TestSmallAggregateDeletes_ReturnEveryFileURL(t *testing.T) {
-	for _, keys := range []struct {
-		name string
-		drop bool
-	}{{"with foreign keys", false}, {"without foreign keys", true}} {
-		t.Run(keys.name, func(t *testing.T) {
-			e := newSmallAggregateEnv(t, keys.drop)
-			ctx := context.Background()
+	e := newFKFreeEnv(t)
+	ctx := context.Background()
 
-			t.Run("chat session", func(t *testing.T) {
-				session := e.fx.ChatSession(t, e.agentID)
-				task := e.task(t, testutil.Cols{"chat_session_id": session})
-				message := func(role string) string {
-					return e.fx.Insert(t, "chat_message", testutil.Cols{
-						"chat_session_id": session, "role": role, "content": role, "task_id": task,
-					})
-				}
-				input, reply := message("user"), message("assistant")
-				_, draft := e.attachment(t, testutil.Cols{"chat_session_id": session})
-				_, sent := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": input})
-				_, replied := e.attachment(t, testutil.Cols{"chat_message_id": reply, "task_id": task})
-
-				var urls []string
-				if err := e.inTx(t, ctx, func(q *db.Queries) error {
-					s, err := q.GetChatSession(ctx, parseUUID(session))
-					if err != nil {
-						return err
-					}
-					out, err := service.DeleteChatSessionRows(ctx, q, s)
-					urls = out.AttachmentURLs
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-				requireSameURLs(t, urls, draft, sent, replied)
+	t.Run("chat session", func(t *testing.T) {
+		session := e.fx.ChatSession(t, e.agentID)
+		task := e.task(t, testutil.Cols{"chat_session_id": session})
+		message := func(role string) string {
+			return e.fx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": session, "role": role, "content": role, "task_id": task,
 			})
+		}
+		input, reply := message("user"), message("assistant")
+		_, draft := e.attachment(t, testutil.Cols{"chat_session_id": session})
+		_, sent := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": input})
+		_, replied := e.attachment(t, testutil.Cols{"chat_message_id": reply, "task_id": task})
 
-			t.Run("chat input", func(t *testing.T) {
-				session := e.fx.ChatSession(t, e.agentID)
-				head := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil,
-					"created_at": testutil.Raw("now() - interval '1 minute'")})
-				followUp := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil})
-				for _, task := range []string{head, followUp} {
-					e.fx.Insert(t, "chat_message", testutil.Cols{
-						"chat_session_id": session, "role": "user", "content": "queued", "task_id": task,
-					})
-				}
-				removed := e.fx.Insert(t, "chat_message", testutil.Cols{
-					"chat_session_id": session, "role": "user", "content": "queued too", "task_id": followUp,
-				})
-				_, first := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
-				_, second := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
+		var urls []string
+		if err := e.inTx(t, ctx, func(q *db.Queries) error {
+			s, err := q.GetChatSession(ctx, parseUUID(session))
+			if err != nil {
+				return err
+			}
+			out, err := service.DeleteChatSessionRows(ctx, q, s)
+			urls = out.AttachmentURLs
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		requireSameURLs(t, urls, draft, sent, replied)
+	})
 
-				urls, err := e.h.TaskService.CancelQueuedChatTasks(ctx, parseUUID(session), parseUUID(e.agentID))
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireSameURLs(t, urls, first, second)
+	t.Run("chat input", func(t *testing.T) {
+		session := e.fx.ChatSession(t, e.agentID)
+		head := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil,
+			"created_at": testutil.Raw("now() - interval '1 minute'")})
+		followUp := e.task(t, testutil.Cols{"chat_session_id": session, "status": "queued", "completed_at": nil})
+		for _, task := range []string{head, followUp} {
+			e.fx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": session, "role": "user", "content": "queued", "task_id": task,
 			})
-
-			t.Run("comment", func(t *testing.T) {
-				issue := e.fx.Issue(t, "Comment files")
-				parent := e.fx.Comment(t, issue, "parent")
-				leaf := e.fx.Comment(t, issue, "leaf", testutil.Cols{"parent_id": parent})
-				_, parentURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": parent})
-				_, leafURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": leaf})
-
-				// With a reply, the parent becomes a tombstone.
-				out, err := e.h.deleteComment(ctx, parseUUID(parent), parseUUID(e.wsID))
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireSameURLs(t, out.AttachmentURLs, parentURL)
-				// The leaf is removed, and its parent's tombstone with it.
-				out, err = e.h.deleteComment(ctx, parseUUID(leaf), parseUUID(e.wsID))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(out.RemovedIDs) != 2 {
-					t.Fatalf("removed %d comments, want the leaf and its parent's tombstone", len(out.RemovedIDs))
-				}
-				requireSameURLs(t, out.AttachmentURLs, leafURL)
-			})
+		}
+		removed := e.fx.Insert(t, "chat_message", testutil.Cols{
+			"chat_session_id": session, "role": "user", "content": "queued too", "task_id": followUp,
 		})
-	}
+		_, first := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
+		_, second := e.attachment(t, testutil.Cols{"chat_session_id": session, "chat_message_id": removed})
+
+		urls, err := e.h.TaskService.CancelQueuedChatTasks(ctx, parseUUID(session), parseUUID(e.agentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireSameURLs(t, urls, first, second)
+	})
+
+	t.Run("comment", func(t *testing.T) {
+		issue := e.fx.Issue(t, "Comment files")
+		parent := e.fx.Comment(t, issue, "parent")
+		leaf := e.fx.Comment(t, issue, "leaf", testutil.Cols{"parent_id": parent})
+		_, parentURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": parent})
+		_, leafURL := e.attachment(t, testutil.Cols{"issue_id": issue, "comment_id": leaf})
+
+		// With a reply, the parent becomes a tombstone.
+		out, err := e.h.deleteComment(ctx, parseUUID(parent), parseUUID(e.wsID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireSameURLs(t, out.AttachmentURLs, parentURL)
+		// The leaf is removed, and its parent's tombstone with it.
+		out, err = e.h.deleteComment(ctx, parseUUID(leaf), parseUUID(e.wsID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.RemovedIDs) != 2 {
+			t.Fatalf("removed %d comments, want the leaf and its parent's tombstone", len(out.RemovedIDs))
+		}
+		requireSameURLs(t, out.AttachmentURLs, leafURL)
+	})
 }
 
 func requireSameURLs(t *testing.T, got []string, want ...string) {

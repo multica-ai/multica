@@ -179,7 +179,7 @@ func createClaimCapacityFixture(t *testing.T, ctx context.Context, pool *pgxpool
 		cleanupCtx := context.Background()
 		pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
 		pool.Exec(cleanupCtx, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent WHERE id = $1`, agentID)
+		pool.Exec(cleanupCtx, testutil.DeleteAgentByID, agentID)
 		pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 		pool.Exec(cleanupCtx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 		pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, workspaceID)

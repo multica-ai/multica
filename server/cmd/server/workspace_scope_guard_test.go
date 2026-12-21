@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -70,7 +71,7 @@ func TestWorkspaceScopeGuard(t *testing.T) {
 
 	t.Run("DeleteSkill", func(t *testing.T) {
 		id := seedSkill(t, ctx)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, util.UUIDToString(id)) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteSkillByID, util.UUIDToString(id)) })
 
 		if err := queries.DeleteSkill(ctx, db.DeleteSkillParams{ID: id, WorkspaceID: wsB}); err != nil {
 			t.Fatalf("cross-workspace DeleteSkill: expected nil error (no-op), got %v", err)
@@ -80,7 +81,7 @@ func TestWorkspaceScopeGuard(t *testing.T) {
 
 	t.Run("DeleteChatSession", func(t *testing.T) {
 		id := seedChatSession(t, ctx)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, util.UUIDToString(id)) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, util.UUIDToString(id)) })
 
 		if err := queries.DeleteChatSession(ctx, db.DeleteChatSessionParams{ID: id, WorkspaceID: wsB}); err != nil {
 			t.Fatalf("cross-workspace DeleteChatSession: expected nil error (no-op), got %v", err)
