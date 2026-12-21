@@ -57,8 +57,8 @@ tab, forgets everything when the session ends, and leaves you re-explaining the 
 the fourth time today. The more agents you add, the more of your day goes to babysitting them.
 
 Multica puts those agents and your teammates in one workspace. An agent gets assigned an issue,
-picks it up on its own, works on a runtime you control, comments as it goes, and hands the result
-back for review. The intent, the run, the decisions, and the diff stay connected to the same
+picks it up on its own, works on a runtime you control, and posts the result in a comment
+for review. The intent, the run, the decisions, and the diff stay connected to the same
 issue — so nobody reconstructs context, and nothing ships without a human saying so.
 
 ### When to use Multica
@@ -124,7 +124,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 </p>
 
 - **[Execution log](https://multica.ai/docs/tasks) →** Replay every tool call, command, and error, timestamped.
-- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Reply while it works and the message lands in the current run, not the next one. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, Pi, and Antigravity today.
+- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Choose **Add to current run** on a comment or **Steer** in Chat to send guidance while the agent works. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, Pi, and Antigravity today.
 - **Usage analytics →** See what each run cost, per agent and per issue.
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
@@ -208,7 +208,8 @@ For help drafting the configuration, click **Let AI write it** before creating t
 **3. Assign it something.** Create an issue in **Todo** and assign it to the agent to start a run
 on your machine. **Backlog** also starts runs by default in new workspaces. If **Auto-start** is off
 for Backlog under **Settings → Workflows → Status library**, move the issue to **Todo** when you're ready.
-The agent comments as it goes and moves the issue to **In Review** when it's done.
+Follow progress in the issue's **Execution log**. By default, the agent posts the result in a comment
+and moves the issue to **In Review** when it delivers.
 
 Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial)
 
