@@ -77,7 +77,7 @@ import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, Command
 import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
-import { ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { ComposerDock, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -120,7 +120,11 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
-import { IssueQuestionHeaderChip } from "./agent-question-card";
+import { isOpenQuestion } from "./agent-question-card";
+import {
+  OpenQuestionVisibilityProvider,
+  useOffscreenOpenQuestion,
+} from "../hooks/use-offscreen-open-question";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import {
   resolvedServerCommentId,
@@ -1548,6 +1552,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Bottom comment composer. Measured when scrolling a freshly posted comment
   // into view so its bottom lands above the composer rather than behind it.
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
+  const attachComposer = useCallback((el: HTMLDivElement | null) => {
+    composerRef.current = el;
+    setComposerEl(el);
+  }, []);
   // Pull-based scroll restoration (MUL-4741): the platform serves the offset
   // captured when this route was last left. The ref-attach assignment covers
   // content that is already there; useIssueDetailScrollRestore applies it
@@ -2593,11 +2602,41 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const timelineItemCountRef = useRef(items.length);
   timelineItemCountRef.current = items.length;
   const [timelineTail, setTimelineTail] = useState({ issueId: id, pending: false });
+  const [timelineRangeState, setTimelineRangeState] = useState<{
+    issueId: string;
+    startIndex: number;
+    endIndex: number;
+  } | null>(null);
   const handleTimelineRangeChanged = useCallback((range: ListRange) => {
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
+    setTimelineRangeState((prev) =>
+      prev && prev.issueId === id && prev.startIndex === range.startIndex && prev.endIndex === range.endIndex
+        ? prev
+        : { issueId: id, startIndex: range.startIndex, endIndex: range.endIndex },
+    );
   }, [id]);
   const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
+  const timelineVisibleRange = timelineRangeState && timelineRangeState.issueId === id
+    ? { startIndex: timelineRangeState.startIndex, endIndex: timelineRangeState.endIndex }
+    : null;
+  const openQuestions = useMemo(() => normalizedTimeline.filter(isOpenQuestion), [normalizedTimeline]);
+  const openQuestionTargetRowIndex = useMemo(() => {
+    const first = openQuestions[0];
+    if (!first) return -1;
+    const rootId = replyToRoot.get(first.id) ?? first.id;
+    return items.findIndex((item) => item.id === rootId);
+  }, [openQuestions, replyToRoot, items]);
+  const offscreenOpenQuestion = useOffscreenOpenQuestion({
+    issueId: id,
+    openQuestions,
+    scrollContainerEl,
+    occludingBottomEl: stickyComposer ? composerEl : null,
+    targetRowIndex: openQuestionTargetRowIndex,
+    visibleRange: timelineVisibleRange,
+    timelineItemCount: items.length,
+    enabled: !guest && !timelineLoading,
+  });
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
@@ -2915,6 +2954,83 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setPendingCommentJumpId(null);
     jumpToMinimapTarget(target);
   }, [pendingCommentJumpId, effectiveTimelineFilter, jumpToMinimapTarget]);
+
+  // Jump directly to an open AgentQuestionCard (MUL-11773). Unlike a plain
+  // comment jump, a long proposal above the card can place the card itself
+  // hundreds of pixels below `#comment-${id}`; expand any obscuring thread or
+  // filter layers, then delegate to scrollToTimelineComment so Virtuoso's
+  // post-mount row-height corrections stay pinned to the card rather than
+  // snapping back to the top of the comment.
+  const questionJumpTokenRef = useRef(0);
+  const [pendingQuestionJump, setPendingQuestionJump] = useState<{
+    commentId: string;
+    rootId: string;
+    token: number;
+  } | null>(null);
+  const jumpToOpenQuestion = useCallback(
+    (commentId: string) => {
+      const rootId = replyToRoot.get(commentId) ?? commentId;
+      const isReply = rootId !== commentId;
+      const collapse = useCommentCollapseStore.getState();
+      if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
+      useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
+      expandHandoffGroupFor(rootId);
+      if (isReply) expandHandoffGroupFor(commentId);
+      const rootItem = ungroupedItems.find((it) => it.id === rootId);
+      if (!expandedResolved.has(rootId)) {
+        if (!isReply) {
+          if (rootItem?.kind === "resolved-bar" || (rootItem?.kind === "run" && rootItem.entry?.resolved_at)) {
+            toggleResolvedExpand(rootId, true);
+          }
+        } else {
+          const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
+          if (root) {
+            const resolution = deriveThreadResolution(root, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
+            if (resolution.kind === "root" || (resolution.kind === "reply" && resolution.resolutionId !== commentId)) {
+              toggleResolvedExpand(rootId, true);
+            }
+          }
+        }
+      }
+
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+      }
+      setPendingQuestionJump({ commentId, rootId, token: ++questionJumpTokenRef.current });
+    },
+    [
+      id,
+      ungroupedItems,
+      replyToRoot,
+      effectiveTimelineFilter,
+      expandedResolved,
+      timelineView.threadReplies,
+      toggleResolvedExpand,
+      expandHandoffGroupFor,
+    ],
+  );
+  useEffect(() => {
+    const container = scrollContainerEl;
+    if (!pendingQuestionJump || !container) return;
+    if (effectiveTimelineFilter === "activity") return;
+    const { commentId, rootId } = pendingQuestionJump;
+    const index = items.findIndex((it) => it.id === rootId);
+    if (index < 0) return;
+    if (!timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, () => setPendingQuestionJump(null)) : undefined;
+    }
+    return scrollToTimelineComment({
+      container,
+      virtualizer: virtuosoRef.current,
+      index,
+      commentId,
+      selector: `[data-open-question-id="${commentId}"]`,
+      align: "start",
+      onMounted: () => flashJumpTarget(commentId),
+      onComplete: () => setPendingQuestionJump((current) => (current === pendingQuestionJump ? null : current)),
+    });
+  }, [pendingQuestionJump, items, effectiveTimelineFilter, scrollContainerEl, timelineSized, flashJumpTarget]);
 
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
@@ -4481,6 +4597,26 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
+  const openQuestionDockPill = offscreenOpenQuestion.visible && offscreenOpenQuestion.target ? (() => {
+    const target = offscreenOpenQuestion.target;
+    const askerName = target.actor_name || getActorName(target.actor_type, target.actor_id);
+    const label = offscreenOpenQuestion.count === 1 && askerName
+      ? t(($) => $.comment.question.dock_single, { name: askerName })
+      : t(($) => $.comment.question.dock_count, { count: offscreenOpenQuestion.count });
+    return (
+      <OpenQuestionDockPill
+        key="open-question"
+        direction={offscreenOpenQuestion.direction}
+        label={label}
+        actionLabel={t(($) => $.comment.question.dock_action)}
+        animateEnter={offscreenOpenQuestion.animateEnter}
+        onClick={() => {
+          jumpToLatest.cancel();
+          jumpToOpenQuestion(target.id);
+        }}
+      />
+    );
+  })() : null;
 
   const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && (previewing || !sidebarOpen);
   const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
@@ -4613,7 +4749,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     onJump={jumpToCollaborator}
                   />
                 )}
-                <IssueQuestionHeaderChip timeline={timeline} onJump={jumpToPinnedComment} />
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
@@ -5519,6 +5654,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
+                  <OpenQuestionVisibilityProvider value={offscreenOpenQuestion.registerCard}>
                   <div ref={virtualTimelineRef} className="mt-4" data-activity-stream={effectiveTimelineFilter === "activity" || undefined}>
                     <Virtuoso
                       key={timelineKey}
@@ -5542,6 +5678,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       itemContent={renderItem}
                     />
                   </div>
+                  </OpenQuestionVisibilityProvider>
                 </ImageThumbnailsProvider>
               )
             )}
@@ -5574,11 +5711,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <div aria-hidden className="grow" />
           ) : (
             <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
-              <ComposerDock className="bottom-0" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-0" question={openQuestionDockPill} jump={jumpToLatestButton} />
             </div>
           )}
           <div
-            ref={composerRef}
+            ref={attachComposer}
             data-issue-composer=""
             data-sticky-composer={stickyComposer || undefined}
             data-comment-images={commentImageLayout}
@@ -5596,7 +5733,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} jump={jumpToLatestButton} />
             )}
             {(desktopPage || !landingChromeHeld) && (
               <ReplyComposer reply={isPeek ? null : imageReply}>

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { ComposerDock, JumpToLatestButton, OpenQuestionDockPill } from "./composer-dock";
 
 describe("JumpToLatestButton", () => {
   it("renders a compact round button named by its label when nothing is new", () => {
@@ -59,6 +59,42 @@ describe("JumpToLatestButton", () => {
   });
 });
 
+describe("OpenQuestionDockPill", () => {
+  it("renders the offscreen question label, direction, and action and invokes onClick", () => {
+    const onClick = vi.fn();
+    render(
+      <OpenQuestionDockPill
+        direction="above"
+        label="Lambda has an unanswered question"
+        actionLabel="View"
+        onClick={onClick}
+      />,
+    );
+
+    const button = screen.getByTestId("issue-question-dock-pill");
+    expect(button.getAttribute("data-direction")).toBe("above");
+    expect(button).toHaveTextContent("Lambda has an unanswered question");
+    expect(button).toHaveTextContent("View");
+
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("supports below direction and instant mount without entrance animation", () => {
+    const { container } = render(
+      <OpenQuestionDockPill
+        direction="below"
+        label="2 unanswered questions"
+        actionLabel="View"
+        onClick={() => {}}
+        animateEnter={false}
+      />,
+    );
+    expect(container.querySelector("[data-question-animate-enter='false']")).not.toBeNull();
+    expect(screen.getByTestId("issue-question-dock-pill").getAttribute("data-direction")).toBe("below");
+  });
+});
+
 describe("ComposerDock", () => {
   it("centers Jump to latest above the composer", () => {
     const { container } = render(
@@ -70,6 +106,28 @@ describe("ComposerDock", () => {
 
     const dock = container.querySelector<HTMLElement>("[data-composer-dock]")!;
     expect(dock).toHaveClass("justify-center", "bottom-full");
+    expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
+  });
+
+  it("renders the offscreen open-question pill alongside Jump to latest without overlap", () => {
+    const { container } = render(
+      <ComposerDock
+        className="bottom-full"
+        question={(
+          <OpenQuestionDockPill
+            key="open-question"
+            direction="above"
+            label="Lambda has an unanswered question"
+            actionLabel="View"
+            onClick={() => {}}
+          />
+        )}
+        jump={<JumpToLatestButton key="jump" onClick={() => {}} label="Jump to latest" />}
+      />,
+    );
+
+    const dock = container.querySelector<HTMLElement>("[data-composer-dock]")!;
+    expect(dock).toContainElement(screen.getByTestId("issue-question-dock-pill"));
     expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
   });
 });

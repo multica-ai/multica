@@ -150,6 +150,7 @@ function StickyHeaderShell({
   // take the same 4px out of their bottom padding.
   return (
     <div
+      data-comment-sticky-header=""
       className={cn(
         "sticky top-0 z-10 mb-1 transition-colors duration-700",
         !highlighted && stickyHeaderFadeClass,

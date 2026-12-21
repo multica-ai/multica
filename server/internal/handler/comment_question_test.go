@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -190,26 +189,112 @@ func TestAgentQuestionAnswerNeedsPermissionToStartTheAgent(t *testing.T) {
 	}
 }
 
-// A plain reply under an open question is discussion: it must not start the
-// asking agent. The answer that follows does, exactly once.
-func TestAgentQuestionDiscussionDoesNotStartTheAgent(t *testing.T) {
+// A plain reply or quoted annotation directly under an open question routes
+// like any reply to an agent comment: preview names the asking agent, sending
+// starts it without recording hidden suppression, and the question card stays
+// open until answered or dismissed (MUL-11773). Explicit @member mentions and
+// author-chosen skips still suppress the trigger.
+func TestAgentQuestionPlainReplyStartsTheAskingAgent(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
 	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
 	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
 
-	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
-		"content":   "let me check with finance first",
-		"parent_id": question.ID,
+	preview := previewCommentTriggersForTest(t, f.issueID, CommentTriggerPreviewRequest{
+		Content:  "> The filter decides how the export is built.\n\nCan we clarify scope first?",
+		ParentID: &question.ID,
 	})
-	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated)
-	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
-		t.Fatalf("discussion under an open question started %d runs", n)
+	requirePreviewAgents(t, preview, f.agentID)
+	if preview.Agents[0].Source != string(commentTriggerSourceThreadParent) {
+		t.Fatalf("expected thread_parent trigger source, got %q", preview.Agents[0].Source)
 	}
 
+	// Mentioning a teammate stays human-to-human and starts no agent.
+	colleague := dbfx.User(t, "Teammate", "question-colleague@multica.test")
+	memberMentionPreview := previewCommentTriggersForTest(t, f.issueID, CommentTriggerPreviewRequest{
+		Content:  "[@Teammate](mention://member/" + colleague + ") what do you think?",
+		ParentID: &question.ID,
+	})
+	requirePreviewAgents(t, memberMentionPreview)
+
+	// Explicitly skipping the asking agent via suppress_agent_ids leaves it quiet.
+	skipReq := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":            "note to self before answering",
+		"parent_id":          question.ID,
+		"suppress_agent_ids": []string{f.agentID},
+	})
+	var skipped CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(skipReq, "id", f.issueID)).Want(http.StatusCreated).JSON(&skipped)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+		t.Fatalf("explicitly suppressed reply started %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, skipped.ID, f.agentID); n != 1 {
+		t.Fatal("author's explicit skip must be persisted on the comment")
+	}
+
+	// Plain reply under the open question starts the asking agent and keeps the card open.
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "> The filter decides how the export is built.\n\nCan we clarify scope first?",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("plain reply under an open question should start the asking agent, got %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, reply.ID, f.agentID); n != 0 {
+		t.Fatal("plain reply under an open question must not record hidden suppression")
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("plain reply must leave the question card open")
+	}
+
+	// The open card can still be answered afterwards.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1 AND status = 'queued'`, f.issueID)
 	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}).Want(http.StatusCreated)
 	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
 		t.Fatalf("expected one follow-up run for the answer, got %d", n)
+	}
+}
+
+// When a squad leader posts an open question from a leader run, a plain reply
+// under that open question continues the leader in its squad leader role
+// (MUL-11773).
+func TestAgentQuestionPlainReplyContinuesSquadLeaderRole(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	var squadID string
+	if err := testPool.QueryRow(context.Background(), `
+		INSERT INTO squad (workspace_id, name, description, leader_id, creator_id)
+		VALUES ($1, $2, '', $3, $4)
+		RETURNING id
+	`, testWorkspaceID, "Question Role Squad", f.agentID, testUserID).Scan(&squadID); err != nil {
+		t.Fatalf("create squad: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+	})
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, is_leader_task = true WHERE id = $1`, f.taskID, squadID)
+
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "can we refine option 2 before I pick?",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+
+	leaderRuns := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND trigger_comment_id = $3
+		  AND squad_id = $4 AND is_leader_task = true AND status = 'queued'
+	`, f.issueID, f.agentID, reply.ID, squadID)
+	if leaderRuns != 1 {
+		t.Fatalf("expected 1 queued squad-leader run for plain reply under open question, got %d", leaderRuns)
 	}
 }
 
@@ -239,39 +324,27 @@ func TestAgentQuestionReopensWhenAnswerIsDeleted(t *testing.T) {
 	}
 }
 
-func TestDiscussesOpenQuestionOnlyJudgesFreshReplies(t *testing.T) {
-	open := &db.Comment{Question: []byte(`{"questions":[]}`)}
-	answered := &db.Comment{Question: []byte(`{"questions":[]}`), QuestionAnsweredAt: pgtype.Timestamptz{Valid: true}}
-	fresh := commentTriggerComputeOptions{FreshReply: true}
-	if !discussesOpenQuestion(open, fresh) {
-		t.Fatal("a fresh reply under an open question is discussion")
-	}
-	if discussesOpenQuestion(answered, fresh) || discussesOpenQuestion(open, commentTriggerComputeOptions{FreshReply: true, QuestionAnswer: true}) {
-		t.Fatal("an answered question or the answer itself is not discussion")
-	}
-	// A replay never re-judges: the question may have been answered,
-	// reopened and answered again since the reply was written.
-	if discussesOpenQuestion(open, commentTriggerComputeOptions{}) {
-		t.Fatal("replays must rely on the reply's recorded suppression")
-	}
-}
-
 // A follow-up written after the question was answered is real input for the
 // agent's run. Deleting the answer reopens the question and cancels that run;
-// the follow-up must still come back, not be mistaken for discussion.
+// the follow-up must still come back while an author-suppressed reply stays
+// quiet.
 func TestAgentQuestionFollowUpSurvivesAnswerDeletion(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
 	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
 	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
 
-	// A discussion reply while the question is open records the asker as
-	// not-to-start, so no replay ever starts it.
-	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{"content": "checking with finance", "parent_id": question.ID})
+	// A reply where the author explicitly chose "don't start" stays suppressed
+	// across later answer deletions and replays.
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":            "checking with finance",
+		"parent_id":          question.ID,
+		"suppress_agent_ids": []string{f.agentID},
+	})
 	var discussion CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&discussion)
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, discussion.ID, f.agentID); n != 1 {
-		t.Fatal("discussion under an open question must record the asking agent as not-to-start")
+		t.Fatal("author-suppressed reply must record the asking agent as not-to-start")
 	}
 
 	var first AnswerCommentQuestionResponse
@@ -281,7 +354,7 @@ func TestAgentQuestionFollowUpSurvivesAnswerDeletion(t *testing.T) {
 	var followUp CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&followUp)
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, followUp.ID, f.agentID); n != 0 {
-		t.Fatal("a reply under an answered question is not discussion")
+		t.Fatal("a reply under an answered question must not be suppressed")
 	}
 
 	del := newRequest(http.MethodDelete, "/api/comments/"+first.Answer.ID, nil)
@@ -294,6 +367,14 @@ func TestAgentQuestionFollowUpSurvivesAnswerDeletion(t *testing.T) {
 	`, f.issueID, f.agentID, followUp.ID)
 	if carried != 1 {
 		t.Fatalf("the follow-up must survive the answer's deletion, got %d runs carrying it", carried)
+	}
+	suppressedCarried := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued', 'dispatched')
+		  AND (trigger_comment_id = $3 OR $3::uuid = ANY(coalesced_comment_ids))
+	`, f.issueID, f.agentID, discussion.ID)
+	if suppressedCarried != 0 {
+		t.Fatalf("author-suppressed reply must stay suppressed after answer deletion, got %d runs", suppressedCarried)
 	}
 }
 
@@ -368,30 +449,6 @@ func TestWithdrawQuestionAnswerLeavesAManuallyArchivedReminder(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
 		t.Fatalf("a reminder the member archived must stay archived, %d open", n)
-	}
-}
-
-func TestSuppressOpenQuestionAskerLeavesExplicitMentionsAlone(t *testing.T) {
-	asker := parseUUID("00000000-0000-4000-8000-0000000000a1")
-	open := &db.Comment{AuthorType: "agent", AuthorID: asker, Question: []byte(`{"questions":[]}`)}
-	if got := suppressOpenQuestionAsker(open, "let me check", false, nil); len(got) != 1 || got[0] != asker {
-		t.Fatalf("plain discussion must record the asker, got %v", got)
-	}
-	for _, content := range []string{
-		"[@Asker](mention://agent/00000000-0000-4000-8000-0000000000a1) go ahead",
-		"[@Squad](mention://squad/00000000-0000-4000-8000-0000000000b2) go ahead",
-		"[@Other](mention://agent/00000000-0000-4000-8000-0000000000c3) take this",
-	} {
-		if got := suppressOpenQuestionAsker(open, content, false, nil); len(got) != 0 {
-			t.Fatalf("a reply that names an agent or squad routes by its mentions; recorded %v for %q", got, content)
-		}
-	}
-	unchecked := []pgtype.UUID{parseUUID("00000000-0000-4000-8000-0000000000d4")}
-	if got := suppressOpenQuestionAsker(open, "let me check", false, unchecked); len(got) != 2 || got[0] != unchecked[0] {
-		t.Fatalf("the author's own unchecked agents must stay, got %v", got)
-	}
-	if got := suppressOpenQuestionAsker(open, "answer", true, nil); len(got) != 0 {
-		t.Fatal("the answer itself is never suppressed")
 	}
 }
 

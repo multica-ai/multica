@@ -27,7 +27,8 @@ vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
 
-import { CommentBodyContent, IssueQuestionHeaderChip } from "./agent-question-card";
+import { CommentBodyContent } from "./agent-question-card";
+import { OpenQuestionVisibilityProvider } from "../hooks/use-offscreen-open-question";
 
 const ISSUE = "issue-1";
 
@@ -258,22 +259,26 @@ describe("agent question card", () => {
   });
 });
 
-describe("issue question header chip", () => {
-  it("counts open questions and jumps to the oldest", () => {
-    const onJump = vi.fn();
-    const open1 = questionEntry({ id: "q-1" });
-    const open2 = questionEntry({ id: "q-2" });
-    const answered = questionEntry({ id: "q-3", question_answered_at: "2026-12-16T08:01:00Z" });
-    const deleted = questionEntry({ id: "q-4", deleted_at: "2026-12-16T08:02:00Z" });
-    const dismissed = questionEntry({ id: "q-5", question_answered_at: "2026-12-16T08:03:00Z", question_dismissed: true });
-    renderWithI18n(<IssueQuestionHeaderChip timeline={[dismissed, open1, answered, open2, deleted]} onJump={onJump} />);
-    fireEvent.click(screen.getByTestId("issue-question-header-chip"));
-    expect(screen.getByTestId("issue-question-header-chip").textContent).toContain("2");
-    expect(onJump).toHaveBeenCalledWith("q-1");
-  });
+describe("open question card visibility registration", () => {
+  it("registers the open card DOM node with OpenQuestionVisibilityProvider and unregisters on unmount", () => {
+    const register = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = questionEntry({ id: "q-open" });
+    qc.setQueryData(issueKeys.timeline(ISSUE), [open]);
 
-  it("hides with nothing open", () => {
-    const { container } = renderWithI18n(<IssueQuestionHeaderChip timeline={[]} onJump={vi.fn()} />);
-    expect(container.textContent).toBe("");
+    const { unmount } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <OpenQuestionVisibilityProvider value={register}>
+          <CommentBodyContent issueId={ISSUE} entry={open} />
+        </OpenQuestionVisibilityProvider>
+      </QueryClientProvider>,
+    );
+
+    const card = screen.getByTestId("agent-question-card");
+    expect(card.getAttribute("data-open-question-id")).toBe("q-open");
+    expect(register).toHaveBeenCalledWith("q-open", card);
+
+    unmount();
+    expect(register).toHaveBeenLastCalledWith("q-open", null);
   });
 });
