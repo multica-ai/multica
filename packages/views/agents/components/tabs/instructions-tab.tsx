@@ -24,22 +24,12 @@ export function InstructionsTab({
   const [value, setValue] = useState(agent.instructions ?? "");
   const [mode, setMode] = useState<EditorMode>("write");
   const [saving, setSaving] = useState(false);
-  const [systemOpen, setSystemOpen] = useState(false);
   const persisted = agent.instructions ?? "";
   const persistedRef = useRef({ agentId: agent.id, instructions: persisted });
   const localRef = useRef(value);
   localRef.current = value;
   const isDirty = value !== persisted;
-
-  // A system agent's prompt has two halves: the product half ships with the
-  // backend and updates on deploy, so it is shown read-only; the editable
-  // field below holds only this workspace's own notes, which no release
-  // overwrites. Ordinary agents have no system half and render unchanged.
-  const systemInstructions = agent.system_instructions?.trim() ?? "";
-  const hasSystemLayer = systemInstructions.length > 0;
-  const fieldLabel = hasSystemLayer
-    ? t(($) => $.tab_body.instructions.workspace_notes_label)
-    : t(($) => $.tab_body.instructions.system_prompt_label);
+  const fieldLabel = t(($) => $.tab_body.instructions.system_prompt_label);
 
   // Refetches can deliver the same instructions again or a newer server copy.
   // A server change is adopted only when the local editor was clean, so a
@@ -82,47 +72,13 @@ export function InstructionsTab({
   return (
     <div className="space-y-5">
       <p className="max-w-2xl text-pretty text-body leading-6 text-muted-foreground">
-        {hasSystemLayer
-          ? t(($) => $.tab_body.instructions.workspace_notes_intro)
-          : t(($) => $.tab_body.instructions.intro)}
+        {t(($) => $.tab_body.instructions.intro)}
       </p>
-
-      {hasSystemLayer && (
-        <div className="rounded-lg border bg-muted/30">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
-            <span className="text-body font-medium">
-              {t(($) => $.tab_body.instructions.system_layer_label)}
-            </span>
-            <p className="min-w-0 flex-1 text-caption leading-snug text-muted-foreground">
-              {t(($) => $.tab_body.instructions.system_layer_hint)}
-            </p>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="shrink-0"
-              aria-expanded={systemOpen}
-              onClick={() => setSystemOpen((open) => !open)}
-            >
-              {systemOpen
-                ? t(($) => $.tab_body.instructions.system_layer_hide)
-                : t(($) => $.tab_body.instructions.system_layer_show)}
-            </Button>
-          </div>
-          {systemOpen && (
-            <pre className="max-h-80 overflow-auto border-t px-3 py-2.5 text-caption leading-6 whitespace-pre-wrap text-muted-foreground">
-              {systemInstructions}
-            </pre>
-          )}
-        </div>
-      )}
 
       {/* No overflow clipping on the card: the footer is sticky inside the
           page's scroll container, so Save stays reachable on a long prompt. */}
       <div className="rounded-xl border bg-card transition-[border-color,box-shadow] has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50">
         <div className="flex h-11 items-center gap-3 border-b px-2">
-          {hasSystemLayer ? (
-            <span className="pl-1 text-label font-medium">{fieldLabel}</span>
-          ) : null}
           <SettingsViewTabs<EditorMode>
             label={t(($) => $.tab_body.instructions.mode_aria)}
             items={[
@@ -147,11 +103,7 @@ export function InstructionsTab({
             aria-label={fieldLabel}
             value={value}
             onChange={(event) => setValue(event.target.value)}
-            placeholder={
-              hasSystemLayer
-                ? t(($) => $.tab_body.instructions.workspace_notes_placeholder)
-                : t(($) => $.tab_body.instructions.placeholder)
-            }
+            placeholder={t(($) => $.tab_body.instructions.placeholder)}
             className="min-h-[28rem] resize-none rounded-none border-0 bg-transparent px-4 py-3 font-mono text-label leading-6 shadow-none focus-visible:ring-0 md:text-label dark:bg-transparent"
           />
         ) : (

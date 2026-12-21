@@ -192,26 +192,6 @@
     "uploading": "Attendez la fin des téléversements avant d’utiliser une amorce.",
     "draft_in_progress": "Envoyez ou effacez votre brouillon avant d’utiliser une amorce."
   },
-  "onboarding_cards": {
-    "aria_label": "Façons de démarrer",
-    "cta": "Démarrer",
-    "board": {
-      "title": "Montez un tableau en quelques minutes",
-      "desc": "Donnez-moi l'objectif — je crée le projet, découpe les tâches et fixe les priorités.",
-      "prompt": "Transforme nos objectifs actuels en tableau de projet"
-    },
-    "delegate": {
-      "title": "Confiez-moi une première chose",
-      "desc": "Une recherche rapide, par exemple — les résultats reviennent sous forme de tâche et de rapport.",
-      "prompt": "Enlève-moi une tâche des mains : mène une recherche rapide et renvoie les résultats sous forme de rapport"
-    },
-    "digest": {
-      "title": "Laissez le résumé quotidien s'écrire tout seul",
-      "desc": "Un résumé matinal de l'avancement de l'espace de travail, directement dans votre boîte de réception.",
-      "prompt": "Mets en place une automatisation quotidienne qui résume chaque matin l'activité de la veille dans l'espace de travail."
-    },
-    "digest_badge": "Tous les jours à 9 h"
-  },
   "no_agent_banner": "Vous avez besoin d'un agent pour commencer à discuter.",
   "archived_agent_banner": "{{name}} est archivé, cette discussion est donc en lecture seule.",
   "agent_access_revoked_banner": "Vous n'avez plus l'autorisation d'exécuter {{name}} — cette conversation est en lecture seule.",

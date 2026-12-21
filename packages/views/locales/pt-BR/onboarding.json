@@ -9,7 +9,7 @@
       "label": "Espaço de trabalho"
     },
     "runtime": {
-      "label": "Conheça a Mika"
+      "label": "Conectar runtime"
     }
   },
   "welcome": {
@@ -171,7 +171,7 @@
     "scanning_headline": "Conectando este computador...",
     "scanning_lede_prefix": "Seu agente trabalha por meio de uma ferramenta de programação com IA que você já tem — como ",
     "scanning_lede_suffix": ", entre outras. Estamos verificando quais estão instaladas neste computador.",
-    "found_headline": "Onde a Mika deve executar?",
+    "found_headline": "Escolha um runtime de agente",
     "runtime_count_one": "{{count}} runtime de agente",
     "runtime_count_other": "{{count}} runtimes de agente",
     "status_all_online": "todos online",
@@ -190,13 +190,14 @@
     "refresh": "Atualizar",
     "refreshing": "Atualizando...",
     "hint_selected": "Selecionado: {{name}}",
-    "hint_pick": "Escolha um runtime de agente acima para começar com a Mika.",
+    "hint_pick": "Escolha um runtime de agente acima para continuar.",
     "hint_waiting": "Aguardando o primeiro resultado...",
-    "continue": "Começar com a Mika"
+    "continue": "Continuar",
+    "found_lede": "Criaremos seu primeiro agente neste runtime para você começar imediatamente."
   },
   "step_platform": {
     "headline": "Conecte um computador para executar seu agente.",
-    "lede": "Conecte um computador para que a Mika possa começar a trabalhar.",
+    "lede": "Conecte um computador para que seu primeiro agente possa começar a trabalhar.",
     "hint_default": "Você pode conectar depois.",
     "download_title": "Usar este computador",
     "download_subtitle": "Instale o Desktop para conectar este computador.",
@@ -225,12 +226,10 @@
   "errors": {
     "skip_failed": "Falha ao concluir a configuração inicial",
     "guide_failed": "Não foi possível criar o guia de configuração. Tente novamente.",
-    "mika_setup_failed": "Não foi possível iniciar o espaço de trabalho da Mika"
+    "starter_agent_setup_failed": "Não foi possível criar seu agente inicial"
   },
-  "mika_intro": {
-    "headline": "Conheça a Mika, sua primeira colega agente.",
-    "name": "Mika",
-    "role": "Chefe de gabinete",
-    "blurb": "Diga à Mika o que você quer fazer. Isso vira uma tarefa, com o agente certo cuidando dela."
+  "starter_agent": {
+    "name": "Assistente",
+    "description": "Assistente geral do espaço de trabalho. Transforma objetivos em tarefas, coordena o trabalho e ajuda a entregar resultados."
   }
 }

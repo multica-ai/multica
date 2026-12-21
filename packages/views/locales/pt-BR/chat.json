@@ -192,26 +192,6 @@
     "uploading": "Aguarde o fim dos envios antes de usar uma sugestão.",
     "draft_in_progress": "Envie ou limpe seu rascunho antes de usar uma sugestão."
   },
-  "onboarding_cards": {
-    "aria_label": "Formas de começar",
-    "cta": "Começar",
-    "board": {
-      "title": "Monte um quadro em minutos",
-      "desc": "Me diga o objetivo — eu crio o projeto, divido as tarefas e defino as prioridades.",
-      "prompt": "Transforme nossos objetivos atuais em um quadro de projeto"
-    },
-    "delegate": {
-      "title": "Passe uma coisa para mim primeiro",
-      "desc": "Uma pesquisa rápida, por exemplo — os resultados voltam como uma tarefa e um relatório.",
-      "prompt": "Tire uma coisa da minha lista: faça uma pesquisa rápida e envie os resultados como um relatório"
-    },
-    "digest": {
-      "title": "Deixe o resumo diário se escrever sozinho",
-      "desc": "Um resumo matinal do progresso do espaço de trabalho, direto na sua caixa de entrada.",
-      "prompt": "Configure uma automação diária que resuma todas as manhãs a atividade do espaço de trabalho do dia anterior."
-    },
-    "digest_badge": "Diário 9:00"
-  },
   "no_agent_banner": "Você precisa de um agente para começar a conversar.",
   "archived_agent_banner": "{{name}} está arquivado, então este chat é somente leitura.",
   "agent_access_revoked_banner": "Você não tem mais permissão para executar {{name}} — esta conversa é somente leitura.",

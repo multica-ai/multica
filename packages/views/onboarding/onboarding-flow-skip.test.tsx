@@ -64,7 +64,7 @@ vi.mock("@multica/core/onboarding", async () => {
   return {
     ...actual,
     completeOnboarding: (...args: unknown[]) => mockCompleteOnboarding(...args),
-    useBootstrapMika: () => ({ mutateAsync: vi.fn() }),
+    useBootstrapStarterAgent: () => ({ mutateAsync: vi.fn() }),
   };
 });
 
@@ -118,7 +118,7 @@ function duplicateGuideConflict(body?: unknown) {
       issue: {
         id: "issue-existing",
         identifier: "NEW-1",
-        title: "Connect a runtime to start with Mika",
+        title: "Connect your first agent runtime",
       },
     },
   );
@@ -141,7 +141,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalled());
     expect(mockCreateIssue).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "Подключите среду выполнения, чтобы начать работу с Mika",
+        title: "Подключите первую среду выполнения агента",
         description: expect.stringContaining("Добро пожаловать в Multica."),
         assignee_type: "member",
         assignee_id: "u-1",
@@ -166,7 +166,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     const [body, workspaceSlug] = mockCreateIssue.mock.calls[0]!;
     expect(workspaceSlug).toBe("new-ws");
     expect(body).toMatchObject({
-      title: "Connect a runtime to start with Mika",
+      title: "Connect your first agent runtime",
       status: "in_progress",
       assignee_type: "member",
       assignee_id: "u-1",

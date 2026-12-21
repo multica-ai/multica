@@ -199,18 +199,18 @@ describe("ChatSessionSchema", () => {
       { ...baseSession, id: 42 },
       {
         ...baseSession,
-        id: "onboarding-chat",
+        id: "wakeup-chat",
         last_message: {
           content: "Welcome",
           role: "assistant",
           created_at: "2026-08-18T00:00:00Z",
-          message_kind: "onboarding_opening",
+          message_kind: "wakeup",
         },
       },
     ]);
 
-    expect(parsed.map((session) => session.id)).toEqual(["chat-1", "onboarding-chat"]);
-    expect(parsed[1]?.last_message?.message_kind).toBe("onboarding_opening");
+    expect(parsed.map((session) => session.id)).toEqual(["chat-1", "wakeup-chat"]);
+    expect(parsed[1]?.last_message?.message_kind).toBe("wakeup");
   });
 });
 describe("IssueSchema (via ListIssuesResponseSchema)", () => {

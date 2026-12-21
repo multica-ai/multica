@@ -9,7 +9,7 @@
       "label": "Espace de travail"
     },
     "runtime": {
-      "label": "Rencontrez Mika"
+      "label": "Connecter un runtime"
     }
   },
   "welcome": {
@@ -171,7 +171,7 @@
     "scanning_headline": "Connexion de cet ordinateur…",
     "scanning_lede_prefix": "Votre agent passe par un outil de codage IA que vous possédez déjà — comme ",
     "scanning_lede_suffix": ", et d'autres. Nous vérifions lesquels sont installés sur cet ordinateur.",
-    "found_headline": "Où Mika doit-il s'exécuter ?",
+    "found_headline": "Choisissez un runtime d'agent",
     "runtime_count_one": "{{count}} runtime d'agent",
     "runtime_count_other": "{{count}} runtimes d'agent",
     "status_all_online": "tous en ligne",
@@ -190,13 +190,14 @@
     "refresh": "Actualiser",
     "refreshing": "Actualisation…",
     "hint_selected": "Sélectionné : {{name}}",
-    "hint_pick": "Choisissez un runtime d'agent ci-dessus pour commencer avec Mika.",
+    "hint_pick": "Choisissez un runtime d'agent ci-dessus pour continuer.",
     "hint_waiting": "En attente du premier résultat…",
-    "continue": "Commencer avec Mika"
+    "continue": "Continuer",
+    "found_lede": "Nous allons créer votre premier agent sur ce runtime afin que vous puissiez commencer tout de suite."
   },
   "step_platform": {
     "headline": "Connectez un ordinateur pour exécuter votre agent.",
-    "lede": "Connectez un ordinateur pour que Mika puisse travailler.",
+    "lede": "Connectez un ordinateur pour que votre premier agent puisse commencer à travailler.",
     "hint_default": "Vous pouvez vous connecter plus tard.",
     "download_title": "Utiliser cet ordinateur",
     "download_subtitle": "Installez Multica Desktop pour connecter cet ordinateur.",
@@ -225,12 +226,10 @@
   "errors": {
     "skip_failed": "Échec de la finalisation de la prise en main",
     "guide_failed": "Impossible de créer le guide de configuration. Veuillez réessayer.",
-    "mika_setup_failed": "Impossible de démarrer votre espace de travail Mika"
+    "starter_agent_setup_failed": "Impossible de créer votre agent initial"
   },
-  "mika_intro": {
-    "headline": "Rencontrez Mika, votre premier coéquipier agent.",
-    "name": "Mika",
-    "role": "Chef de cabinet",
-    "blurb": "Dites à Mika ce que vous voulez faire. Cela devient une tâche, avec le bon agent dessus."
+  "starter_agent": {
+    "name": "Assistant",
+    "description": "Assistant polyvalent pour l'espace de travail. Transforme les objectifs en tâches, coordonne le travail et aide à avancer."
   }
 }

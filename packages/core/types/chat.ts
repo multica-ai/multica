@@ -12,18 +12,12 @@ export interface ChatPinnedAgent {
  * server or a future kind never breaks rendering.
  * - "message"     — an ordinary user/assistant message.
  * - "no_response" — a completed direct-chat turn that produced no text reply.
- * - "onboarding_kickoff" — a product-authored opening input that is sent to
- *   Mika but never rendered as a member message.
- * - "onboarding_opening" — Mika's reply to the kickoff; chat renders the
- *   onboarding starter cards under it instead of quick-action chips.
  * - "wakeup" — the input of a turn a chat wakeup started. Its content is
  *   withheld; chat renders a divider naming the wakeup (`wakeup_id`).
  */
 export type ChatMessageKind =
   | "message"
   | "no_response"
-  | "onboarding_kickoff"
-  | "onboarding_opening"
   | "wakeup";
 
 /**
@@ -222,18 +216,6 @@ export interface SendChatMessageResponse {
    * compat with servers that predate the field.
    */
   attachment_ids?: string[];
-}
-
-export interface StartMikaOnboardingResponse {
-  /** True only for the request that wrote the opening. */
-  started: boolean;
-  /**
-   * The opening message, already persisted and final. No agent runs to
-   * produce it, so there is no task to await — a `started` response means the
-   * member's first message from Mika is in the transcript right now.
-   */
-  message_id?: string;
-  created_at?: string;
 }
 
 export interface CancelledChatMessage {

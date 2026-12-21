@@ -48,7 +48,7 @@ vi.mock("@multica/core/onboarding", async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     "@multica/core/onboarding",
   );
-  return { ...actual, useBootstrapMika: () => ({ mutateAsync: vi.fn() }) };
+  return { ...actual, useBootstrapStarterAgent: () => ({ mutateAsync: vi.fn() }) };
 });
 
 import { OnboardingFlow } from "./onboarding-flow";

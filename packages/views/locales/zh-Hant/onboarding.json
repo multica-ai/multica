@@ -9,7 +9,7 @@
       "label": "工作區"
     },
     "runtime": {
-      "label": "認識 Mika"
+      "label": "連接執行時"
     }
   },
   "welcome": {
@@ -171,7 +171,7 @@
     "scanning_headline": "正在連線這臺電腦...",
     "scanning_lede_prefix": "你的 AI 代理藉助本機已安裝的 AI 程式設計工具執行，例如 ",
     "scanning_lede_suffix": " 等。我們正在檢測這臺電腦上裝了哪些。",
-    "found_headline": "讓 Mika 在哪臺電腦上執行？",
+    "found_headline": "選擇 AI 代理執行時",
     "runtime_count_other": "{{count}} 個 AI 代理執行時",
     "status_all_online": "全部線上",
     "status_none_online": "全部離線",
@@ -189,13 +189,14 @@
     "refresh": "重新整理",
     "refreshing": "正在重新整理...",
     "hint_selected": "已選擇：{{name}}",
-    "hint_pick": "在上方選擇一個 AI 代理執行時，就可以開始使用 Mika。",
+    "hint_pick": "在上方選擇一個 AI 代理執行時以繼續。",
     "hint_waiting": "等待第一個結果...",
-    "continue": "開始使用 Mika"
+    "continue": "繼續",
+    "found_lede": "我們將在此執行時上建立你的第一個 AI 代理，完成後即可直接開始對話。"
   },
   "step_platform": {
     "headline": "連線一臺電腦來執行你的 AI 代理。",
-    "lede": "連線一臺電腦，讓 Mika 開始工作。",
+    "lede": "連接一台電腦，讓你的第一個 AI 代理開始工作。",
     "hint_default": "可稍後連線。",
     "download_title": "使用這臺電腦",
     "download_subtitle": "安裝桌面端，連線這臺電腦。",
@@ -223,12 +224,10 @@
   "errors": {
     "skip_failed": "完成上手引導失敗",
     "guide_failed": "無法建立設定指南，請重試。",
-    "mika_setup_failed": "無法啟動 Mika 工作區"
+    "starter_agent_setup_failed": "無法建立初始 AI 代理"
   },
-  "mika_intro": {
-    "headline": "認識一下 Mika，你的第一個 AI 代理隊友。",
-    "name": "Mika",
-    "role": "參謀長",
-    "blurb": "把你想做的事告訴 Mika，它會變成一個任務，並交給合適的 AI 代理處理。"
+  "starter_agent": {
+    "name": "助手",
+    "description": "通用工作區助手。將目標轉化為任務、協調執行，並協助推進日常工作。"
   }
 }

@@ -33,7 +33,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { isArchivableAgent, isMikaAgent } from "@multica/core/onboarding";
 import {
   agentDetailOptions,
   agentListOptions,
@@ -450,7 +449,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   const runningCount = presence?.runningCount ?? 0;
   const queuedCount = presence?.queuedCount ?? 0;
   const hasActiveWork = runningCount + queuedCount > 0;
-  const canManageLifecycle = canEdit.allowed && isArchivableAgent(agent);
+  const canManageLifecycle = canEdit.allowed;
   const canArchive = canManageLifecycle && !isArchived;
 
   // Chat shares the invocation gate with assignment (MUL-3963): starting a
@@ -807,7 +806,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 </DialogTitle>
                 <DialogDescription className="text-caption">
                   {t(($) => $.detail.archive_dialog_description, { name: agent.name })}
-                  {isMikaAgent(agent) && t(($) => $.row_actions.archive_dialog_mika_note)}
                 </DialogDescription>
               </DialogHeader>
             </div>

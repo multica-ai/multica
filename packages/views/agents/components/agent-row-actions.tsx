@@ -14,7 +14,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
 import type { AgentPresenceDetail } from "@multica/core/agents";
-import { isArchivableAgent, isMikaAgent } from "@multica/core/onboarding";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -89,7 +88,7 @@ export function AgentRowActions({
   // branches.
   const showStop = canManage && !isArchived && hasActiveWork;
   const showDuplicate = !isArchived; // any workspace member can duplicate
-  const showArchive = canManage && !isArchived && isArchivableAgent(agent);
+  const showArchive = canManage && !isArchived;
   const showRestore = canManage && isArchived;
 
   const invalidateAgents = () => {
@@ -255,7 +254,6 @@ export function AgentRowActions({
                   </AlertDialogTitle>
                   <AlertDialogDescription>
                     {t(($) => $.row_actions.archive_dialog_description)}
-                    {isMikaAgent(agent) && t(($) => $.row_actions.archive_dialog_mika_note)}
                   </AlertDialogDescription>
                 </div>
               </div>

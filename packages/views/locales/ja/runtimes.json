@@ -65,14 +65,6 @@
       "offline": "オフライン"
     }
   },
-  "mika_setup": {
-    "title": "ランタイムの準備ができました。Mika と始めましょう。",
-    "description": "Mika にタスクの整理とエージェントの調整を任せましょう。",
-    "action": "Mika と始める",
-    "failed": "Mika を開始できませんでした",
-    "dialog_title": "Mika をどこで実行しますか？",
-    "cancel": "キャンセル"
-  },
   "restart": {
     "action": "CLI を再起動…",
     "terminal": "ターミナルで再起動…",

@@ -19,16 +19,8 @@ export {
 } from "./needs-backfill";
 export { agentCompletedIssueCountOptions } from "./queries";
 export {
-  bootstrapMika,
-  useBootstrapMika,
-  type BootstrapMikaInput,
-  type BootstrapMikaResult,
-  type MikaOnboardingLanguage,
-} from "./use-bootstrap-mika";
-export {
-  MIKA_SYSTEM_KEY,
-  isArchivableAgent,
-  isMikaAgent,
-  memberNeedsMikaSetup,
-  workspaceNeedsMika,
-} from "./mika";
+  bootstrapStarterAgent,
+  useBootstrapStarterAgent,
+  type BootstrapStarterAgentInput,
+  type BootstrapStarterAgentResult,
+} from "./use-bootstrap-starter-agent";

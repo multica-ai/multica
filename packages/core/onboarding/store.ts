@@ -46,9 +46,9 @@ export async function saveQuestionnaire(
  * hard gate that redirects un-onboarded users back to /onboarding.
  *
  * This is the only frontend mechanism that flips `onboarded_at`.
- * Runtime-connected onboarding creates Mika and enqueues the hidden opening
- * turn before calling this function. The explicit no-runtime path may seed
- * one setup-guide issue after navigation.
+ * Runtime-connected onboarding creates an ordinary starter agent and blank
+ * chat session before calling this function. The explicit no-runtime path may
+ * seed one setup-guide issue after navigation.
  *
  * `completionPath` is the client's view of which Step-3 exit the user
  * took; the server funnel-splits `onboarding_completed` on this value.

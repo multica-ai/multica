@@ -5,27 +5,18 @@ import { ModelDropdown } from "../../agents/components/model-dropdown";
 import { RuntimePicker } from "../../agents/components/runtime-picker";
 import { CompactRuntimeRow } from "./compact-runtime-row";
 
-export interface MikaRuntimeSelection {
+export interface RuntimeModelSelection {
   runtimeId: string;
   /** Empty means "whatever the runtime defaults to". */
   model: string;
 }
 
 /**
- * The one place that asks "which runtime should Mika use, and on which model".
- *
- * Three surfaces reach this same decision — desktop onboarding, the web CLI
- * dialog, and the Runtimes page — and they had drifted: two offered a model
- * and one did not, so connecting via the web CLI silently created Mika on the
- * runtime's default model while desktop let you choose. Two of them also
- * re-implemented the reset rule below and the third simply lacked it.
- *
- * `layout` exists because the presentation genuinely differs, not because the
- * logic does. The CLI dialog lists machines because that is the moment they
- * appear one at a time after `multica setup`, and a collapsed dropdown hides
- * exactly the feedback that dialog is there to give.
+ * Shared runtime + model selector used during onboarding (desktop runtime step
+ * and web CLI install dialog). Resets the chosen model whenever the runtime
+ * changes because model catalogs are per-runtime.
  */
-export function MikaRuntimeChoice({
+export function RuntimeModelChoice({
   runtimes,
   workspaceSlug,
   runtimesLoading,
@@ -40,16 +31,14 @@ export function MikaRuntimeChoice({
   runtimesLoading?: boolean;
   /** Only used by the dropdown layout, to label runtime owners. */
   currentUserId?: string | null;
-  value: MikaRuntimeSelection;
-  onChange: (next: MikaRuntimeSelection) => void;
+  value: RuntimeModelSelection;
+  onChange: (next: RuntimeModelSelection) => void;
   disabled?: boolean;
   layout?: "dropdown" | "list";
 }) {
   const selected = runtimes.find((rt) => rt.id === value.runtimeId) ?? null;
 
   const selectRuntime = (runtimeId: string) => {
-    // Models are per-runtime, so a value chosen for the previous runtime may
-    // not exist on this one. Owned here so no caller can forget it.
     onChange({
       runtimeId,
       model: runtimeId === value.runtimeId ? value.model : "",

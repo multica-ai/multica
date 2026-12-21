@@ -9,7 +9,7 @@
       "label": "Espacio de trabajo"
     },
     "runtime": {
-      "label": "Conoce a Mika"
+      "label": "Conectar runtime"
     }
   },
   "welcome": {
@@ -171,7 +171,7 @@
     "scanning_headline": "Conectando este ordenador…",
     "scanning_lede_prefix": "Tu agente trabaja a través de una herramienta de programación con IA que ya tienes, como ",
     "scanning_lede_suffix": ", y otras. Estamos comprobando cuáles tienes instaladas en este ordenador.",
-    "found_headline": "¿Dónde debe ejecutarse Mika?",
+    "found_headline": "Elige un runtime de agente",
     "runtime_count_one": "{{count}} runtime de agente",
     "runtime_count_other": "{{count}} runtimes de agente",
     "status_all_online": "todos en línea",
@@ -190,13 +190,14 @@
     "refresh": "Actualizar",
     "refreshing": "Actualizando…",
     "hint_selected": "Seleccionado: {{name}}",
-    "hint_pick": "Elige un runtime de agente de arriba para empezar con Mika.",
+    "hint_pick": "Elige un runtime de agente arriba para continuar.",
     "hint_waiting": "Esperando el primer resultado…",
-    "continue": "Empezar con Mika"
+    "continue": "Continuar",
+    "found_lede": "Crearemos tu primer agente en este runtime para que puedas empezar de inmediato."
   },
   "step_platform": {
     "headline": "Conecta un ordenador para ejecutar tu agente.",
-    "lede": "Conecta un ordenador para que Mika pueda empezar a trabajar.",
+    "lede": "Conecta un ordenador para que tu primer agente pueda empezar a trabajar.",
     "hint_default": "Puedes conectarlo más tarde.",
     "download_title": "Usar este ordenador",
     "download_subtitle": "Instala Multica Desktop para conectar este ordenador.",
@@ -224,13 +225,11 @@
   },
   "errors": {
     "skip_failed": "No se ha podido terminar la incorporación",
-    "mika_setup_failed": "No se ha podido iniciar tu espacio de trabajo de Mika",
-    "guide_failed": "No se pudo crear la guía de configuración. Inténtalo de nuevo."
+    "guide_failed": "No se pudo crear la guía de configuración. Inténtalo de nuevo.",
+    "starter_agent_setup_failed": "No se pudo crear tu agente inicial"
   },
-  "mika_intro": {
-    "headline": "Conoce a Mika, tu primer compañero agente.",
-    "name": "Mika",
-    "role": "Tu brazo derecho",
-    "blurb": "Dile a Mika qué quieres hacer. Se convierte en una tarea, con el agente adecuado encargado."
+  "starter_agent": {
+    "name": "Asistente",
+    "description": "Asistente general del espacio de trabajo. Convierte objetivos en tareas, coordina el trabajo y ayuda a avanzar."
   }
 }

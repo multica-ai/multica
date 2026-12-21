@@ -65,14 +65,6 @@
       "offline": "Offline"
     }
   },
-  "mika_setup": {
-    "title": "Seu runtime está pronto. Comece com a Mika.",
-    "description": "Deixe a Mika organizar o trabalho e coordenar os agentes.",
-    "action": "Começar com a Mika",
-    "failed": "Não foi possível iniciar a Mika",
-    "dialog_title": "Onde a Mika deve executar?",
-    "cancel": "Cancelar"
-  },
   "restart": {
     "action": "Reiniciar CLI…",
     "terminal": "Reiniciar no terminal…",

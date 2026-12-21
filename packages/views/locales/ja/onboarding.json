@@ -9,7 +9,7 @@
       "label": "ワークスペース"
     },
     "runtime": {
-      "label": "Mika を知る"
+      "label": "ランタイムを接続"
     }
   },
   "welcome": {
@@ -171,7 +171,7 @@
     "scanning_headline": "このコンピュータを接続中…",
     "scanning_lede_prefix": "エージェントは、あなたがすでに持っている AI コーディングツールを通じて作業します — たとえば ",
     "scanning_lede_suffix": " など。このコンピュータにインストール済みのものを確認しています。",
-    "found_headline": "Mika はどこで動かしますか？",
+    "found_headline": "エージェントランタイムを選択",
     "runtime_count_other": "エージェントランタイム {{count}} 個",
     "status_all_online": "すべてオンライン",
     "status_none_online": "オンラインなし",
@@ -189,13 +189,14 @@
     "refresh": "更新",
     "refreshing": "更新中…",
     "hint_selected": "選択中: {{name}}",
-    "hint_pick": "Mika と始めるには、上でエージェントランタイムを選んでください。",
+    "hint_pick": "続行するには上でエージェントランタイムを選択してください。",
     "hint_waiting": "最初の結果を待っています…",
-    "continue": "Mika と始める"
+    "continue": "続行",
+    "found_lede": "このランタイム上に最初のエージェントを作成し、すぐにチャットを始められます。"
   },
   "step_platform": {
     "headline": "エージェントを実行するコンピュータを接続しましょう。",
-    "lede": "コンピュータに接続して Mika を使い始めましょう。",
+    "lede": "最初のエージェントが作業を始められるようコンピューターを接続します。",
     "hint_default": "後から接続できます。",
     "download_title": "このコンピュータを使う",
     "download_subtitle": "デスクトップ版をインストールして、このコンピュータを接続します。",
@@ -223,12 +224,10 @@
   "errors": {
     "skip_failed": "オンボーディングを完了できませんでした",
     "guide_failed": "セットアップガイドを作成できませんでした。もう一度お試しください。",
-    "mika_setup_failed": "Mika ワークスペースを開始できませんでした"
+    "starter_agent_setup_failed": "最初のエージェントを作成できませんでした"
   },
-  "mika_intro": {
-    "headline": "最初のエージェント仲間、Mika を紹介します。",
-    "name": "Mika",
-    "role": "参謀長",
-    "blurb": "やりたいことを Mika に伝えると、タスクになり、適したエージェントが担当します。"
+  "starter_agent": {
+    "name": "アシスタント",
+    "description": "汎用ワークスペースアシスタント。目標をタスクに落とし込み、作業を調整して実行を支援します。"
   }
 }
