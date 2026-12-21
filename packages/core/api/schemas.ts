@@ -376,6 +376,8 @@ export const GitHubInstallationSchema = z.object({
   account_avatar_url: z.string().nullable(),
   created_at: z.string(),
   connected_by: z.string().optional(),
+  missing_permissions: z.array(z.string()).optional().catch(undefined),
+  permissions_url: z.string().optional().catch(undefined),
 }).loose();
 
 export const ListGitHubInstallationsResponseSchema = z.object({

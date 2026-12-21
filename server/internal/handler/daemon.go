@@ -3008,6 +3008,7 @@ func (h *Handler) finalizeClaimDelivery(
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
 			response.RuntimeOwnerID = ""
+			response.RuntimeMode = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -3037,6 +3038,7 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
+			response.RuntimeMode = locked.RuntimeMode
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",

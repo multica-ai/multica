@@ -474,7 +474,8 @@ candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM watched
     JOIN github_pull_request AS pr ON pr.id = watched.pr_id
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -562,7 +563,8 @@ const listStaleConflictWatchedGitHubPRs = `-- name: ListStaleConflictWatchedGitH
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -656,7 +658,8 @@ WITH linked_open AS MATERIALIZED (
            pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
            pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr
@@ -813,6 +816,48 @@ type UpdateGitHubPRSnapshotParams struct {
 // caller discards the whole response — the per-check replace is skipped too.
 func (q *Queries) UpdateGitHubPRSnapshot(ctx context.Context, arg UpdateGitHubPRSnapshotParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateGitHubPRSnapshot,
+		arg.ApiMergeable,
+		arg.ApiMergeStateStatus,
+		arg.ChecksRollupState,
+		arg.HeadSha,
+		arg.FetchedAt,
+		arg.PrID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateLocalGitHubPRSnapshot = `-- name: UpdateLocalGitHubPRSnapshot :execrows
+UPDATE github_pull_request
+SET api_mergeable          = $1,
+    api_merge_state_status = $2,
+    checks_rollup_state    = $3,
+    snapshot_head_sha      = $4,
+    snapshot_fetched_at    = $5,
+    updated_at             = now()
+WHERE id = $6
+  AND installation_id = 0
+  AND head_sha = $4
+`
+
+type UpdateLocalGitHubPRSnapshotParams struct {
+	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
+	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
+	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+	HeadSha             string             `json:"head_sha"`
+	FetchedAt           pgtype.Timestamptz `json:"fetched_at"`
+	PrID                pgtype.UUID        `json:"pr_id"`
+}
+
+// Atomic local-gh snapshot write: only succeeds while the PR still belongs to
+// local sync (installation_id = 0) AND head_sha matches. If a GitHub App
+// webhook took ownership (installation_id > 0) for the same head while this
+// local snapshot was in flight, 0 rows are updated and the transaction aborts
+// without replacing check runs.
+func (q *Queries) UpdateLocalGitHubPRSnapshot(ctx context.Context, arg UpdateLocalGitHubPRSnapshotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateLocalGitHubPRSnapshot,
 		arg.ApiMergeable,
 		arg.ApiMergeStateStatus,
 		arg.ChecksRollupState,

@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
 import { configStore } from "@multica/core/config";
+import {
+  BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  PLUGINS_V1_FLAG,
+} from "@multica/core/feature-flags";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
+import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import {
   useCommandBarContextStore,
   useCommandFrecencyStore,
@@ -27,6 +32,7 @@ import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
+import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import {
   agentListOptions,
   memberListOptions,
@@ -37,6 +43,7 @@ import {
 import { RESOURCES } from "../locales";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
+import zhHansSearch from "../locales/zh-Hans/search.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
 import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
@@ -410,6 +417,10 @@ describe("SearchCommand", () => {
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
     useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
     configStore.getState().setThemeStoreEnabled(false);
+    configStore.getState().setFeatureFlags({});
+    configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: false });
+    useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
     mockCommentCollapseAll.mockReset();
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
@@ -2417,6 +2428,420 @@ describe("SearchCommand", () => {
       expect(values.indexOf("doc:doc-visited")).toBeLessThan(values.indexOf("doc:doc-unvisited"));
       // ...but does not leak +8 across groups to outrank the exact/prefix-matched Pages group.
       expect(values.indexOf("page:issues")).toBeLessThan(values.indexOf("doc:doc-visited"));
+    });
+  });
+
+  describe("settings search", () => {
+    it("finds settings anchors and navigates with ?tab=&section= instead of handing to agent", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "Git");
+
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getAllByText("Settings › Code").length).toBeGreaterThanOrEqual(2);
+      expect(within(group).getByText("Settings › Profile")).toBeInTheDocument();
+      expect(renderedValues()).toContain("setting:profile#git-identity");
+      expect(renderedValues()).toContain("setting:code#github");
+      expect(renderedValues()).toContain("setting:code#agent-git-identity");
+      expect(selectedValue()).toBe("setting:profile#git-identity");
+
+      // Zero extra requests: notification preferences stays enabled:false.
+      expect(requestedKeys).not.toContain(
+        JSON.stringify(notificationPreferenceOptions("ws-test").queryKey),
+      );
+
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=profile&section=git-identity");
+      expect(mockOpenModal).not.toHaveBeenCalled();
+    });
+
+    it("finds settings tabs and description-only matches (API tokens, shortcuts, MCP, side preview)", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      await user.type(input(), "API token");
+      expect(renderedValues()).toContain("setting:tokens");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=tokens");
+
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      await user.clear(input());
+      await user.type(input(), "side preview");
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getByText(/Side preview/i)).toBeInTheDocument();
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=preferences&section=issue-opening");
+    });
+
+    it("caps settings hits to 5 rows and hides them on empty or scoped queries", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.type(input(), "e");
+      const settingValues = renderedValues().filter((v) => v.startsWith("setting:"));
+      expect(settingValues.length).toBeGreaterThan(0);
+      expect(settingValues.length).toBeLessThanOrEqual(5);
+
+      await user.clear(input());
+      await user.type(input(), ">git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.clear(input());
+      await user.type(input(), "#git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.clear(input());
+      await user.type(input(), "@git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+    });
+
+    it("keeps matching pages, commands, and title-matched issues ahead of Settings", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-git", identifier: "MUL-42", title: "Fix git push hook" }),
+            match_source: "title",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      // Title-matched issue (word-prefix 60) stays ahead of Settings (19).
+      await user.type(input(), "git");
+      await waitFor(() => expect(renderedValues()).toContain("issue-git"), { timeout: 2000 });
+      const gitValues = renderedValues();
+      expect(gitValues.indexOf("issue-git")).toBeLessThan(gitValues.indexOf("setting:code#github"));
+      expect(selectedValue()).toBe("issue-git");
+
+      // Command "Change theme..." (60) stays ahead of Settings "Theme" (19).
+      await user.clear(input());
+      await user.type(input(), "theme");
+      const themeValues = renderedValues();
+      expect(themeValues.indexOf("command:theme")).toBeLessThan(
+        themeValues.indexOf("setting:appearance#theme"),
+      );
+      expect(selectedValue()).toBe("command:theme");
+    });
+
+    it("does not mis-navigate on immediate Enter for bare numbers or full identifiers before server results arrive, then lands on the issue once loaded", async () => {
+      const user = userEvent.setup();
+      let resolveSearch!: (value: { issues: unknown[]; total: number }) => void;
+      api("searchIssues").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSearch = resolve;
+          }),
+      );
+      renderSearch();
+
+      // Typing "12" or "123" and pressing Enter before the debounced server
+      // search settles keeps the palette open instead of jumping to Auto-link PRs.
+      await user.type(input(), "12");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockOpenModal).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.type(input(), "3");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.clear(input());
+      await user.type(input(), "MUL-123");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // Once the server returns MUL-123, Enter lands directly on the issue.
+      await waitFor(() => expect(resolveSearch).toBeDefined(), { timeout: 2000 });
+      act(() => {
+        resolveSearch({
+          issues: [
+            {
+              ...makeIssue({
+                id: "issue-123",
+                number: 123,
+                identifier: "MUL-123",
+                title: "Fix login redirect",
+              }),
+              match_source: "title",
+            },
+          ],
+          total: 1,
+        });
+      });
+      await waitFor(() => expect(selectedValue()).toBe("issue-123"));
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/MUL-123");
+
+      // Normal settings queries still respond immediately before server results land.
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      api("searchIssues").mockImplementation(() => new Promise(() => {}));
+      await user.clear(input());
+      await user.type(input(), "side preview");
+      expect(selectedValue()).toBe("setting:preferences#issue-opening");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=preferences&section=issue-opening");
+    });
+
+    it("preserves Enter targets for page keywords and command keywords", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      // Page keyword "notifications" still opens Inbox on Enter ahead of Notifications settings.
+      await user.type(input(), "notifications");
+      expect(renderedValues()).toContain("setting:notifications");
+      expect(selectedValue()).toBe("page:inbox");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/inbox");
+
+      // Command keyword "mode" still opens Change theme submenu on Enter ahead of Appearance › Mode.
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      await user.clear(input());
+      await user.type(input(), "mode");
+      expect(renderedValues()).toContain("setting:appearance#mode");
+      expect(selectedValue()).toBe("command:theme");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("Change theme");
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("keeps server snippet-only issues ahead of description-only settings", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-desc-peek", number: 77, identifier: "MUL-77", title: "Layout polish" }),
+            match_source: "description",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      await user.type(input(), "side preview");
+      await waitFor(() => expect(renderedValues()).toContain("issue-desc-peek"), { timeout: 2000 });
+      expect(renderedValues()).toContain("setting:preferences#issue-opening");
+      expect(selectedValue()).toBe("issue-desc-peek");
+    });
+
+    it("ranks title-matched Settings ahead of description-only server issue hits", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-desc", identifier: "MUL-99", title: "Unrelated ticket" }),
+            match_source: "description",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      await user.type(input(), "MCP");
+      await waitFor(() => expect(renderedValues()).toContain("issue-desc"), { timeout: 2000 });
+      const values = renderedValues();
+      expect(values.indexOf("setting:mcp")).toBeLessThan(values.indexOf("issue-desc"));
+      expect(selectedValue()).toBe("setting:mcp");
+    });
+
+    it("filters unreachable deployment and role-gated settings while keeping visible read-only items", async () => {
+      const user = userEvent.setup();
+      // Default test role is "member" and vcsIntegrationAvailable is false.
+      const memberView = renderSearch();
+      await user.type(input(), "Git");
+      expect(renderedValues()).not.toContain("setting:code#vcs");
+      expect(renderedValues()).toContain("setting:code#github");
+
+      await user.clear(input());
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).not.toContain("setting:workspace#delete");
+
+      await user.clear(input());
+      await user.type(input(), "Private projects");
+      expect(renderedValues()).not.toContain("setting:workspace#private-projects");
+
+      await user.clear(input());
+      await user.type(input(), "Share links");
+      expect(renderedValues()).not.toContain("setting:members#links");
+
+      // Visible read-only workspace items stay searchable for plain members.
+      await user.clear(input());
+      await user.type(input(), "Pending invitations");
+      expect(renderedValues()).toContain("setting:members#invitations");
+
+      await user.clear(input());
+      await user.type(input(), "Leave workspace");
+      expect(renderedValues()).toContain("setting:workspace#leave");
+
+      // Enabling self-hosted Git surfaces the vcs entry and deep-links to ?section=vcs.
+      act(() => {
+        configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: true });
+      });
+      await user.clear(input());
+      await user.type(input(), "Self-hosted Git");
+      expect(selectedValue()).toBe("setting:code#vcs");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=code&section=vcs");
+      memberView.unmount();
+
+      // Admins see Share links but not owner-only Delete workspace / Private projects.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "admin" },
+      ]);
+      act(() => useSearchStore.getState().setOpen(true));
+      const adminView = renderSearch();
+      await user.type(input(), "Share links");
+      expect(renderedValues()).toContain("setting:members#links");
+      await user.clear(input());
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).not.toContain("setting:workspace#delete");
+      adminView.unmount();
+
+      // Owners see Delete workspace and Private projects too.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "owner" },
+      ]);
+      act(() => useSearchStore.getState().setOpen(true));
+      renderSearch();
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).toContain("setting:workspace#delete");
+      await user.clear(input());
+      await user.type(input(), "Private projects");
+      expect(renderedValues()).toContain("setting:workspace#private-projects");
+    });
+
+    it("deep-links channel results via ?tab=channels&section=<channel>", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "Slack");
+      expect(selectedValue()).toBe("setting:channels#slack");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=channels&section=slack");
+    });
+
+    it("gates voice-input sub-items on the voice-input toggle while keeping tab, toggle, and available history", async () => {
+      const user = userEvent.setup();
+      (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
+        pickDirectory: vi.fn(),
+        voice: {
+          listModels: vi.fn(),
+          onModelsChanged: vi.fn(),
+          transcribe: vi.fn(),
+          history: { list: vi.fn() },
+        },
+      };
+      renderSearch();
+
+      // Voice input defaults to off: sub-items stay hidden, while the tab, toggle, and history remain searchable.
+      for (const hiddenQuery of ["Speech model", "Test microphone", "Vocabulary"]) {
+        await user.clear(input());
+        await user.type(input(), hiddenQuery);
+        expect(renderedValues().some((v) => v.startsWith("setting:voice-input#"))).toBe(false);
+      }
+
+      await user.clear(input());
+      await user.type(input(), "Voice input");
+      expect(renderedValues()).toContain("setting:voice-input");
+      expect(renderedValues()).toContain("setting:voice-input#voice-enabled");
+
+      await user.clear(input());
+      await user.type(input(), "History");
+      expect(renderedValues()).toContain("setting:voice-input#voice-history");
+
+      // Turning voice input on exposes the 8 sub-items and deep-links to their anchors.
+      act(() => useVoiceSettingsStore.getState().update({ enabled: true }));
+      await user.clear(input());
+      await user.type(input(), "Speech model");
+      expect(selectedValue()).toBe("setting:voice-input#voice-model");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=voice-input&section=voice-model");
+    });
+
+    it("respects guest permissions and feature flags", async () => {
+      const user = userEvent.setup();
+      // Feature-flagged tabs stay hidden until enabled.
+      const memberView = renderSearch();
+      await user.type(input(), "Plugins");
+      expect(renderedValues()).not.toContain("setting:plugins");
+
+      act(() => {
+        configStore.getState().setFeatureFlags({
+          [PLUGINS_V1_FLAG]: true,
+          [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true,
+        });
+      });
+      await waitFor(() => expect(renderedValues()).toContain("setting:plugins"));
+
+      await user.clear(input());
+      await user.type(input(), "Billing");
+      expect(renderedValues()).toContain("setting:billing");
+      memberView.unmount();
+
+      // Guests see personal settings but never workspace settings.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" },
+      ]);
+      renderSearch();
+      await user.type(input(), "Git");
+      expect(renderedValues()).toContain("setting:profile#git-identity");
+      expect(renderedValues()).not.toContain("setting:code#github");
+    });
+
+    it("includes desktop device tabs only inside the desktop shell", async () => {
+      const user = userEvent.setup();
+      const webView = renderSearch();
+      await user.type(input(), "Daemon");
+      expect(renderedValues()).not.toContain("setting:daemon");
+      webView.unmount();
+
+      (window as unknown as { desktopAPI: { pickDirectory: () => void } }).desktopAPI = {
+        pickDirectory: vi.fn(),
+      };
+      renderSearch();
+      await user.type(input(), "Daemon");
+      expect(renderedValues()).toContain("setting:daemon");
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getByText("Settings › This device")).toBeInTheDocument();
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=daemon");
+    });
+
+    it("supports Chinese labels, breadcrumbs, and pinyin queries", async () => {
+      const user = userEvent.setup();
+      const zhWrapper = ({ children }: { children: ReactNode }) => (
+        <I18nProvider locale="zh-Hans" resources={{ "zh-Hans": RESOURCES["zh-Hans"] }}>
+          {children}
+        </I18nProvider>
+      );
+      render(<SearchCommand />, { wrapper: zhWrapper });
+      const zhInput = screen.getByPlaceholderText(zhHansSearch.placeholder);
+
+      await user.type(zhInput, "Git");
+      const group = await screen.findByRole("group", { name: "设置" });
+      expect(within(group).getByText("设置 › 个人资料")).toBeInTheDocument();
+      expect(within(group).getAllByText("设置 › 代码").length).toBeGreaterThanOrEqual(2);
+
+      // Searching "通知" keeps Inbox page as Enter target ahead of Notifications settings.
+      await user.clear(zhInput);
+      await user.type(zhInput, "通知");
+      expect(renderedValues()).toContain("setting:notifications");
+      expect(selectedValue()).toBe("page:inbox");
+
+      await user.clear(zhInput);
+      await user.type(zhInput, "kuaijiejian");
+      expect(renderedValues()).toContain("setting:shortcuts");
     });
   });
 });

@@ -155,10 +155,12 @@ Ao depurar um remetente, confira as respostas do Multica nesta tabela:
 | 401 | `rejected` | O gatilho tem um segredo de assinatura configurado, mas a requisição está sem assinatura ou a assinatura não corresponde. |
 | 404 | Mensagem de erro | O token na URL é inválido ou foi rotacionado. |
 | 413 | Mensagem de erro | O corpo excede 256 KiB. |
-| 429 | Mensagem de erro | Muitas requisições; tente novamente mais tarde conforme o cabeçalho de resposta `Retry-After`. |
+| 429 | Mensagem de erro | Muitas requisições: o IP do remetente atingiu o limite de segurança, ou a fila deste gatilho está cheia (veja abaixo). Tente novamente conforme o cabeçalho de resposta `Retry-After`. |
 | 500 | Mensagem de erro | Erro interno do Multica; o remetente pode tentar novamente mais tarde. |
 
 Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente. No Multica Cloud, uma entrega recebida depois que o espaço de trabalho usou todas as suas execuções de automação mensais também retorna 200 `ignored`, com `reason_code` `quota_exceeded`, e não cria execução.
+
+Cada gatilho de webhook executa no máximo 60 entregas por minuto, em rajadas de até 60. Entregas acima desse ritmo ainda são aceitas e aguardam na fila do gatilho, então suas execuções começam mais tarde. Quando a fila acumula 5 minutos de entregas, novas requisições para esse gatilho retornam 429 sem entrar na fila. Remetentes que não tentam novamente de forma automática, como o GitHub, precisam reenviar essas entregas.
 
 Ordem de inferência de evento e ação:
 

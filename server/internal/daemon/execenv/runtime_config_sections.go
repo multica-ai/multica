@@ -50,6 +50,10 @@ func writeHeader(b *strings.Builder) {
 	if runtimeGOOS == "windows" {
 		b.WriteString("The invocation above uses PowerShell. In Git Bash, use `\"$MULTICA_CLI_PATH\" ...`.\n\n")
 	}
+	fmt.Fprintf(b, "When `MULTICA_GH_PATH` is set, invoke `%s ...` for `gh` commands instead of resolving `gh` through PATH so login shells do not bypass Multica's GitHub credential proxy and PR sync.\n\n", multicaGHCommand())
+	if runtimeGOOS == "windows" {
+		b.WriteString("In Git Bash, use `\"$MULTICA_GH_PATH\" ...`.\n\n")
+	}
 }
 
 func multicaCLICommand() string {
@@ -57,6 +61,13 @@ func multicaCLICommand() string {
 		return `& "$env:MULTICA_CLI_PATH"`
 	}
 	return `"$MULTICA_CLI_PATH"`
+}
+
+func multicaGHCommand() string {
+	if runtimeGOOS == "windows" {
+		return `& "$env:MULTICA_GH_PATH"`
+	}
+	return `"$MULTICA_GH_PATH"`
 }
 
 // writeBackgroundTaskSafetySlim states the task-lifetime and external-work
@@ -166,15 +177,20 @@ const (
 	// GitHubCLIAuthDefault emits only commit-authoring and PR-attribution rules
 	// without advertising a managed `gh` relay entrypoint.
 	GitHubCLIAuthDefault GitHubCLIAuthMode = ""
+	// GitHubCLIAuthManagedProxy indicates that the daemon's dynamic per-repo
+	// `gh` proxy is wired via MULTICA_GH_PATH and `multica gh` (supporting
+	// on-demand multi-repo Bot tokens, personal local fallback, and PR sync).
+	GitHubCLIAuthManagedProxy GitHubCLIAuthMode = "managed_proxy"
 	// GitHubCLIAuthManagedRelay indicates that MULTICA_GH_PATH and `multica gh`
 	// are provisioned with a daemon-minted Managed Bot GH_TOKEN for this turn.
 	GitHubCLIAuthManagedRelay GitHubCLIAuthMode = "managed_relay"
 	// GitHubCLIAuthCustomEnv indicates that the agent's explicit custom_env
 	// supplies GitHub CLI credentials instead of the managed bot relay.
 	GitHubCLIAuthCustomEnv GitHubCLIAuthMode = "custom_env"
-	// GitHubCLIAuthUnavailable indicates that Managed Bot GH token minting
-	// failed on a cross-user/unattended task and host GitHub credentials are
-	// isolated fail-closed.
+	// GitHubCLIAuthUnavailable indicates that Managed Bot GH authentication is
+	// unavailable for this turn (paused or token minting failed on a
+	// cross-user/unattended task) and host GitHub credentials are isolated
+	// fail-closed.
 	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
 )
 
@@ -213,8 +229,10 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	}
 	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.", strings.Join(parts, " · "))
 	switch ghAuthMode {
+	case GitHubCLIAuthManagedProxy:
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthManagedRelay:
-		b.WriteString(" For GitHub CLI commands, invoke `\"$MULTICA_GH_PATH\"` (or `\"$MULTICA_CLI_PATH\" gh`) so shell PATH changes cannot bypass the managed bot token.")
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
 	case GitHubCLIAuthCustomEnv:
 		b.WriteString(" For GitHub CLI commands, invoke `gh` directly using this agent's configured environment credentials.")
 	case GitHubCLIAuthUnavailable:

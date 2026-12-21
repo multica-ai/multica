@@ -28,6 +28,10 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 	if strings.Contains(got, "MULTICA_GH_PATH") {
 		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)
 	}
+	proxy := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedProxy)
+	if !strings.Contains(proxy, `"$MULTICA_GH_PATH"`) || !strings.Contains(proxy, `"$MULTICA_CLI_PATH" gh`) || !strings.Contains(proxy, "fall back to local `gh` on personal local runtimes") {
+		t.Fatalf("managed proxy git identity block missing proxy entrypoints or fallback guidance:\n%s", proxy)
+	}
 	relay := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedRelay)
 	if !strings.Contains(relay, `"$MULTICA_GH_PATH"`) || !strings.Contains(relay, `"$MULTICA_CLI_PATH" gh`) {
 		t.Fatalf("managed relay git identity block missing managed gh entrypoints:\n%s", relay)

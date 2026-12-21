@@ -155,10 +155,12 @@ Pour déboguer un expéditeur, comparez les réponses de Multica à ce tableau :
 | 401 | `rejected` | Le déclencheur a un secret de signature configuré, mais la requête n'a pas de signature ou la signature ne correspond pas. |
 | 404 | Message d'erreur | Le jeton de l'URL est invalide ou a été renouvelé. |
 | 413 | Message d'erreur | Le corps dépasse 256 Kio. |
-| 429 | Message d'erreur | Trop de requêtes ; réessayez plus tard en respectant l'en-tête de réponse `Retry-After`. |
+| 429 | Message d'erreur | Trop de requêtes : l'IP de l'expéditeur a atteint la limite de sécurité, ou la file de ce déclencheur est pleine (voir ci-dessous). Réessayez en respectant l'en-tête de réponse `Retry-After`. |
 | 500 | Message d'erreur | Erreur interne de Multica ; l'expéditeur peut réessayer plus tard. |
 
 Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment. Sur Multica Cloud, une livraison reçue après que l'espace de travail a épuisé ses exécutions d'automatisation mensuelles renvoie aussi 200 `ignored`, avec le `reason_code` `quota_exceeded`, et ne crée aucune exécution.
+
+Chaque déclencheur webhook exécute au plus 60 livraisons par minute, par rafales de 60 au maximum. Les livraisons au-delà de ce rythme sont tout de même acceptées et attendent dans la file du déclencheur ; leurs exécutions démarrent donc plus tard. Dès que la file contient 5 minutes de livraisons, les nouvelles requêtes vers ce déclencheur renvoient 429 sans être mises en file. Les expéditeurs qui ne réessaient pas automatiquement, comme GitHub, doivent renvoyer ces livraisons.
 
 Ordre de déduction de l'événement et de l'action :
 

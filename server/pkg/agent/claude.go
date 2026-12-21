@@ -2085,7 +2085,8 @@ func mergeEnv(base []string, extra map[string]string) []string {
 		// demand by `multica app feishu` only onto the child lark-cli process).
 		// Drop the inherited namespaces for every backend and append only the
 		// values daemon.go explicitly assembled for this task below.
-		// When Managed Bot GH auth or cross-user host GH isolation is active,
+		// When Managed Bot GH auth or host GH isolation is active (including
+		// paused, cross-user, unattended, or MULTICA_ISOLATED_GH_CONFIG_DIR),
 		// drop ALL inherited host GitHub credential/config env vars (GH_TOKEN,
 		// GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN,
 		// GH_CONFIG_DIR) so neither a reordered PATH nor a failed token mint

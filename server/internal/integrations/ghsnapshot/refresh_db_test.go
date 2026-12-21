@@ -583,6 +583,20 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	issueAndChat := seed(10, "open", "h10", "h10", stale)
 	watchPR(t, pool, issueAndChat, "checks_finished", true)
 	watchPRInChat(t, pool, issueAndChat, "", "checks_finished", "active")
+	// Local-gh synced PRs (installation_id = 0) are refreshed by the owner's
+	// daemon poller, never by the GitHub App snapshot sweep.
+	localWatched := seedPRAt(t, pool, q, 0, repo, 11, "h11")
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request
+		SET state='open', snapshot_head_sha='h11', snapshot_fetched_at=$2,
+		    api_mergeable='MERGEABLE', checks_rollup_state='FAILURE'
+		WHERE id=$1`, localWatched.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, localWatched.ID)
+	})
+	watchPR(t, pool, localWatched, "checks_finished", true)
+	watchPRInChat(t, pool, localWatched, "", "checks_finished", "active")
 
 	rows, err := q.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan: tsFromTime(now.Add(-2 * time.Minute)),
@@ -593,7 +607,13 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	}
 	got := map[int32]int{}
 	for _, r := range rows {
-		if r.InstallationID == installationID && r.RepoName == repo {
+		if r.RepoName != repo {
+			continue
+		}
+		if r.InstallationID == 0 {
+			t.Fatalf("checks-watched sweep returned local-gh PR %s#%d (installation_id=0)", r.RepoName, r.PrNumber)
+		}
+		if r.InstallationID == installationID {
 			got[r.PrNumber]++
 		}
 	}
