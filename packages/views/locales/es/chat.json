@@ -76,7 +76,12 @@
     "editing_badge": "Editando en el editor...",
     "send_now_short": "Enviar ahora",
     "show_more": "Mostrar {{count}} más",
-    "show_less": "Mostrar menos"
+    "show_less": "Mostrar menos",
+    "editing_inline_badge": "Editando",
+    "move_up": "Subir",
+    "move_down": "Bajar",
+    "save_edit": "Guardar",
+    "cancel_edit": "Cancelar"
   },
   "message_list": {
     "jump_to_latest": "Ir a lo más reciente",
@@ -282,7 +287,8 @@
     "archive": "Archivar chat",
     "unarchive": "Desarchivar chat",
     "delete": "Eliminar chat",
-    "agent_settings": "Ajustes del agente"
+    "agent_settings": "Ajustes del agente",
+    "title_menu_hint": "Clic para opciones, doble clic para renombrar"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} listos",

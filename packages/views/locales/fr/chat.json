@@ -76,7 +76,12 @@
     "editing_badge": "Modification en cours...",
     "send_now_short": "Envoyer",
     "show_more": "Afficher {{count}} de plus",
-    "show_less": "Réduire"
+    "show_less": "Réduire",
+    "editing_inline_badge": "Modification",
+    "move_up": "Monter",
+    "move_down": "Descendre",
+    "save_edit": "Enregistrer",
+    "cancel_edit": "Annuler"
   },
   "message_list": {
     "jump_to_latest": "Aller au plus récent",
@@ -282,7 +287,8 @@
     "rename": "Renommer la discussion",
     "archive": "Archiver la discussion",
     "unarchive": "Désarchiver la discussion",
-    "delete": "Supprimer la discussion"
+    "delete": "Supprimer la discussion",
+    "title_menu_hint": "Cliquer pour les options, double-cliquer pour renommer"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} prêts",

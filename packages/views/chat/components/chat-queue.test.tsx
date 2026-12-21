@@ -130,3 +130,122 @@ describe("InlineChatQueue send-now gating", () => {
     expect(screen.getAllByRole("button", { name: "Send now (stops current reply)" })[0]!).not.toBeDisabled();
   });
 });
+
+describe("InlineChatQueue reorder and in-place edit", () => {
+  it("renders move-up and move-down controls with boundary disabled states and invokes onMove", async () => {
+    const onMove = vi.fn<(taskId: string, direction: "up" | "down") => Promise<void>>().mockResolvedValue();
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <InlineChatQueue
+            headStatus="running"
+            tasks={[
+              { task_id: "q1", status: "queued", content: "One", created_at: "2026-07-01T00:01:00Z" },
+              { task_id: "q2", status: "queued", content: "Two", created_at: "2026-07-01T00:02:00Z" },
+              { task_id: "q3", status: "queued", content: "Three", created_at: "2026-07-01T00:03:00Z" },
+            ]}
+            onSendNow={vi.fn()}
+            onEdit={vi.fn()}
+            onMove={onMove}
+            onRemove={vi.fn()}
+            onClear={vi.fn()}
+          />
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const upButtons = screen.getAllByRole("button", { name: "Move up" });
+    const downButtons = screen.getAllByRole("button", { name: "Move down" });
+    expect(upButtons).toHaveLength(3);
+    expect(downButtons).toHaveLength(3);
+    expect(upButtons[0]).toBeDisabled();
+    expect(upButtons[1]).toBeEnabled();
+    expect(downButtons[1]).toBeEnabled();
+    expect(downButtons[2]).toBeDisabled();
+
+    fireEvent.click(upButtons[1]!);
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith("q2", "up"));
+
+    fireEvent.click(downButtons[0]!);
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith("q1", "down"));
+  });
+
+  it("edits a queued message in place with Save/Enter and Cancel/Escape without touching legacy onEdit", async () => {
+    const onEdit = vi.fn();
+    const onUpdate = vi.fn<(taskId: string, content: string) => Promise<boolean>>().mockResolvedValue(true);
+    const parentKeyDown = vi.fn();
+
+    render(
+      <div onKeyDown={parentKeyDown}>
+        <TooltipProvider>
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <InlineChatQueue
+              headStatus="running"
+              tasks={[
+                { task_id: "q1", status: "queued", content: "Original follow-up", created_at: "2026-07-01T00:01:00Z" },
+              ]}
+              onSendNow={vi.fn()}
+              onEdit={onEdit}
+              onUpdate={onUpdate}
+              onRemove={vi.fn()}
+              onClear={vi.fn()}
+            />
+          </I18nProvider>
+        </TooltipProvider>
+      </div>,
+    );
+
+    // Open in-place editor and cancel via Escape: zero network calls, Escape does not bubble to single-Esc Stop.
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+    const editor = screen.getByRole("textbox", { name: "Edit queued message" });
+    expect(editor).toHaveValue("Original follow-up");
+    fireEvent.change(editor, { target: { value: "Unsaved draft" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+
+    expect(screen.queryByRole("textbox", { name: "Edit queued message" })).not.toBeInTheDocument();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(parentKeyDown).not.toHaveBeenCalled();
+
+    // Open again, edit, and save via Enter.
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+    const editor2 = screen.getByRole("textbox", { name: "Edit queued message" });
+    fireEvent.change(editor2, { target: { value: "Revised follow-up" } });
+    fireEvent.keyDown(editor2, { key: "Enter" });
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith("q1", "Revised follow-up"));
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Edit queued message" })).not.toBeInTheDocument(),
+    );
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("opens in-place editing on overflow items via inlineEditRequest", async () => {
+    const onUpdate = vi.fn<(taskId: string, content: string) => Promise<boolean>>().mockResolvedValue(true);
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <InlineChatQueue
+            headStatus="running"
+            inlineEditRequest={{ taskId: "q4", nonce: 1 }}
+            tasks={[
+              { task_id: "q1", status: "queued", content: "One", created_at: "2026-07-01T00:01:00Z" },
+              { task_id: "q2", status: "queued", content: "Two", created_at: "2026-07-01T00:02:00Z" },
+              { task_id: "q3", status: "queued", content: "Three", created_at: "2026-07-01T00:03:00Z" },
+              { task_id: "q4", status: "queued", content: "Fourth overflow", created_at: "2026-07-01T00:04:00Z" },
+            ]}
+            onSendNow={vi.fn()}
+            onEdit={vi.fn()}
+            onUpdate={onUpdate}
+            onRemove={vi.fn()}
+            onClear={vi.fn()}
+          />
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Edit queued message" })).toHaveValue("Fourth overflow");
+    });
+  });
+});

@@ -213,6 +213,7 @@ export type {
   ChatQueuedTask,
   ChatSendOptions,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTaskItem,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,

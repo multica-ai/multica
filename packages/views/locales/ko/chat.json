@@ -73,7 +73,12 @@
     "editing_badge": "입력창에서 편집 중...",
     "send_now_short": "지금 보내기",
     "show_more": "{{count}}개 더 보기",
-    "show_less": "접기"
+    "show_less": "접기",
+    "editing_inline_badge": "편집 중",
+    "move_up": "위로 이동",
+    "move_down": "아래로 이동",
+    "save_edit": "저장",
+    "cancel_edit": "취소"
   },
   "message_list": {
     "jump_to_latest": "최신으로 이동",
@@ -276,7 +281,8 @@
     "rename": "이름 변경",
     "delete": "채팅 삭제",
     "archive": "채팅 보관",
-    "unarchive": "채팅 보관 해제"
+    "unarchive": "채팅 보관 해제",
+    "title_menu_hint": "클릭하여 메뉴 열기, 더블클릭하여 이름 변경"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 준비됨",

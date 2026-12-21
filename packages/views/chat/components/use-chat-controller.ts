@@ -494,6 +494,8 @@ export function useChatWorkspaceController(opts?: {
     handleStop: conversation.handleStop,
     handleSendQueuedTaskNow: conversation.handleSendQueuedTaskNow,
     handleEditQueuedTask: conversation.handleEditQueuedTask,
+    handleUpdateQueuedTask: conversation.handleUpdateQueuedTask,
+    handleMoveQueuedTask: conversation.handleMoveQueuedTask,
     handleRemoveQueuedTask: conversation.handleRemoveQueuedTask,
     handleClearQueuedTasks: conversation.handleClearQueuedTasks,
     uploadEnabled: conversation.uploadEnabled,

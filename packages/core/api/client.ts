@@ -154,7 +154,9 @@ import type {
   ChatWakeup,
   ChatWakeupTiming,
   ChatPendingTask,
+  ChatQueuedTask,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
   ChatSendOptions,
@@ -371,8 +373,10 @@ import {
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
@@ -401,8 +405,10 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
   EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
@@ -5239,6 +5245,45 @@ export class ApiClient {
       PrioritizeQueuedChatTaskResponseSchema,
       EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
       { endpoint: "POST /api/chat/sessions/:id/queued-tasks/:taskId/prioritize" },
+    );
+  }
+
+  async reorderQueuedChatTasks(
+    sessionId: string,
+    taskIds: string[],
+  ): Promise<ReorderQueuedChatTasksResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/reorder`,
+      {
+        method: "POST",
+        body: JSON.stringify({ task_ids: taskIds }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ReorderQueuedChatTasksResponseSchema,
+      EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+    );
+  }
+
+  async updateQueuedChatTask(
+    sessionId: string,
+    taskId: string,
+    content: string,
+  ): Promise<ChatQueuedTask> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/${taskId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ content }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ChatQueuedTaskSchema,
+      EMPTY_CHAT_QUEUED_TASK,
+      { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
     );
   }
 

@@ -73,7 +73,12 @@
     "editing_badge": "正在輸入框中編輯...",
     "send_now_short": "立即傳送",
     "show_more": "展開其餘 {{count}} 則",
-    "show_less": "收合"
+    "show_less": "收合",
+    "editing_inline_badge": "編輯中",
+    "move_up": "上移",
+    "move_down": "下移",
+    "save_edit": "儲存",
+    "cancel_edit": "取消"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
@@ -276,7 +281,8 @@
     "rename": "重新命名會話",
     "delete": "刪除會話",
     "archive": "歸檔會話",
-    "unarchive": "取消歸檔"
+    "unarchive": "取消歸檔",
+    "title_menu_hint": "按一下展開選單，連按兩下重新命名"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 已就緒",

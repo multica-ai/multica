@@ -73,7 +73,12 @@
     "editing_badge": "入力欄で編集中...",
     "send_now_short": "今すぐ送信",
     "show_more": "ほか {{count}} 件を表示",
-    "show_less": "折りたたむ"
+    "show_less": "折りたたむ",
+    "editing_inline_badge": "編集中",
+    "move_up": "上へ移動",
+    "move_down": "下へ移動",
+    "save_edit": "保存",
+    "cancel_edit": "キャンセル"
   },
   "message_list": {
     "jump_to_latest": "最新に移動",
@@ -276,7 +281,8 @@
     "rename": "名前を変更",
     "delete": "チャットを削除",
     "archive": "チャットをアーカイブ",
-    "unarchive": "アーカイブを解除"
+    "unarchive": "アーカイブを解除",
+    "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} 件準備完了",

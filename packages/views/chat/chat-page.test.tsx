@@ -278,6 +278,8 @@ vi.mock("./components/use-chat-controller", async () => {
         cancelChatTask: vi.fn(),
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
       };
@@ -328,6 +330,8 @@ vi.mock("./components/use-chat-controller", async () => {
         handleStop,
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
         uploadEnabled: true,

@@ -143,6 +143,8 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     cancelChatTask: vi.fn(),
     handleSendQueuedTaskNow: vi.fn(),
     handleEditQueuedTask: vi.fn(),
+    handleUpdateQueuedTask: vi.fn(async () => true),
+    handleMoveQueuedTask: vi.fn(),
     handleRemoveQueuedTask: vi.fn(),
     handleClearQueuedTasks: vi.fn(),
     ...overrides,

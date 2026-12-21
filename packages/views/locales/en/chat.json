@@ -76,7 +76,12 @@
     "editing_badge": "Editing in composer...",
     "send_now_short": "Send now",
     "show_more": "Show {{count}} more",
-    "show_less": "Show fewer"
+    "show_less": "Show fewer",
+    "editing_inline_badge": "Editing",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "save_edit": "Save",
+    "cancel_edit": "Cancel"
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",
@@ -282,7 +287,8 @@
     "rename": "Rename chat",
     "archive": "Archive chat",
     "unarchive": "Unarchive chat",
-    "delete": "Delete chat"
+    "delete": "Delete chat",
+    "title_menu_hint": "Click for options, double-click to rename"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} ready",

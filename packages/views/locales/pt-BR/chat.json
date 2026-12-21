@@ -76,7 +76,12 @@
     "editing_badge": "Editando no campo...",
     "send_now_short": "Enviar agora",
     "show_more": "Mostrar mais {{count}}",
-    "show_less": "Mostrar menos"
+    "show_less": "Mostrar menos",
+    "editing_inline_badge": "Editando",
+    "move_up": "Mover para cima",
+    "move_down": "Mover para baixo",
+    "save_edit": "Salvar",
+    "cancel_edit": "Cancelar"
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",
@@ -282,7 +287,8 @@
     "rename": "Renomear chat",
     "archive": "Arquivar chat",
     "unarchive": "Desarquivar chat",
-    "delete": "Excluir chat"
+    "delete": "Excluir chat",
+    "title_menu_hint": "Clique para opções, clique duplo para renomear"
   },
   "wakeup": {
     "ready": "{{ready}}/{{total}} prontos",

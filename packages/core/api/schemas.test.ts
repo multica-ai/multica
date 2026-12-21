@@ -33,15 +33,19 @@ import {
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   CreateFeedbackResponseSchema,
   DuplicateIssueErrorBodySchema,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   EMPTY_INBOX_ITEMS,
   EMPTY_INBOX_UNREAD_SUMMARY,
@@ -1108,6 +1112,60 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
         ENDPOINT,
       ),
     ).toBe(EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE);
+  });
+});
+
+describe("ReorderQueuedChatTasksResponseSchema & ChatQueuedTaskSchema", () => {
+  it("parses reordered queued tasks and falls back on malformed payload", () => {
+    expect(
+      ReorderQueuedChatTasksResponseSchema.parse({
+        queued_tasks: [
+          { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+          { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+        ],
+      }),
+    ).toEqual({
+      queued_tasks: [
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    });
+    expect(
+      parseWithFallback(
+        { queued_tasks: "bad" },
+        ReorderQueuedChatTasksResponseSchema,
+        EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+        { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+      ),
+    ).toBe(EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE);
+  });
+
+  it("parses an updated queued task and falls back on malformed payload", () => {
+    expect(
+      ChatQueuedTaskSchema.parse({
+        task_id: "q1",
+        status: "queued",
+        message_id: "m1",
+        message_kind: "message",
+        content: "Revised",
+        created_at: "2026-07-01T00:00:01Z",
+      }),
+    ).toEqual({
+      task_id: "q1",
+      status: "queued",
+      message_id: "m1",
+      message_kind: "message",
+      content: "Revised",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    expect(
+      parseWithFallback(
+        { task_id: 99 },
+        ChatQueuedTaskSchema,
+        EMPTY_CHAT_QUEUED_TASK,
+        { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+      ),
+    ).toBe(EMPTY_CHAT_QUEUED_TASK);
   });
 });
 

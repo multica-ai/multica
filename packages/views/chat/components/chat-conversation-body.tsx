@@ -184,6 +184,10 @@ export function ChatConversationBody({
   const [windowMessagesSource, setWindowMessagesSource] =
     useState<ChatAnnotationPagesSource | null>(null);
   const [windowPromptHistory, setWindowPromptHistory] = useState<string[]>(EMPTY_PROMPTS);
+  const [inlineEditRequest, setInlineEditRequest] = useState<{
+    taskId: string;
+    nonce: number;
+  } | null>(null);
 
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId ?? ""),
@@ -248,11 +252,14 @@ export function ChatConversationBody({
     for (let i = list.length - 1; i >= 0; i--) {
       const task = list[i]!;
       if (!task.wakeup_id && !task.task_id.startsWith("optimistic:")) {
-        void conversation.handleEditQueuedTask(task.task_id);
+        setInlineEditRequest((prev) => ({
+          taskId: task.task_id,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
         return;
       }
     }
-  }, [conversation]);
+  }, [conversation.displayQueuedTasks]);
 
   const handlePageScroll = useCallback(
     (direction: "up" | "down") => scrollHandleRef.current?.pageScroll(direction) ?? false,
@@ -284,8 +291,11 @@ export function ChatConversationBody({
       editingTaskId: conversation.editingQueuedTaskId,
       restoring: conversation.isRestoringQueuedEdit,
       sendNowDisabled: conversation.isAgentAccessRevoked,
+      inlineEditRequest,
       onSendNow: conversation.handleSendQueuedTaskNow,
       onEdit: conversation.handleEditQueuedTask,
+      onUpdate: conversation.handleUpdateQueuedTask,
+      onMove: conversation.handleMoveQueuedTask,
       onRemove: conversation.handleRemoveQueuedTask,
       onClear: conversation.handleClearQueuedTasks,
     }),
@@ -294,10 +304,13 @@ export function ChatConversationBody({
       conversation.editingQueuedTaskId,
       conversation.handleClearQueuedTasks,
       conversation.handleEditQueuedTask,
+      conversation.handleMoveQueuedTask,
       conversation.handleRemoveQueuedTask,
       conversation.handleSendQueuedTaskNow,
+      conversation.handleUpdateQueuedTask,
       conversation.isAgentAccessRevoked,
       conversation.isRestoringQueuedEdit,
+      inlineEditRequest,
       pendingTask?.status,
       wakeups,
     ],

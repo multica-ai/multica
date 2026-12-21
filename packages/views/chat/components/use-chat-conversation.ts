@@ -680,6 +680,8 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const {
     cancelChatTask,
     handleEditQueuedTask: rawEditQueuedTask,
+    handleUpdateQueuedTask: rawUpdateQueuedTask,
+    handleReorderQueuedTasks: rawReorderQueuedTasks,
     handleRemoveQueuedTask: rawRemoveQueuedTask,
     handleClearQueuedTasks: rawClearQueuedTasks,
     handleSendQueuedTaskNow: rawSendQueuedTaskNow,
@@ -856,6 +858,54 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       await runLockedQueueAction(() => rawRemoveQueuedTask(taskId));
     },
     [rawRemoveQueuedTask, runLockedQueueAction, sessionId],
+  );
+
+  const handleMoveQueuedTask = useCallback(
+    async (taskId: string, direction: "up" | "down") => {
+      if (!sessionId || taskId.startsWith("optimistic:")) return;
+      await runLockedQueueAction(async () => {
+        const pendingChain = sendChainsRef.current.get(currentSessionKey);
+        if (pendingChain) await pendingChain.catch(() => {});
+        const latestPending =
+          qc.getQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId)) ?? rawPendingTask;
+        const latestAll = (latestPending?.queued_tasks ?? []).filter(
+          (task) => !task.task_id.startsWith("optimistic:"),
+        );
+        const visibleServerTasks = filterQueuedTask
+          ? latestAll.filter(filterQueuedTask)
+          : latestAll;
+        const idx = visibleServerTasks.findIndex((task) => task.task_id === taskId);
+        const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= visibleServerTasks.length) return;
+        const neighborId = visibleServerTasks[targetIdx]!.task_id;
+        const swappedPair =
+          direction === "up" ? [taskId, neighborId] : [neighborId, taskId];
+        await rawReorderQueuedTasks(swappedPair);
+      });
+    },
+    [
+      currentSessionKey,
+      filterQueuedTask,
+      qc,
+      rawPendingTask,
+      rawReorderQueuedTasks,
+      runLockedQueueAction,
+      sessionId,
+    ],
+  );
+
+  const handleUpdateQueuedTask = useCallback(
+    async (taskId: string, content: string): Promise<boolean> => {
+      if (!sessionId || taskId.startsWith("optimistic:") || !content.trim()) return false;
+      let ok = false;
+      await runLockedQueueAction(async () => {
+        const pendingChain = sendChainsRef.current.get(currentSessionKey);
+        if (pendingChain) await pendingChain.catch(() => {});
+        ok = await rawUpdateQueuedTask(taskId, content);
+      });
+      return ok;
+    },
+    [currentSessionKey, rawUpdateQueuedTask, runLockedQueueAction, sessionId],
   );
 
   const handleSendQueuedTaskNow = useCallback(
@@ -1460,6 +1510,8 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     cancelChatTask,
     handleSendQueuedTaskNow,
     handleEditQueuedTask,
+    handleUpdateQueuedTask,
+    handleMoveQueuedTask,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
   };

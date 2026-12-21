@@ -122,6 +122,8 @@ vi.mock("@multica/core/api", () => ({
     cancelTaskById: vi.fn(),
     clearQueuedChatTasks: vi.fn(),
     prioritizeQueuedChatTask: vi.fn(),
+    reorderQueuedChatTasks: vi.fn(),
+    updateQueuedChatTask: vi.fn(),
   },
   // Names the 403 that a revoked invoke permission raises (MUL-4525); plain
   // failures have no reason code.
@@ -1039,6 +1041,70 @@ describe("useChatController queued task actions", () => {
       expect.anything(),
       pending,
     );
+  });
+
+  it("persists adjacent queue reorder and rolls back on conflict", async () => {
+    const pending: ChatPendingTask = {
+      task_id: "task-active",
+      status: "running",
+      queued_tasks: [
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    };
+    h.queryClient.getQueryData.mockReturnValue(pending);
+    vi.mocked(api.reorderQueuedChatTasks).mockResolvedValue({
+      queued_tasks: [pending.queued_tasks![1]!, pending.queued_tasks![0]!],
+    });
+    const result = setup("sA", [sA], [agentA], pending);
+
+    await act(async () => {
+      await result.current.handleMoveQueuedTask("q2", "up");
+    });
+
+    expect(api.reorderQueuedChatTasks).toHaveBeenCalledWith("sA", ["q2", "q1"]);
+
+    vi.mocked(api.reorderQueuedChatTasks).mockRejectedValueOnce(new Error("conflict"));
+    await act(async () => {
+      await result.current.handleMoveQueuedTask("q1", "down");
+    });
+
+    expect(h.queryClient.setQueryData).toHaveBeenLastCalledWith(expect.anything(), pending);
+  });
+
+  it("updates a queued task in place without cancelling or touching draft restores", async () => {
+    const pending: ChatPendingTask = {
+      task_id: "task-active",
+      status: "running",
+      queued_tasks: [
+        { task_id: "q1", status: "queued", content: "Original", created_at: "2026-07-01T00:00:01Z" },
+      ],
+    };
+    h.queryClient.getQueryData.mockReturnValue(pending);
+    vi.mocked(api.updateQueuedChatTask).mockResolvedValue({
+      task_id: "q1",
+      status: "queued",
+      content: "Revised in place",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    const result = setup("sA", [sA], [agentA], pending);
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.handleUpdateQueuedTask("q1", "Revised in place");
+    });
+
+    expect(ok).toBe(true);
+    expect(api.updateQueuedChatTask).toHaveBeenCalledWith("sA", "q1", "Revised in place");
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+
+    vi.mocked(api.updateQueuedChatTask).mockRejectedValueOnce(new Error("claimed"));
+    await act(async () => {
+      ok = await result.current.handleUpdateQueuedTask("q1", "Too late");
+    });
+
+    expect(ok).toBe(false);
+    expect(h.queryClient.setQueryData).toHaveBeenLastCalledWith(expect.anything(), pending);
   });
 });
 
