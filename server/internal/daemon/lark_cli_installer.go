@@ -300,9 +300,10 @@ func probeLarkCLIVersion(ctx context.Context, path string) (string, error) {
 }
 
 // resolveExistingChecked inspects already-present lark-cli candidates without
-// performing any network I/O. Every candidate — including explicit
-// MULTICA_LARK_CLI_PATH — is probed with `--version` and checked against
-// manifest.MinVersion (v1.0.46+, where upstream introduced Proxy-Plugin mode).
+// performing any network I/O, in the order MULTICA_LARK_CLI_PATH, PATH, the
+// sibling of the multica binary, then the managed copy in ~/.multica/bin.
+// Every candidate — including explicit MULTICA_LARK_CLI_PATH — is probed with
+// `--version` and checked against manifest.MinVersion (v1.0.46+, where upstream introduced Proxy-Plugin mode).
 // If MULTICA_LARK_CLI_PATH is set but invalid or incompatible, a non-nil error
 // is returned so callers report an explicit failure instead of falsely marking
 // ready or silently falling back to an incompatible PATH binary.
@@ -329,14 +330,21 @@ func (ins *larkCLIInstaller) resolveExistingChecked(ctx context.Context) (larkCL
 		}, true, nil
 	}
 
-	if dir, err := ins.cacheDir(); err == nil && dir != "" {
-		cached := filepath.Join(dir, binName)
-		if info, err := os.Stat(cached); err == nil && !info.IsDir() {
-			if ver, perr := ins.probeBinary(ctx, cached); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
+	// A compatible binary the user installed on PATH wins over the copy the
+	// daemon auto-downloads into ~/.multica/bin: that copy is only a fallback
+	// for hosts where nothing usable was found (GitHub #13311).
+	if ins.lookPath != nil {
+		if p, err := ins.lookPath(binName); err == nil && p != "" {
+			if ver, perr := ins.probeBinary(ctx, p); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
+				source := protocol.CLIToolSourceHostPath
+				if ins.isManagedCopy(p, binName) {
+					// ~/.multica/bin itself is on PATH; keep reporting it as managed.
+					source = protocol.CLIToolSourceManaged
+				}
 				return larkCLIResolution{
-					Path:    cached,
+					Path:    p,
 					Version: ver,
-					Source:  protocol.CLIToolSourceManaged,
+					Source:  source,
 				}, true, nil
 			}
 		}
@@ -355,19 +363,37 @@ func (ins *larkCLIInstaller) resolveExistingChecked(ctx context.Context) (larkCL
 		}
 	}
 
-	if ins.lookPath != nil {
-		if p, err := ins.lookPath(binName); err == nil && p != "" {
-			if ver, perr := ins.probeBinary(ctx, p); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
+	if dir, err := ins.cacheDir(); err == nil && dir != "" {
+		cached := filepath.Join(dir, binName)
+		if info, err := os.Stat(cached); err == nil && !info.IsDir() {
+			if ver, perr := ins.probeBinary(ctx, cached); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
 				return larkCLIResolution{
-					Path:    p,
+					Path:    cached,
 					Version: ver,
-					Source:  protocol.CLIToolSourceHostPath,
+					Source:  protocol.CLIToolSourceManaged,
 				}, true, nil
 			}
 		}
 	}
 
 	return larkCLIResolution{}, false, nil
+}
+
+// isManagedCopy reports whether path is the managed copy in ~/.multica/bin.
+func (ins *larkCLIInstaller) isManagedCopy(path, binName string) bool {
+	dir, err := ins.cacheDir()
+	if err != nil || dir == "" {
+		return false
+	}
+	managedInfo, err := os.Stat(filepath.Join(dir, binName))
+	if err != nil {
+		return false
+	}
+	pathInfo, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(managedInfo, pathInfo)
 }
 
 // ResolveExisting inspects already-present lark-cli candidates without
