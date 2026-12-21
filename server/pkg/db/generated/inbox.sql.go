@@ -546,6 +546,7 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 
@@ -579,6 +580,10 @@ type CreateInboxItemParams struct {
 // GetMemberByUserAndWorkspace), so it is sent nothing.
 // MUL-8472: a member outside a private project gets no notification about its
 // issues, whatever their workspace role. Only project members do.
+// MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
+// foreign key used to take. A row for an issue that is being deleted waits for
+// the delete and then is not written, the same quiet skip as a missing
+// recipient.
 func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createInboxItem,
 		arg.WorkspaceID,
@@ -639,6 +644,9 @@ AND NOT EXISTS (
       AND active.issue_id = $3
       AND active.archived = false
 )
+  -- The FOR KEY SHARE lock the inbox_item.issue_id foreign key used to take
+  -- (MUL-11573); see CreateInboxItem.
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $3 FOR KEY SHARE)
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 

@@ -197,11 +197,11 @@ existed are fixed without a backfill.
 
 | Variable | Description |
 |----------|-------------|
-| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). Only set it when the frontend and backend sit on different subdomains of one registered domain (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
+| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). For browser requests to a separate API subdomain, use the narrowest shared parent (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
 
 The `Secure` flag on session cookies is derived automatically from the scheme of `FRONTEND_ORIGIN`: HTTPS origins get `Secure` cookies; plain-HTTP origins (LAN / private-network self-host) get non-secure cookies so the browser can actually store them.
 
-If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN` is **required**, not optional: the browser must be able to read the `multica_csrf` cookie from the page's own origin to send the `X-CSRF-Token` header, and without it every write request fails with `403 {"error":"CSRF validation failed"}`. Scope it to the narrowest parent domain that covers both hosts — it also shares the `multica_auth` session cookie with every host under that domain. See [Reverse Proxy](#reverse-proxy) for the full split-domain configuration and its trust requirements.
+Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI and API, even if daemons use a separate API host. When the browser calls a different API host directly, it needs a shared cookie domain to read the CSRF value and send the `X-CSRF-Token` header on writes. That domain also shares the `multica_auth` session cookie with every host under it. See [Reverse Proxy](#reverse-proxy) for the split-domain configuration and its trust requirements.
 
 ### Server
 
@@ -491,12 +491,12 @@ Migrations reference four extensions:
 and in the official `postgres:17` image), so neither hard requirement needs a
 custom image.
 
-`pg_bigm` is optional and only affects **CJK search quality** — bigram indexes
-are far more selective than trigram ones for Chinese, Japanese, and Korean text.
-Search works without it: migrations 138–142 install portable `pg_trgm` fallback
-indexes covering every column the search handlers touch. Installing `pg_bigm`
-does require a custom image or a source build — the bundled
-`pgvector/pgvector:pg17` image does not ship it either.
+Search works without `pg_bigm`. Its bigram indexes help with short search terms,
+including Chinese, Japanese, and Korean text. The bundled `pgvector/pgvector:pg17`
+image uses `pg_trgm` fallbacks. For issue titles, project titles, and project
+descriptions, the migration runner drops a fallback only when the corresponding
+bigram index is usable. If you later remove that index, follow the
+[rebuild instructions](server/cmd/migrate/README.md#title-search-trigram-fallback-retirement).
 
 > Because `pg_bigm` and `pg_cron` are installed conditionally, a row in
 > `schema_migrations` proves the migration ran, not that its objects exist. Run
@@ -538,15 +538,27 @@ The Usage and Runtime dashboards read from `task_usage_hourly`, a derived table 
 
 ### How the in-process scheduler works
 
-Every backend replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan in `sys_cron_executions`. The unique key `(job_name, scope_kind, scope_id, plan_time)` makes the claim a single-winner contest across all replicas, so multi-instance deployments do not double-write. The handler then calls `SELECT rollup_task_usage_hourly()`; the SQL function holds advisory lock `4246` internally, so a stray `pg_cron` job or manual call can run alongside the scheduler without ever colliding on the rollup itself. Inspect the audit table for steady-state operation:
+Every backend replica checks for work every 30 seconds. One replica claims each five-minute UTC plan in `sys_cron_executions`. The first call, `rollup_task_usage_hourly()`, advances the watermark by up to one day, stopping five minutes short of the present. It recomputes at most six distinct hourly buckets and queues the rest in `task_usage_hourly_dirty`.
+
+For up to two minutes from the start of that call, the scheduler can start additional batches with `rollup_task_usage_hourly_drain()`. Each batch recomputes up to six hours in a separate transaction. Both functions take advisory lock `4246`. If another writer holds the lock, the first call returns zero and the drain returns `NULL`.
+
+A `SUCCESS` row can still leave work for the next run. Compare the watermark across runs and check for queued rows older than it. The `drain_batches` count excludes the first call.
 
 ```sql
 SELECT plan_time, status, attempt, runner_id,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches,
        error_code, error_msg, started_at, finished_at
   FROM sys_cron_executions
  WHERE job_name = 'rollup_task_usage_hourly'
  ORDER BY plan_time DESC
  LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
 ### Compatibility — existing `pg_cron` registrations
@@ -558,11 +570,11 @@ SELECT cron.unschedule('rollup_task_usage_hourly')
   FROM cron.job WHERE jobname = 'rollup_task_usage_hourly';
 ```
 
-External cron / systemd / Kubernetes `CronJob` setups that call `SELECT rollup_task_usage_hourly()` directly are also still valid — they were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler.
+An external cron job, systemd timer, or Kubernetes `CronJob` that calls `SELECT rollup_task_usage_hourly()` runs just the first batch. Keep the built-in scheduler running to process the remaining queue.
 
 ### Standalone backfill command
 
-`rollup_task_usage_hourly()` only processes new buckets after it starts running. If you already have `task_usage` rows from before the rollup was claimed for the first time — most commonly when upgrading from `v0.3.4` to `v0.3.5+` on a database that already has months of usage — you can run `backfill_task_usage_hourly` to seed historical buckets:
+The scheduler revisits queued hours, including historical hours affected by a project move. If older usage predates the watermark and is missing from both the rollup and the queue, use `backfill_task_usage_hourly` to rebuild historical buckets.
 
 ```bash
 # Docker Compose
@@ -630,11 +642,11 @@ The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
 using an in-memory limiter. By default it uses the connecting peer's address,
 so clients behind the same proxy share a limit.
 
-On a single domain, the frontend normally forwards auth requests to the
-backend. Route `POST /auth/*` directly from Caddy to the backend as shown
-below. This makes Caddy the backend's immediate peer while keeping
-`GET /auth/callback` on the frontend. With a separate API domain, the API
-proxy already forwards these requests directly.
+If the browser signs in on the app domain, route `POST /auth/*` directly
+from Caddy to the backend, even if daemons use a separate API domain.
+Use the auth block in the single-domain example on the app host. This keeps
+`GET /auth/callback` on the frontend. If the browser calls the API domain
+directly, the API proxy already forwards those requests to the backend.
 
 Set `RATE_LIMIT_TRUSTED_PROXIES` on the backend to a comma-separated list
 of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
@@ -788,9 +800,9 @@ NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
 >
 > This bites on upgrade: before v0.4.10 `NEXT_PUBLIC_API_URL` was inert in the published images, so a wrong value sat in `.env` doing nothing. v0.4.10 wired it through, and the stale value took effect. If you upgraded and the UI loads but nothing else does, check this variable first, then recreate the frontend container (`docker compose ... up -d --force-recreate frontend`) so the new value is picked up.
 
-> **`COOKIE_DOMAIN` is required in this setup — omitting it breaks every write.** The web app authenticates with an HttpOnly `multica_auth` cookie plus a JS-readable `multica_csrf` cookie, and sends the CSRF value as an `X-CSRF-Token` header on every non-GET request. Both cookies are host-only unless `COOKIE_DOMAIN` is set, so a frontend on `app.example.com` cannot read a cookie issued by `api.example.com`. The header is then never sent and the backend rejects the request with `403 {"error":"CSRF validation failed"}` — while GET requests keep working, so the app renders but nothing can be created or edited.
+> **Set `COOKIE_DOMAIN` when the browser calls the API subdomain directly.** The web app uses an HttpOnly `multica_auth` cookie and reads `multica_csrf_session` (falling back to `multica_csrf`) to set the `X-CSRF-Token` header. Without a shared cookie domain, the page on `app.example.com` cannot read CSRF cookies issued by `api.example.com`. Reads can work while writes fail with `403 {"error":"CSRF validation failed"}`.
 >
-> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth` / `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
+> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth`, `multica_csrf_session`, and `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
 
 > **Scope `COOKIE_DOMAIN` as narrowly as possible.** The same value also scopes `multica_auth`, the session JWT, and the browser then sends it to **every** host under that domain. `HttpOnly` only stops page scripts from reading the cookie — it does not stop the server behind a sibling subdomain from receiving it on every request. Use the narrowest parent that still covers both hosts: for `agent.example.com` + `api.agent.example.com` that is `.agent.example.com`, **not** `.example.com`, which would also hand your users' session cookie to unrelated hosts such as a separately deployed `docs.example.com`.
 

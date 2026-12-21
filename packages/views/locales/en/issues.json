@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} silent check · latest: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} silent checks · latest: {{note}}",
     "wakeup_chip_created_by": "{{name}}'s wakeup",
+    "wakeup_chip_manual": "{{name}} woke now · {{condition}}",
     "wakeup_chip_system": "System rule",
     "environment_stopped": "stopped the environment {{name}}",
     "environment_restarted": "restarted the environment {{name}}",

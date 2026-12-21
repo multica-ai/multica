@@ -183,6 +183,8 @@
     "copy_source": "Copier la source",
     "show_all": "Tout afficher",
     "rendering": "Rendu en cours...",
+    "generating_html": "Génération de l’aperçu HTML...",
+    "generating_mermaid": "Génération du diagramme Mermaid...",
     "error_html": "Erreur de script dans l’aperçu",
     "error_mermaid": "Impossible de dessiner ce diagramme",
     "error_at_line": "{{message}} (ligne {{line}})",

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestIssueMovePositionUsesRelativeAnchors(t *testing.T) {
@@ -81,7 +83,7 @@ func TestMoveIssueRejectsUnsafeInputs(t *testing.T) {
 		t.Fatalf("insert foreign workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
 
 	var foreignAnchorID string

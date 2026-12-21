@@ -2076,6 +2076,51 @@ func (q *Queries) SetWakeupConditionState(ctx context.Context, arg SetWakeupCond
 	return err
 }
 
+const taskHasWakeupReceipt = `-- name: TaskHasWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = $1
+      AND revision = $2
+      AND task_id = $3
+)
+`
+
+type TaskHasWakeupReceiptParams struct {
+	WakeupID pgtype.UUID `json:"wakeup_id"`
+	Revision int64       `json:"revision"`
+	TaskID   pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) TaskHasWakeupReceipt(ctx context.Context, arg TaskHasWakeupReceiptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHasWakeupReceipt, arg.WakeupID, arg.Revision, arg.TaskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const taskHoldsPendingWakeupReceipt = `-- name: TaskHoldsPendingWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = $1
+      AND revision = $2
+      AND processed_at IS NULL
+      AND task_id = $3
+)
+`
+
+type TaskHoldsPendingWakeupReceiptParams struct {
+	WakeupID pgtype.UUID `json:"wakeup_id"`
+	Revision int64       `json:"revision"`
+	TaskID   pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) TaskHoldsPendingWakeupReceipt(ctx context.Context, arg TaskHoldsPendingWakeupReceiptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHoldsPendingWakeupReceipt, arg.WakeupID, arg.Revision, arg.TaskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const touchWakeupDispatch = `-- name: TouchWakeupDispatch :exec
 UPDATE issue_wakeup SET updated_at=clock_timestamp() WHERE id= $1
 `

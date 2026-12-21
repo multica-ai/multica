@@ -6,7 +6,16 @@ export {
 } from "./rich-content";
 export {
   isRichFenceLanguage,
+  resolveRichFenceMode,
   shouldUpgradeFence,
   type RichFenceLanguage,
+  type RichFenceMode,
 } from "./rich-code-block";
-export { computeClosedFences } from "./streaming-fence";
+export {
+  computeClosedFences,
+  computeFences,
+  hasUnclosedRichFence,
+  trimTrailingPendingFenceOpener,
+  type ClosedFence,
+  type FenceInfo,
+} from "./streaming-fence";

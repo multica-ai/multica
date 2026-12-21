@@ -355,8 +355,8 @@ does not clear those blocks or establish that earlier background processes exite
 
 ### How It Works
 
-1. On start, the daemon detects installed agent CLIs and registers a runtime for each agent in each watched workspace
-2. The server pushes a wake signal over the WebSocket connection when work is waiting, and the daemon claims across all of its runtimes in one batch. A periodic poll (default: 30s) runs as the catch-up path — a wake signal cuts the wait short, so this interval puts no floor under normal task pickup; it bounds how long work can sit when a signal is missed or the connection is down
+1. In each watched workspace, the daemon registers a runtime for each supported CLI it detects on the computer. While running, it checks for newly installed tools every two minutes.
+2. A WebSocket signal wakes the daemon to claim work across its runtimes in one batch. After a successful WebSocket claim with polling hints, the next safety poll normally follows in 2m30s–2m45s by default. Without that support, the fallback interval defaults to 30s. A new signal can wake the daemon earlier.
 3. When a task arrives, it creates an isolated workspace directory, spawns the agent CLI, and streams results back
 4. The daemon sends heartbeats (default: every 15s). If WebSocket acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can lengthen the interval between HTTP rounds, but not shorten the configured interval.
 5. On shutdown, all runtimes are deregistered
@@ -1096,7 +1096,7 @@ The `runs` command shows all past and current executions for an issue, including
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
 
 ```bash
-multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, fri 3pm, next week, dec 25, 2026-12-25, 3h, 1d, RFC 3339
+multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, "fri 3pm", "next week", "dec 25", YYYY-MM-DD, 3h, 1d, RFC 3339
 multica inbox list --snoozed
 ```
 

@@ -275,3 +275,298 @@ Confirm the statistics landed:
 ```sql
 SELECT count(*) FROM pg_statistic WHERE starelid = 'idx_issue_properties_bigm'::regclass;
 ```
+
+## Drop the legacy foreign keys to workspace
+
+Migrations 908–935 drop the 28 legacy foreign keys that point at `workspace`
+(MUL-11574), one referencing table each. Workspace teardown deletes those rows
+and detaches feedback itself, and every insert into those tables takes the
+workspace write fence, so the keys no longer do anything the application
+relies on. Deploy these migrations only after a release with that teardown
+and fence is fully rolled out.
+
+Each `DROP CONSTRAINT` is catalog-only, but it takes ACCESS EXCLUSIVE on both
+the referencing table and `workspace`, which almost every request reads, and
+`agent`, `agent_runtime`, `comment`, and `issue` are hot themselves. The
+migrations wait at most two seconds for each lock and fail otherwise; the next
+backend start retries them. Locked tables queue traffic while a migration
+waits, so on a busy database run the same statements by hand in a low-traffic
+window before deploying. Run each transaction on its own, in this order, and
+repeat one whose lock wait times out. Do not merge transactions: one that
+already holds `workspace` would block every query on it while it waits for the
+next table's lock, and can deadlock with a query that reads that table and
+then `workspace`. Once they have all run, each migration finds no key to drop
+and no longer locks `workspace`; it still briefly locks its own table.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE activity_log DROP CONSTRAINT IF EXISTS activity_log_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent DROP CONSTRAINT IF EXISTS agent_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_runtime DROP CONSTRAINT IF EXISTS agent_runtime_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot DROP CONSTRAINT IF EXISTS autopilot_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_session DROP CONSTRAINT IF EXISTS chat_session_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment DROP CONSTRAINT IF EXISTS comment_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment_reaction DROP CONSTRAINT IF EXISTS comment_reaction_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE daemon_token DROP CONSTRAINT IF EXISTS daemon_token_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE feedback DROP CONSTRAINT IF EXISTS feedback_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE github_installation DROP CONSTRAINT IF EXISTS github_installation_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE github_pull_request DROP CONSTRAINT IF EXISTS github_pull_request_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE inbox_item DROP CONSTRAINT IF EXISTS inbox_item_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue DROP CONSTRAINT IF EXISTS issue_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_label DROP CONSTRAINT IF EXISTS issue_label_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_reaction DROP CONSTRAINT IF EXISTS issue_reaction_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_binding_token DROP CONSTRAINT IF EXISTS lark_binding_token_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_installation DROP CONSTRAINT IF EXISTS lark_installation_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE member DROP CONSTRAINT IF EXISTS member_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE notification_preference DROP CONSTRAINT IF EXISTS notification_preference_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE pinned_item DROP CONSTRAINT IF EXISTS pinned_item_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE project DROP CONSTRAINT IF EXISTS project_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE project_resource DROP CONSTRAINT IF EXISTS project_resource_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE skill DROP CONSTRAINT IF EXISTS skill_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE squad DROP CONSTRAINT IF EXISTS squad_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_token DROP CONSTRAINT IF EXISTS task_token_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE webhook_delivery DROP CONSTRAINT IF EXISTS webhook_delivery_workspace_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE workspace_invitation DROP CONSTRAINT IF EXISTS workspace_invitation_workspace_id_fkey;
+COMMIT;
+```
+
+## Drop the legacy foreign keys to hot tables
+
+Migrations 936–950 drop 20 legacy foreign keys (MUL-11571): the 15 that point
+at `"user"` (936–948, one referencing table each),
+`agent_task_queue.autopilot_run_id` (949), and four on cold tables whose
+parent rows only workspace teardown deletes (950). Each `DROP CONSTRAINT` is
+catalog-only, but it takes ACCESS EXCLUSIVE on both the referencing and the
+referenced table, and `"user"`, `agent`, `agent_runtime`, and
+`agent_task_queue` are read on almost every request. The migrations wait at
+most two seconds for each lock and fail otherwise; the next backend start
+retries them. Locked tables queue traffic while a migration waits, so on a
+busy database run the same statements by hand in a low-traffic window before
+deploying. Run each transaction on its own, in this order, and repeat one
+whose lock wait times out. Do not merge the `"user"` transactions: one that
+already holds `"user"` would block every query on it while it waits for the
+next table's lock, and can deadlock with a query that reads that table and
+then `"user"`.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_session DROP CONSTRAINT IF EXISTS chat_session_creator_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE feedback DROP CONSTRAINT IF EXISTS feedback_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE github_installation DROP CONSTRAINT IF EXISTS github_installation_connected_by_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_installation DROP CONSTRAINT IF EXISTS lark_installation_installer_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE member DROP CONSTRAINT IF EXISTS member_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE notification_preference DROP CONSTRAINT IF EXISTS notification_preference_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE personal_access_token DROP CONSTRAINT IF EXISTS personal_access_token_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE pinned_item DROP CONSTRAINT IF EXISTS pinned_item_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE skill DROP CONSTRAINT IF EXISTS skill_created_by_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_token DROP CONSTRAINT IF EXISTS task_token_user_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE workspace_invitation DROP CONSTRAINT IF EXISTS workspace_invitation_invitee_user_id_fkey;
+ALTER TABLE workspace_invitation DROP CONSTRAINT IF EXISTS workspace_invitation_inviter_id_fkey;
+COMMIT;
+```
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent DROP CONSTRAINT IF EXISTS agent_archived_by_fkey;
+ALTER TABLE agent DROP CONSTRAINT IF EXISTS agent_owner_id_fkey;
+COMMIT;
+```
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_runtime DROP CONSTRAINT IF EXISTS agent_runtime_owner_id_fkey;
+COMMIT;
+```
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_autopilot_run_id_fkey;
+COMMIT;
+```
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE webhook_delivery DROP CONSTRAINT IF EXISTS webhook_delivery_autopilot_run_id_fkey;
+ALTER TABLE autopilot_run DROP CONSTRAINT IF EXISTS autopilot_run_squad_id_fkey;
+ALTER TABLE github_pull_request_check_suite DROP CONSTRAINT IF EXISTS github_pull_request_check_suite_pr_id_fkey;
+ALTER TABLE issue_pull_request DROP CONSTRAINT IF EXISTS issue_pull_request_pull_request_id_fkey;
+COMMIT;
+```
+
+This query then returns no rows, and migrations 936–950 become no-ops:
+
+```sql
+SELECT conrelid::regclass AS table_name, conname
+FROM pg_constraint
+WHERE contype = 'f'
+  AND conname IN (
+    'chat_session_creator_id_fkey', 'feedback_user_id_fkey',
+    'github_installation_connected_by_id_fkey', 'lark_installation_installer_user_id_fkey',
+    'member_user_id_fkey', 'notification_preference_user_id_fkey',
+    'personal_access_token_user_id_fkey', 'pinned_item_user_id_fkey',
+    'skill_created_by_fkey', 'task_token_user_id_fkey',
+    'workspace_invitation_invitee_user_id_fkey', 'workspace_invitation_inviter_id_fkey',
+    'agent_archived_by_fkey', 'agent_owner_id_fkey', 'agent_runtime_owner_id_fkey',
+    'agent_task_queue_autopilot_run_id_fkey', 'autopilot_run_squad_id_fkey',
+    'webhook_delivery_autopilot_run_id_fkey', 'github_pull_request_check_suite_pr_id_fkey',
+    'issue_pull_request_pull_request_id_fkey'
+  );
+```
+
+The down migrations leave the keys dropped. Application rollback is
+compatible: no code path relies on these keys.

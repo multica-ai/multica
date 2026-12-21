@@ -140,4 +140,78 @@ describe("DynamicBlock", () => {
     expect(screen.getByTestId("content").style.height).toBe("480px");
     expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
+
+  it("shows a quiet generating skeleton without mounting the preview while generating, and lets readers peek at source", async () => {
+    const previewSpy = vi.fn(() => <div data-testid="content">rendered</div>);
+    const { container, rerender } = render(
+      <DynamicBlock
+        kind="html"
+        title="Weekly trend"
+        source="<div>streaming..."
+        generating
+        onFullscreen={vi.fn()}
+        onReload={vi.fn()}
+        preview={previewSpy}
+      />,
+    );
+
+    const frame = container.querySelector<HTMLElement>('[data-dynamic-block="html"]');
+    expect(frame).not.toBeNull();
+    expect(frame?.hasAttribute("data-dynamic-block-generating")).toBe(true);
+    expect(screen.getByText("Weekly trend")).toBeTruthy();
+    expect(frame?.textContent).toContain("Generating HTML preview...");
+    // Preview renderer must not run and raw source must stay hidden by default.
+    expect(previewSpy).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("streaming...");
+
+    // Preview/Source toggle stays visible; reload, fullscreen and copy wait until ready.
+    const actions = container.querySelector<HTMLElement>("[data-dynamic-block-actions]")!;
+    expect(actions.className).not.toContain("[@media(hover:hover)]:opacity-0");
+    expect(screen.queryByRole("button", { name: "Fullscreen" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
+
+    // Opt-in source peek shows the streaming source and offers one-click copy.
+    copyTextMock.mockResolvedValue(true);
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => expect(container.textContent).toContain("streaming..."));
+    fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
+    await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("<div>streaming..."));
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+
+    // Transitioning out of generating upgrades the exact same frame in place.
+    rerender(
+      <DynamicBlock
+        kind="html"
+        title="Weekly trend"
+        source="<div>done</div>"
+        generating={false}
+        onFullscreen={vi.fn()}
+        onReload={vi.fn()}
+        preview={previewSpy}
+      />,
+    );
+
+    expect(container.querySelector('[data-dynamic-block="html"]')).toBe(frame);
+    expect(frame?.hasAttribute("data-dynamic-block-generating")).toBe(false);
+    expect(previewSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("content")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Fullscreen" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy source" })).toBeTruthy();
+  });
+
+  it("hides copy in Source view while generating with an empty body", async () => {
+    render(
+      <DynamicBlock
+        kind="html"
+        title="Empty"
+        source=""
+        generating
+        preview={() => null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
+    });
+  });
 });

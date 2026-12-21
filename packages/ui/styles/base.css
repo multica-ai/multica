@@ -293,12 +293,12 @@
   }
 }
 
-[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
   animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
     animation: none;
   }
 }

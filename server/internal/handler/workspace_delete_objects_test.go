@@ -49,7 +49,7 @@ func newWorkspaceObjectsFixture(t *testing.T, slug string, purgeStore func(*stor
 		testHandler.Storage, testHandler.WorkspaceObjectPurger, testHandler.CFSigner = origStorage, origPurger, origSigner
 	})
 
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug, description) VALUES ('Object Teardown', $1, '') RETURNING id
@@ -58,7 +58,7 @@ func newWorkspaceObjectsFixture(t *testing.T, slug string, purgeStore func(*stor
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, wsID)
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, testUserID); err != nil {
 		t.Fatalf("create owner member: %v", err)

@@ -7,7 +7,6 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { Extension, type Editor } from "@tiptap/core";
 import Suggestion from "@tiptap/suggestion";
@@ -30,7 +29,11 @@ import {
 } from "../../common/picker-keys";
 import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 
 const MAX_ITEMS = 24;
@@ -154,44 +157,9 @@ export function buildSkillPickerItems(
 export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListProps>(
   function SkillPickerList({ items, query, mode, command }, ref) {
     const { t } = useT("editor");
-    const [selectedIndex, setSelectedIndex] = useState(0);
+    const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+    const handleRowMouseMove = usePointerHoverGuard();
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-    useEffect(() => {
-      setSelectedIndex(0);
-    }, [items]);
-
-    useEffect(() => {
-      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
-    }, [selectedIndex]);
-
-    const selectItem = useCallback(
-      (index: number) => {
-        const item = items[index];
-        if (!item) return;
-        command(item);
-      },
-      [items, command],
-    );
-
-    useImperativeHandle(ref, () => ({
-      onKeyDown: ({ event }) => {
-        if (isImeComposing(event)) return false;
-        const direction = pickerNavigationDirection(event);
-        if (direction !== null) {
-          if (items.length === 0) return false;
-          const delta = direction === "next" ? 1 : items.length - 1;
-          setSelectedIndex((i) => (i + delta) % items.length);
-          return true;
-        }
-        if (isPickerAcceptKey(event)) {
-          if (items.length === 0) return false;
-          selectItem(selectedIndex);
-          return true;
-        }
-        return false;
-      },
-    }));
 
     const sections = useMemo(() => {
       const agent = items.filter((i) => i.group === "agent");
@@ -201,6 +169,53 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
       if (workspace.length > 0) out.push({ group: "workspace", items: workspace });
       return out;
     }, [items]);
+
+    const orderedItems = useMemo(
+      () => sections.flatMap((section) => section.items),
+      [sections],
+    );
+
+    const selectedIndex = useMemo(() => {
+      if (orderedItems.length === 0) return -1;
+      if (selectedKey === null) return 0;
+      const idx = orderedItems.findIndex((item) => item.id === selectedKey);
+      return idx === -1 ? 0 : idx;
+    }, [orderedItems, selectedKey]);
+
+    useEffect(() => {
+      if (selectedIndex >= 0) {
+        itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      }
+    }, [selectedIndex]);
+
+    const selectItem = useCallback(
+      (index: number) => {
+        const item = orderedItems[index];
+        if (!item) return;
+        command(item);
+      },
+      [orderedItems, command],
+    );
+
+    useImperativeHandle(ref, () => ({
+      onKeyDown: ({ event }) => {
+        if (isImeComposing(event)) return false;
+        const direction = pickerNavigationDirection(event);
+        if (direction !== null) {
+          if (orderedItems.length === 0) return false;
+          const delta = direction === "next" ? 1 : orderedItems.length - 1;
+          const next = ((selectedIndex < 0 ? 0 : selectedIndex) + delta) % orderedItems.length;
+          setSelectedKey(orderedItems[next]!.id);
+          return true;
+        }
+        if (isPickerAcceptKey(event)) {
+          if (orderedItems.length === 0) return false;
+          selectItem(selectedIndex);
+          return true;
+        }
+        return false;
+      },
+    }));
 
     if (items.length === 0) {
       return (
@@ -247,7 +262,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
                     isSelected ? "bg-accent" : "hover:bg-accent/50",
                   )}
                   onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => setSelectedIndex(index)}
+                  onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
                   onClick={() => selectItem(index)}
                 >
                   <Sparkles className="mt-0.5 size-3.5 shrink-0 text-info" />
