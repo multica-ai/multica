@@ -156,6 +156,7 @@ import type {
   PrioritizeQueuedChatTaskResponse,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
+  ChatSendOptions,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   CancelTaskResponse,
@@ -5083,13 +5084,15 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean; workspace?: WorkspaceScope },
+    options?: ChatSendOptions & { workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
       steer: boolean;
+      preserve_order?: boolean;
       attachment_ids?: string[];
     } = { content, steer: options?.queue !== true };
+    if (options?.preserveOrder) body.preserve_order = true;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }

@@ -49,9 +49,11 @@
     "remove_project_context": "Quitar contexto del proyecto",
     "no_projects": "Aún no hay proyectos",
     "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización",
+    "steer": "Intervenir",
+    "queue": "En cola",
     "queue_send_tooltip": "Poner en cola",
     "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
-    "run_mode_queue_reason_unsupported": "Esta ejecución no admite indicaciones en curso; empezará al terminar."
+    "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución."
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",

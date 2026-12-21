@@ -52,6 +52,7 @@ import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
 import { ChatWindowMessages } from "./chat-window-messages";
+import { hasOrderedFollowUps } from "@multica/core/chat/pending";
 import { ChatInput } from "./chat-input";
 import { useChatAnnotations } from "./use-chat-annotations";
 import { ChatQueue } from "./chat-queue";
@@ -450,6 +451,7 @@ export function ChatWindow() {
         isRunning={!!pendingTaskId}
         allowSubmitWhileRunning={pendingTask?.supports_queue === true}
         canSteerWhileRunning={pendingTask?.can_supplement}
+        hasOrderedFollowUps={hasOrderedFollowUps(pendingTask)}
         disabled={
           c.isSessionArchived ||
           c.isAgentArchived ||

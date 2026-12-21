@@ -2931,6 +2931,7 @@ export const ChatDraftRestoresResponseSchema = z.object({
 }).loose();
 
 const ChatQueuedTaskSchema = z.object({
+  queue_after_task_id: z.string().optional().catch(undefined),
   task_id: z.string(),
   status: z.string().default("queued"),
   created_at: z.string().default(""),
@@ -3029,6 +3030,7 @@ export const ChatWakeupListSchema = z.array(z.unknown()).transform((rows) =>
 export const EMPTY_CHAT_WAKEUP_LIST: ChatWakeup[] = [];
 
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
+  queue_after_task_id: z.string().optional().catch(undefined),
   steered: z.boolean().optional().catch(undefined),
   message_created_at: z.string().optional().catch(undefined),
   message_task_id: z.string().optional().catch(undefined),

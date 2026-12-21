@@ -1013,6 +1013,7 @@ describe("ChatPendingTaskSchema", () => {
       queued_tasks: [
         {
           task_id: "task-queued",
+          queue_after_task_id: "task-active",
           status: "queued",
           content: "Follow up after the current task",
           created_at: "2026-07-01T00:01:00Z",
@@ -1023,6 +1024,7 @@ describe("ChatPendingTaskSchema", () => {
     expect(parsed.queued_tasks).toEqual([
       expect.objectContaining({
         task_id: "task-queued",
+        queue_after_task_id: "task-active",
         content: "Follow up after the current task",
       }),
     ]);
@@ -1055,6 +1057,14 @@ describe("SendChatMessageResponseSchema", () => {
 
   it("parses the server-authoritative queue position", () => {
     expect(SendChatMessageResponseSchema.parse({ ...base, queued: false }).queued).toBe(false);
+  });
+
+  it("keeps the ordering head only when valid", () => {
+    const parse = (id: unknown) => SendChatMessageResponseSchema.parse({
+      ...base, queued: true, queue_after_task_id: id,
+    });
+    expect(parse("active").queue_after_task_id).toBe("active");
+    expect(parse(42)).toMatchObject({ ...base, queued: true, queue_after_task_id: undefined });
   });
 
   it("ignores a malformed additive queue position without losing the accepted send", () => {

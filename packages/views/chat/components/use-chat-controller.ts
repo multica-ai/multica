@@ -51,6 +51,7 @@ import type {
   Attachment,
   ChatMessage,
   ChatPendingTask,
+  ChatSendOptions,
 } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
@@ -152,6 +153,7 @@ export function seedAcceptedPendingTask(
     content: string;
     supports_queue?: boolean;
     queued?: boolean;
+    queue_after_task_id?: string;
   },
 ) {
   qc.setQueryData<ChatPendingTask>(
@@ -163,6 +165,7 @@ export function seedAcceptedPendingTask(
         created_at: task.created_at,
         message_id: task.message_id,
         content: task.content,
+        queue_after_task_id: task.queue_after_task_id,
       }, task.queued);
       if (task.supports_queue === true || old?.supports_queue === true) {
         next.supports_queue = true;
@@ -509,7 +512,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       attachmentIds?: string[],
       commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
       draftAttachments: Attachment[] = [],
-      options?: { queue?: boolean },
+      options?: ChatSendOptions,
     ): Promise<boolean> => {
       if (getCurrentWsId() !== wsId) return false;
       if (!activeAgent) {
@@ -599,7 +602,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       let result;
       try {
         result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
-          queue: options?.queue,
+          ...options,
           workspace: { workspaceId: wsId },
         });
       } catch (err) {
@@ -655,6 +658,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
           content: finalContent,
           supports_queue: result.supports_queue,
           queued: result.queued,
+          queue_after_task_id: result.queue_after_task_id,
         });
       }
       // This send just committed the new session's server-derived title.
