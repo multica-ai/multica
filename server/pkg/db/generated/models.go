@@ -1094,6 +1094,32 @@ type Feedback struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type FeishuResultDelivery struct {
+	RunID          pgtype.UUID        `json:"run_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	SubscriptionID pgtype.UUID        `json:"subscription_id"`
+	OutputHash     []byte             `json:"output_hash"`
+	State          string             `json:"state"`
+	Attempts       int32              `json:"attempts"`
+	FirstAttemptAt pgtype.Timestamptz `json:"first_attempt_at"`
+	NextAttemptAt  pgtype.Timestamptz `json:"next_attempt_at"`
+	MessageID      pgtype.Text        `json:"message_id"`
+	LastError      pgtype.Text        `json:"last_error"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type FeishuResultSubscription struct {
+	AutopilotID       pgtype.UUID        `json:"autopilot_id"`
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	InstallationID    pgtype.UUID        `json:"installation_id"`
+	BindingID         pgtype.UUID        `json:"binding_id"`
+	BindingGeneration string             `json:"binding_generation"`
+	AppID             string             `json:"app_id"`
+	EnabledAt         pgtype.Timestamptz `json:"enabled_at"`
+}
+
 type GithubInstallation struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`

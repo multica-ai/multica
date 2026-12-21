@@ -1636,3 +1636,33 @@ func TestRunAutopilotDeliveriesShowsIgnoredReason(t *testing.T) {
 		t.Fatalf("json output dropped payload_condition_failure:\n%s", out)
 	}
 }
+
+func TestAutopilotFeishuResults(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	for action, method := range map[string]string{"enable": "PUT", "disable": "DELETE", "status": "GET"} {
+		t.Run(action, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != method || r.URL.Path != "/api/autopilots/"+id+"/feishu-results" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				}
+				if method == "GET" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"enabled": true, "last_delivery": "sent"})
+					return
+				}
+				w.WriteHeader(204)
+			}))
+			defer srv.Close()
+			setCLITestServerEnv(t, srv.URL)
+			cmd := newAutopilotGetTestCmd()
+			cmd.SetContext(t.Context())
+			var out strings.Builder
+			cmd.SetOut(&out)
+			if err := runFeishuResults(cmd, []string{id, action}); err != nil {
+				t.Fatal(err)
+			}
+			if action == "status" && !strings.Contains(out.String(), "sent") {
+				t.Fatal(out.String())
+			}
+		})
+	}
+}
