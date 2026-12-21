@@ -1,6 +1,18 @@
--- Project Workbench (MUL-11612):
--- Expand-only schema additions keeping all legacy Project / Chat / Autopilot
--- paths 100% backward compatible. No foreign keys per Multica migration rules.
+-- Project Workbench (MUL-11612): expand-only columns on project. No foreign
+-- keys per Multica migration rules.
+--
+-- The runner sends each file as one implicit transaction, so the workbench
+-- schema is split one table per file (953 project, 958 chat_session, 959 the new
+-- chat_session_agent_state table, 960 and 961 autopilot). In a single file, a
+-- busy autopilot would leave ACCESS EXCLUSIVE on project and chat_session
+-- granted but uncommitted while the run waited, stalling every read of them.
+--
+-- Every new column is nullable or has a constant default, so the change is
+-- metadata-only. Bound lock acquisition and execution so a busy table fails the
+-- run fast and it retries, rather than parking a pending ACCESS EXCLUSIVE lock
+-- in front of every project query.
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '10s';
 
 ALTER TABLE project
     ADD COLUMN IF NOT EXISTS lead_agent_id UUID,
@@ -20,26 +32,3 @@ ALTER TABLE project
     ADD COLUMN IF NOT EXISTS checkin_last_activity_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS checkin_last_overview_hash TEXT,
     ADD COLUMN IF NOT EXISTS checkin_last_resources_hash TEXT;
-
-ALTER TABLE chat_session
-    ADD COLUMN IF NOT EXISTS is_project_main BOOLEAN NOT NULL DEFAULT FALSE;
-
-CREATE TABLE IF NOT EXISTS chat_session_agent_state (
-    chat_session_id UUID NOT NULL,
-    agent_id        UUID NOT NULL,
-    runtime_id      UUID,
-    session_id      TEXT,
-    work_dir        TEXT,
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (chat_session_id, agent_id)
-);
-
-ALTER TABLE autopilot
-    ADD COLUMN IF NOT EXISTS target_chat_session_id UUID;
-
-ALTER TABLE autopilot
-    DROP CONSTRAINT IF EXISTS autopilot_execution_mode_check;
-
-ALTER TABLE autopilot
-    ADD CONSTRAINT autopilot_execution_mode_check
-        CHECK (execution_mode IN ('create_issue', 'run_only', 'chat_turn'));
