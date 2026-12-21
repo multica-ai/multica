@@ -1327,6 +1327,7 @@ const agentQuestionFields = {
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+  question_dismissed: z.boolean().optional().catch(undefined),
 };
 
 const TimelineEntrySchema = z.object({

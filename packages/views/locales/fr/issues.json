@@ -864,7 +864,13 @@
       "answered_by": "Répondu par {{name}}",
       "answered_question_of": "A répondu à la question de {{name}}",
       "list_separator": ", ",
-      "header_chip": "En attente de réponse · {{count}}"
+      "header_chip": "En attente de réponse · {{count}}",
+      "dismiss": "Ignorer la question",
+      "dismiss_hint": "Ignorer la question · {{name}} ne sera pas lancé",
+      "dismissed": "Ignorée",
+      "dismiss_failed": "La question n'a pas pu être ignorée. Réessayez.",
+      "dismiss_not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas ignorer cette question. Demandez à quelqu'un qui le peut.",
+      "already_dismissed": "Quelqu'un a déjà ignoré cette question."
     },
     "add_reaction": "Ajouter une réaction",
     "collapse_thread": "Replier le fil",

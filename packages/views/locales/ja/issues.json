@@ -837,7 +837,13 @@
       "answered_by": "{{name}} が回答",
       "answered_question_of": "{{name}} の質問に回答",
       "list_separator": "、",
-      "header_chip": "回答待ち {{count}}"
+      "header_chip": "回答待ち {{count}}",
+      "dismiss": "質問を閉じる",
+      "dismiss_hint": "回答せずに閉じる · {{name}} は起動しません",
+      "dismissed": "回答せずに閉じました",
+      "dismiss_failed": "質問を閉じられませんでした。もう一度お試しください。",
+      "dismiss_not_allowed": "{{name}} を起動する権限がないため、この質問は閉じられません。権限のある人に依頼してください。",
+      "already_dismissed": "この質問はすでに閉じられています。"
     },
     "add_reaction": "リアクションを追加",
     "collapse_thread": "スレッドを折りたたむ",

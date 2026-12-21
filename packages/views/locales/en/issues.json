@@ -864,7 +864,13 @@
       "answered_by": "Answered by {{name}}",
       "answered_question_of": "Answered {{name}}'s question",
       "list_separator": ", ",
-      "header_chip": "Waiting for answer · {{count}}"
+      "header_chip": "Waiting for answer · {{count}}",
+      "dismiss": "Dismiss question",
+      "dismiss_hint": "Dismiss question · {{name}} won't be started",
+      "dismissed": "Dismissed",
+      "dismiss_failed": "Couldn't dismiss the question. Try again.",
+      "dismiss_not_allowed": "You can't start {{name}}, so you can't dismiss this question. Ask someone who can.",
+      "already_dismissed": "This question was already dismissed."
     },
     "add_reaction": "Add reaction",
     "collapse_thread": "Collapse thread",

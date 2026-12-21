@@ -837,7 +837,13 @@
       "answered_by": "{{name}} 님이 답변함",
       "answered_question_of": "{{name}}의 질문에 답변함",
       "list_separator": ", ",
-      "header_chip": "답변 대기 {{count}}"
+      "header_chip": "답변 대기 {{count}}",
+      "dismiss": "질문 닫기",
+      "dismiss_hint": "답하지 않고 닫기 · {{name}}은(는) 시작되지 않습니다",
+      "dismissed": "답하지 않고 닫음",
+      "dismiss_failed": "질문을 닫지 못했습니다. 다시 시도하세요.",
+      "dismiss_not_allowed": "{{name}}을(를) 시작할 권한이 없어 이 질문을 닫을 수 없습니다. 권한이 있는 사람에게 요청하세요.",
+      "already_dismissed": "이미 닫힌 질문입니다."
     },
     "add_reaction": "반응 추가",
     "collapse_thread": "스레드 접기",
