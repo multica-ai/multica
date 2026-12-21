@@ -1665,6 +1665,36 @@ describe("sidebar issue lists", () => {
       expect(invalidated(otherTree)).toBe(false);
     });
 
+    it("refreshes a tree whose request is in flight, whatever its last response held", async () => {
+      void qc
+        .fetchQuery({ queryKey: otherTree, queryFn: () => new Promise<never>(() => {}) })
+        .catch(() => {});
+      expect(qc.getQueryState(otherTree)?.fetchStatus).toBe("fetching");
+
+      onIssueDeleted(qc, WS_ID, "created-then-deleted");
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(true);
+      expect(invalidated(parentTree)).toBe(false);
+    });
+
+    it("refreshes a truncated tree on a delete past its cut, but not on other events", async () => {
+      qc.setQueryData(otherTree, {
+        root_id: OTHER_ISSUE_ID,
+        current_id: OTHER_ISSUE_ID,
+        nodes: [node(OTHER_ISSUE_ID, null)],
+        truncated: true,
+        truncated_reason: "depth",
+      });
+      onIssueUpdated(qc, WS_ID, { id: "deep-1", title: "Renamed", revision: 2 });
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(false);
+
+      onIssueDeleted(qc, WS_ID, "deep-1");
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(true);
+      expect(invalidated(parentTree)).toBe(false);
+    });
+
     it("drops a deleted issue's own tree and refreshes the trees showing it", async () => {
       qc.setQueryData(issueKeys.tree(WS_ID, ISSUE_ID), { root_id: PARENT_ISSUE_ID });
       onIssueDeleted(qc, WS_ID, ISSUE_ID);

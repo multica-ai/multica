@@ -29,13 +29,18 @@ export function refreshSidebarIssueQueries(qc: QueryClient, wsId: string, predic
 /**
  * Refresh the issue trees that hold any of `issueIds`: an open tree refetches
  * in the coalesced window, a closed one loads again when it is reopened. Pass
- * the issue an event names and the parents it left or joined; a tree still
- * loading has nothing to match, so it is refreshed too.
+ * the issue an event names and the parents it left or joined.
+ *
+ * A tree still loading or refetching may answer with the state from before
+ * this event, which its last response cannot tell, so it is refreshed
+ * whatever it holds. A delete names no parent, so with `truncated` a tree
+ * the server cut short is refreshed too: the issue may lie past the cut.
  */
 export function refreshIssueTreeQueries(
   qc: QueryClient,
   wsId: string,
   issueIds: readonly (string | null | undefined)[],
+  options: { truncated?: boolean } = {},
 ) {
   const ids = new Set(issueIds.filter((id): id is string => !!id));
   if (ids.size === 0) return;
@@ -44,7 +49,9 @@ export function refreshIssueTreeQueries(
       queryKey: issueKeys.treeAll(wsId),
       predicate: (query) => {
         const tree = query.state.data as IssueTreeResponse | undefined;
-        return !tree || tree.nodes.some((node) => ids.has(node.id));
+        if (!tree || query.state.fetchStatus !== "idle") return true;
+        if (options.truncated && tree.truncated) return true;
+        return tree.nodes.some((node) => ids.has(node.id));
       },
     },
   ]);
