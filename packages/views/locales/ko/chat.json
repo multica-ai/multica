@@ -129,7 +129,20 @@
     "retry_action": "다시 시도",
     "resend_action": "다시 보내기",
     "expand_message": "전체 보기",
-    "collapse_message": "접기"
+    "collapse_message": "접기",
+    "thinking": {
+      "worked_for": "{{elapsed}} 동안 작업함",
+      "finished_thinking": "생각 완료",
+      "sources_more": "+{{count}}개 더",
+      "earlier_steps_other": "이전 {{count}}개 단계 보기",
+      "step_search_web": "\"{{query}}\" 검색",
+      "step_search_web_active": "\"{{query}}\" 검색 중",
+      "step_read_files_other": "파일 {{count}}개 확인",
+      "step_read_file": "{{target}} 확인",
+      "step_search_code": "코드 검색 \"{{query}}\"",
+      "step_run_command": "실행 {{command}}",
+      "step_edit_target": "편집 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "제목 없음",

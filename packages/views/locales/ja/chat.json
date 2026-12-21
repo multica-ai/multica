@@ -129,7 +129,20 @@
     "retry_action": "再試行",
     "resend_action": "再送信",
     "expand_message": "すべて表示",
-    "collapse_message": "折りたたむ"
+    "collapse_message": "折りたたむ",
+    "thinking": {
+      "worked_for": "{{elapsed}} 処理しました",
+      "finished_thinking": "思考完了",
+      "sources_more": "+{{count}} 件",
+      "earlier_steps_other": "前の {{count}} ステップを表示",
+      "step_search_web": "\"{{query}}\" を検索",
+      "step_search_web_active": "\"{{query}}\" を検索中",
+      "step_read_files_other": "{{count}} 件のファイルを確認",
+      "step_read_file": "{{target}} を確認",
+      "step_search_code": "コード検索 \"{{query}}\"",
+      "step_run_command": "実行 {{command}}",
+      "step_edit_target": "編集 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "無題",

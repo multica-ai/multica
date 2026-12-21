@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
@@ -35,7 +35,6 @@ import {
   CornerDownRight,
   RotateCw,
 } from "@multica/ui/icons";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
@@ -72,7 +71,7 @@ import type {
 import type { ChatTimelineItem } from "@multica/core/chat";
 import { buildTimeline } from "../../common/task-transcript";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
-import { TaskStatusPill, type TaskStatusPillStageOverrides } from "./task-status-pill";
+import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import {
@@ -93,7 +92,7 @@ import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
-import { ChatWorkLog } from "./chat-worklog";
+import { ChatThinkingStream } from "./chat-thinking-stream";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
 import {
@@ -199,11 +198,6 @@ interface ChatListContext {
   hasOlderMessages: boolean;
   listHeader?: ReactNode;
   footerIsLiveEnd: boolean;
-  showStatusPill: boolean;
-  pendingTask: ChatPendingTask | null | undefined;
-  liveTaskMessages: readonly TaskMessagePayload[] | undefined;
-  availability: AgentAvailability | undefined;
-  statusPillLabelOverrides?: TaskStatusPillStageOverrides;
   queue?: InlineChatQueueProps;
 }
 
@@ -243,68 +237,16 @@ function ChatListHeader({ context }: { context?: ChatListContext }) {
   );
 }
 
-function AnimatedStatusPillSlot({
-  pendingTask,
-  taskMessages,
-  availability,
-  stageLabelOverrides,
-}: {
-  pendingTask: ChatPendingTask;
-  taskMessages: readonly TaskMessagePayload[];
-  availability: AgentAvailability | undefined;
-  stageLabelOverrides?: TaskStatusPillStageOverrides;
-}) {
-  const isPresent = useIsPresent();
-  const reduceMotion = useReducedMotion();
-  return (
-    <motion.div
-      inert={!isPresent}
-      initial={reduceMotion ? false : { opacity: 0, y: 4 }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      exit={{
-        opacity: 0,
-        y: reduceMotion ? 0 : 4,
-        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-      }}
-    >
-      <TaskStatusPill
-        pendingTask={pendingTask}
-        taskMessages={taskMessages}
-        availability={availability}
-        stageLabelOverrides={stageLabelOverrides}
-      />
-    </motion.div>
-  );
-}
-
-// The Footer now carries only the status pill — task chrome, not content. The
-// live timeline moved into a real row so it can keep its identity when the
-// task completes (see ChatRenderItem).
-//
-// The container always renders (even with no pill) so the list keeps a
-// constant bottom inset: without it the last row's own py-2 was the only gap
-// between the final reply (and its follow-up pills) and the composer.
+// The Footer now carries only the constant bottom inset and inline queued
+// follow-up bubbles. The entire live lifecycle (from queued / starting up
+// through thinking, tool calls, and settled completion) lives in the single
+// `task:<taskId>` row so the header never jumps between footer and list.
 function ChatListFooter({ context }: { context?: ChatListContext }) {
   return (
     <div
       className={cn(CHAT_COLUMN, "pb-4 space-y-3")}
       {...(context?.footerIsLiveEnd ? { [LIVE_END_ROW_ATTR]: "" } : {})}
     >
-      <AnimatePresence initial={false}>
-        {context?.showStatusPill && context.pendingTask ? (
-          <AnimatedStatusPillSlot
-            key={context.pendingTask.task_id ?? "status-pill"}
-            pendingTask={context.pendingTask}
-            taskMessages={context.liveTaskMessages ?? []}
-            availability={context.availability}
-            stageLabelOverrides={context.statusPillLabelOverrides}
-          />
-        ) : null}
-      </AnimatePresence>
       {context?.queue && context.queue.tasks.length > 0 && (
         <InlineChatQueue {...context.queue} />
       )}
@@ -484,44 +426,24 @@ export function ChatMessageList({
   );
 
   // Live timeline for the in-flight task. useRealtimeSync keeps this cache
-  // current via setQueryData on task:message events. Only used here to decide
-  // whether the live row exists and to feed the status pill — the row itself
-  // reads the same cache entry through AssistantMessage.
+  // current via setQueryData on task:message events. The live row mounts as
+  // soon as a pending task exists (even before the first streamed message
+  // arrives) so pre-stream stages (queued, starting up, offline, retrying,
+  // waiting_local_directory) and live steps share one stable `task:<taskId>`
+  // row and one unified ThinkingStream header with zero footer-to-row jump.
   const showLiveTimeline = !!pendingTaskId && !pendingAlreadyPersisted;
   const canFetchLiveTimeline = isTaskMessageTaskId(pendingTaskId) && !pendingAlreadyPersisted;
   const { data: liveTaskMessages } = useQuery({
     ...taskMessagesOptions(pendingTaskId ?? ""),
     enabled: canFetchLiveTimeline,
   });
-  const hasLive = showLiveTimeline && (liveTaskMessages?.length ?? 0) > 0;
-  // Eliminate duplicate bottom TaskStatusPill once the live row's own WorkLog
-  // or streaming prose is already visible (keep it for pre-stream queued,
-  // starting_up, offline, reconnecting, waiting_local_directory, or retrying).
-  const hasLiveVisibleActivity = useMemo(() => {
-    if (!hasLive || !liveTaskMessages) return false;
-    return liveTaskMessages.some(
-      (m) =>
-        m.type === "thinking" ||
-        m.type === "tool_use" ||
-        m.type === "tool_result" ||
-        (m.type === "text" && (m.content ?? "").trim().length > 0),
-    );
-  }, [hasLive, liveTaskMessages]);
-  const pendingStatusForcesPill =
-    pendingTask?.status === "deferred" ||
-    pendingTask?.status === "waiting_local_directory";
-  const showStatusPill =
-    !!pendingTaskId &&
-    !pendingAlreadyPersisted &&
-    !!pendingTask &&
-    (!hasLiveVisibleActivity || pendingStatusForcesPill);
 
   // Persisted messages plus, while a task is in flight, one synthetic trailing
-  // row for it. When the assistant message persists, `hasLive` goes false and
-  // the message takes the SAME key at the SAME position — an in-place data
-  // swap, not a remount. The onboarding kickoff is a server-authored carrier
-  // for Mika's first task, not something the member typed, so it never becomes
-  // a visible bubble.
+  // row for it. When the assistant message persists, `showLiveTimeline` goes
+  // false and the message takes the SAME key at the SAME position — an in-place
+  // data swap, not a remount. The onboarding kickoff is a server-authored
+  // carrier for Mika's first task, not something the member typed, so it never
+  // becomes a visible bubble.
   const renderItems: ChatRenderItem[] = useMemo(() => {
     const items: ChatRenderItem[] = messages
       .filter(
@@ -535,11 +457,11 @@ export function ChatMessageList({
         message,
         taskId: message.task_id ?? null,
       }));
-    if (hasLive && pendingTaskId) {
+    if (showLiveTimeline && pendingTaskId) {
       items.push({ key: `task:${pendingTaskId}`, kind: "live", taskId: pendingTaskId });
     }
     return items;
-  }, [messages, hasLive, pendingTaskId]);
+  }, [messages, showLiveTimeline, pendingTaskId]);
 
   // Re-engage live-end following once per genuine user send (never re-fired
   // when optimisticId hands off to the server message_id, and with no dynamic
@@ -654,11 +576,6 @@ export function ChatMessageList({
     hasOlderMessages,
     listHeader,
     footerIsLiveEnd: renderItems.length === 0,
-    showStatusPill,
-    pendingTask,
-    liveTaskMessages,
-    availability,
-    statusPillLabelOverrides,
     queue,
   };
 
@@ -790,6 +707,21 @@ export function ChatMessageList({
                   isPending={!!pendingTaskId && item.taskId === pendingTaskId}
                   isSteerTurnActive={Boolean(pendingTaskId && !pendingAlreadyPersisted)}
                   pendingTaskId={pendingTaskId}
+                  pendingTask={
+                    !!pendingTaskId && item.taskId === pendingTaskId
+                      ? pendingTask
+                      : undefined
+                  }
+                  availability={
+                    !!pendingTaskId && item.taskId === pendingTaskId
+                      ? availability
+                      : undefined
+                  }
+                  stageLabelOverrides={
+                    !!pendingTaskId && item.taskId === pendingTaskId
+                      ? statusPillLabelOverrides
+                      : undefined
+                  }
                   pendingStartedAt={
                     !!pendingTaskId && item.taskId === pendingTaskId
                       ? pendingTask?.created_at
@@ -898,6 +830,9 @@ const MessageBubble = memo(function MessageBubble({
   isPending,
   isSteerTurnActive,
   pendingTaskId,
+  pendingTask,
+  availability,
+  stageLabelOverrides,
   pendingStartedAt,
   prevIsUser,
   nextIsUser,
@@ -920,6 +855,9 @@ const MessageBubble = memo(function MessageBubble({
   isPending: boolean;
   isSteerTurnActive: boolean;
   pendingTaskId: string | null;
+  pendingTask?: ChatPendingTask | null;
+  availability?: AgentAvailability | undefined;
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
   pendingStartedAt?: string;
   prevIsUser: boolean;
   nextIsUser: boolean;
@@ -950,6 +888,9 @@ const MessageBubble = memo(function MessageBubble({
           sessionId={sessionId}
           taskId={item.taskId}
           isPending={isPending}
+          pendingTask={pendingTask}
+          availability={availability}
+          stageLabelOverrides={stageLabelOverrides}
           pendingStartedAt={pendingStartedAt}
           transformContent={transformContent}
           onQuickAction={onQuickAction}
@@ -1345,6 +1286,9 @@ function AssistantMessage({
   taskId,
   message,
   isPending,
+  pendingTask,
+  availability,
+  stageLabelOverrides,
   pendingStartedAt,
   transformContent,
   onQuickAction,
@@ -1361,6 +1305,9 @@ function AssistantMessage({
   taskId: string | null;
   message?: ChatMessage;
   isPending: boolean;
+  pendingTask?: ChatPendingTask | null;
+  availability?: AgentAvailability | undefined;
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
   pendingStartedAt?: string;
   transformContent?: (content: string) => string;
   onQuickAction?: (action: ChatQuickAction) => void | Promise<unknown>;
@@ -1392,6 +1339,12 @@ function AssistantMessage({
   const timeline: ChatTimelineItem[] = useMemo(
     () => transformTimeline(buildTimeline(taskMessages ?? []), transformContent),
     [taskMessages, transformContent],
+  );
+  // Avoid showing duplicate elapsed time when the ThinkingStream header above
+  // the reply already renders "Worked for Xs".
+  const hasProcessTimeline = useMemo(
+    () => timeline.some((item) => item.type !== "text"),
+    [timeline],
   );
 
   // Content is settled once the persisted message exists; until then text is
@@ -1431,13 +1384,21 @@ function AssistantMessage({
   const canonicalAnswer =
     !isNoResponse && settledContent?.trim() ? settledContent : undefined;
 
+  const thinkingHeaderOwnsElapsed =
+    hasProcessTimeline && message?.elapsed_ms != null && message.elapsed_ms > 0;
+  const showTimeline = timeline.length > 0 || (!message && !!pendingTask);
+
   return (
     <div className="w-full space-y-1.5">
-      {timeline.length > 0 && (
+      {showTimeline && (
         <TimelineView
           sessionId={sessionId}
           foldKey={foldKey}
           items={timeline}
+          rawTaskMessages={taskMessages}
+          pendingTask={pendingTask}
+          availability={availability}
+          stageLabelOverrides={stageLabelOverrides}
           attachments={message?.attachments}
           phase={phase}
           isStreaming={!message}
@@ -1471,6 +1432,7 @@ function AssistantMessage({
             message={message}
             timeline={timeline}
             isPending={isPending}
+            hideElapsed={thinkingHeaderOwnsElapsed}
             transformContent={transformContent}
           />
           {onQuickAction && showStarterCards ? (
@@ -1724,11 +1686,13 @@ function MessageFooter({
   message,
   timeline,
   isPending,
+  hideElapsed = false,
   transformContent,
 }: {
   message: ChatMessage;
   timeline: ChatTimelineItem[];
   isPending: boolean;
+  hideElapsed?: boolean;
   transformContent?: (content: string) => string;
 }) {
   const locale = useLocale();
@@ -1738,17 +1702,18 @@ function MessageFooter({
   const copyContent = extractCopyText(message, timeline, transformContent);
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
   const timeLabel = formatMessageTime(message.created_at, locale);
-  if (message.elapsed_ms == null && !showCopy && !timeLabel) return null;
+  const showElapsed = !hideElapsed && message.elapsed_ms != null;
+  if (!showElapsed && !showCopy && !timeLabel) return null;
   return (
     <div className="flex items-center gap-1.5">
-      {message.elapsed_ms != null ? (
+      {showElapsed ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}
-          elapsedMs={message.elapsed_ms}
+          elapsedMs={message.elapsed_ms!}
           timeLabel={timeLabel || undefined}
         />
       ) : timeLabel ? (
-        <div className="text-caption text-muted-foreground">{timeLabel}</div>
+        <div className="text-caption tabular-nums text-muted-foreground">{timeLabel}</div>
       ) : null}
       {showCopy && (
         <MessageCopyButton content={copyContent} />
@@ -1962,8 +1927,8 @@ function FailureBubble({
           sessionId={sessionId}
           foldKey={foldKey}
           items={timeline}
-          elapsedMs={elapsedMs}
           defaultExpanded={isManualStop}
+          interrupted
         />
       )}
       {elapsedMs != null || timeLabel ? (
@@ -1993,6 +1958,10 @@ function TimelineView({
   sessionId,
   foldKey,
   items,
+  rawTaskMessages,
+  pendingTask,
+  availability,
+  stageLabelOverrides,
   isStreaming,
   attachments,
   phase = "settled",
@@ -2002,10 +1971,15 @@ function TimelineView({
   hasQuickActions = false,
   sourceId,
   defaultExpanded = false,
+  interrupted = false,
 }: {
   sessionId?: string | null;
   foldKey: string;
   items: ChatTimelineItem[];
+  rawTaskMessages?: readonly TaskMessagePayload[];
+  pendingTask?: ChatPendingTask | null;
+  availability?: AgentAvailability | undefined;
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
   isStreaming?: boolean;
   attachments?: import("@multica/core/types").Attachment[];
   phase?: "streaming" | "settled";
@@ -2015,14 +1989,15 @@ function TimelineView({
   hasQuickActions?: boolean;
   sourceId?: string;
   defaultExpanded?: boolean;
+  interrupted?: boolean;
 }) {
   if (phase === "settled" && settledContent !== undefined) {
     const { preface, middle } = splitTimeline(items);
     const { answer, stoppedNotice } = resolveSettledAnswer(settledContent, items, {
       hasQuickActions,
     });
-    // Preserve preface prose outside the WorkLog when it is distinct from the
-    // canonical settled answer (never swallow opening text on settle, U4).
+    // Preserve preface prose outside the ThinkingStream when it is distinct
+    // from the canonical settled answer (never swallow opening text on settle).
     const prefaceText = preface.map((item) => item.content ?? "").join("").trim();
     const showPrefaceOutside =
       prefaceText.length > 0 &&
@@ -2044,7 +2019,7 @@ function TimelineView({
           </IssuePeekAnchorScope>
         )}
         {middle.length > 0 && (
-          <ChatWorkLog
+          <ChatThinkingStream
             key="process"
             sessionId={sessionId}
             foldKey={foldKey}
@@ -2055,6 +2030,7 @@ function TimelineView({
             phase="settled"
             elapsedMs={elapsedMs}
             defaultExpanded={defaultExpanded || Boolean(stoppedNotice)}
+            interrupted={interrupted || Boolean(stoppedNotice)}
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
@@ -2075,17 +2051,29 @@ function TimelineView({
 
   const { preface, middle, final } = splitTimeline(items);
   // While a tool is still running there is no trailing answer yet, so the
-  // agent's latest narration is lifted out of the fold and rendered below it
-  // as prose — that is the line the user needs to act on. Earlier narration
-  // stays inside the single fold as history, and once trailing text starts
-  // streaming it is already `final` and shows as the answer. Whitespace-only
-  // trailing text (or text a hidden protocol was stripped from) is not an
-  // answer yet, so it neither ends the lift nor renders an empty answer block.
+  // agent's latest narration is lifted out of the fold and rendered above the
+  // active ThinkingStream — that is the line the user needs to act on. Earlier
+  // narration stays inside the timeline as history, and once trailing text
+  // starts streaming it is already `final` and shows as the answer.
   const hasFinalText = final.some((t) => (t.content ?? "").trim().length > 0);
   const { fold, narration } =
     isStreaming && !hasFinalText
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
+  // Keep exactly one live status header at the active frontier whenever a task
+  // is still running:
+  //   - Before trailing text arrives (`!hasFinalText`): `key="process"` owns
+  //     both pre-stream stages (queued/starting/thinking) and live steps.
+  //   - Once trailing text is visible while still streaming (`hasFinalText`):
+  //     any earlier process steps collapse above the text (`key="process"`),
+  //     and a compact live status row (`key="live-tail"`) stays below the text
+  //     so runtimes that emit commentary before tools or pause mid-answer never
+  //     leave the user staring at a frozen screen with zero status.
+  const showProcessStream =
+    fold.length > 0 || (Boolean(isStreaming) && !hasFinalText && Boolean(pendingTask));
+  const showLiveTail =
+    Boolean(isStreaming) && hasFinalText && Boolean(pendingTask);
+  const isProcessActive = Boolean(isStreaming && !hasFinalText);
 
   // Preface, fold, and lifted narration all precede a later non-text step by
   // construction (`splitTimeline`), so they are already complete even while
@@ -2108,8 +2096,8 @@ function TimelineView({
       {narration.length > 0 && (
         // Chronological streaming order: progress narration written BEFORE the
         // currently running tool/thinking step renders above the active
-        // WorkLog so the live execution indicator always stays at the bottom
-        // frontier instead of appearing stranded above already-written prose.
+        // ThinkingStream so the live execution indicator always stays at the
+        // bottom frontier instead of appearing stranded above written prose.
         <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
           <RichContent
             content={narration.map((t) => t.content ?? "").join("")}
@@ -2120,19 +2108,24 @@ function TimelineView({
           />
         </IssuePeekAnchorScope>
       )}
-      {fold.length > 0 && (
-        <ChatWorkLog
+      {showProcessStream && (
+        <ChatThinkingStream
           key="process"
           sessionId={sessionId}
           foldKey={foldKey}
           items={fold}
+          rawTaskMessages={rawTaskMessages}
+          pendingTask={pendingTask}
+          availability={availability}
+          stageLabelOverrides={stageLabelOverrides}
           isStreaming={!!isStreaming}
-          isActivePhase={Boolean(isStreaming && !hasFinalText)}
+          isActivePhase={isProcessActive}
           attachments={attachments}
           phase="settled"
           elapsedMs={elapsedMs}
           startedAt={startedAt}
           defaultExpanded={defaultExpanded}
+          interrupted={interrupted}
         />
       )}
       {hasFinalText && (
@@ -2146,6 +2139,21 @@ function TimelineView({
             className="leading-relaxed"
           />
         </div>
+      )}
+      {showLiveTail && (
+        <ChatThinkingStream
+          key="live-tail"
+          sessionId={sessionId}
+          foldKey={`${foldKey}:live-tail`}
+          items={[]}
+          rawTaskMessages={rawTaskMessages}
+          pendingTask={pendingTask}
+          availability={availability}
+          stageLabelOverrides={stageLabelOverrides}
+          isStreaming
+          isActivePhase
+          startedAt={startedAt}
+        />
       )}
     </>
   );

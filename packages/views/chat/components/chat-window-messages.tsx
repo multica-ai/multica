@@ -9,7 +9,7 @@ import type { ChatMessage, ChatPendingTask, ChatQuickAction, ChatWakeup } from "
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
-import type { TaskStatusPillStageOverrides } from "./task-status-pill";
+import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { useChatWakeups } from "./chat-wakeups";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import {

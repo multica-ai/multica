@@ -25,7 +25,7 @@ import type { InlineChatQueueProps } from "./chat-inline-queue";
 import { NoAgentBanner } from "./no-agent-banner";
 import { OfflineBanner } from "./offline-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
-import type { TaskStatusPillStageOverrides } from "./task-status-pill";
+import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import {
   useChatAnnotationsFromPages,
   type ChatAnnotationPagesSource,

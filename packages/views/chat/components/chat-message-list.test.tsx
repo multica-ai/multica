@@ -183,33 +183,41 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     renderList(qc);
 
     // Paired tool_use + tool_result count as 1 step (buildSteps).
-    const foldTrigger = await screen.findByText("1 step");
-    const footerBefore = foldTrigger.closest("div");
+    const foldTrigger = await screen.findByRole("button", { name: /1 step/i });
+    const streamRootBefore = foldTrigger.closest('[data-slot="chat-thinking-stream"]');
 
     pushTaskMessage(
       qc,
       taskMsg(3, "tool_use", { tool: "Read", input: { file_path: "/tmp/x" } }),
     );
 
-    // The fold re-renders in place: same DOM node, updated count.
-    const updatedTrigger = await screen.findByText("2 steps");
-    expect(updatedTrigger.closest("div")).toBe(footerBefore);
+    // The stream re-renders in place: same DOM node, updated step count.
+    const updatedTrigger = await screen.findByRole("button", { name: /2 steps/i });
+    expect(updatedTrigger.closest('[data-slot="chat-thinking-stream"]')).toBe(streamRootBefore);
     expect(document.contains(foldTrigger)).toBe(true);
   });
 
-  it("keeps a manually expanded streaming fold open across messages and across settle", async () => {
+  it("keeps a user-toggled streaming fold state across messages and across settle", async () => {
+    resetChatViewMemory();
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), INITIAL_MESSAGES);
     const view = sessionView(qc);
     const { rerender } = render(view([], { task_id: TASK_ID, status: "running" }));
 
-    const foldTrigger = await screen.findByText("1 step");
-    expect(foldTrigger.closest("button")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
+    // Active runs expand by default so steps appear live as they arrive.
+    const foldTrigger = await screen.findByRole("button", { name: /1 step/i });
+    expect(foldTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
+
+    // Manually collapse and re-open to record explicit user preference.
     act(() => {
       foldTrigger.click();
     });
-    expect(screen.getByText("go test ./...")).toBeInTheDocument();
+    expect(foldTrigger).toHaveAttribute("aria-expanded", "false");
+    act(() => {
+      foldTrigger.click();
+    });
+    expect(foldTrigger).toHaveAttribute("aria-expanded", "true");
 
     pushTaskMessage(
       qc,
@@ -217,11 +225,11 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     // A streamed message must not reset the user's expanded state.
-    const updatedTrigger = await screen.findByText("2 steps");
-    expect(updatedTrigger.closest("button")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("go test ./...")).toBeInTheDocument();
+    const updatedTrigger = await screen.findByRole("button", { name: /2 steps/i });
+    expect(updatedTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
 
-    // Settling preserves the fold the reader explicitly opened (U4).
+    // Settling preserves the fold the reader explicitly opened.
     rerender(view([{
       id: "persisted-answer",
       chat_session_id: "session-1",
@@ -230,12 +238,12 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       task_id: TASK_ID,
       created_at: "2026-09-17T00:00:00Z",
     }], null));
-    const settledTrigger = await screen.findByText("2 steps");
-    expect(settledTrigger.closest("button")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("go test ./...")).toBeInTheDocument();
+    const settledTrigger = await screen.findByRole("button", { name: /2 steps/i });
+    expect(settledTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
   });
 
-  it("keeps the tool summary in the fold header after an unnamed empty result", async () => {
+  it("keeps the command step clean after an unnamed empty result", async () => {
     const qc = new QueryClient();
     renderList(qc);
     pushTaskMessage(qc, taskMsg(3, "tool_use", {
@@ -244,13 +252,13 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     }));
     pushTaskMessage(qc, taskMsg(4, "tool_result", { output: "" }));
 
-    const fold = (await screen.findByText("2 steps")).closest("button");
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(fold).toHaveTextContent(/exec_command.*git diff --quiet/);
-    expect(fold).not.toHaveTextContent("Result");
+    const fold = await screen.findByRole("button", { name: /2 steps/i });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Run git diff --quiet" })).toBeInTheDocument();
+    expect(screen.queryByText("Result")).not.toBeInTheDocument();
   });
 
-  it("lifts only the latest narration below the fold while a tool runs", async () => {
+  it("lifts only the latest narration above the active timeline while a tool runs", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
       taskMsg(0, "tool_use", { tool: "Read", input: { path: "/tmp/x" } }),
@@ -261,19 +269,16 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ]);
     render(sessionView(qc)([], { task_id: TASK_ID, status: "running" }));
 
-    // One collapsed fold with the running step in its header; latest narration below.
-    const fold = (await screen.findByText("3 steps")).closest("button")!;
-    expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(fold).toHaveTextContent(/Bash.*pnpm run synthetic-check/);
+    const fold = await screen.findByRole("button", { name: /3 steps/i });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Run pnpm run synthetic-check" })).toBeInTheDocument();
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
-    // Chronological order: the lifted narration precedes the active live fold
-    // at the bottom frontier; earlier narration stays folded away.
+    // Chronological order: the lifted narration precedes the active live
+    // ThinkingStream at the bottom frontier.
     expect(narration.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(
-      screen.queryByText("Let me check the workspace configuration first."),
-    ).not.toBeInTheDocument();
 
-    // Once the trailing answer starts streaming, the narration rejoins the fold.
+    // Once the trailing answer starts streaming, the timeline auto-collapses
+    // and the narration rejoins the folded history.
     pushTaskMessage(qc, taskMsg(5, "text", { content: "All checks passed." }));
     expect(await screen.findByText("All checks passed.")).toBeInTheDocument();
     expect(
@@ -281,7 +286,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ).not.toBeInTheDocument();
 
     // Expanding the fold keeps both earlier narrations readable as history.
-    fireEvent.click(await screen.findByText("3 steps"));
+    fireEvent.click(await screen.findByRole("button", { name: /3 steps/i }));
     expect(
       screen.getByText("Let me check the workspace configuration first."),
     ).toBeInTheDocument();
@@ -290,7 +295,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the lifted narration below the fold when only whitespace streams after a tool", async () => {
+  it("keeps the lifted narration outside the fold when only whitespace streams after a tool", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
       taskMsg(0, "tool_use", { tool: "Read", input: { path: "/tmp/x" } }),
@@ -299,19 +304,18 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     ]);
     render(sessionView(qc)([], { task_id: TASK_ID, status: "running" }));
 
-    await screen.findByText("2 steps");
+    await screen.findByRole("button", { name: /2 steps/i });
     await screen.findByText("Please approve the sample request, then I can continue.");
 
     // Whitespace after the last tool lands in `final`, but it is not an
     // answer yet: the narration must stay lifted and no empty answer block
     // may appear.
     pushTaskMessage(qc, taskMsg(3, "text", { content: "\n\n" }));
-    // Let the query cache notify the row before asserting on it.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    const fold = screen.getByText("2 steps").closest("button")!;
-    expect(fold).toHaveAttribute("aria-expanded", "false");
+    const fold = screen.getByRole("button", { name: /2 steps/i });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
     expect(narration.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(narration.closest("[data-slot='collapsible-content']")).toBeNull();
@@ -592,10 +596,11 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("2 steps"));
+    fireEvent.click(await screen.findByRole("button", { name: /2 steps/i }));
 
-    expect(screen.getByText("mcp__treg__call")).toBeInTheDocument();
-    expect(screen.getByText("zerobounce.people.email.verify")).toBeInTheDocument();
+    expect(
+      screen.getByText("mcp__treg__call · zerobounce.people.email.verify"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Read")).toBeInTheDocument();
   });
 
@@ -633,7 +638,7 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
 });
 
 describe("ChatMessageList command tool rows", () => {
-  it("shows a clipped tool name and summary on focus and keeps the row expandable", async () => {
+  it("renders a long MCP tool name and summary legibly and keeps the step silently inspectable", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
@@ -648,31 +653,20 @@ describe("ChatMessageList command tool rows", () => {
         </I18nProvider>
       </TooltipProvider>,
     );
-    fireEvent.click(await screen.findByText("1 step"));
-    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='worklog-steps']")!;
+    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='thinking-steps']")!;
     const trigger = within(stepsContainer).getByRole("button", {
-      name: /^mcp__company-knowledge-base__search_documents_with_filters/,
+      name: `${tool} · release checklist`,
     });
-    const label = trigger.querySelector<HTMLElement>("span.font-medium")!;
-    label.style.overflowX = "hidden";
-    Object.defineProperties(label, {
-      scrollWidth: { value: 360 },
-      clientWidth: { value: 120 },
-    });
-
-    await act(async () => { trigger.focus(); });
-    expect(trigger).toHaveFocus();
-    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · release checklist`);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.querySelector("[data-slot='thinking-step-detail']")).toHaveTextContent("release checklist");
   });
 
-  it("reveals the full fold header summary in a tooltip when the header truncates", async () => {
-    const tool = "mcp__company-knowledge-base__search_documents_with_filters";
+  it("reveals the full fold header label in a tooltip when the header truncates", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
-      taskMsg(0, "tool_use", { tool, input: { query: "release checklist" } }),
+      taskMsg(0, "tool_use", { tool: "web_search", input: { query: "release checklist" } }),
     ]);
     render(
       <TooltipProvider>
@@ -683,8 +677,8 @@ describe("ChatMessageList command tool rows", () => {
         </I18nProvider>
       </TooltipProvider>,
     );
-    const trigger = (await screen.findByText("1 step")).closest("button")!;
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const trigger = await screen.findByRole("button", { name: /1 step/i });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
     const label = trigger.querySelector<HTMLElement>("span.truncate")!;
     label.style.overflowX = "hidden";
     Object.defineProperties(label, {
@@ -694,10 +688,10 @@ describe("ChatMessageList command tool rows", () => {
 
     await act(async () => { trigger.focus(); });
     expect(trigger).toHaveFocus();
-    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · release checklist`);
+    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Searching the web");
   });
 
-  it("shows a command line by line, not as escaped JSON", async () => {
+  it("shows a command line by line on click, not as escaped JSON", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
       taskMsg(0, "tool_use", {
@@ -718,9 +712,8 @@ describe("ChatMessageList command tool rows", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(await screen.findByText("1 step"));
-    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='worklog-steps']")!;
-    fireEvent.click(within(stepsContainer).getByRole("button", { name: /^Bash/ }));
+    const stepsContainer = document.querySelector<HTMLElement>("[data-slot='thinking-steps']")!;
+    fireEvent.click(within(stepsContainer).getByRole("button", { name: /Run pnpm test/ }));
 
     // CommandDetailSurface renders command verbatim in a foreground <pre> and
     // extra params separately underneath without JSON-escaping the command.
@@ -960,7 +953,7 @@ describe("ChatMessageList reply timing caption", () => {
   const todayAt = (h: number, m: number) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m).toISOString();
 
-  it("appends the wall-clock time to the elapsed caption", async () => {
+  it("appends the wall-clock time to the elapsed caption for direct replies without a thinking header", async () => {
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -982,6 +975,37 @@ describe("ChatMessageList reply timing caption", () => {
     );
 
     expect(await screen.findByText(/Replied in 38s · 0?2:32 PM/)).toBeInTheDocument();
+  });
+
+  it("omits duplicate Replied in Xs when the ThinkingStream header already reports Worked for Xs", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(0, "thinking", { content: "Checking config" }),
+      taskMsg(1, "text", { content: "All set." }),
+    ]);
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[{
+              id: "timed-process-reply",
+              chat_session_id: "s1",
+              role: "assistant",
+              content: "All set.",
+              task_id: TASK_ID,
+              created_at: todayAt(14, 32),
+              elapsed_ms: 18000,
+            }]}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Worked for 18s")).toBeInTheDocument();
+    expect(screen.getByText(/2:32 PM/)).toBeInTheDocument();
+    expect(screen.queryByText(/Replied in/)).not.toBeInTheDocument();
   });
 
   it("shows the time alone for legacy replies without elapsed_ms", async () => {
@@ -1726,5 +1750,48 @@ describe("UserMessageBubble steer pending state and media layout (U2/U3)", () =>
     // Single DOM copy of Copy & Resend actions (responsive side/below via flex-col-reverse / @lg:flex-row).
     expect(screen.getAllByRole("button", { name: enChat.message_list.copy_action })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: enChat.message_list.resend_action })).toHaveLength(1);
+  });
+
+  it("keeps a live status header below streamed commentary text while a task is still running", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(1, "text", { content: "Checking tomorrow's weather in Shanghai." }),
+    ]);
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-weather",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Check Shanghai weather tomorrow",
+                  task_id: TASK_ID,
+                  created_at: "2026-12-21T00:00:00Z",
+                },
+              ]}
+              pendingTask={{
+                task_id: TASK_ID,
+                status: "running",
+                created_at: "2026-12-21T00:00:00Z",
+              }}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(
+      await screen.findByText("Checking tomorrow's weather in Shanghai."),
+    ).toBeInTheDocument();
+    const liveStatus = document.querySelector(
+      '[data-slot="chat-thinking-stream"][data-phase="pre-stream"]',
+    );
+    expect(liveStatus).not.toBeNull();
+    expect(liveStatus).toHaveTextContent(enChat.status_pill.stages.typing);
   });
 });

@@ -7,7 +7,7 @@ import enChat from "../../locales/en/chat.json";
 import enAgents from "../../locales/en/agents.json";
 import { ChatTurnMinimap } from "./chat-turn-minimap";
 import { InlineChatQueue } from "./chat-inline-queue";
-import { ChatWorkLog } from "./chat-worklog";
+import { ChatThinkingStream } from "./chat-thinking-stream";
 import { resetChatViewMemory } from "./chat-view-memory";
 import { useChatFocusRedirect } from "./use-chat-focus-redirect";
 import type { ChatInputHandle } from "./chat-input";
@@ -218,7 +218,7 @@ describe("InlineChatQueue (inline dashed bubbles & concurrency lock)", () => {
   });
 });
 
-describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () => {
+describe("ChatThinkingStream (live thinking expansion -> auto-collapse on answer)", () => {
   it("expands live thinking while active, auto-collapses when final answer starts, and preserves manual open", () => {
     resetChatViewMemory();
     const items = [
@@ -229,7 +229,7 @@ describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () 
 
     const { rerender } = render(
       wrap(
-        <ChatWorkLog
+        <ChatThinkingStream
           sessionId="sess-wl"
           foldKey="task-wl-1"
           items={items}
@@ -239,8 +239,8 @@ describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () 
       ),
     );
 
-    // Expanded by default during active thinking phase with full thinking text visible.
-    expect(document.querySelector('[data-slot="thinking-spinner"]')).not.toBeNull();
+    // Expanded by default during active thinking phase with pixel mark + steps visible.
+    expect(document.querySelector('[data-slot="thinking-pixel-mark"]')).not.toBeNull();
     const trigger = screen.getByRole("button", { name: /2 steps/i });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Inspecting chat pipeline in detail")).toBeInTheDocument();
@@ -248,7 +248,7 @@ describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () 
     // Auto-collapses the moment final answer starts streaming (`isActivePhase` flips false).
     rerender(
       wrap(
-        <ChatWorkLog
+        <ChatThinkingStream
           sessionId="sess-wl"
           foldKey="task-wl-1"
           items={items}
@@ -258,19 +258,19 @@ describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () 
         />,
       ),
     );
-    expect(document.querySelector('[data-slot="thinking-spinner"]')).toBeNull();
-    expect(screen.getByText("Worked 12s · 2 steps")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Worked for 12s")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Worked for 12s/i })).toHaveAttribute("aria-expanded", "false");
 
-    // Explicit user click keeps it open across settle.
+    // Explicit user click keeps it open across settle and shows the completion check.
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /2 steps/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Worked for 12s/i }));
     });
-    expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Worked for 12s/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Finished thinking")).toBeInTheDocument();
 
     rerender(
       wrap(
-        <ChatWorkLog
+        <ChatThinkingStream
           sessionId="sess-wl"
           foldKey="task-wl-1"
           items={items}
@@ -280,25 +280,29 @@ describe("ChatWorkLog (live thinking expansion -> auto-collapse on answer)", () 
         />,
       ),
     );
-    expect(screen.getByRole("button", { name: /2 steps/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Worked for 12s/i })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("auto-expands when defaultExpanded is set (manual stop)", () => {
     resetChatViewMemory();
     render(
       wrap(
-        <ChatWorkLog
+        <ChatThinkingStream
           sessionId="sess-stopped"
           foldKey="task-stopped-1"
           items={[
             { seq: 1, type: "tool_use", tool: "Bash", input: { command: "pnpm test" } },
           ]}
           isStreaming={false}
+          isActivePhase={false}
           defaultExpanded
+          interrupted
         />,
       ),
     );
     expect(screen.getByRole("button", { name: /1 step/i })).toHaveAttribute("aria-expanded", "true");
+    // Interrupted runs omit the false "Finished thinking" check row.
+    expect(screen.queryByText("Finished thinking")).toBeNull();
   });
 });
 

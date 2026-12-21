@@ -135,7 +135,22 @@
     "retry_action": "Retry",
     "resend_action": "Resend",
     "expand_message": "Show full message",
-    "collapse_message": "Show less"
+    "collapse_message": "Show less",
+    "thinking": {
+      "worked_for": "Worked for {{elapsed}}",
+      "finished_thinking": "Finished thinking",
+      "sources_more": "+{{count}} more",
+      "earlier_steps_one": "Show {{count}} earlier step",
+      "earlier_steps_other": "Show {{count}} earlier steps",
+      "step_search_web": "Search \"{{query}}\"",
+      "step_search_web_active": "Searching \"{{query}}\"",
+      "step_read_files_one": "Read {{count}} file",
+      "step_read_files_other": "Read {{count}} files",
+      "step_read_file": "Read {{target}}",
+      "step_search_code": "Search code \"{{query}}\"",
+      "step_run_command": "Run {{command}}",
+      "step_edit_target": "Edit {{target}}"
+    }
   },
   "session_history": {
     "untitled": "Untitled",
