@@ -7,7 +7,11 @@ import { IssueChip, useChipIssue } from "./issue-chip";
 import { IssueHoverCard } from "./issue-hover-card";
 import { useT } from "../../i18n";
 import { useCurrentIssueRenderContext } from "../current-issue-render-context";
-import { useIsIssuePeeked, useIssuePeekActions } from "../surface/peek-context";
+import {
+  useIsIssuePeeked,
+  useIssuePeekActions,
+  useIssuePeekPreferPlainClick,
+} from "../surface/peek-context";
 import {
   IssueContextMenuProvider,
   useOpenIssueContextMenu,
@@ -76,10 +80,21 @@ export function IssueMentionCard({ issueId, fallbackLabel }: IssueMentionCardPro
   );
 }
 
+function isPlainPrimaryClick(event: React.MouseEvent) {
+  return (
+    event.button === 0 &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey
+  );
+}
+
 function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
   const p = useWorkspacePaths();
   const currentIssue = useCurrentIssueRenderContext();
   const peek = useIssuePeekActions();
+  const preferPlainClick = useIssuePeekPreferPlainClick();
   const peeked = useIsIssuePeeked(issueId);
   const issue = useChipIssue(issueId);
   const openMenu = useOpenIssueContextMenu();
@@ -115,6 +130,11 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
       onClick={
         peek
           ? (event) => {
+              if (preferPlainClick && isPlainPrimaryClick(event)) {
+                event.preventDefault();
+                peek.open(issueId, { origin: event.currentTarget.getBoundingClientRect() });
+                return;
+              }
               if (!isPeekClick(event)) return;
               event.preventDefault();
               peek.toggle(issueId, { origin: event.currentTarget.getBoundingClientRect() });

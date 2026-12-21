@@ -96,7 +96,13 @@ export function ChatMessageList({
   // A wakeup turn's input is the runtime's, not a message the person wrote;
   // its content is withheld, so it would render as an empty bubble.
   const messages = useMemo(
-    () => allMessages.filter((m) => m.message_kind !== "wakeup"),
+    () =>
+      allMessages.filter(
+        (m) =>
+          m.message_kind !== "wakeup" &&
+          m.message_kind !== "project_checkin" &&
+          m.message_kind !== "project_kickoff",
+      ),
     [allMessages],
   );
 

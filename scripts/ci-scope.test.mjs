@@ -116,6 +116,44 @@ test("merge_group selects every product scope while keeping full stress runs dai
   assert.equal(quality_only, "false", "the frontend build owns quality checks");
 });
 
+test("PR-side E2E skips excluded non-server directories while keeping server, daemonws, mixed PRs, and push/merge_group fail-closed", () => {
+  for (const files of [
+    ["server/internal/daemon/gc.go"],
+    ["server/internal/daemon/processtree/controller_unix.go"],
+    ["server/internal/cli/config.go"],
+    ["server/internal/testutil/ddl_guard_test.go"],
+    ["server/cmd/multica/cmd_auth.go"],
+    ["server/cmd/backfill_codex_usage_cache/main.go"],
+  ]) {
+    const filtered = filterFiles(files);
+    const pr = decideScopes("pull_request", filtered, files);
+    assert.equal(pr.e2e, "false", `PR touching only ${files.join(", ")} should skip E2E`);
+    assert.equal(pr.backend, "true", `PR touching ${files.join(", ")} still runs backend`);
+    // Missing diff list fails closed to filtered.e2e.
+    assert.equal(decideScopes("pull_request", filtered, null).e2e, "true");
+    assert.equal(decideScopes("pull_request", filtered, []).e2e, "true");
+    // Main pushes and merge_group never narrow E2E.
+    assert.equal(decideScopes("push", filtered, files).e2e, "true");
+    assert.equal(decideScopes("merge_group", {}, files).e2e, "true");
+  }
+
+  for (const files of [
+    ["server/internal/daemonws/hub.go"],
+    ["server/internal/handler/issue.go"],
+    ["server/pkg/agent/agent.go"],
+    ["server/internal/daemon/gc.go", "server/internal/handler/issue.go"],
+    ["server/internal/daemon/gc.go", "apps/web/app/page.tsx"],
+    [".github/ci-e2e-exclude.json"],
+  ]) {
+    const filtered = filterFiles(files);
+    assert.equal(
+      decideScopes("pull_request", filtered, files).e2e,
+      "true",
+      `PR touching ${files.join(", ")} must still run E2E`,
+    );
+  }
+});
+
 test("missing, malformed and unsupported filter results fail closed", () => {
   for (const value of [undefined, "", "unknown", true]) {
     assert.throws(() => decideScopes("push", { ...filterFiles([]), backend: value }), /backend/);

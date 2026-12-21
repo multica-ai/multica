@@ -263,6 +263,11 @@
     "unarchive": "채팅 보관 해제"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 준비됨",
+    "waiting": "{{name}} 대기 중",
+    "due": "{{time}} 마감",
+    "wake": "지금 깨우기",
+    "wake_failed": "에이전트를 깨울 수 없습니다",
     "panel_title": "웨이크업",
     "panel_empty": "이 대화에는 웨이크업이 없습니다",
     "panel_ended": "최근 종료됨",
@@ -307,6 +312,7 @@
       "check": "주기적 확인"
     },
     "divider": {
+      "manual": "보고하러 돌아옴 · 수동으로 깨움",
       "condition": "보고하러 돌아옴 · 조건 충족",
       "at": "보고하러 돌아옴 · 알림",
       "check": "보고하러 돌아옴 · 확인",

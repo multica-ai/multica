@@ -268,6 +268,11 @@
     "delete": "Supprimer la discussion"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} prêts",
+    "waiting": "En attente de {{name}}",
+    "due": "Échéance {{time}}",
+    "wake": "Réveiller",
+    "wake_failed": "Impossible de réveiller l’agent",
     "panel_title": "Réveils",
     "panel_empty": "Aucun réveil dans cette conversation",
     "panel_ended": "Terminés récemment",
@@ -312,6 +317,7 @@
       "check": "Vérification régulière"
     },
     "divider": {
+      "manual": "Retour pour faire le point · réveil manuel",
       "condition": "Retour pour faire le point · c'est arrivé",
       "at": "Retour pour faire le point · rappel",
       "check": "Retour pour faire le point · vérification",

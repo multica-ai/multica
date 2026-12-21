@@ -263,6 +263,11 @@
     "unarchive": "アーカイブを解除"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 件準備完了",
+    "waiting": "{{name}} を待機中",
+    "due": "{{time}} まで",
+    "wake": "今すぐ起動",
+    "wake_failed": "エージェントを起動できませんでした",
     "panel_title": "ウェイクアップ",
     "panel_empty": "この会話にウェイクアップはありません",
     "panel_ended": "最近終了",
@@ -307,6 +312,7 @@
       "check": "定期確認"
     },
     "divider": {
+      "manual": "報告に戻りました · 手動で起動",
       "condition": "報告に戻りました · 条件達成",
       "at": "報告に戻りました · 指定時刻",
       "check": "報告に戻りました · 確認",

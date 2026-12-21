@@ -250,6 +250,14 @@ type gatewayOverlay struct {
 	MCPServers map[string]gatewayServer `json:"mcpServers"`
 }
 
+// BuildTaskOverlayWithQueries scopes the app, account and policy reads to the
+// caller's transaction without changing the shared service's query handle.
+func (s *Service) BuildTaskOverlayWithQueries(ctx context.Context, q *db.Queries, originatorUserID pgtype.UUID, agent db.Agent) (runtimeapps.MCPOverlayResult, error) {
+	scoped := *s
+	scoped.q = q
+	return scoped.BuildTaskOverlay(ctx, originatorUserID, agent)
+}
+
 // BuildTaskOverlay is the enqueue-time overlay for a run of agent. It carries
 // no credential: only the gateway address and which apps the agent has. The
 // claim handler adds the run's token (AuthorizeOverlay) once the task id is

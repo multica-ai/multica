@@ -123,6 +123,28 @@ describe("useChatDraftRestore ownership (#5219)", () => {
     expect(h.consumeChatDraftRestore).not.toHaveBeenCalled();
   });
 
+  it("uses a confirmed queue edit before the refetch and consumes only after the visible composer applies it", async () => {
+    h.listChatDraftRestores.mockResolvedValue({ restores: [] });
+    const { result, rerender } = renderHook(
+      ({ session, visible }) => useChatDraftRestore(session, visible, RESTORE),
+      { wrapper, initialProps: { session: "sB", visible: true } },
+    );
+    expect(result.current.restoreDraftRequest).toBeNull();
+    rerender({ session: "sA", visible: false });
+    expect(result.current.restoreDraftRequest).toBeNull();
+    rerender({ session: "sA", visible: true });
+    expect(result.current.restoreDraftRequest).toMatchObject({
+      sessionId: "sA", content: RESTORE.content, serverRestoreId: RESTORE.id,
+    });
+    expect(h.consumeChatDraftRestore).not.toHaveBeenCalled();
+    act(() => {
+      h.store.appliedDraftRestoreIds = [RESTORE.id];
+      result.current.handleRestoreDraftApplied();
+    });
+    await waitFor(() => expect(h.consumeChatDraftRestore).toHaveBeenCalledTimes(1));
+    expect(result.current.restoreDraftRequest).toBeNull();
+  });
+
   // Two clients on the same session, one visible and one hidden: only the
   // visible one may take the prompt.
   it("lets the visible composer win the race against a hidden one", async () => {

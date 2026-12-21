@@ -493,6 +493,10 @@ deleted_draft_restores AS (
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
 ),
+deleted_chat_session_agent_states AS (
+    DELETE FROM chat_session_agent_state
+    WHERE chat_session_id IN (SELECT id FROM ws_sessions)
+),
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
