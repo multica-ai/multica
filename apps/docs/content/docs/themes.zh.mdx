@@ -16,7 +16,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 **模式** 可选浅色、深色或跟随系统。也可以在搜索框（`⌘K`）里输入"主题"切换。
 
-**主题** 决定全局的颜色、边框、阴影和圆角。Multica 仅内置 **默认（Default）** 主题；Pop、GitHub、Blueprint、Notion 等官方与社区主题均可点击旁边的 **主题商店** 按需安装、更新和移除。一个主题可能支持浅色、深色或两者都支持，并跟随你选的模式。
+**主题** 决定全局的颜色、边框、阴影和圆角。Multica 仅内置 **默认** 主题。Pop、GitHub、Blueprint、Notion 等官方与社区主题均可点击旁边的 **主题商店** 按需安装、更新和移除。一个主题可能支持浅色、深色或两者都支持，并跟随你选的模式。
 
 有些主题带选项，比如强调色或页面宽度。使用这个主题时，选项会出现在 **主题选项** 里；**恢复主题默认** 把选项恢复成主题的默认值。
 
@@ -36,7 +36,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 **主题商店** 打开一个窗口，列出你安装的主题，以及官方和社区制作的主题。默认主题不在这里，它始终在下拉框里。可以按名称或作者搜索，打开 **只看已安装** 隐藏没装的主题。
 
-商店里每个主题是一张卡片：截图（在角落切换浅色和深色截图）、作者、描述、下载次数，以及它的 GitHub 仓库链接。没装的主题按下载次数从多到少排列。
+商店里每个主题是一张卡片：截图（在角落切换浅色和深色截图）、作者、描述、下载次数，以及它的 GitHub 仓库链接。商店主题按下载次数从高到低排列，已安装的也一起排序。
 
 <Steps>
 <Step>
@@ -57,7 +57,9 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 ### 移除
 
-在已安装的主题上点 **移除**。如果它正在使用，Multica 会回到 Default。
+在已安装的主题上点 **移除**。如果它正在使用，Multica 会恢复**默认**主题。
+
+桌面端列在**主题文件夹**下的主题没有**移除**按钮。点**打开主题文件夹**，把对应的文件夹或 `.zip` 移到别处即可。
 
 </Step>
 </Steps>
@@ -92,7 +94,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 ## 主题出问题时
 
-主题可能隐藏或弄乱界面的一部分。回到 Default 有两种方法：
+主题可能隐藏或弄乱界面的一部分。可以用以下两种方式恢复**默认**主题。
 
 - 在地址末尾加上 `?theme=default` 打开 Multica；
 - 页面加载完后立刻按住 **Shift** 一会儿。桌面端先用 `⌘R`（Windows 和 Linux 上是 `Ctrl+R`）重新加载，再按住 **Shift**。
@@ -109,7 +111,9 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 | 变量 | 作用 |
 |---|---|
-| `MULTICA_THEME_REGISTRY_URL` | 让主题商店改读另一个仓库的 `index.json`，比如官方仓库的 fork。 |
+| `MULTICA_THEME_REGISTRY_URL` | 填写主题源 `index.json` 的完整 HTTP 或 HTTPS 地址。留空使用官方主题源。 |
+
+如果地址格式无效，服务器仍会启动，但会关闭主题商店，并记录 `theme store: turned off`。设备上有已安装的主题时，**主题商店**按钮会变成**管理**，否则不显示按钮。修正或清空地址后，用新配置重启服务器。
 
 服务端的其他配置见[环境变量](/environment-variables)。
 
