@@ -313,41 +313,50 @@ export function usePanelDisclosureSettled() {
   return useContext(PanelDisclosureSettledContext);
 }
 
+const DISCLOSURE_INITIAL = { height: 0, opacity: 0 };
+const DISCLOSURE_OPEN = {
+  height: "auto",
+  opacity: 1,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const DISCLOSURE_EXIT = {
+  height: 0,
+  opacity: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+
 function PanelDisclosureInner({
   id,
   className,
+  settled,
   onOpened,
   children,
 }: {
   id?: string;
   className?: string;
+  settled: boolean;
   onOpened: () => void;
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // Drive clipping from React state rather than Motion's `transitionEnd`: when
+  // WAAPI opacity settles after JS height, `addValue("overflow", ...)` updates
+  // `latestValues` without scheduling a render, leaving `overflow: hidden`
+  // stuck in the DOM and trapping `position: sticky` inside the disclosure.
+  // `flow-root` keeps child margins (such as `SidebarIssueList`'s `mb-2`)
+  // inside the disclosure once clipping clears, without clipping or trapping sticky.
+  const clipping = !isPresent || !settled;
   return (
     <motion.div
       id={id}
       inert={!isPresent}
-      // Clip only while the height moves, so rows' focus outlines aren't cut
-      // off once the section rests open.
-      initial={{ height: 0, opacity: 0, overflow: "hidden" }}
-      animate={{
-        height: "auto",
-        opacity: 1,
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={DISCLOSURE_INITIAL}
+      animate={DISCLOSURE_OPEN}
+      exit={DISCLOSURE_EXIT}
+      onAnimationComplete={(definition) => {
+        if (isPresent && definition === DISCLOSURE_OPEN) onOpened();
       }}
-      exit={{
-        height: 0,
-        opacity: 0,
-        overflow: "hidden",
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      onAnimationComplete={() => {
-        if (isPresent) onOpened();
-      }}
-      className={cn(!isPresent && "pointer-events-none", className)}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none", className)}
     >
       {children}
     </motion.div>
@@ -376,7 +385,7 @@ export function PanelDisclosure({
   if (settled !== open && (!open || reduceMotion)) setSettled(open);
   if (reduceMotion) {
     return open ? (
-      <div id={id} className={className}>
+      <div id={id} className={cn("flow-root", className)}>
         {children}
       </div>
     ) : null;
@@ -385,7 +394,13 @@ export function PanelDisclosure({
     <PanelDisclosureSettledContext.Provider value={parentSettled && settled}>
       <AnimatePresence initial={false}>
         {open && (
-          <PanelDisclosureInner key="disclosure" id={id} className={className} onOpened={() => setSettled(true)}>
+          <PanelDisclosureInner
+            key="disclosure"
+            id={id}
+            className={className}
+            settled={settled}
+            onOpened={() => setSettled(true)}
+          >
             {children}
           </PanelDisclosureInner>
         )}
