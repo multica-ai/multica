@@ -3,11 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
+	"slices"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/storage"
@@ -18,26 +21,34 @@ import (
 
 // Storage cleanup (MUL-11338). Until now the only way to free attachment
 // storage was to delete the issues holding it. An admin can instead delete,
-// in one action, the attachments uploaded before a cutoff to issues that are
-// done or closed. Work still in progress, Docs images, avatars, chat files and
-// captured source-context copies are never touched: they have no closed issue
-// of their own, or are excluded by the query.
+// in one action, the attachments uploaded more than N days ago to issues that
+// are done or closed. Work still in progress, Docs images, avatars, chat files
+// and captured source-context copies are never touched (see
+// storage_cleanup.sql for the exact rule).
 //
-// The cutoff is chosen as an age in days. The preview turns it into a
-// timestamp and returns it with as_of, the moment it was read, and the cleanup
-// deletes against both: an attachment qualifies only through an issue that
-// was already closed, and unchanged since, at as_of. So the set deleted never
-// grows past what the admin saw while the dialog was open; it only shrinks
-// when an issue is reopened or edited meanwhile.
+// The preview pins what it shows. It lists every attachment that qualifies
+// for the youngest age asked about, stores their IDs, and reports per age
+// what that set holds. The cleanup deletes only attachments in the pinned
+// set, measured from the preview's own time, and re-checks each against the
+// current state. So it never deletes an attachment the admin was not shown:
+// an issue closed, or a draft linked to a closed issue, after the preview is
+// left alone, and one reopened meanwhile is skipped.
 //
-// Private projects are not filtered: the cleanup is for workspace owners and
-// admins, who may delete any attachment in the workspace one by one already.
+// Private projects are included on purpose. Deleting one attachment checks
+// that the caller can see it; this bulk action is a workspace-wide storage
+// operation, granted to owners and admins as an explicit exception to that
+// check, so it covers attachments in projects they have not joined too.
 
-// Ages the preview accepts, in days.
+// Ages a preview accepts, in days, and how many it takes at once.
 const (
 	storageCleanupMinDays = 1
 	storageCleanupMaxDays = 3650
+	storageCleanupMaxAges = 8
 )
+
+// storageCleanupPreviewTTL is how long a preview can be run. Creating a
+// preview deletes the ones older than this.
+const storageCleanupPreviewTTL = 24 * time.Hour
 
 // storageCleanupBatchSize is how many attachments one delete statement takes.
 // storageCleanupBudget bounds one cleanup request: it stops starting batches
@@ -48,26 +59,37 @@ const (
 	storageCleanupBudget    = 10 * time.Second
 )
 
-// StorageCleanupPreviewResponse is what a cleanup before created_before
-// would delete.
-type StorageCleanupPreviewResponse struct {
-	CreatedBefore   string `json:"created_before"`
-	AsOf            string `json:"as_of"`
-	AttachmentCount int64  `json:"attachment_count"`
-	IssueCount      int64  `json:"issue_count"`
-	TotalBytes      int64  `json:"total_bytes"`
+// StorageCleanupPreviewRequest lists the ages, in days, to report on.
+type StorageCleanupPreviewRequest struct {
+	OlderThanDays []int `json:"older_than_days"`
 }
 
-// StorageCleanupRequest names the cutoff and as_of a preview returned.
+// StorageCleanupPreviewOption is what a cleanup of attachments older than
+// older_than_days would delete.
+type StorageCleanupPreviewOption struct {
+	OlderThanDays   int   `json:"older_than_days"`
+	AttachmentCount int64 `json:"attachment_count"`
+	IssueCount      int64 `json:"issue_count"`
+	TotalBytes      int64 `json:"total_bytes"`
+}
+
+// StorageCleanupPreviewResponse names the pinned preview and reports each
+// age asked about, in the order asked.
+type StorageCleanupPreviewResponse struct {
+	PreviewID string                        `json:"preview_id"`
+	Options   []StorageCleanupPreviewOption `json:"options"`
+}
+
+// StorageCleanupRequest runs one age of a preview.
 type StorageCleanupRequest struct {
-	CreatedBefore string `json:"created_before"`
-	AsOf          string `json:"as_of"`
+	PreviewID     string `json:"preview_id"`
+	OlderThanDays int    `json:"older_than_days"`
 }
 
 // StorageCleanupResponse reports one cleanup request. has_more asks the
 // client to call again: the request stopped at its time budget, or failed
 // after some batches committed. remaining_count is how many attachments the
-// preview's set still holds once the request is done — rows another writer
+// previewed set still holds once the request is done — rows another writer
 // had locked, which this skipped rather than waited for — so a cleanup that
 // left some behind is reported as partial, never as complete.
 type StorageCleanupResponse struct {
@@ -77,52 +99,97 @@ type StorageCleanupResponse struct {
 	RemainingCount int64 `json:"remaining_count"`
 }
 
-// PreviewStorageCleanup — GET /api/workspaces/{id}/storage-cleanup?older_than_days=N
+func validStorageCleanupDays(days int) bool {
+	return days >= storageCleanupMinDays && days <= storageCleanupMaxDays
+}
+
+// PreviewStorageCleanup — POST /api/workspaces/{id}/storage-cleanup/preview
 func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	wsID := workspaceIDFromURL(r, "id")
-	if _, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin"); !ok {
+	member, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin")
+	if !ok {
 		return
 	}
 	workspaceID, ok := parseUUIDOrBadRequest(w, wsID, "workspace id")
 	if !ok {
 		return
 	}
-	days, err := strconv.Atoi(r.URL.Query().Get("older_than_days"))
-	if err != nil || days < storageCleanupMinDays || days > storageCleanupMaxDays {
-		writeError(w, http.StatusBadRequest, "older_than_days must be a whole number of days between 1 and 3650")
+	var req StorageCleanupPreviewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	// Microseconds are what Postgres keeps, so the timestamp the client sends
-	// back compares exactly as it did here.
+	if len(req.OlderThanDays) == 0 || len(req.OlderThanDays) > storageCleanupMaxAges ||
+		slices.ContainsFunc(req.OlderThanDays, func(d int) bool { return !validStorageCleanupDays(d) }) {
+		writeError(w, http.StatusBadRequest, "older_than_days must list 1 to 8 whole numbers of days between 1 and 3650")
+		return
+	}
+
+	// Microseconds are what Postgres keeps, so the stored time measures the
+	// ages exactly as they were measured here.
 	asOf := time.Now().UTC().Truncate(time.Microsecond)
-	createdBefore := asOf.AddDate(0, 0, -days)
-	summary, err := h.Queries.SummarizeClosedIssueAttachmentsBefore(r.Context(), db.SummarizeClosedIssueAttachmentsBeforeParams{
+	youngest := slices.Min(req.OlderThanDays)
+	candidates, err := h.Queries.ListStorageCleanupCandidates(r.Context(), db.ListStorageCleanupCandidatesParams{
 		WorkspaceID:   workspaceID,
-		AsOf:          pgtype.Timestamptz{Time: asOf, Valid: true},
-		CreatedBefore: pgtype.Timestamptz{Time: createdBefore, Valid: true},
+		CreatedBefore: pgtype.Timestamptz{Time: asOf.AddDate(0, 0, -youngest), Valid: true},
 	})
 	if err != nil {
 		slog.ErrorContext(r.Context(), "storage cleanup preview failed", "workspace_id", wsID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to read storage cleanup preview")
 		return
 	}
-	writeJSON(w, http.StatusOK, StorageCleanupPreviewResponse{
-		CreatedBefore:   createdBefore.Format(time.RFC3339Nano),
-		AsOf:            asOf.Format(time.RFC3339Nano),
-		AttachmentCount: summary.AttachmentCount,
-		IssueCount:      summary.IssueCount,
-		TotalBytes:      summary.TotalBytes,
-	})
+
+	ids := make([]pgtype.UUID, len(candidates))
+	for i, c := range candidates {
+		ids[i] = c.ID
+	}
+	previewID := uuid.Must(uuid.NewV7())
+	if err := h.Queries.DeleteExpiredStorageCleanupPreviews(r.Context(),
+		pgtype.Timestamptz{Time: asOf.Add(-storageCleanupPreviewTTL), Valid: true}); err != nil {
+		slog.WarnContext(r.Context(), "storage cleanup: deleting expired previews failed", "error", err)
+	}
+	if err := h.Queries.CreateStorageCleanupPreview(r.Context(), db.CreateStorageCleanupPreviewParams{
+		WorkspaceID:   workspaceID,
+		ID:            pgtype.UUID{Bytes: previewID, Valid: true},
+		CreatedBy:     member.UserID,
+		CreatedAt:     pgtype.Timestamptz{Time: asOf, Valid: true},
+		AttachmentIds: ids,
+	}); err != nil {
+		slog.ErrorContext(r.Context(), "storage cleanup: saving preview failed", "workspace_id", wsID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to read storage cleanup preview")
+		return
+	}
+
+	out := StorageCleanupPreviewResponse{
+		PreviewID: previewID.String(),
+		Options:   make([]StorageCleanupPreviewOption, len(req.OlderThanDays)),
+	}
+	for i, days := range req.OlderThanDays {
+		cutoff := asOf.AddDate(0, 0, -days)
+		option := StorageCleanupPreviewOption{OlderThanDays: days}
+		issues := map[pgtype.UUID]struct{}{}
+		for _, c := range candidates {
+			if !c.CreatedAt.Time.Before(cutoff) {
+				continue
+			}
+			option.AttachmentCount++
+			option.TotalBytes += c.SizeBytes
+			issues[c.OwnerIssueID] = struct{}{}
+		}
+		option.IssueCount = int64(len(issues))
+		out.Options[i] = option
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // RunStorageCleanup — POST /api/workspaces/{id}/storage-cleanup
 //
-// Deletes, batch by batch, the attachments the preview for created_before and
-// as_of counted, then their stored files. A batch's rows are gone, and its
-// bytes no longer count against the storage limit, as soon as it commits;
-// right after, the issues and comments it touched move to a new revision and
-// open clients are told, as a single attachment delete does, and the files
-// are deleted best-effort.
+// Deletes, batch by batch, the attachments a preview pinned for one of its
+// ages, then their stored files. A batch's rows are gone, and its bytes no
+// longer count against the storage limit, as soon as it commits; right after,
+// the issues and comments it touched move to a new revision and open clients
+// are told, as a single attachment delete does, and the files are deleted
+// best-effort.
 func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	wsID := workspaceIDFromURL(r, "id")
 	member, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin")
@@ -138,27 +205,29 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	createdBefore, err := time.Parse(time.RFC3339Nano, req.CreatedBefore)
+	previewID, ok := parseUUIDOrBadRequest(w, req.PreviewID, "preview_id")
+	if !ok {
+		return
+	}
+	if !validStorageCleanupDays(req.OlderThanDays) {
+		writeError(w, http.StatusBadRequest, "older_than_days must be a whole number of days between 1 and 3650")
+		return
+	}
+	previewedAt, err := h.Queries.GetStorageCleanupPreviewTime(r.Context(), db.GetStorageCleanupPreviewTimeParams{
+		WorkspaceID: workspaceID,
+		ID:          previewID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && time.Since(previewedAt.Time) > storageCleanupPreviewTTL) {
+		writeError(w, http.StatusNotFound, "storage cleanup preview not found or expired")
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "created_before must be an RFC 3339 timestamp")
-		return
-	}
-	asOf, err := time.Parse(time.RFC3339Nano, req.AsOf)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "as_of must be an RFC 3339 timestamp")
-		return
-	}
-	if asOf.After(time.Now()) {
-		writeError(w, http.StatusBadRequest, "as_of must not be in the future")
-		return
-	}
-	if !createdBefore.Before(asOf) {
-		writeError(w, http.StatusBadRequest, "created_before must be before as_of")
+		slog.ErrorContext(r.Context(), "storage cleanup: reading preview failed", "workspace_id", wsID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to clean up storage")
 		return
 	}
 	actorID := uuidToString(member.UserID)
-	asOfTS := pgtype.Timestamptz{Time: asOf, Valid: true}
-	createdBeforeTS := pgtype.Timestamptz{Time: createdBefore, Valid: true}
+	createdBefore := pgtype.Timestamptz{Time: previewedAt.Time.AddDate(0, 0, -req.OlderThanDays), Valid: true}
 
 	// A batch that has committed must still have its files deleted when the
 	// client goes away, so the work runs detached from the request and the
@@ -168,10 +237,10 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(storageCleanupBudget)
 	var out StorageCleanupResponse
 	for {
-		rows, err := h.Queries.DeleteClosedIssueAttachmentsBefore(ctx, db.DeleteClosedIssueAttachmentsBeforeParams{
+		rows, err := h.Queries.DeleteStorageCleanupBatch(ctx, db.DeleteStorageCleanupBatchParams{
 			WorkspaceID:   workspaceID,
-			AsOf:          asOfTS,
-			CreatedBefore: createdBeforeTS,
+			PreviewID:     previewID,
+			CreatedBefore: createdBefore,
 			BatchSize:     storageCleanupBatchSize,
 		})
 		if err != nil {
@@ -205,22 +274,22 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	if !out.HasMore {
 		// A short batch means nothing was left that this could lock, not that
 		// nothing was left: rows another writer held were skipped. Count them.
-		left, err := h.Queries.SummarizeClosedIssueAttachmentsBefore(ctx, db.SummarizeClosedIssueAttachmentsBeforeParams{
+		left, err := h.Queries.CountStorageCleanupRemaining(ctx, db.CountStorageCleanupRemainingParams{
 			WorkspaceID:   workspaceID,
-			AsOf:          asOfTS,
-			CreatedBefore: createdBeforeTS,
+			PreviewID:     previewID,
+			CreatedBefore: createdBefore,
 		})
 		if err != nil {
 			slog.WarnContext(ctx, "storage cleanup: counting what is left failed", "workspace_id", wsID, "error", err)
 			// Unknown is not done: have the client check again.
 			out.HasMore = true
 		} else {
-			out.RemainingCount = left.AttachmentCount
+			out.RemainingCount = left
 		}
 	}
 	slog.InfoContext(ctx, "storage cleanup",
-		"workspace_id", wsID, "user_id", actorID,
-		"created_before", createdBefore, "as_of", asOf, "deleted_count", out.DeletedCount,
+		"workspace_id", wsID, "user_id", actorID, "preview_id", req.PreviewID,
+		"older_than_days", req.OlderThanDays, "deleted_count", out.DeletedCount,
 		"freed_bytes", out.FreedBytes, "has_more", out.HasMore, "remaining_count", out.RemainingCount)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -239,7 +308,7 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 //
 // r carries the cleanup's detached context, so a client that goes away does
 // not cut this short.
-func (h *Handler) refreshCleanedOwners(r *http.Request, workspaceID pgtype.UUID, wsID, actorID string, rows []db.DeleteClosedIssueAttachmentsBeforeRow) {
+func (h *Handler) refreshCleanedOwners(r *http.Request, workspaceID pgtype.UUID, wsID, actorID string, rows []db.DeleteStorageCleanupBatchRow) {
 	ctx := r.Context()
 	var issueIDs, commentIDs []pgtype.UUID
 	seen := make(map[pgtype.UUID]struct{}, 2*len(rows))
@@ -251,7 +320,7 @@ func (h *Handler) refreshCleanedOwners(r *http.Request, workspaceID pgtype.UUID,
 		return append(ids, id)
 	}
 	for _, row := range rows {
-		issueIDs = add(issueIDs, row.IssueID)
+		issueIDs = add(issueIDs, row.OwnerIssueID)
 		commentIDs = add(commentIDs, row.CommentID)
 	}
 	if len(issueIDs) == 0 && len(commentIDs) == 0 {

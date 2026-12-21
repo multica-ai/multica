@@ -43,6 +43,7 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupOption,
   StorageCleanupPreview,
   StorageCleanupResult,
   StorageUsage,
@@ -4652,22 +4653,34 @@ export const GuestLimitSchema = z
 
 // A preview that cannot be read has no cutoff, and the dialog will not run a
 // cleanup without one.
-export const StorageCleanupPreviewSchema = z
+const StorageCleanupOptionSchema = z
   .object({
-    created_before: z.string().catch("").default(""),
-    as_of: z.string().catch("").default(""),
+    older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
   .transform(
-    (value): StorageCleanupPreview => ({
-      createdBefore: value.created_before,
-      asOf: value.as_of,
+    (value): StorageCleanupOption => ({
+      olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
       totalBytes: value.total_bytes,
+    }),
+  );
+
+// A preview without an ID cannot be run.
+export const StorageCleanupPreviewSchema = z
+  .object({
+    preview_id: z.string().catch("").default(""),
+    options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupPreview => ({
+      previewId: value.preview_id,
+      options: value.options,
     }),
   );
 

@@ -2265,6 +2265,14 @@ type SquadMember struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type StorageCleanupPreview struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	ID            pgtype.UUID        `json:"id"`
+	CreatedBy     pgtype.UUID        `json:"created_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AttachmentIds []pgtype.UUID      `json:"attachment_ids"`
+}
+
 type SysCronExecution struct {
 	ID           pgtype.UUID        `json:"id"`
 	JobName      string             `json:"job_name"`

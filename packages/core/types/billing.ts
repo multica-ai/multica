@@ -612,14 +612,22 @@ export interface StorageUsage {
  * before `createdBefore` to issues that are done or closed. The cleanup is
  * run against this same `createdBefore`, so it deletes what was previewed.
  */
-export interface StorageCleanupPreview {
-  createdBefore: string;
-  /** When the preview was read; the cleanup deletes only what qualified then. */
-  asOf: string;
+/** What a cleanup of attachments older than `olderThanDays` would delete. */
+export interface StorageCleanupOption {
+  olderThanDays: number;
   attachmentCount: number;
   /** How many done or closed issues those attachments belong to. */
   issueCount: number;
   totalBytes: number;
+}
+
+/**
+ * A storage cleanup preview. The server pins the attachments it counted under
+ * `previewId`; a cleanup run against it deletes only those.
+ */
+export interface StorageCleanupPreview {
+  previewId: string;
+  options: StorageCleanupOption[];
 }
 
 /**

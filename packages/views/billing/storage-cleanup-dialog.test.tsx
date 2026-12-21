@@ -44,12 +44,14 @@ function renderDialog(onOpenChange = vi.fn()) {
 describe("StorageCleanupDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    apiMock.previewStorageCleanup.mockImplementation(async (_ws: string, days: number) => ({
-      createdBefore: `cutoff-${days}`,
-      asOf: "as-of",
-      attachmentCount: BYTES_BY_DAYS[days] ? 10 : 0,
-      issueCount: BYTES_BY_DAYS[days] ? 3 : 0,
-      totalBytes: BYTES_BY_DAYS[days] ?? 0,
+    apiMock.previewStorageCleanup.mockImplementation(async (_ws: string, ages: readonly number[]) => ({
+      previewId: "preview-1",
+      options: ages.map((days) => ({
+        olderThanDays: days,
+        attachmentCount: BYTES_BY_DAYS[days] ? 10 : 0,
+        issueCount: BYTES_BY_DAYS[days] ? 3 : 0,
+        totalBytes: BYTES_BY_DAYS[days] ?? 0,
+      })),
     }));
     apiMock.getStorageUsage.mockResolvedValue({
       action: "enforce",
@@ -61,7 +63,7 @@ describe("StorageCleanupDialog", () => {
 
   afterEach(cleanup);
 
-  it("shows what each age frees and deletes against the chosen preview's cutoff", async () => {
+  it("shows what each age frees and deletes from the pinned preview", async () => {
     apiMock.runStorageCleanup
       .mockResolvedValueOnce({ deletedCount: 500, freedBytes: 3_000_000_000, hasMore: true, remainingCount: 0 })
       .mockResolvedValueOnce({ deletedCount: 20, freedBytes: 1_200_000_000, hasMore: false, remainingCount: 0 });
@@ -80,9 +82,11 @@ describe("StorageCleanupDialog", () => {
 
     // The server stops at its time budget; the dialog calls until done.
     await waitFor(() => expect(apiMock.runStorageCleanup).toHaveBeenCalledTimes(2));
-    const previewed = expect.objectContaining({ createdBefore: "cutoff-30", asOf: "as-of" });
-    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(1, "ws-1", previewed);
-    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(2, "ws-1", previewed);
+    // One preview covers every age; each request runs the chosen age of it.
+    expect(apiMock.previewStorageCleanup).toHaveBeenNthCalledWith(1, "ws-1", [7, 30, 90, 180]);
+    const run = { previewId: "preview-1", olderThanDays: 30 };
+    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(1, "ws-1", run);
+    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(2, "ws-1", run);
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Freed 4.2 GB"));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

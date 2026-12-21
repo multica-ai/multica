@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertCircle, Loader2, ShieldCheck, Trash2 } from "@multica/ui/icons";
 import {
@@ -30,8 +30,8 @@ const DEFAULT_AGE: StorageCleanupAge = 90;
 /**
  * Free attachment storage (MUL-11338): pick how old an attachment must be,
  * see how much space that frees, and delete. Only attachments on issues that
- * are done or closed are deleted; the server decides what qualifies and the
- * cleanup runs against the cutoff the chosen preview returned.
+ * are done or closed are deleted; the server decides what qualifies, and the
+ * cleanup deletes only what the preview shown pinned.
  *
  * Only rendered for workspace owners and admins; the server checks again.
  */
@@ -47,11 +47,9 @@ export function StorageCleanupDialog({
   const { t } = useT("billing");
   const locale = useLocale();
   // Every age is previewed up front, so switching between them is instant.
-  const previews = useQueries({
-    queries: STORAGE_CLEANUP_AGE_OPTIONS.map((days) => ({
-      ...storageCleanupPreviewOptions(wsId, days),
-      enabled: open && wsId.length > 0,
-    })),
+  const preview = useQuery({
+    ...storageCleanupPreviewOptions(wsId),
+    enabled: open && wsId.length > 0,
   });
   const usage = useQuery(storageUsageOptions(wsId)).data;
   const cleanup = useRunStorageCleanup(wsId);
@@ -65,19 +63,18 @@ export function StorageCleanupDialog({
     setError(null);
   }, [open, wsId]);
 
-  const preview = previews[STORAGE_CLEANUP_AGE_OPTIONS.indexOf(age)];
-  const selected = preview?.data;
-  const canRun =
-    !!selected &&
-    selected.createdBefore !== "" &&
-    selected.asOf !== "" &&
-    selected.attachmentCount > 0;
+  const previewId = preview.data?.previewId ?? "";
+  // A preview without an ID cannot be run, so it shows as unavailable.
+  const selected = previewId
+    ? preview.data?.options.find((option) => option.olderThanDays === age)
+    : undefined;
+  const canRun = previewId !== "" && !!selected && selected.attachmentCount > 0;
   const busy = cleanup.isPending;
 
   const submit = () => {
     if (!canRun) return;
     setError(null);
-    cleanup.mutateAsync(selected).then(
+    cleanup.mutateAsync({ previewId, olderThanDays: selected.olderThanDays }).then(
       (result) => {
         const size = formatStorageBytes(result.freedBytes, locale);
         // Rows someone else was writing are skipped, not waited for: report
@@ -149,7 +146,7 @@ export function StorageCleanupDialog({
                 {t(($) => $.storage_cleanup.estimate_label)}
               </span>
               <span className="text-title font-semibold tabular-nums" aria-live="polite">
-                {preview?.isPending ? (
+                {preview.isPending ? (
                   <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
                 ) : selected ? (
                   formatStorageBytes(selected.totalBytes, locale)
@@ -159,7 +156,7 @@ export function StorageCleanupDialog({
               </span>
             </div>
             <p className="text-body text-muted-foreground tabular-nums">
-              {preview?.isPending
+              {preview.isPending
                 ? "\u00a0"
                 : !selected
                   ? t(($) => $.storage_cleanup.unavailable)

@@ -495,6 +495,7 @@ export type {
   WorkspaceFeatureLimits,
   MemberLimit,
   GuestLimit,
+  StorageCleanupOption,
   StorageCleanupPreview,
   StorageCleanupResult,
   StorageUsage,
