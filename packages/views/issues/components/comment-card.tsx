@@ -1849,6 +1849,9 @@ function CommentCardImpl({
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip transition-colors duration-700",
+        // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
+        // when collapsing a preview scrolls its toolbar back into view.
+        "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
         isPendingEntry && "opacity-70",
         isFailedEntry && "ring-1 ring-destructive/40",
       )}

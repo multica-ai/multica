@@ -19,10 +19,11 @@ import { DynamicBlock } from "./dynamic-block";
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderBlock() {
+function renderBlock(bodyHeight?: number) {
   return render(
     <DynamicBlock
       kind="html"
+      bodyHeight={bodyHeight}
       title="Latency"
       source="<p>chart</p>"
       preview={() => <div data-testid="content">chart</div>}
@@ -31,22 +32,30 @@ function renderBlock() {
 }
 
 describe("DynamicBlock", () => {
-  it("collapses content taller than 480px behind Show all", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(900);
-    const { container } = renderBlock();
+  it("collapses HTML taller than 720px behind Show all", () => {
+    const { container } = renderBlock(900);
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
 
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(container.querySelector("[data-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
 
+  it("keeps the measured 480px fallback for oversized diagrams", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const { container } = render(
+      <DynamicBlock kind="mermaid" source="graph TD" preview={() => <div>chart</div>} />,
+    );
+    expect(container.querySelector<HTMLElement>("[data-collapsed]")?.style.maxHeight).toBe("480px");
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(container.querySelector("[data-collapsed]")).toBeNull();
+  });
+
   it("leaves content that fits alone", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
-    const { container } = renderBlock();
+    const { container } = renderBlock(300);
     expect(container.querySelector("[data-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
@@ -156,7 +165,7 @@ describe("DynamicBlock", () => {
         source="<p>chart</p>"
         bodyHeight={3000}
         preview={({ collapsed }) => (
-          <div data-testid="content" style={{ height: collapsed ? 480 : 3000 }}>
+          <div data-testid="content" style={{ height: collapsed ? 672 : 3000 }}>
             chart
           </div>
         )}
@@ -165,9 +174,9 @@ describe("DynamicBlock", () => {
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
     // The preview laid out at the clamp, not at the full height.
-    expect(screen.getByTestId("content").style.height).toBe("480px");
+    expect(screen.getByTestId("content").style.height).toBe("672px");
   });
 
   // Regression: enlarging must not lift the inline clamp. The enlarged dialog
@@ -184,7 +193,7 @@ describe("DynamicBlock", () => {
         fullscreen
         bodyHeight={3000}
         preview={({ collapsed }) => (
-          <div data-testid="content" style={{ height: collapsed ? 480 : 3000 }}>
+          <div data-testid="content" style={{ height: collapsed ? 672 : 3000 }}>
             chart
           </div>
         )}
@@ -193,9 +202,9 @@ describe("DynamicBlock", () => {
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
     // The in-place footprint stays at the clamp, never at the full height.
-    expect(screen.getByTestId("content").style.height).toBe("480px");
+    expect(screen.getByTestId("content").style.height).toBe("672px");
     expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
 
