@@ -1040,3 +1040,69 @@ func TestCursorManagedWorkspaceRejectsExternalLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorManagedReusePreservesLegacyExternalConfig(t *testing.T) {
+	t.Parallel()
+	home := newTestRepo(t)
+	root, work := newCursorUserTaskRoot(t, home, "task")
+	global := filepath.Join(home, ".cursor", "mcp.json")
+	personal := "{\n  \"mcpServers\": {\"personal\": {\"command\": \"echo\"}}\n}\n"
+	writeTestFile(t, global, personal)
+	externalDir := filepath.Join(home, "empty")
+	if err := os.Mkdir(externalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The old daemon recorded the enclosing project's config as its own.
+	legacy := &sidecarManifest{Files: []string{global}, Dirs: []string{filepath.Dir(global), externalDir}}
+	if err := writeSidecarManifest(root, legacy); err != nil {
+		t.Fatal(err)
+	}
+	updated := json.RawMessage(`{"mcpServers":{"current":{"command":"echo"}}}`)
+	params := ReuseParams{WorkDir: work, Provider: "cursor", McpConfig: updated, Task: TaskContextForEnv{IssueID: "cursor-upgrade"}}
+	if Reuse(params, testLogger()) == nil {
+		t.Fatal("reuse failed")
+	}
+	if readFile(t, global) != personal {
+		t.Fatal("changed the user's global configuration")
+	}
+	if _, err := os.Stat(externalDir); err != nil {
+		t.Fatalf("removed external directory: %v", err)
+	}
+	assertCursorAuthJSON(t, filepath.Join(work, ".cursor", "mcp.json"), string(updated))
+}
+
+func TestCursorManagedReuseRejectsAmbiguousManifest(t *testing.T) {
+	t.Parallel()
+	root, work := newCursorUserTaskRoot(t, t.TempDir(), "task")
+	if err := writeSidecarManifest(root, &sidecarManifest{Files: []string{"relative-mcp.json"}}); err != nil {
+		t.Fatal(err)
+	}
+	if Reuse(ReuseParams{WorkDir: work, Provider: "cursor"}, testLogger()) != nil {
+		t.Fatal("reused environment with a relative manifest entry")
+	}
+}
+
+func TestCursorManagedReuseRejectsRedirectedConfig(t *testing.T) {
+	t.Parallel()
+	root, work := newCursorUserTaskRoot(t, t.TempDir(), "task")
+	target := t.TempDir()
+	global := filepath.Join(target, "mcp.json")
+	writeTestFile(t, global, "user config")
+	dir := filepath.Join(work, ".cursor")
+	if err := os.Symlink(target, dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manifest := &sidecarManifest{Files: []string{filepath.Join(dir, "mcp.json")}, Dirs: []string{dir}}
+	if err := writeSidecarManifest(root, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if Reuse(ReuseParams{WorkDir: work, Provider: "cursor"}, testLogger()) != nil {
+		t.Fatal("reused environment with a redirected config")
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("removed the replacement link: %v", err)
+	}
+	if readFile(t, global) != "user config" {
+		t.Fatal("changed the external configuration")
+	}
+}

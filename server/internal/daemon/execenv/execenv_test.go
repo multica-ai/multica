@@ -1148,7 +1148,7 @@ func TestReuseReclaimsManagedSkillDirWithStrayAgentFile(t *testing.T) {
 }
 
 // TestReuseSkillRefreshIsCanonicalAcrossProviders exercises the reuse skill
-// rollback (removeReusedManagedSkillDirs + CleanupSidecars + writeContextFiles
+// rollback (cleanupSidecars + writeContextFiles
 // — the exact sequence Reuse runs) directly across the file-based providers,
 // including the stray-agent-file boundary. Driving the sequence rather than
 // full Reuse avoids the per-provider config setup (codex-home, openclaw
@@ -1164,8 +1164,11 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			workDir := t.TempDir()
 			envRoot := t.TempDir()
+			workDir := filepath.Join(envRoot, "workdir")
+			if err := os.Mkdir(workDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			task := TaskContextForEnv{
 				IssueID: "reuse-table",
 				AgentSkills: []SkillContextForEnv{
@@ -1190,11 +1193,8 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 
 			// Second dispatch: same rollback + refresh sequence Reuse runs.
 			task.AgentSkills[0].Content = "v2"
-			if err := removeReusedManagedSkillDirs(envRoot, skillsDirPath(workDir, provider)); err != nil {
-				t.Fatalf("removeReusedManagedSkillDirs: %v", err)
-			}
-			if err := CleanupSidecars(envRoot); err != nil {
-				t.Fatalf("CleanupSidecars: %v", err)
+			if err := cleanupSidecars(envRoot, skillsDirPath(workDir, provider)); err != nil {
+				t.Fatalf("cleanupSidecars: %v", err)
 			}
 			m2 := &sidecarManifest{}
 			if _, err := writeContextFiles(workDir, provider, task, m2); err != nil {
