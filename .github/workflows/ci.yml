@@ -822,16 +822,27 @@ jobs:
       - name: Test agent package
         run: bash scripts/test-go.sh --race --only agent
 
-  # internal/handler is the longest package by far: about 3600 tests that run
-  # serially against one database, ~3 minutes under -race. Inside
-  # backend-tests it could only start once its race build had competed with
-  # every other package's for the runner's four CPUs, and it set that job's
-  # length. Same trade as backend-agent-tests: more runner-minutes, less wall
-  # clock. It needs both service containers, and its own migrated database.
+  # internal/handler is the longest package by far: ~3,900 tests that run
+  # serially against one database, ~5-6 minutes under -race. Splitting it
+  # across three matrix runners (each with its own Postgres/Redis container)
+  # cuts the backend critical path on both handler PRs and Merge Queue runs.
+  # GitHub reports the matrix job's combined result under `backend-handler-tests`,
+  # so the `backend` aggregate gate keeps depending on this one job ID.
   # Caches are restore-only; see backend-tests.
   backend-handler-tests:
+    name: backend-handler-tests (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - index: 1
+            total: 3
+          - index: 2
+            total: 3
+          - index: 3
+            total: 3
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -895,8 +906,8 @@ jobs:
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
-      - name: Test handler package
-        run: bash scripts/test-go.sh --race --only handler
+      - name: Test handler package shard ${{ matrix.index }}/${{ matrix.total }}
+        run: node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}"
 
   # cmd/migrate ran after every other package in backend-tests, because its
   # parallel fixtures hold several pools each and had to stay within the
