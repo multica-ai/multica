@@ -98,13 +98,15 @@ type TaskService struct {
 	QuickActions ChatQuickActionsLLM
 	// quickActionsFlight coalesces concurrent suggestion passes for the same
 	// turn (same chat session + task id): a duplicate trigger joins the
-	// in-flight LLM call instead of paying for a second one. quickActionsInFlight
-	// (chat session id -> flight key) marks the session busy and
-	// quickActionsRunning enforces a process-wide ceiling. All zero values are
-	// usable, so a TaskService built without NewTaskService still gates correctly
-	// rather than deadlocking or shedding everything.
+	// in-flight LLM call instead of paying for a second one. quickActionsMu
+	// protects quickActionsInFlight (chat session id -> set of active flight
+	// keys), which marks a session busy while any of its turns is running a
+	// pass; quickActionsRunning enforces a process-wide ceiling. All zero values
+	// are usable, so a TaskService built without NewTaskService still gates
+	// correctly rather than deadlocking or shedding everything.
 	quickActionsFlight   singleflight.Group
-	quickActionsInFlight sync.Map
+	quickActionsMu       sync.Mutex
+	quickActionsInFlight map[string]map[string]struct{}
 	quickActionsRunning  atomic.Int64
 
 	analyticsContextMu    sync.Mutex
