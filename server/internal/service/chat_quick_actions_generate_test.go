@@ -224,6 +224,10 @@ func TestChatQuickActionsSystemPromptRequestsTitleOnly(t *testing.T) {
 	if !strings.Contains(chatQuickActionsSystemPrompt, `{"actions":[{"label":"...","primary":true}]}`) {
 		t.Fatalf("system prompt must show the label-only JSON shape:\n%s", chatQuickActionsSystemPrompt)
 	}
+	normalized := strings.Join(strings.Fields(chatQuickActionsSystemPrompt), " ")
+	if !strings.Contains(normalized, "No trailing punctuation, no quotes, no emoji.") {
+		t.Fatalf("system prompt must forbid trailing punctuation:\n%s", chatQuickActionsSystemPrompt)
+	}
 }
 
 func TestParseChatQuickActionsOutputAcceptsEmptyObjectShape(t *testing.T) {

@@ -133,7 +133,7 @@ Field rules:
   at most 8 words, or at most 16 characters in a script that does not put spaces
   between words. The agent already has the full conversation above, so never
   restate background, summarize details, or add extra requirements. No trailing
-  period, no quotes, no emoji.
+  punctuation, no quotes, no emoji.
 - "primary": true on exactly one suggestion, the single most likely next step.
   false on all others.
 
