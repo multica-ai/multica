@@ -64,7 +64,8 @@ func TestBuildProjectCheckinPrompt_Guardrails(t *testing.T) {
 		"[PROJECT CHECK-IN]",
 		"DEV-11 (in_review): Grok Bot",
 		"2 new comment(s)",
-		"Advisory by default",
+		"Do not create issues or edit the Project Overview during a check-in",
+		"explicit user confirmation in a separate chat turn",
 		"multica project checkin-silent",
 	} {
 		if !strings.Contains(prompt, want) {

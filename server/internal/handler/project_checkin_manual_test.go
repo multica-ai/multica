@@ -10,6 +10,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
@@ -85,5 +86,98 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, *project.ChatSessionID); n != 1 {
 		t.Fatalf("expected one shared task, got %d", n)
+	}
+}
+
+func TestProjectCheckinQueueOnly(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, manual := range []bool{true, false} {
+		t.Run(fmt.Sprintf("manual=%t", manual), func(t *testing.T) {
+			ctx := t.Context()
+			h, _ := newWorkbenchHandler(t, true)
+			rt := dbfx.Runtime(t, "Check-in queue", testutil.Cols{"provider": "codex", "status": "online"})
+			lead := dbfx.Agent(t, "Check-in lead", rt)
+			var p ProjectResponse
+			testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+				"title": "Check-in", "lead_agent_id": lead,
+			}), testUserID)).Want(http.StatusCreated).JSON(&p)
+			cleanupCreatedProject(t, p.ID, p.ChatSessionID)
+			sid := *p.ChatSessionID
+			svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+			if !manual {
+				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now(),description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
+				if err := svc.Tick(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var state service.ProjectCheckinStatus
+			testutil.Call(t, h.ProjectCheckin, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/"+p.ID+"/checkin/run", nil), testUserID), "id", p.ID)).Want(http.StatusOK).JSON(&state)
+			if state.Status != "running" || state.Manual != manual {
+				t.Fatalf("unexpected joined check-in %+v", state)
+			}
+			claimAndStart := func() string {
+				t.Helper()
+				var body struct {
+					Task *AgentTaskResponse `json:"task"`
+				}
+				testutil.Call(t, h.ClaimTaskByRuntime, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+rt+"/tasks/claim", nil), "runtimeId", rt)).Want(http.StatusOK).JSON(&body)
+				if body.Task == nil {
+					t.Fatal("expected a claimable turn")
+				}
+				testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+					"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+				}), "taskId", body.Task.ID)).Want(http.StatusOK)
+				return body.Task.ID
+			}
+			pending := func() PendingChatTaskResponse {
+				t.Helper()
+				var result PendingChatTaskResponse
+				testutil.Call(t, h.GetPendingChatTask, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodGet, "/api/chat/sessions/"+sid+"/pending-task", nil), testUserID), "sessionId", sid)).Want(http.StatusOK).JSON(&result)
+				return result
+			}
+			checkID := claimAndStart()
+			if got := pending(); got.CanSupplement || !got.SupportsQueue {
+				t.Errorf("review should only allow queue: %+v", got)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement_capability WHERE task_id=$1`, checkID); n != 0 {
+				t.Error("check-in negotiated supplements")
+			}
+			// An older server may already have advertised the capability.
+			dbfx.Exec(t, `INSERT INTO task_supplement_capability(task_id,workspace_id,capability) VALUES($1,$2,'task-supplement-v1') ON CONFLICT DO NOTHING`, checkID, testWorkspaceID)
+			if pending().CanSupplement {
+				t.Error("stale capability reopened check-in")
+			}
+			editOverview := func(taskID string, want int) {
+				t.Helper()
+				req := newRequest(http.MethodPut, "/api/projects/"+p.ID, map[string]any{"description": "Proposed edit"})
+				req.Header.Set("X-Actor-Source", "task_token")
+				req.Header.Set("X-Task-ID", taskID)
+				req.Header.Set("X-Agent-ID", lead)
+				testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, req, testUserID), "id", p.ID)).Want(want)
+			}
+			editOverview(checkID, http.StatusForbidden)
+			var sent SendChatMessageResponse
+			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sid+"/messages", map[string]any{
+				"content": "Please apply this change", "steer": true,
+			}), testUserID), "sessionId", sid)).Want(http.StatusCreated).JSON(&sent)
+			if sent.Steered || !sent.Queued || sent.TaskID == "" || sent.TaskID == checkID {
+				t.Fatalf("expected a separate user turn, got %+v", sent)
+			}
+			if _, err := h.TaskService.CompleteTask(ctx, parseUUID(checkID), []byte(`{"output":""}`), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if id := claimAndStart(); id != sent.TaskID || !pending().CanSupplement {
+				t.Fatalf("ordinary turn lost steering: %s", id)
+			}
+			editOverview(sent.TaskID, http.StatusOK)
+			if _, err := h.TaskService.CompleteTask(ctx, parseUUID(sent.TaskID), []byte(`{"output":"Applied"}`), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE task_id=$1 AND role='assistant' AND content='Applied'`, sent.TaskID); n != 1 {
+				t.Fatalf("got %d user replies", n)
+			}
+		})
 	}
 }

@@ -3,7 +3,9 @@
 -- are one state transition. A missing row is the fail-closed value for old
 -- daemons, old servers, unsupported providers and application rollback.
 WITH candidate AS MATERIALIZED (
-    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider
+    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider,
+           CASE WHEN t.chat_session_id IS NOT NULL AND t.autopilot_run_id IS NULL
+                THEN COALESCE(t.chat_input_task_id, t.id) END AS chat_input_id
     FROM agent_task_queue t
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = @task_id
@@ -16,6 +18,11 @@ WITH candidate AS MATERIALIZED (
     WHERE @enable_task_supplement::boolean
       AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
+      -- Check-ins are advisory turns, including retries of the original input.
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE m.task_id = candidate.chat_input_id AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ON CONFLICT DO NOTHING
     RETURNING task_id
 )
@@ -288,6 +295,11 @@ SELECT atq.status,
                AND EXISTS (
                    SELECT 1 FROM chat_task_supplement s
                    WHERE s.task_id = atq.id AND s.status = 'pending'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM chat_message m
+                         WHERE atq.autopilot_run_id IS NULL AND m.task_id = COALESCE(atq.chat_input_task_id, s.task_id)
+                           AND m.role = 'user' AND m.message_kind = 'project_checkin'
+                     )
                )
            ELSE EXISTS (
                SELECT 1 FROM task_supplement s

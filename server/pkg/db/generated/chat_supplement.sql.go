@@ -57,6 +57,11 @@ WITH next AS MATERIALIZED (
                 AND p.lead_agent_id = t.agent_id
           )
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, s.task_id)
+            AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ORDER BY s.created_at, s.message_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), claimed AS (
@@ -313,6 +318,12 @@ WHERE t.chat_session_id = $1
   AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
+  -- A pre-upgrade daemon may have negotiated a capability for this check-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_message m
+      WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, t.id)
+        AND m.role = 'user' AND m.message_kind = 'project_checkin'
+  )
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
 ORDER BY t.created_at, t.id
 LIMIT 1

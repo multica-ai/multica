@@ -190,18 +190,13 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
 	}
-	if agent.ArchivedAt.Valid {
-		return db.AgentTaskQueue{}, ErrChatTaskAgentArchived
-	}
-	if !agent.RuntimeID.Valid {
-		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
-	}
-
 	requesterID := params.RequesterID
 	if !requesterID.Valid {
 		requesterID = session.CreatorID
 	}
-	prepared, err := s.PrepareChatTaskEnqueue(ctx, session.AgentID, requesterID)
+	// Other starters can hold every remaining pool connection while they wait
+	// on our project lock. Use the locked agent and transaction for all reads.
+	prepared, err := s.prepareChatTaskEnqueue(ctx, qtx, agent, requesterID)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -295,12 +290,12 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 		finished := w.Status == "fired" && w.EndReason.String == "finished"
 		silent = err == nil && w.LastCheckinTaskID.Valid &&
 			(w.LastCheckinTaskID == task.ID || (!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
-	} else if !silent && !row.WakeupID.Valid && task.ChatSessionID.Valid {
-		// Project proactive check-in turns run with message_kind='wakeup' and
-		// no wakeup_id; `multica project checkin-silent` marks the turn silent.
-		isSilent, err := qtx.IsProjectCheckinSilentTask(ctx, db.IsProjectCheckinSilentTaskParams{
+	} else if row.MessageKind == protocol.ChatMessageKindProjectCheckin && !task.AutopilotRunID.Valid {
+		isSilent, err := qtx.ShouldSilenceProjectCheckin(ctx, db.ShouldSilenceProjectCheckinParams{
 			ChatSessionID: task.ChatSessionID,
-			Column2:       []pgtype.UUID{task.ID, chatInputOwnerID(task)},
+			TaskID:        task.ID,
+			InputTaskID:   chatInputOwnerID(task),
+			EmptyReply:    empty,
 		})
 		if err != nil {
 			return false, fmt.Errorf("check project silent checkin: %w", err)

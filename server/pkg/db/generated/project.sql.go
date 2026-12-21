@@ -278,7 +278,13 @@ const getProjectCheckinRun = `-- name: GetProjectCheckinRun :one
 SELECT root.context, root.created_at, t.status, t.completed_at, t.failure_reason,
        (SELECT m.id FROM chat_message m
         WHERE m.task_id = t.id AND m.chat_session_id = t.chat_session_id
-          AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS message_id
+          AND m.role = 'assistant'
+          -- A human reply in a legacy mixed turn belongs only in the chat.
+          AND NOT EXISTS (
+              SELECT 1 FROM chat_message u
+              WHERE u.task_id IN (root.id, t.id) AND u.role = 'user' AND u.message_kind = 'message'
+          )
+        ORDER BY m.created_at DESC LIMIT 1) AS message_id
 FROM agent_task_queue root
 JOIN agent_task_queue t ON t.chat_session_id = root.chat_session_id
   AND (t.id = root.id OR t.chat_input_task_id = root.id)
@@ -439,42 +445,26 @@ func (q *Queries) GetProjectIssueStats(ctx context.Context, arg GetProjectIssueS
 	return items, nil
 }
 
-const isManualProjectCheckinTask = `-- name: IsManualProjectCheckinTask :one
+const isProjectCheckinTask = `-- name: IsProjectCheckinTask :one
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue t
     JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
     WHERE t.id = $1 AND t.chat_session_id = root.chat_session_id
-      AND root.context @> '{"project_checkin":true,"manual":true}'::jsonb
+      AND root.autopilot_run_id IS NULL
+      AND (root.context @> '{"project_checkin":true}'::jsonb OR EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE m.task_id = root.id AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      ))
 ) AS advisory_only
 `
 
-// A retry still acts on the original, advisory-only request.
-func (q *Queries) IsManualProjectCheckinTask(ctx context.Context, id pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, isManualProjectCheckinTask, id)
+// Both scheduled and manual check-ins (including retries) are advisory.
+func (q *Queries) IsProjectCheckinTask(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isProjectCheckinTask, id)
 	var advisory_only bool
 	err := row.Scan(&advisory_only)
 	return advisory_only, err
-}
-
-const isProjectCheckinSilentTask = `-- name: IsProjectCheckinSilentTask :one
-SELECT EXISTS(
-    SELECT 1 FROM project
-    WHERE chat_session_id = $1
-      AND checkin_last_silent_task_id = ANY($2::uuid[])
-) AS is_silent
-`
-
-type IsProjectCheckinSilentTaskParams struct {
-	ChatSessionID pgtype.UUID   `json:"chat_session_id"`
-	Column2       []pgtype.UUID `json:"column_2"`
-}
-
-func (q *Queries) IsProjectCheckinSilentTask(ctx context.Context, arg IsProjectCheckinSilentTaskParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isProjectCheckinSilentTask, arg.ChatSessionID, arg.Column2)
-	var is_silent bool
-	err := row.Scan(&is_silent)
-	return is_silent, err
 }
 
 const listDueProjectCheckinIDs = `-- name: ListDueProjectCheckinIDs :many
@@ -1221,6 +1211,37 @@ func (q *Queries) SetProjectLeadAgentAndChatSession(ctx context.Context, arg Set
 		&i.CheckinLastResourcesHash,
 	)
 	return i, err
+}
+
+const shouldSilenceProjectCheckin = `-- name: ShouldSilenceProjectCheckin :one
+SELECT (($1::boolean OR EXISTS (
+    SELECT 1 FROM project p
+    WHERE p.chat_session_id = $2 AND p.checkin_last_silent_task_id = $3
+)) AND NOT EXISTS (
+    SELECT 1 FROM chat_message u
+    WHERE u.task_id IN ($4, $3) AND u.role = 'user' AND u.message_kind = 'message'
+))::boolean AS is_silent
+`
+
+type ShouldSilenceProjectCheckinParams struct {
+	EmptyReply    bool        `json:"empty_reply"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	TaskID        pgtype.UUID `json:"task_id"`
+	InputTaskID   pgtype.UUID `json:"input_task_id"`
+}
+
+// A retry shares the original input, but must earn its own silent receipt.
+// A user message (including an old steer) always takes precedence.
+func (q *Queries) ShouldSilenceProjectCheckin(ctx context.Context, arg ShouldSilenceProjectCheckinParams) (bool, error) {
+	row := q.db.QueryRow(ctx, shouldSilenceProjectCheckin,
+		arg.EmptyReply,
+		arg.ChatSessionID,
+		arg.TaskID,
+		arg.InputTaskID,
+	)
+	var is_silent bool
+	err := row.Scan(&is_silent)
+	return is_silent, err
 }
 
 const touchProjectCheckinActivityByChatSession = `-- name: TouchProjectCheckinActivityByChatSession :one

@@ -1778,6 +1778,10 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	// Queue-only until the incoming Lead starts running.
 	var activeRunningTaskID pgtype.UUID
 	for _, t := range tasks {
+		// Automation turns share the hidden input kind but have their own policy.
+		if t.MessageKind == protocol.ChatMessageKindProjectCheckin && !t.AutopilotRunID.Valid {
+			continue
+		}
 		if t.Status == "running" && t.AgentID == session.AgentID {
 			activeRunningTaskID = t.ID
 			break

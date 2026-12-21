@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, errorCode } from "@multica/core/api";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { projectCheckinOptions } from "@multica/core/projects/queries";
 import { cn } from "@multica/ui/lib/utils";
@@ -97,6 +98,7 @@ function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknow
 
 export function ProjectCheckinSection({ project, dialog = false }: { project: Project; dialog?: boolean }) {
   const { t } = useT("projects");
+  const reduceMotion = useReducedMotion();
   const locale = useLocale();
   const update = useUpdateProject();
   const enabled = Boolean(project.checkin_enabled);
@@ -111,7 +113,7 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const running = start.isPending || run?.status === "running";
-  const issue = running ? null : start.error;
+  const issue = running || start.context?.previousRunAt !== run?.at ? null : start.error;
   const refresh = status.isError || run?.status === "unknown";
   const retry = refresh || !!issue || ["offline", "failed", "cancelled", "timeout"].includes(run?.status ?? "");
   const feedback = useCheckinFeedback(start.isPending ? undefined : run, issue);
@@ -162,7 +164,8 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
             <CollapsibleTrigger className="ml-2 text-brand hover:underline">
               {t(($) => $.wakeup.view_brief)}
             </CollapsibleTrigger>
-            <CollapsibleContent>
+            {/* Keep the natural height until close instead of rounding to scrollHeight for one frame. */}
+            <CollapsibleContent className={reduceMotion ? "h-auto transition-none" : undefined}>
               <div className="pt-2 text-foreground">
                 <RichContent content={run.brief} density="compact" phase="settled" />
               </div>
