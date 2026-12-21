@@ -197,6 +197,7 @@ FOR SHARE;
 UPDATE project SET
     checkin_enabled = $3,
     checkin_interval_seconds = $4,
+    checkin_quiet_hours = COALESCE(sqlc.narg('checkin_quiet_hours')::jsonb, checkin_quiet_hours),
     checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
     checkin_next_at = sqlc.narg('checkin_next_at'),
     checkin_last_activity_at = COALESCE(sqlc.narg('checkin_last_activity_at'), checkin_last_activity_at),
@@ -286,20 +287,7 @@ RETURNING *;
 
 -- name: TouchProjectCheckinActivityByChatSession :one
 UPDATE project SET
-    checkin_last_activity_at = now(),
-    checkin_enabled = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN TRUE
-        ELSE checkin_enabled
-    END,
-    checkin_paused_reason = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN NULL
-        ELSE checkin_paused_reason
-    END,
-    checkin_next_at = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL
-            THEN now() + make_interval(secs => checkin_interval_seconds)
-        ELSE checkin_next_at
-    END
+    checkin_last_activity_at = now()
 WHERE workspace_id = $1 AND chat_session_id = $2
 RETURNING *;
 
