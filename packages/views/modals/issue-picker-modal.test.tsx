@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
 import type { Issue } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 
 const searchIssues = vi.fn();
+const localSearchReady = vi.fn(() => false);
 
 vi.mock("@multica/core/api", () => ({
   api: { searchIssues: (params: unknown) => searchIssues(params) },
 }));
+vi.mock("@multica/core/search-index", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/search-index")>();
+  return {
+    ...actual,
+    isLocalSearchReady: () => localSearchReady(),
+  };
+});
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "workspace-1",
 }));
@@ -36,6 +44,8 @@ const DUPLICATE = issue({
 afterEach(() => {
   cleanup();
   searchIssues.mockReset();
+  localSearchReady.mockReset();
+  localSearchReady.mockReturnValue(false);
 });
 
 // The mark-as-duplicate picker must not offer an issue that is itself a
@@ -107,5 +117,80 @@ describe("IssuePickerModal pending select", () => {
     // A second click while pending is ignored.
     fireEvent.click(screen.getByText("Tap targets too small"));
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("IssuePickerModal fast search (MUL-11685)", () => {
+  it("queries with zero debounce when local index is ready or for exact identifiers", async () => {
+    vi.useFakeTimers();
+    try {
+      searchIssues.mockResolvedValue({ issues: [ORIGINAL] });
+
+      localSearchReady.mockReturnValue(true);
+      const { unmount } = renderWithI18n(
+        <IssuePickerModal
+          open
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          onSelect={() => {}}
+        />,
+      );
+      fireEvent.change(screen.getByPlaceholderText("Search issues..."), { target: { value: "tap" } });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(searchIssues).toHaveBeenCalledWith(expect.objectContaining({ q: "tap" }));
+      unmount();
+
+      searchIssues.mockClear();
+      localSearchReady.mockReturnValue(false);
+      renderWithI18n(
+        <IssuePickerModal
+          open
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          onSelect={() => {}}
+        />,
+      );
+      fireEvent.change(screen.getByPlaceholderText("Search issues..."), { target: { value: "MUL-1" } });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(searchIssues).toHaveBeenCalledWith(expect.objectContaining({ q: "MUL-1" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps matching rows visible across consecutive keystrokes while next search is in flight", async () => {
+    localSearchReady.mockReturnValue(true);
+    const second = issue({ id: "second", identifier: "MUL-3", title: "Tap layout shift" });
+    searchIssues.mockResolvedValueOnce({ issues: [ORIGINAL, second] });
+    searchIssues.mockImplementationOnce(() => new Promise(() => {}));
+
+    renderWithI18n(
+      <IssuePickerModal
+        open
+        onOpenChange={() => {}}
+        title="Pick an issue"
+        description="Choose one"
+        excludeIds={[]}
+        onSelect={() => {}}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText("Search issues...");
+    fireEvent.change(input, { target: { value: "tap" } });
+    await screen.findByText("Tap targets too small");
+    expect(screen.getByText("Tap layout shift")).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "tap targets" } });
+    // Matching row remains visible; non-matching row is filtered out immediately.
+    expect(screen.getByText("Tap targets too small")).toBeTruthy();
+    expect(screen.queryByText("Tap layout shift")).toBeNull();
   });
 });

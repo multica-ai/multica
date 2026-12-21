@@ -5,7 +5,9 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Issue } from "@multica/core/types";
-import { searchIssues } from "@multica/core/search-index";
+import { isLocalSearchReady, searchIssues } from "@multica/core/search-index";
+import { matchesPinyin } from "@multica/core/search/pinyin";
+import { isLikelyFullIdentifier } from "../editor/extensions/mention-highlight";
 import {
   Command,
   CommandDialog,
@@ -60,7 +62,10 @@ export function IssuePickerModal({
   const { t } = useT("modals");
   const { colorOf, iconOf } = useIssueStatuses(useWorkspaceId());
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Issue[]>([]);
+  const [resultsState, setResultsState] = useState<{ query: string; issues: Issue[] }>({
+    query: "",
+    issues: [],
+  });
   const [isLoading, setIsLoading] = useState(false);
   // The row whose write is in flight, so a picker that stays open on select
   // shows where the click landed until the caller closes it.
@@ -80,6 +85,10 @@ export function IssuePickerModal({
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (abortRef.current) abortRef.current.abort();
     }
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (abortRef.current) abortRef.current.abort();
+    };
   }, [open]);
 
   const search = useCallback(
@@ -87,36 +96,62 @@ export function IssuePickerModal({
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (abortRef.current) abortRef.current.abort();
 
-      if (!q.trim()) {
-        setResults([]);
+      const trimmed = q.trim();
+      if (!trimmed) {
+        setResultsState({ query: "", issues: [] });
         setIsLoading(false);
         return;
       }
 
       setIsLoading(true);
-      debounceRef.current = setTimeout(async () => {
+      const run = async () => {
         const controller = new AbortController();
         abortRef.current = controller;
         try {
           const res = await searchIssues({
-            q: q.trim(),
+            q: trimmed,
             limit: 20,
             include_closed: true,
+            scope: "title",
             signal: controller.signal,
           });
           if (!controller.signal.aborted) {
-            setResults(res.issues.filter(selectable));
+            setResultsState({ query: trimmed, issues: res.issues.filter(selectable) });
             setIsLoading(false);
           }
         } catch {
           if (!controller.signal.aborted) {
+            setResultsState({ query: trimmed, issues: [] });
             setIsLoading(false);
           }
         }
-      }, 300);
+      };
+
+      const delay = isLocalSearchReady() || isLikelyFullIdentifier(trimmed) ? 0 : 300;
+      if (delay === 0) {
+        void run();
+      } else {
+        debounceRef.current = setTimeout(() => {
+          void run();
+        }, delay);
+      }
     },
     [selectable],
   );
+
+  const trimmedQuery = query.trim();
+  const visibleResults = !trimmedQuery
+    ? []
+    : resultsState.query === trimmedQuery
+      ? resultsState.issues
+      : resultsState.issues.filter((issue) => {
+          const qLower = trimmedQuery.toLowerCase();
+          return (
+            issue.identifier.toLowerCase().includes(qLower) ||
+            issue.title.toLowerCase().includes(qLower) ||
+            matchesPinyin(issue.title, qLower)
+          );
+        });
 
   const row = (issue: Issue) => (
     <CommandItem
@@ -149,7 +184,7 @@ export function IssuePickerModal({
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
           setQuery("");
-          setResults([]);
+          setResultsState({ query: "", issues: [] });
           setIsLoading(false);
           setSelectedId(null);
         }
@@ -169,26 +204,26 @@ export function IssuePickerModal({
         />
         {error && <p role="alert" className="px-3 py-2 text-caption text-destructive">{error}</p>}
         <CommandList aria-busy={pending || undefined}>
-          {isLoading && (
+          {isLoading && visibleResults.length === 0 && (
             <div className="py-6 text-center text-body text-muted-foreground">
               {t(($) => $.issue_picker.searching)}
             </div>
           )}
-          {!isLoading && query.trim() && results.length === 0 && (
+          {!isLoading && trimmedQuery && visibleResults.length === 0 && (
             <CommandEmpty>{t(($) => $.issue_picker.no_results)}</CommandEmpty>
           )}
-          {!isLoading && !query.trim() && suggestionGroups.length === 0 && (
+          {!isLoading && !trimmedQuery && suggestionGroups.length === 0 && (
             <div className="py-6 text-center text-body text-muted-foreground">
               {t(($) => $.issue_picker.prompt_to_search)}
             </div>
           )}
-          {!isLoading && !query.trim() &&
+          {!isLoading && !trimmedQuery &&
             suggestionGroups.map((group) => (
               <CommandGroup key={group.key} heading={group.heading}>
                 {group.issues.map(row)}
               </CommandGroup>
             ))}
-          {results.length > 0 && <CommandGroup>{results.map(row)}</CommandGroup>}
+          {visibleResults.length > 0 && <CommandGroup>{visibleResults.map(row)}</CommandGroup>}
         </CommandList>
       </Command>
     </CommandDialog>

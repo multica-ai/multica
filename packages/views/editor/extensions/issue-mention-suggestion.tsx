@@ -19,7 +19,7 @@ import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { searchIssues } from "@multica/core/search-index";
+import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
 import { isIssueDirectHit } from "@multica/core/search/cancelled-rank";
 import { isImeComposing } from "@multica/core/utils";
 import { isMentionBoundaryAfter } from "@multica/core/markdown";
@@ -39,6 +39,7 @@ import {
 import { useT } from "../../i18n";
 import { scoreText } from "../../search/matching";
 import { boostRecentlyVisitedIssues } from "../../search/recent-boost";
+import { isLikelyFullIdentifier, MentionHighlight } from "./mention-highlight";
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
@@ -67,6 +68,7 @@ export interface IssueHashListRef {
 }
 
 const MAX_RESULTS = 10;
+const HASH_SEARCH_DEBOUNCE_MS = 120;
 
 function toHashItem(
   issue: Pick<Issue, "id" | "identifier" | "title" | "status"> &
@@ -162,26 +164,56 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
       }
       if (!getCurrentWsId()) return;
       let cancelled = false;
-      const timer = setTimeout(() => {
-        void searchIssues({ q: trimmedQuery, limit: MAX_RESULTS, include_closed: true })
+      const controller = new AbortController();
+
+      const runSearch = () => {
+        void searchIssuesLite({
+          q: trimmedQuery,
+          limit: MAX_RESULTS,
+          include_closed: true,
+          signal: controller.signal,
+        })
           .then((found) => {
-            if (!cancelled) {
+            if (!cancelled && !controller.signal.aborted) {
               setRemoteState({ query: trimmedQuery, items: found.issues.map(toHashItem) });
             }
           })
           .catch(() => {
-            // Keep instant local cache results on transient search errors.
+            // Drop stale remote results and keep instant local cache results on transient errors.
+            if (!cancelled && !controller.signal.aborted) {
+              setRemoteState({ query: trimmedQuery, items: [] });
+            }
           });
-      }, 120);
+      };
+
+      const delay =
+        isLocalSearchReady() || isLikelyFullIdentifier(trimmedQuery)
+          ? 0
+          : HASH_SEARCH_DEBOUNCE_MS;
+
+      if (delay === 0) {
+        runSearch();
+        return () => {
+          cancelled = true;
+          controller.abort();
+        };
+      }
+
+      const timer = setTimeout(runSearch, delay);
       return () => {
         cancelled = true;
         clearTimeout(timer);
+        controller.abort();
       };
     }, [trimmedQuery]);
 
     const visible = useMemo(() => {
-      const currentRemote = remoteState.query === trimmedQuery ? remoteState.items : [];
-      // Ranked searchIssues results lead over unranked list-cache fallbacks (MUL-11002).
+      const currentRemote = !trimmedQuery
+        ? []
+        : remoteState.query === trimmedQuery
+          ? remoteState.items
+          : remoteState.items.filter((item) => matchesIssueQuery(item, trimmedQuery));
+      // Ranked searchIssuesLite results lead over unranked list-cache fallbacks (MUL-11002).
       const source = trimmedQuery && currentRemote.length > 0
         ? [...currentRemote, ...items]
         : [...items, ...currentRemote];
@@ -237,43 +269,58 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         data-kind="issue-hash-mention"
         role="listbox"
         aria-label={t(($) => $.mention.group_issues)}
-        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
+        className="w-[360px] max-w-[calc(100vw-16px)] max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-menu border border-floating-border bg-popover p-1 shadow-menu"
       >
-        {visible.map((item, index) => {
-          const active = index === selectedIndex;
-          return (
-            <button
-              key={item.id}
-              ref={(el) => {
-                itemRefs.current[index] = el;
-              }}
-              type="button"
-              role="option"
-              aria-selected={active}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-body transition-colors",
-                active ? "bg-accent" : "hover:bg-accent/50",
-              )}
-              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => command(item)}
-            >
-              <StatusIcon
-                status={item.status}
-                color={statusColorOf(item.status)}
-                icon={statusIconOf(item.status)}
-                category={item.statusCategory}
-                className="size-3.5 shrink-0"
-              />
-              <span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground">
-                {item.identifier}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-label text-foreground">
-                {item.title}
-              </span>
-            </button>
-          );
-        })}
+        <div className="flex flex-col gap-px">
+          {visible.map((item, index) => {
+            const active = index === selectedIndex;
+            const isDone = item.statusCategory === "done";
+            const isCancelled = item.statusCategory === "closed";
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={cn(
+                  "flex h-8 w-full items-center gap-2 rounded-menu-item px-2 text-left text-label transition-colors",
+                  active
+                    ? "bg-menu-item-hover text-menu-item-hover-foreground"
+                    : "hover:bg-menu-item-hover/60",
+                  isDone && "opacity-60",
+                  isCancelled && "opacity-55",
+                )}
+                onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => command(item)}
+              >
+                <span className="flex size-5 shrink-0 items-center justify-center">
+                  <StatusIcon
+                    status={item.status}
+                    color={statusColorOf(item.status)}
+                    icon={statusIconOf(item.status)}
+                    category={item.statusCategory}
+                    className="size-3.5"
+                  />
+                </span>
+                <span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground">
+                  <MentionHighlight text={item.identifier} query={trimmedQuery} />
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-foreground",
+                    isCancelled && "line-through",
+                  )}
+                >
+                  <MentionHighlight text={item.title} query={trimmedQuery} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   },
@@ -322,18 +369,20 @@ export function createIssueHashMentionSuggestion(
       const q = query.trim().toLowerCase();
       return cached
         .filter((issue) => matchesIssueQuery(toHashItem(issue), query))
+        .map((issue) => ({
+          issue,
+          direct: q ? Number(isIssueDirectHit(issue, q)) : 0,
+          score: q ? scoreText(issue.title, q) : 0,
+          time: issue.last_activity_at ?? issue.updated_at ?? "",
+        }))
         .sort((a, b) => {
           if (q) {
-            const directDiff = Number(isIssueDirectHit(b, q)) - Number(isIssueDirectHit(a, q));
-            if (directDiff !== 0) return directDiff;
-            const scoreDiff = scoreText(b.title, q) - scoreText(a.title, q);
-            if (scoreDiff !== 0) return scoreDiff;
+            if (b.direct !== a.direct) return b.direct - a.direct;
+            if (b.score !== a.score) return b.score - a.score;
           }
-          const aTime = a.last_activity_at ?? a.updated_at ?? "";
-          const bTime = b.last_activity_at ?? b.updated_at ?? "";
-          return bTime.localeCompare(aTime);
+          return b.time.localeCompare(a.time);
         })
-        .map(toHashItem);
+        .map((entry) => toHashItem(entry.issue));
     },
     command: ({ editor, range, props }) => {
       editor

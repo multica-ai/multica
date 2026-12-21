@@ -4,7 +4,7 @@ import { act, render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
-import { searchIssues } from "@multica/core/search-index";
+import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
 import { IssueHashList, type IssueHashItem, type IssueHashListRef } from "./issue-mention-suggestion";
@@ -18,8 +18,11 @@ vi.mock("../../issues/components/issue-mention-card", () => ({
 }));
 
 vi.mock("@multica/core/search-index", () => ({
+  isLocalSearchReady: vi.fn().mockReturnValue(false),
   searchIssues: vi.fn().mockResolvedValue({ issues: [], total: 0 }),
+  searchIssuesLite: vi.fn().mockResolvedValue({ issues: [] }),
   searchProjects: vi.fn().mockResolvedValue({ projects: [], total: 0 }),
+  searchProjectsLite: vi.fn().mockResolvedValue({ projects: [] }),
 }));
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
@@ -207,12 +210,11 @@ describe("# issue quick mention", () => {
     expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
   });
 
-  it("places ranked searchIssues results ahead of cached list issues", async () => {
-    vi.mocked(searchIssues).mockResolvedValueOnce({
+  it("places ranked searchIssuesLite results ahead of cached list issues", async () => {
+    vi.mocked(searchIssuesLite).mockResolvedValueOnce({
       issues: [
         makeIssue("iss-fresh", "MUL-10999", "Fresh search fix"),
       ],
-      total: 1,
     } as never);
     const ed = await mountEditor([
       makeIssue("iss-old", "MUL-10001", "Old cached search item"),
@@ -230,9 +232,9 @@ describe("# issue quick mention", () => {
   });
 
   it("resets selection on query change, preserves explicit pick across async arrival, and ignores stationary hover", async () => {
-    vi.mocked(searchIssues).mockClear();
-    let resolveSearch!: (value: { issues: Issue[]; total: number }) => void;
-    vi.mocked(searchIssues).mockImplementationOnce(
+    vi.mocked(searchIssuesLite).mockClear();
+    let resolveSearch!: (value: { issues: Issue[] }) => void;
+    vi.mocked(searchIssuesLite).mockImplementationOnce(
       () => new Promise((resolve) => {
         resolveSearch = resolve;
       }) as never,
@@ -269,14 +271,13 @@ describe("# issue quick mention", () => {
     expect(selectedText()).toContain("MUL-2");
 
     await vi.waitFor(() => {
-      expect(searchIssues).toHaveBeenCalled();
+      expect(searchIssuesLite).toHaveBeenCalled();
     });
     await act(async () => {
       resolveSearch({
         issues: Array.from({ length: 10 }, (_, idx) =>
           makeIssue(`iss-remote-${idx}`, `MUL-${500 + idx}`, `Alpha remote hit ${idx}`),
         ),
-        total: 10,
       });
     });
     expect(document.querySelectorAll('[role="option"]')).toHaveLength(10);
@@ -298,5 +299,25 @@ describe("# issue quick mention", () => {
       ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
     });
     expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-1", identifier: "MUL-1" }));
+  });
+
+  it("queries immediately with zero debounce when local search index is ready", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(isLocalSearchReady).mockReturnValue(true);
+      vi.mocked(searchIssuesLite).mockClear();
+
+      render(
+        <IssueHashList items={[]} query="search" command={vi.fn()} />,
+      );
+
+      // Zero timers advanced — invoked immediately on mount.
+      expect(searchIssuesLite).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "search", limit: 10, include_closed: true }),
+      );
+    } finally {
+      vi.mocked(isLocalSearchReady).mockReturnValue(false);
+      vi.useRealTimers();
+    }
   });
 });
