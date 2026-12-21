@@ -1987,7 +1987,7 @@ function WaterfallBarTrack({
       {span && (
         <span
           className={cn(
-            "absolute top-1/2 h-[14px] -translate-y-1/2 rounded-[4px] transition-shadow duration-150",
+            "absolute top-1/2 h-[14px] -translate-y-1/2 rounded-sm transition-shadow duration-150",
             WATERFALL_BAR_TONE[span.tone],
             active && WATERFALL_BAR_ACTIVE_RING[span.tone],
           )}
