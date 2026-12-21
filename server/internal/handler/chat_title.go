@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -9,7 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/singleflight"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -162,6 +167,48 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 //     the CAS write hit a real DB error. Callers treat this as best-effort and
 //     keep the original title.
 func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
+	// Collapse concurrent generations for the same session, base title and
+	// source text: a retried trigger or rapid duplicate call shares one LLM
+	// request instead of paying for a second one. The source text is part of
+	// the key so two triggers with different messages never share a title
+	// generated from the other message.
+	key := chatTitleFlightKey(sessionID, currentTitle, sourceText)
+	v, err, _ := chatTitleFlight.Do(key, func() (any, error) {
+		// Detach from the first caller's cancellation/timeout: a waiting
+		// caller with a live context should not inherit the first caller's
+		// deadline. The flight keeps the same bounded timeout the detached
+		// goroutine uses.
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTitleGenTimeout)
+		defer cancel()
+		session, applied, err := h.generateChatSessionTitleOnce(flightCtx, sessionID, currentTitle, sourceText)
+		return chatTitleResult{session: session, applied: applied}, err
+	})
+	if err != nil {
+		return db.ChatSession{}, false, err
+	}
+	res := v.(chatTitleResult)
+	return res.session, res.applied, nil
+}
+
+// chatTitleResult is the value chatTitleFlight shares between callers.
+type chatTitleResult struct {
+	session db.ChatSession
+	applied bool
+}
+
+// chatTitleFlight deduplicates concurrent title generations per
+// (session, current title, source text).
+var chatTitleFlight singleflight.Group
+
+// chatTitleFlightKey identifies one title generation flight: same session,
+// same base title and same source text collapse; a different message never
+// shares a title generated from another message.
+func chatTitleFlightKey(sessionID pgtype.UUID, currentTitle, sourceText string) string {
+	sourceSum := sha256.Sum256([]byte(sourceText))
+	return util.UUIDToString(sessionID) + "\x00" + currentTitle + "\x00" + hex.EncodeToString(sourceSum[:8])
+}
+
+func (h *Handler) generateChatSessionTitleOnce(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
 	// gpt-6-luna fallback) — no model is threaded through from the frontend.
