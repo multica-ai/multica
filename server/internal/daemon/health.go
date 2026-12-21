@@ -383,9 +383,11 @@ func (d *Daemon) clearActiveRepoCheckoutTask(token string) {
 	if ok && removed.turnCancel != nil {
 		removed.turnCancel()
 	}
-	d.repoCheckoutTasksMu.Unlock()
 	if ok && removed.TaskID != "" {
 		d.clearGHRepoTokensForTask(removed.TaskID)
+	}
+	d.repoCheckoutTasksMu.Unlock()
+	if ok && removed.TaskID != "" {
 		d.unregisterLarkProxyTask(removed.TaskID)
 	}
 }

@@ -128,6 +128,52 @@ func canUsePersonalLocalFallback(task activeRepoCheckoutTask) bool {
 	return initiator == owner
 }
 
+// isActiveRepoCheckoutTask reports whether bearerToken still belongs to an
+// active taskID whose turn context has not been cancelled.
+func (d *Daemon) isActiveRepoCheckoutTask(bearerToken, taskID string) bool {
+	if bearerToken == "" {
+		return true
+	}
+	d.repoCheckoutTasksMu.RLock()
+	defer d.repoCheckoutTasksMu.RUnlock()
+	cur, ok := d.repoCheckoutTasks[bearerToken]
+	return ok && cur.TaskID == taskID && (cur.TaskCtx == nil || cur.TaskCtx.Err() == nil)
+}
+
+// cachedGHRepoTokenIfTaskActive returns a cached repository token only while
+// bearerToken still refers to an active, uncancelled taskID.
+func (d *Daemon) cachedGHRepoTokenIfTaskActive(bearerToken, taskID, repoURL string) (string, bool, bool) {
+	if bearerToken != "" {
+		d.repoCheckoutTasksMu.RLock()
+		defer d.repoCheckoutTasksMu.RUnlock()
+		cur, ok := d.repoCheckoutTasks[bearerToken]
+		if !ok || cur.TaskID != taskID || (cur.TaskCtx != nil && cur.TaskCtx.Err() != nil) {
+			return "", false, false
+		}
+	}
+	tok, ok := d.cachedGHRepoToken(taskID, repoURL)
+	return tok, ok, true
+}
+
+// storeGHRepoTokenIfTaskActive atomically verifies under repoCheckoutTasksMu
+// that bearerToken still belongs to an active, uncancelled taskID and stores
+// the minted token while holding that read lock so a concurrent
+// clearActiveRepoCheckoutTask (which holds repoCheckoutTasksMu.Lock across
+// task removal, turn cancellation, and cache eviction) cannot race past
+// eviction and leave a finished task's token cached.
+func (d *Daemon) storeGHRepoTokenIfTaskActive(bearerToken, taskID, repoURL, token string) bool {
+	if bearerToken != "" {
+		d.repoCheckoutTasksMu.RLock()
+		defer d.repoCheckoutTasksMu.RUnlock()
+		cur, ok := d.repoCheckoutTasks[bearerToken]
+		if !ok || cur.TaskID != taskID || (cur.TaskCtx != nil && cur.TaskCtx.Err() != nil) {
+			return false
+		}
+	}
+	d.storeGHRepoToken(taskID, repoURL, token)
+	return true
+}
+
 // ghAuthHandler serves POST /repo/gh-auth for the task `gh` proxy shim.
 // It resolves on-demand GitHub App credentials scoped to the target repository
 // in Managed Bot mode, routes admin/unconnected operations to local `gh` ONLY
@@ -139,7 +185,7 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		activeTask, authResult := d.activeRepoCheckoutTask(r)
+		activeTask, bearerToken, authResult := d.activeRepoCheckoutTaskWithToken(r)
 		if authResult != repoCheckoutAuthOK {
 			d.writeRepoCheckoutAuthError(w, authResult)
 			return
@@ -150,17 +196,39 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 
-		resp := d.resolveGHAuth(r.Context(), activeTask, req)
+		resp, stillActive := d.resolveGHAuthForBearer(r.Context(), bearerToken, activeTask, req)
+		if !stillActive {
+			d.writeRepoCheckoutAuthError(w, repoCheckoutAuthUnknownCredential)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
 }
 
 func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask, req ghAuthRequest) ghAuthResponse {
+	resp, _ := d.resolveGHAuthForBearer(ctx, "", task, req)
+	return resp
+}
+
+func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string, task activeRepoCheckoutTask, req ghAuthRequest) (ghAuthResponse, bool) {
+	checkActive := func() bool {
+		if task.TaskCtx != nil && task.TaskCtx.Err() != nil {
+			return false
+		}
+		return d.isActiveRepoCheckoutTask(bearerToken, task.TaskID)
+	}
+	if !checkActive() {
+		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+	}
+
 	// Respect explicit host compatibility mode, but never let pausing GitHub
 	// downgrade a Managed Bot workspace into unrestricted host mode.
 	if d.checkoutConfiguredGitIdentityMode(task) != "bot" {
-		return ghAuthResponse{Mode: "host"}
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+		}
+		return ghAuthResponse{Mode: "host"}, true
 	}
 	allowPersonalFallback := canUsePersonalLocalFallback(task)
 
@@ -169,12 +237,15 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 			return ghAuthResponse{
 				Mode:   "blocked",
 				Reason: "this GitHub operation requires account or repository administration permissions outside the workspace GitHub App, and only direct personal local runs can fall back to local gh credentials",
-			}
+			}, true
+		}
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 		}
 		return ghAuthResponse{
 			Mode:   "host_fallback",
 			Reason: "operation requires account or repository administration access beyond GitHub App scope",
-		}
+		}, true
 	}
 
 	if !d.workspaceGitHubEnabled(task.WorkspaceID) {
@@ -182,22 +253,46 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 			return ghAuthResponse{
 				Mode:   "blocked",
 				Reason: "GitHub features are paused for this workspace, and only direct personal local runs can fall back to local gh credentials",
-			}
+			}, true
+		}
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 		}
 		return ghAuthResponse{
 			Mode:   "host_fallback",
 			Reason: "GitHub features are paused for this workspace",
-		}
+		}, true
 	}
 
 	repoURL := strings.TrimSpace(req.RepoURL)
 	if repoURL != "" && d.client != nil && strings.Contains(strings.ToLower(repoURL), "github.com") {
-		if tok, ok := d.cachedGHRepoToken(task.TaskID, repoURL); ok {
-			return ghAuthResponse{Mode: "bot", Token: tok}
+		if tok, ok, active := d.cachedGHRepoTokenIfTaskActive(bearerToken, task.TaskID, repoURL); !active {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+		} else if ok {
+			return ghAuthResponse{Mode: "bot", Token: tok}, true
 		}
-		tokCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+
+		// Bind the upstream repo-token call to both the HTTP request context
+		// and the turn's lifetime context so clearActiveRepoCheckoutTask
+		// immediately aborts any in-flight minting call.
+		parentCtx := ctx
+		if task.TaskCtx != nil {
+			parentCtx = task.TaskCtx
+		}
+		tokCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
+		var stopReqCancel func() bool
+		if task.TaskCtx != nil && ctx != nil {
+			stopReqCancel = context.AfterFunc(ctx, cancel)
+		}
 		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, repoURL)
+		if stopReqCancel != nil {
+			stopReqCancel()
+		}
+		cancel()
+
+		if !checkActive() {
+			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+		}
 		if err != nil {
 			d.logger.Warn("gh auth proxy: failed to mint repository token",
 				"workspace_id", task.WorkspaceID,
@@ -209,23 +304,28 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 			return ghAuthResponse{
 				Mode:   "blocked",
 				Reason: "failed to verify workspace GitHub App access for this repository: " + err.Error(),
-			}
+			}, true
 		}
 		if tokenResp != nil && tokenResp.Managed && tokenResp.Token != "" {
-			d.storeGHRepoToken(task.TaskID, repoURL, tokenResp.Token)
-			return ghAuthResponse{Mode: "bot", Token: tokenResp.Token}
+			if !d.storeGHRepoTokenIfTaskActive(bearerToken, task.TaskID, repoURL, tokenResp.Token) {
+				return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
+			}
+			return ghAuthResponse{Mode: "bot", Token: tokenResp.Token}, true
 		}
 		if tokenResp != nil && tokenResp.PermissionsMissing {
 			if !allowPersonalFallback {
 				return ghAuthResponse{
 					Mode:   "blocked",
 					Reason: "workspace GitHub App installation is missing required write permissions (Contents / Pull requests); update permissions in Workspace Settings -> Code",
-				}
+				}, true
+			}
+			if !checkActive() {
+				return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 			}
 			return ghAuthResponse{
 				Mode:   "host_fallback",
 				Reason: "workspace GitHub App installation is missing required permissions for this repository",
-			}
+			}, true
 		}
 	}
 
@@ -233,12 +333,15 @@ func (d *Daemon) resolveGHAuth(ctx context.Context, task activeRepoCheckoutTask,
 		return ghAuthResponse{
 			Mode:   "blocked",
 			Reason: "repository is outside the connected workspace GitHub App scope, and only direct personal local runs can fall back to local gh credentials",
-		}
+		}, true
+	}
+	if !checkActive() {
+		return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
 	}
 	return ghAuthResponse{
 		Mode:   "host_fallback",
 		Reason: "target is outside the connected workspace GitHub App scope",
-	}
+	}, true
 }
 
 // ensureGHShim writes the stable `gh` proxy wrapper inside the daemon's shared

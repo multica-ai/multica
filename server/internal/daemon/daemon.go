@@ -10336,7 +10336,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var daemonManagedEnvKeys []string
 	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
 	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
-	crossUser := isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
 	personalLocalFallback := canUsePersonalLocalFallback(activeRepoCheckoutTask{
 		RuntimeMode:    task.RuntimeMode,
 		RuntimeOwnerID: task.RuntimeOwnerID,
@@ -10477,7 +10476,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedProxy
 			}
 		}
-	case configuredBotMode && customHasGHCred:
+	case (botMode || configuredBotMode) && customHasGHCred:
 		// Preserve the agent's explicit custom_env GitHub credentials without
 		// installing or advertising the managed proxy/relay. Still strip
 		// ambient host GitHub credentials and isolate ~/.config/gh unless
@@ -10494,10 +10493,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedRelay
-	case (botMode || configuredBotMode) && (crossUser || !githubEnabled):
-		// Decouple cross-user/paused host GitHub credential isolation from
-		// whether Bot token minting succeeded: strip inherited host tokens,
-		// isolate GH_CONFIG_DIR, and reject `gh` fail-closed.
+	case (botMode || configuredBotMode) && !personalLocalFallback:
+		// Decouple host GitHub credential isolation from whether the dynamic
+		// proxy is active or Bot token minting succeeded: any Managed Bot run
+		// that is NOT a confirmed direct personal local run (cross-user,
+		// unattended/autopilot, ownerless runtime, cloud runtime, or unknown
+		// runtime mode — whether GitHub is enabled or paused) MUST strip
+		// inherited host tokens, isolate GH_CONFIG_DIR, and reject `gh`
+		// fail-closed.
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}

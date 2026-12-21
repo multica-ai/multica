@@ -1181,3 +1181,467 @@ done
 		t.Fatalf("custom_env prompt mismatch:\n%s", customPrompt)
 	}
 }
+
+// TestRunTaskFallbackPathIsolationMatrix verifies Must-fix #1: when the
+// dynamic `gh` proxy shim is unavailable (either HealthPort == 0 or host `gh`
+// not found on PATH) and no Bot token is minted (no authorized repos or HTTP
+// 503), ONLY confirmed direct personal local runs (`RuntimeMode == "local" &&
+// RuntimeOwnerID != "" && InitiatorID == RuntimeOwnerID`) may fall back to
+// host GitHub credentials. Unattended tasks whose accountable owner matches
+// the runtime owner, ownerless runtimes, same-user cloud runtimes, unknown
+// runtime modes, and cross-user runs MUST all strip ambient host credentials
+// and isolate GH_CONFIG_DIR on both cold and warm-pooled runs, while explicit
+// agent custom_env.GH_TOKEN remains preserved.
+func TestRunTaskFallbackPathIsolationMatrix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixtures")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	hostGHConfig := filepath.Join(t.TempDir(), "host-gh-config")
+	if err := os.MkdirAll(hostGHConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+	t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ghp_host_ent_token")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghp_host_github_ent_token")
+	t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "github/repo-token") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"mint unavailable"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	// Empty bin dir so findRealGHPath cannot locate host `gh` in the
+	// missing_host_gh mode, while still keeping standard POSIX shell utils.
+	systemPath := os.Getenv("PATH")
+	var noGHDirs []string
+	for _, dir := range filepath.SplitList(systemPath) {
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "gh")); err == nil {
+			continue
+		}
+		noGHDirs = append(noGHDirs, dir)
+	}
+	noGHPath := strings.Join(noGHDirs, string(os.PathListSeparator))
+
+	type fallbackCase struct {
+		name           string
+		runtimeMode    string
+		runtimeOwnerID string
+		accountableID  string
+		initiatorID    string
+		customEnv      map[string]string
+		wantIsolated   bool
+		wantCustomTok  string
+	}
+	cases := []fallbackCase{
+		{
+			name:           "unattended_same_owner",
+			runtimeMode:    "local",
+			runtimeOwnerID: "owner-1",
+			accountableID:  "owner-1",
+			initiatorID:    "",
+			wantIsolated:   true,
+		},
+		{
+			name:           "ownerless_runtime",
+			runtimeMode:    "local",
+			runtimeOwnerID: "",
+			initiatorID:    "owner-1",
+			wantIsolated:   true,
+		},
+		{
+			name:           "same_user_cloud",
+			runtimeMode:    "cloud",
+			runtimeOwnerID: "owner-1",
+			initiatorID:    "owner-1",
+			wantIsolated:   true,
+		},
+		{
+			name:           "unknown_runtime_mode",
+			runtimeMode:    "",
+			runtimeOwnerID: "owner-1",
+			initiatorID:    "owner-1",
+			wantIsolated:   true,
+		},
+		{
+			name:           "cross_user_local",
+			runtimeMode:    "local",
+			runtimeOwnerID: "owner-1",
+			initiatorID:    "other-2",
+			wantIsolated:   true,
+		},
+		{
+			name:           "personal_local_direct",
+			runtimeMode:    "local",
+			runtimeOwnerID: "owner-1",
+			initiatorID:    "owner-1",
+			wantIsolated:   false,
+		},
+		{
+			name:           "unattended_explicit_custom_env",
+			runtimeMode:    "cloud",
+			runtimeOwnerID: "owner-1",
+			accountableID:  "owner-1",
+			initiatorID:    "",
+			customEnv:      map[string]string{"GH_TOKEN": "ghp_explicit_custom_555"},
+			wantIsolated:   true,
+			wantCustomTok:  "ghp_explicit_custom_555",
+		},
+	}
+
+	type triggerMode struct {
+		name       string
+		healthPort int
+		repos      []RepoData
+		hideHostGH bool
+	}
+	triggers := []triggerMode{
+		{
+			name:       "health_port_zero_503",
+			healthPort: 0,
+			repos:      []RepoData{{URL: "https://github.com/acme/repo"}},
+		},
+		{
+			name:       "missing_host_gh_no_repos",
+			healthPort: 19555,
+			repos:      nil,
+			hideHostGH: true,
+		},
+	}
+
+	for _, trig := range triggers {
+		t.Run(trig.name, func(t *testing.T) {
+			if trig.hideHostGH {
+				t.Setenv("PATH", noGHPath)
+			}
+			for _, warmEnabled := range []bool{false, true} {
+				poolLabel := "cold"
+				if warmEnabled {
+					poolLabel = "warm"
+				}
+				t.Run(poolLabel, func(t *testing.T) {
+					captureDir := t.TempDir()
+					fakeClaude := filepath.Join(t.TempDir(), "fake-claude-matrix.sh")
+					writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "2.1.78 (Claude Code)"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  tag="$TEST_MATRIX_TAG"
+  has_host_cfg="no"
+  if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+    has_host_cfg="yes"
+  fi
+  printf '%s\n' "$line" > "`+captureDir+`/${tag}-prompt.txt"
+  printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|CFG_SET=%s|HOST_CFG=%s|GH_PATH=%s\n' \
+    "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" \
+    "$([ -n "$GH_CONFIG_DIR" ] && echo yes || echo no)" "$has_host_cfg" "$MULTICA_GH_PATH" \
+    > "`+captureDir+`/${tag}-env.txt"
+  printf '{"type":"system","subtype":"init","session_id":"sess-%s"}\n' "$tag"
+  printf '{"type":"result","subtype":"success","session_id":"sess-%s","result":"ok"}\n' "$tag"
+done
+`))
+
+					logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+					var pool *agent.WarmSessionPool
+					if warmEnabled {
+						pool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{
+							IdleTTL: time.Minute,
+							MaxIdle: 4,
+							Logger:  logger,
+						})
+						defer pool.Close()
+					}
+					workspacesRoot := t.TempDir()
+					if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+						workspacesRoot = resolved
+					}
+					d := &Daemon{
+						cfg: Config{
+							ServerBaseURL:  srv.URL,
+							WorkspacesRoot: workspacesRoot,
+							HealthPort:     trig.healthPort,
+							AgentTimeout:   20 * time.Second,
+							Agents:         map[string]AgentEntry{"claude": {Path: fakeClaude}},
+						},
+						client:          NewClient(srv.URL),
+						sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+						workspaces: map[string]*workspaceState{
+							"ws-m": {settings: json.RawMessage(`{"agent_git_identity_mode":"bot"}`)},
+						},
+						activeEnvRoots: make(map[string]int),
+						warmPool:       pool,
+						logger:         logger,
+					}
+					defer d.closeSessionMCPProxy()
+
+					for _, tc := range cases {
+						t.Run(tc.name, func(t *testing.T) {
+							customEnv := map[string]string{"TEST_MATRIX_TAG": tc.name}
+							for k, v := range tc.customEnv {
+								customEnv[k] = v
+							}
+							task := Task{
+								ID:                   "task-m-" + tc.name,
+								AuthToken:            "mat_m_" + tc.name,
+								WorkspaceID:          "ws-m",
+								RuntimeID:            "rt-m",
+								RuntimeMode:          tc.runtimeMode,
+								RuntimeOwnerID:       tc.runtimeOwnerID,
+								AccountableUserID:    tc.accountableID,
+								InitiatorID:          tc.initiatorID,
+								IssueID:              "issue-m-" + tc.name,
+								AgentID:              "agent-m-" + tc.name,
+								AgentGitIdentityMode: "bot",
+								Repos:                trig.repos,
+								Agent: &AgentData{
+									ID:        "agent-m-" + tc.name,
+									Name:      "BotAgent",
+									CustomEnv: customEnv,
+								},
+							}
+							res, err := d.runTask(t.Context(), task, "claude", 0, logger)
+							if err != nil || res.Status != "completed" {
+								t.Fatalf("runTask failed: %q %v", res.Status, err)
+							}
+							envBytes, err := os.ReadFile(filepath.Join(captureDir, tc.name+"-env.txt"))
+							if err != nil {
+								t.Fatal(err)
+							}
+							envLine := strings.TrimSpace(string(envBytes))
+							promptBytes, err := os.ReadFile(filepath.Join(captureDir, tc.name+"-prompt.txt"))
+							if err != nil {
+								t.Fatal(err)
+							}
+							promptText := string(promptBytes)
+
+							if tc.wantCustomTok != "" {
+								wantPrefix := "GH_TOKEN=" + tc.wantCustomTok + "|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|CFG_SET=yes|HOST_CFG=no|GH_PATH="
+								if envLine != wantPrefix {
+									t.Fatalf("custom_env env = %q, want %q", envLine, wantPrefix)
+								}
+								if !strings.Contains(promptText, "configured environment credentials") || strings.Contains(promptText, "MULTICA_GH_PATH") {
+									t.Fatalf("custom_env prompt mismatch:\n%s", promptText)
+								}
+								return
+							}
+
+							if tc.wantIsolated {
+								wantPrefix := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|CFG_SET=yes|HOST_CFG=no|"
+								if !strings.HasPrefix(envLine, wantPrefix) {
+									t.Fatalf("isolated run leaked host credentials: got %q, want prefix %q", envLine, wantPrefix)
+								}
+								if !strings.Contains(promptText, "unavailable") || strings.Contains(promptText, "MULTICA_GH_PATH") {
+									t.Fatalf("isolated run prompt mismatch:\n%s", promptText)
+								}
+							} else {
+								if !strings.Contains(envLine, "GH_TOKEN=ghp_host_gh_token") || !strings.Contains(envLine, "HOST_CFG=yes") {
+									t.Fatalf("confirmed personal local fallback should retain host creds, got %q", envLine)
+								}
+							}
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestGHAuthHandler_LateInFlightResponseAfterTaskClearDoesNotCacheOrReturnToken
+// verifies Must-fix #2: when clearActiveRepoCheckoutTask runs while an upstream
+// IssueGitHubRepoToken call is in flight, the upstream context is cancelled
+// immediately, and even if the server already dispatched a late 200 token
+// response after cleanup, the handler NEVER writes it into ghTokenCache and
+// NEVER returns the token to the caller.
+func TestGHAuthHandler_LateInFlightResponseAfterTaskClearDoesNotCacheOrReturnToken(t *testing.T) {
+	const repoURL = "https://github.com/org-race/app"
+
+	t.Run("deterministic_late_response_after_clear", func(t *testing.T) {
+		inFlight := make(chan struct{})
+		releaseServer := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseServer) }) }
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			close(inFlight)
+			<-releaseServer
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+				Managed: true,
+				Token:   "ghs_late_token_must_not_leak",
+			})
+		}))
+		defer srv.Close()
+		defer release()
+
+		d := newTestDaemonForHealth(t, srv.URL)
+		d.workspaces["ws-race"] = newWorkspaceState("ws-race", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+		d.registerActiveRepoCheckoutTask("mat_race_1", activeRepoCheckoutTask{
+			WorkspaceID:          "ws-race",
+			TaskID:               "task-race-1",
+			RuntimeMode:          "local",
+			RuntimeOwnerID:       "u1",
+			InitiatorID:          "u1",
+			AgentGitIdentityMode: "bot",
+		})
+
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			body, _ := json.Marshal(ghAuthRequest{RepoURL: repoURL})
+			req := httptest.NewRequest(http.MethodPost, "/repo/gh-auth", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer mat_race_1")
+			rec := httptest.NewRecorder()
+			d.ghAuthHandler().ServeHTTP(rec, req)
+			done <- rec
+		}()
+
+		<-inFlight
+		d.clearActiveRepoCheckoutTask("mat_race_1")
+
+		// Because IssueGitHubRepoToken is bound to the turn's lifetime context,
+		// ghAuthHandler must abort and return 401 immediately BEFORE the slow
+		// upstream server is released.
+		var rec *httptest.ResponseRecorder
+		select {
+		case rec = <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected clearActiveRepoCheckoutTask to cancel in-flight IssueGitHubRepoToken immediately")
+		}
+		release()
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("late gh-auth status = %d, want 401; body = %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "ghs_late_token_must_not_leak") {
+			t.Fatalf("late gh-auth response leaked token: %s", rec.Body.String())
+		}
+		if tok, ok := d.cachedGHRepoToken("task-race-1", repoURL); ok {
+			t.Fatalf("late gh-auth repopulated cache for ended task: %q", tok)
+		}
+	})
+
+	t.Run("late_response_ignoring_cancellation_never_caches_or_returns_token", func(t *testing.T) {
+		// Simulate the narrow race where the upstream HTTP response already
+		// arrived and decoded right as clearActiveRepoCheckoutTask ran, by
+		// clearing the task inside a custom RoundTripper right after reading
+		// the 200 response body before returning it to IssueGitHubRepoToken.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+				Managed: true,
+				Token:   "ghs_post_read_race_token",
+			})
+		}))
+		defer srv.Close()
+
+		d := newTestDaemonForHealth(t, srv.URL)
+		d.workspaces["ws-race2"] = newWorkspaceState("ws-race2", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+		d.registerActiveRepoCheckoutTask("mat_race_2", activeRepoCheckoutTask{
+			WorkspaceID:          "ws-race2",
+			TaskID:               "task-race-2",
+			RuntimeMode:          "local",
+			RuntimeOwnerID:       "u1",
+			InitiatorID:          "u1",
+			AgentGitIdentityMode: "bot",
+		})
+		origTransport := d.client.client.Transport
+		if origTransport == nil {
+			origTransport = http.DefaultTransport
+		}
+		d.client.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := origTransport.RoundTrip(req)
+			// Clear the task AFTER the server responded 200 so IssueGitHubRepoToken
+			// returns (tokenResp, nil) cleanly and hits the post-mint guard.
+			d.clearActiveRepoCheckoutTask("mat_race_2")
+			return resp, err
+		})
+
+		body, _ := json.Marshal(ghAuthRequest{RepoURL: repoURL})
+		req := httptest.NewRequest(http.MethodPost, "/repo/gh-auth", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer mat_race_2")
+		rec := httptest.NewRecorder()
+		d.ghAuthHandler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("post-read race status = %d, want 401; body = %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "ghs_post_read_race_token") {
+			t.Fatalf("post-read race leaked token in body: %s", rec.Body.String())
+		}
+		if tok, ok := d.cachedGHRepoToken("task-race-2", repoURL); ok {
+			t.Fatalf("post-read race wrote token into cache for ended task: %q", tok)
+		}
+	})
+
+	t.Run("concurrent_auth_and_clear_race_stress", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
+				Managed: true,
+				Token:   "ghs_stress_token",
+			})
+		}))
+		defer srv.Close()
+
+		d := newTestDaemonForHealth(t, srv.URL)
+		d.workspaces["ws-stress"] = newWorkspaceState("ws-stress", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
+
+		for i := 0; i < 30; i++ {
+			tok := "mat_stress_" + string(rune('a'+i%26)) + "_" + time.Now().Format("150405.000000")
+			taskID := "task-stress-" + tok
+			d.registerActiveRepoCheckoutTask(tok, activeRepoCheckoutTask{
+				WorkspaceID:          "ws-stress",
+				TaskID:               taskID,
+				RuntimeMode:          "local",
+				RuntimeOwnerID:       "u1",
+				InitiatorID:          "u1",
+				AgentGitIdentityMode: "bot",
+			})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				body, _ := json.Marshal(ghAuthRequest{RepoURL: repoURL})
+				req := httptest.NewRequest(http.MethodPost, "/repo/gh-auth", bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+tok)
+				rec := httptest.NewRecorder()
+				d.ghAuthHandler().ServeHTTP(rec, req)
+			}()
+			go func() {
+				defer wg.Done()
+				d.clearActiveRepoCheckoutTask(tok)
+			}()
+			wg.Wait()
+
+			if cached, ok := d.cachedGHRepoToken(taskID, repoURL); ok {
+				t.Fatalf("iteration %d: ended task %s still had cached token %q after concurrent clear", i, taskID, cached)
+			}
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
