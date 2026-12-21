@@ -8,7 +8,7 @@ import (
 )
 
 // chatRows is a chat session with a row in every table that used to go with it
-// through a foreign key (migrations 951-956).
+// through a foreign key (migrations 966-971).
 type chatRows struct {
 	session, message, task string
 }

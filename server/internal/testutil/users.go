@@ -12,7 +12,7 @@ import "strings"
 // now leave the user's memberships, pins, tokens and chat sessions behind for
 // the next test to trip over. The chat sessions go with what pointed at them
 // (chatSessionDependents), and the memberships with their Lark bindings, whose
-// keys migrations 951-966 dropped (MUL-11576). Rows the old keys refused to
+// keys migrations 966-981 dropped (MUL-11576). Rows the old keys refused to
 // orphan (agents, runtimes, skills, invitations, Lark installations) are left
 // alone, as before; delete them, or their workspace, as the test always had
 // to.

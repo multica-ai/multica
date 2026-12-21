@@ -310,13 +310,13 @@ func (f *Fixture) deleteOnCleanup(t TB, table, id string) {
 		// A user's rows no longer go with it (migrations 936-946).
 		sql = DeleteUserByID
 	case "chat_session":
-		// Nor do a session's messages (migrations 951-956).
+		// Nor do a session's messages (migrations 966-971).
 		sql = DeleteChatSessionByID
 	case "agent":
 		// An agent's sessions still go with it, but their messages do not.
 		sql = DeleteAgentByID
 	case "skill":
-		// Nor a skill's files (migrations 964-965).
+		// Nor a skill's files (migrations 979-980).
 		sql = DeleteSkillByID
 	}
 	t.Cleanup(func() {

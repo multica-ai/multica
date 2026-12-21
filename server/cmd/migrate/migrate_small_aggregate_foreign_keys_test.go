@@ -9,25 +9,25 @@ import (
 // The migrations that retire the legacy keys to chat_session, chat_message,
 // comment, project, skill and member (MUL-11576), in the order they run.
 var smallAggregateForeignKeyVersions = []string{
-	"951_drop_agent_task_queue_chat_session_foreign_key",
-	"952_drop_attachment_chat_session_foreign_key",
-	"953_drop_chat_message_chat_session_foreign_key",
-	"954_drop_lark_chat_session_binding_chat_session_foreign_key",
-	"955_drop_lark_outbound_card_message_chat_session_foreign_key",
-	"956_drop_attachment_chat_message_foreign_key",
-	"957_drop_agent_task_queue_trigger_comment_foreign_key",
-	"958_drop_attachment_comment_foreign_key",
-	"959_drop_comment_parent_foreign_key",
-	"960_drop_comment_reaction_comment_foreign_key",
-	"961_drop_autopilot_project_foreign_key",
-	"962_drop_issue_project_foreign_key",
-	"963_drop_project_resource_project_foreign_key",
-	"964_drop_agent_skill_skill_foreign_key",
-	"965_drop_skill_file_skill_foreign_key",
-	"966_drop_lark_user_binding_member_foreign_key",
+	"966_drop_agent_task_queue_chat_session_foreign_key",
+	"967_drop_attachment_chat_session_foreign_key",
+	"968_drop_chat_message_chat_session_foreign_key",
+	"969_drop_lark_chat_session_binding_chat_session_foreign_key",
+	"970_drop_lark_outbound_card_message_chat_session_foreign_key",
+	"971_drop_attachment_chat_message_foreign_key",
+	"972_drop_agent_task_queue_trigger_comment_foreign_key",
+	"973_drop_attachment_comment_foreign_key",
+	"974_drop_comment_parent_foreign_key",
+	"975_drop_comment_reaction_comment_foreign_key",
+	"976_drop_autopilot_project_foreign_key",
+	"977_drop_issue_project_foreign_key",
+	"978_drop_project_resource_project_foreign_key",
+	"979_drop_agent_skill_skill_foreign_key",
+	"980_drop_skill_file_skill_foreign_key",
+	"981_drop_lark_user_binding_member_foreign_key",
 }
 
-// TestSmallAggregateForeignKeysMigration runs 951-966 against the original
+// TestSmallAggregateForeignKeysMigration runs 966-981 against the original
 // shape of the sixteen keys they retire, next to keys on the same tables that
 // belong to a later batch and must stay.
 func TestSmallAggregateForeignKeysMigration(t *testing.T) {

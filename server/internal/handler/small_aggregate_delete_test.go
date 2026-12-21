@@ -20,7 +20,7 @@ import (
 )
 
 // The 16 relationships whose delete paths clean up in code (MUL-11572).
-// Migrations 951-966 dropped their foreign keys (MUL-11576), so no cascade can
+// Migrations 966-981 dropped their foreign keys (MUL-11576), so no cascade can
 // do the work the tests below check.
 var (
 	chatMessageSessionRef = testutil.Reference{Table: "chat_message", Column: "chat_session_id", Parent: "chat_session"}

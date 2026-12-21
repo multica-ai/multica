@@ -348,7 +348,7 @@ func TestClaimTaskByRuntime_CoalescedDeliveryMatrix(t *testing.T) {
 // deleteTriggerCommentSQL removes a comment and clears the trigger_comment_id
 // of the tasks it triggered, as every comment delete path does
 // (DetachTasksFromComments). No foreign key does the clearing any more
-// (migration 957).
+// (migration 972).
 const deleteTriggerCommentSQL = `
 WITH detached AS (
     UPDATE agent_task_queue SET trigger_comment_id = NULL WHERE trigger_comment_id = $1

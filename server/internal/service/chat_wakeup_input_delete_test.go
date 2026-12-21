@@ -11,7 +11,7 @@ import (
 )
 
 // A silent wakeup turn's hidden input row is deleted with whatever names it,
-// without the attachment foreign key's cascade (MUL-11572; migration 956
+// without the attachment foreign key's cascade (MUL-11572; migration 971
 // dropped the key).
 func TestSilentChatWakeupInput_DeletesItsAttachmentsWithoutForeignKey(t *testing.T) {
 	ctx := context.Background()

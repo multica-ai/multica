@@ -7,7 +7,7 @@ import "strings"
 // messages, through a cascading foreign key, and clears
 // agent_task_queue.chat_session_id where that key used to set it to NULL.
 //
-// Migrations 951-956 dropped those keys (MUL-11576). Production deletes a chat
+// Migrations 966-971 dropped those keys (MUL-11576). Production deletes a chat
 // session through service.DeleteChatSessionRows, which clears these rows
 // itself, but tests delete the row directly, and chat_message has no
 // workspace_id: a message whose session is gone is out of reach of every later
@@ -28,7 +28,7 @@ var DeleteChatSessionByID = DeleteChatSessionsWhere("id = $1")
 // DeleteAgentsWhere returns one statement that deletes the agents matching
 // where together with their chat sessions and what pointed at those sessions
 // (chatSessionDependents). The agent's own legacy keys still cascade to the
-// sessions, but no longer on to their messages (migrations 951-956), and
+// sessions, but no longer on to their messages (migrations 966-971), and
 // chat_message has no workspace_id, so a message whose session went with its
 // agent is out of reach of every later cleanup. Rows the agent's remaining
 // keys cover (tasks, skills, tokens) still go with it, as before.
@@ -47,7 +47,7 @@ func DeleteAgentsWhere(where string) string {
 var DeleteAgentByID = DeleteAgentsWhere("id = $1")
 
 // chatSessionDependents are the CTE arms that clear what pointed at the
-// sessions in doomed_chat_sessions, the work of the keys migrations 951-956
+// sessions in doomed_chat_sessions, the work of the keys migrations 966-971
 // dropped. The last arm has no trailing comma.
 const chatSessionDependents = `
 doomed_chat_messages AS MATERIALIZED (
@@ -74,7 +74,7 @@ detached_chat_tasks AS (
 
 // DeleteSkillsWhere returns one statement that deletes the skills matching
 // where together with their files and agent assignments, which their foreign
-// keys used to cascade to until migrations 964-965 (MUL-11576). skill_file has
+// keys used to cascade to until migrations 979-980 (MUL-11576). skill_file has
 // no workspace_id, so a file whose skill is gone is out of reach of every later
 // cleanup.
 //

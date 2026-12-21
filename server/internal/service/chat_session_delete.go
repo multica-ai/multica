@@ -166,7 +166,7 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	out.CancelledAppRequests = cancelledAppRequests
 
 	// No foreign key cleans up after the session (MUL-11572, dropped in
-	// migrations 951-956). Lock the messages, delete the files, then the
+	// migrations 966-971). Lock the messages, delete the files, then the
 	// messages: the lock waits for a writer binding a file to a message, so the
 	// file delete sees what that writer committed.
 	messageIDs, err := qtx.LockChatMessagesBySession(ctx, session.ID)

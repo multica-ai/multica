@@ -14,7 +14,7 @@ import "strings"
 // members, agents, issues and the rest behind for the next test to trip over.
 // Rows below those (comments under an issue, tasks under an agent) still go
 // with their parent's remaining keys, as before, except the ones without a
-// workspace_id whose keys migrations 951-966 dropped (MUL-11576): chat
+// workspace_id whose keys migrations 966-981 dropped (MUL-11576): chat
 // messages and legacy Lark rows under a session, and files under a skill.
 //
 // where is appended to `SELECT id FROM workspace WHERE `, with its parameters

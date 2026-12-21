@@ -321,7 +321,7 @@ DELETE FROM task_token WHERE agent_id = $1;
 -- Two self-references need no step here, because their foreign keys are gone
 -- and teardown deletes the replies along with everything else of the
 -- workspace: webhook_delivery.replayed_from_delivery_id (migration 906,
--- DeleteWorkspaceLeafData) and comment.parent_id (migration 959,
+-- DeleteWorkspaceLeafData) and comment.parent_id (migration 974,
 -- DeleteWorkspaceComments).
 UPDATE issue
 SET parent_issue_id = NULL

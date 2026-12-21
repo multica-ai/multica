@@ -573,7 +573,7 @@ compatible: no code path relies on these keys.
 
 ## Drop the legacy foreign keys to chat sessions, comments and other small aggregates
 
-Migrations 951–966 drop the 16 legacy foreign keys that point at
+Migrations 966–981 drop the 16 legacy foreign keys that point at
 `chat_session`, `chat_message`, `comment`, `project`, `skill` and `member`
 (MUL-11576), one key each. Every path that deletes one of these parents
 already clears its children in code, and every child write locks its parent
@@ -676,7 +676,7 @@ ALTER TABLE lark_user_binding DROP CONSTRAINT IF EXISTS lark_user_binding_member
 COMMIT;
 ```
 
-This query then returns no rows, and migrations 951–966 become no-ops:
+This query then returns no rows, and migrations 966–981 become no-ops:
 
 ```sql
 SELECT conrelid::regclass AS table_name, conname
