@@ -109,6 +109,13 @@ test("scheduled and manual runs select every scope without a path-filter result"
   }
 });
 
+test("merge_group selects every product scope while keeping full stress runs daily-only", () => {
+  const { full, quality_only, ...scopes } = decideScopes("merge_group", {});
+  assert.ok(Object.values(scopes).every((value) => value === "true"));
+  assert.equal(full, "false", "daily macOS stress suite and Turbo cache bypass stay on schedule/workflow_dispatch");
+  assert.equal(quality_only, "false", "the frontend build owns quality checks");
+});
+
 test("missing, malformed and unsupported filter results fail closed", () => {
   for (const value of [undefined, "", "unknown", true]) {
     assert.throws(() => decideScopes("push", { ...filterFiles([]), backend: value }), /backend/);
@@ -159,7 +166,7 @@ for (const gate of ["frontend", "backend"]) {
       const outputs = decideScopes("pull_request", filtered);
       checkGate(productionNeeds(gate, outputs), mapping);
     }
-    for (const event of ["schedule", "workflow_dispatch"]) {
+    for (const event of ["merge_group", "schedule", "workflow_dispatch"]) {
       checkGate(productionNeeds(gate, decideScopes(event, {})), mapping);
     }
   });
@@ -224,6 +231,22 @@ test("path-filtered workflows never cancel or supersede a main run", () => {
     const block = field(source, /^concurrency:\n((?:  .+\n)+)/m);
     assert.match(block, /^  group: .*\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$/m, name);
     assert.match(block, /^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m, name);
+  }
+});
+
+test("merge-queue workflows listen for merge_group and keep migration sweeps off merge_group", () => {
+  for (const name of ["ci.yml", "mobile-verify.yml", "migration-numbers.yml"]) {
+    const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.match(source, /^  merge_group:$/m, `${name} must listen for merge_group`);
+  }
+  const migration = readFileSync(new URL("../.github/workflows/migration-numbers.yml", import.meta.url), "utf8");
+  assert.match(migration, /if: \$\{\{ github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \}\}/);
+  assert.match(migration, /cancel-in-progress: \$\{\{ github\.event_name != 'merge_group' \}\}/);
+});
+
+test("full runs force Turbo execution instead of replaying cached frontend tasks", () => {
+  for (const job of ["frontend-build", "frontend-test", "frontend-views-test"]) {
+    assert.match(jobs[job], /^      TURBO_FORCE: \$\{\{ needs\.changes\.outputs\.full \}\}$/m, job);
   }
 });
 

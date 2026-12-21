@@ -9,15 +9,16 @@ export const filters = JSON.parse(
 
 export function decideScopes(event, filtered) {
   const full = event === "schedule" || event === "workflow_dispatch";
-  if (!full && event !== "push" && event !== "pull_request") {
+  const allScopes = full || event === "merge_group";
+  if (!allScopes && event !== "push" && event !== "pull_request") {
     throw new Error(`Unsupported CI event: ${event}`);
   }
   const outputs = { full: String(full) };
   for (const scope of Object.keys(filters)) {
-    if (!full && filtered[scope] !== "true" && filtered[scope] !== "false") {
+    if (!allScopes && filtered[scope] !== "true" && filtered[scope] !== "false") {
       throw new Error(`Missing or invalid path-filter result: ${scope}`);
     }
-    outputs[scope] = full ? "true" : filtered[scope];
+    outputs[scope] = allScopes ? "true" : filtered[scope];
   }
   // Product builds already install dependencies and run the shared checks.
   // Only allocate a separate runner when quality is the sole frontend work.

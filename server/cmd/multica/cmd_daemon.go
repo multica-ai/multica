@@ -1032,8 +1032,9 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	return args
 }
 
-func runDaemonForeground(cmd *cobra.Command) error {
-	util.EnsureHiddenConsole()
+func runDaemonForeground(cmd *cobra.Command) (retErr error) {
+	consoleUnshared := util.EnsureHiddenConsole()
+	toTerminal, toFile := daemonForegroundLogSinks(logger_pkg.StderrIsTerminal(), consoleUnshared)
 
 	profile := resolveProfile(cmd)
 
@@ -1043,7 +1044,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// entry, never touches one without our marker, and never runs under an
 	// external supervisor (see syncDaemonAutostartDefault). The hint is
 	// announced only to a watching human (stderr is a terminal).
-	syncDaemonAutostart(profile, logger_pkg.StderrIsTerminal())
+	syncDaemonAutostart(profile, toTerminal)
 
 	// Load the profile config once — several daemon knobs fall back to
 	// values persisted here when both the CLI flag and the env var are
@@ -1052,33 +1053,43 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// persisted overrides", not "cannot start".
 	fileCfg, _ := cli.LoadCLIConfigForProfile(profile)
 	logLevel := resolveDaemonLogLevel(fileCfg.LogLevel)
-	// Pick the log sink. A user who runs `daemon start --foreground` in a shell
-	// keeps live, colored logging on their terminal (a documented debugging
-	// path — see docs troubleshooting). A detached/background child, whose
-	// stderr the launcher redirected to a file, instead routes structured logs
-	// into the size-bounded, rotating daemon.log so the file can't grow without
-	// limit. We distinguish the two by whether stderr is a terminal.
-	var (
-		logger     *slog.Logger
-		logRotator *lumberjack.Logger
-	)
-	if logger_pkg.StderrIsTerminal() {
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, false)
+	// Pick the log sinks (see daemonForegroundLogSinks). A user who runs
+	// `daemon start --foreground` in a shell keeps live, colored logging on
+	// their terminal (a documented debugging path — see docs troubleshooting).
+	// Anything that may be unwatched also routes structured logs into the
+	// size-bounded, rotating daemon.log so the file can't grow without limit —
+	// but only once this process owns the profile (see foregroundDaemonLog).
+	var terminal io.Writer
+	if toTerminal {
+		terminal = os.Stderr
 	} else {
 		// An older self-update launcher may have handed this process daemon.log
 		// itself as stdout/stderr. On Windows that inherited handle lacks
 		// FILE_SHARE_DELETE and would block the rotator's rename, so re-point
 		// our standard handles at the bounded crash sink first, leaving
 		// daemon.log solely owned by the rotator. No-op on Unix, where an open
-		// fd never blocks rename.
+		// fd never blocks rename. A console stays put: a Windows Terminal tab
+		// keeps showing the output and the exit error main prints.
 		repointStdioToErrLog(daemonStderrLogPathForProfile(profile))
-		logRotator = newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg)
-		defer logRotator.Close()
-		// Route both this process's structured logger and the package-global
-		// slog default through the rotator, so every log line — including
-		// LoadConfig's slog.Warn below — is captured and rotated.
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", logRotator, logLevel, true)
 	}
+	// The global slog default is routed the same way, so every log line —
+	// including LoadConfig's slog.Warn below — is captured.
+	logs := newForegroundDaemonLog("daemon", logLevel, terminal, toFile,
+		daemonStderrLogPathForProfile(profile),
+		func() *lumberjack.Logger { return newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg) })
+	logger := logs.Logger()
+	// main prints the returned error to stderr, which an unwatched start never
+	// shows (a hidden console) or keeps apart from daemon.log (daemon.err.log).
+	// finish records it with a timestamp too — in daemon.log when this
+	// process owns it, else in daemon.err.log — and closes daemon.log before
+	// the profile lock is released, so no successor shares the file.
+	var lock *os.File
+	defer func() {
+		logs.finish(retErr)
+		if lock != nil {
+			_ = lock.Close()
+		}
+	}()
 
 	serverURL := resolveDaemonServerURL(cmd, profile)
 	// Each persistable daemon knob follows the same three-tier precedence:
@@ -1220,11 +1231,10 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
 	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
 	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
-	lock, err := acquireDaemonProfileLock(profile, handoff)
+	lock, err = acquireDaemonProfileLock(profile, handoff)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
 	_ = os.Unsetenv("MULTICA_DAEMON_HANDOFF")
 	// An older daemon has no profile lock. A direct --foreground start must
 	// still refuse to launch a second daemon for that same profile.
@@ -1235,6 +1245,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	if daemonAlive(existing) && daemonIdentityMismatch(existing, profile, port) == nil {
 		return fmt.Errorf("daemon %s is already running or starting", describeProfile(profile))
 	}
+	// This process owns the profile now; daemon.log is ours to write.
+	logs.takeOwnership()
+	logger = logs.Logger()
 	// Consume the one-shot receipt while holding the same lock as the
 	// predecessor. An ordinary interactive start never inherits a receipt.
 	var previous *daemon.RestartHandoff
@@ -1290,10 +1303,8 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// this process's remaining handoff logs to the crash sink (stderr),
 		// including the package-global slog default (which would otherwise
 		// reopen daemon.log on its next write).
-		if logRotator != nil {
-			logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, true)
-			_ = logRotator.Close()
-		}
+		logs.release()
+		logger = logs.Logger()
 
 		// Under OUR OWN systemd unit or LaunchAgent, spawning a successor and
 		// exiting 0 can lose it. systemd sees a clean stop of Type=simple and

@@ -1627,6 +1627,7 @@
       "property": "等 {{property}} 變為 {{value}}",
       "children_all": "等子任務完成",
       "children_stage": "等第 {{stage}} 階段完成",
+      "blockers_done": "等阻塞任務完成",
       "pr_checks": "等 CI 結束",
       "pr_merged": "等 PR 合併",
       "pr_conflicts": "監視合併衝突",

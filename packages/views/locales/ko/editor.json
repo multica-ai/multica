@@ -147,7 +147,10 @@
     "group_cancelled": "취소됨",
     "tab_all": "전체",
     "tab_people": "협업자",
-    "tab_objects": "이슈·문서"
+    "tab_objects": "이슈·문서",
+    "doc_badge": "문서",
+    "project_badge": "프로젝트",
+    "search_objects_hint": "입력하여 태스크, 프로젝트, 문서 검색"
   },
   "code_block": {
     "html_preview": "HTML 미리보기",

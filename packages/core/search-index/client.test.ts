@@ -80,6 +80,12 @@ describe("LocalSearchIndexClient", () => {
     expect(request).toMatchObject({ type: "search", kind: "issues", params: { q: "needle", limit: 5, include_closed: true } });
     worker.deliver({ type: "search-result", id: (request as { id: number }).id, result: { issues: [] } });
     expect(await pending).toEqual({ issues: [] });
+
+    const litePending = client.searchIssuesLite({ q: "needle", limit: 5, include_closed: true });
+    const liteReq = worker.posted.at(-1);
+    expect(liteReq).toMatchObject({ type: "search", kind: "issues-lite", params: { q: "needle", limit: 5, include_closed: true } });
+    worker.deliver({ type: "search-result", id: (liteReq as { id: number }).id, result: { issues: [] } });
+    expect(await litePending).toEqual({ issues: [] });
   });
 
   it("gives up on a slow search so the caller can ask the server", async () => {
