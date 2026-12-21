@@ -1091,6 +1091,35 @@ The `usage` command returns the aggregated token usage for an issue, summed acro
 
 The `runs` command shows all past and current executions for an issue, including running tasks. Table output uses short task UUID prefixes by default; pass `--full-id` to print canonical task UUIDs. The `run-messages` command accepts full task UUIDs directly; copied short task prefixes must be scoped with `--issue <issue-id>` so the CLI only checks that issue's runs. It shows the detailed message log (tool calls, thinking, text, errors) for a single run. Use `--since` for efficient polling of in-progress runs.
 
+### Issue wakeups
+
+To have an agent check status changes on an issue, use a repeating event rule.
+Set `AGENT_ID` to the agent's UUID and replace `OPS-56` with your issue key.
+The rule can fire up to five times within 24 hours.
+
+```bash
+multica issue wakeup events
+multica issue wakeup create OPS-56 --agent-id "$AGENT_ID" \
+  --event issue.status_changed --mode continuous --max-fires 5 --expires-in 24h \
+  --instruction "Check for new blockers and report any that need attention"
+multica issue wakeup list OPS-56
+```
+
+Use the rule ID from `list` to see each run and its notes with
+`multica issue wakeup runs OPS-56 <wakeup-id>`.
+
+When the run brief offers a silent check and there is nothing to report,
+the agent can use `multica issue wakeup checkin OPS-56 <wakeup-id> --note "No new blockers"`.
+The note (1–500 characters) appears on the timeline and in the rule's history.
+Only an active run started by a scheduled check (`every` or `cron`) or a
+continuous `--event` rule can do this. A one-time rule, a platform condition
+(`--until-*`), a system rule or a timeout wake requires a comment. The agent
+also needs to comment if another wakeup joins, a comment is added to the
+running turn, or `update` replaces the rule before check-in.
+
+See [Issue wakeups](https://multica.ai/docs/issue-wakeups) for filters, conditions
+and scheduling options.
+
 ## Inbox reminders
 
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.

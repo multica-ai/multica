@@ -92,15 +92,19 @@ Si la session locale n'existe plus, si le contexte ne peut pas être poursuivi, 
 
 Pendant l'exécution de l'agent, l'interface affiche la phase en cours et l'activité des outils. Dépliez **Afficher les détails** pour inspecter l'exécution en entier.
 
+Sur le Web et dans Desktop, la discussion et la [transcription de l'exécution](/tasks) réservent un emplacement pendant que l'agent écrit un bloc `html` ou `mermaid`. L'aperçu s'y affiche dès que le bloc se ferme, même si la réponse continue. Si la réponse s'arrête en plein bloc, vous pouvez copier le code source incomplet.
+
 Pour l'interrompre, cliquez sur le bouton Arrêter à côté de la zone de saisie (affiché quand la zone est vide). Le contenu déjà renvoyé dans la conversation est conservé.
 
 Si l'agent n'avait encore rien produit, le message que vous venez d'envoyer est retiré de la conversation et revient dans la zone de saisie, pièces jointes comprises : vous pouvez le corriger et le renvoyer. L'arrêt met parfois un moment à aboutir ; recharger la page ou fermer la fenêtre entre-temps ne fait pas perdre le message, qui revient dans la zone de saisie à la prochaine ouverture de la conversation. Si la zone contient déjà un autre brouillon, le message attend que vous la vidiez.
 
 ## Envoyer des messages pendant une réponse
 
-Vous pouvez écrire pendant que l’agent répond. Lorsque l’exécution en cours prend en charge le guidage, vous pouvez choisir entre **Guider** (ajoute le message — pièces jointes comprises — à la réponse en cours au prochain point sûr sans l’arrêter) et **File** (met le message en attente pour un nouveau tour après la fin de la réponse). Mettez votre daemon à jour pour activer cette fonction.
+Vous pouvez écrire pendant que l’agent répond. Lorsque l’exécution en cours prend en charge le guidage, vous pouvez choisir entre **Guider** (ajoute le message — pièces jointes comprises — à la réponse en cours au prochain point sûr sans l’arrêter) et **File** (met le message en attente pour un nouveau tour après la fin de la réponse). Le guidage nécessite un daemon et un [outil de codage IA](/providers) compatibles.
 
-Définissez votre comportement par défaut dans **Paramètres → Préférences → Commentaires et chat → Lors d’une réponse à un agent en cours d’exécution** (enregistré par appareil et partagé avec les commentaires de tâches sur cet appareil, par défaut **Ajouter à l’exécution en cours** ; à configurer séparément dans les réglages mobiles). Sur le web et sur ordinateur, un sélecteur compact **Guider | File** apparaît en bas à gauche du champ de saisie pendant l’exécution ; le choix ne vaut que pour le message en cours et revient ensuite à votre préférence par défaut. Appuyez sur **Option / Alt + votre raccourci d’envoi** pour envoyer un message dans l’autre mode sans changer le sélecteur. Sur mobile, le mode par défaut de l’appareil est affecté au bouton d’envoi principal et l’autre mode reste accessible juste à côté.
+Sur le Web et dans Desktop, **Paramètres → Préférences → Commentaires et discussion → En répondant à un agent en cours d'exécution** règle le mode par défaut des discussions et des commentaires de tâches sur cet appareil. Le choix initial est **Ajouter à l'exécution en cours**. En bas à gauche du champ, choisissez **Guider** ou **File** pour ce seul message. Maintenez `Option` / `Alt` en utilisant le raccourci d'envoi pour envoyer dans l'autre mode une fois.
+
+Sur mobile, ouvrez **More**, touchez votre profil et réglez **Preferences → When replying to a running agent** sur chaque téléphone. Quand les deux modes sont disponibles, le bouton principal utilise le mode par défaut du téléphone, le bouton voisin utilise l'autre.
 
 Les messages contenant un lien de skill, envoyés avant le début de la réponse ou destinés à un runtime incompatible sont verrouillés sur **File**. Un message non transmis avant la fin de la réponse rejoint automatiquement la file ; inutile de le renvoyer. Si vous arrêtez pendant la transmission, Chat attend son résultat avant de mettre les messages non transmis en file. En cas de nouvelle tentative automatique, les instructions supplémentaires restent associées à la demande initiale pour être traitées ensemble. Lors de la reprise de la même session, les instructions déjà transmises ne sont pas renvoyées.
 
