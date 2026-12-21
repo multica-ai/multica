@@ -279,4 +279,42 @@ describe("ExportSquadModal", () => {
       });
     });
   });
+
+  it("disables and excludes bundled skills marked unsafe_content and surfaces flagged file paths", async () => {
+    const user = userEvent.setup();
+    mocks.preview = {
+      ...PREVIEW,
+      members: PREVIEW.members.map((m) =>
+        m.member_id === "a-dev"
+          ? { ...m, skill_ids: ["sk-2", "sk-unsafe-file"] }
+          : m,
+      ),
+      skills: [
+        PREVIEW.skills[1]!,
+        {
+          id: "sk-unsafe-file",
+          name: "secret-script-skill",
+          description: "Script has hardcoded token",
+          origin_type: "manual",
+          source_url: "",
+          unsafe_content: true,
+          unsafe_files: ["scripts/leak.py"],
+          agent_ids: ["a-dev"],
+        },
+      ],
+    };
+
+    renderModal();
+
+    expect(screen.getByText("Sensitive file")).toBeInTheDocument();
+    expect(screen.getByText(/scripts\/leak\.py/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Download .squad" }));
+    await waitFor(() => {
+      expect(mocks.exportSquad).toHaveBeenCalledWith("sq-1", {
+        include_member_keys: ["agent:a-lead", "agent:a-dev", "member:u-1"],
+        include_skill_ids: ["sk-2"],
+      });
+    });
+  });
 });

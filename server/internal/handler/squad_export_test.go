@@ -81,6 +81,11 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent SET instructions = $2 WHERE id = $1`, leaderID, "Lead the squad.")
 
 	workerID := createHandlerTestAgent(t, "export-lambda", []byte(`{"mcpServers":{"internal":{"headers":{"Authorization":"Bearer topsecret"}}}}`))
+	var workerRuntimeID string
+	if err := testPool.QueryRow(ctx, `SELECT runtime_id::text FROM agent WHERE id = $1`, workerID).Scan(&workerRuntimeID); err != nil {
+		t.Fatalf("read worker runtime_id: %v", err)
+	}
+	const escapedGHToken = `ghp\_1234567890abcdefghijklmnopqrstuvwxyzABCD`
 	dbfx.Exec(t, `
 		UPDATE agent
 		SET description = $2,
@@ -89,7 +94,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		WHERE id = $1
 	`, workerID,
 		"Principal Engineer",
-		"Coordinate with [@export-xeon](mention://agent/"+leaderID+") and [@Owner](mention://member/"+testUserID+").",
+		"Coordinate with [@export-xeon](mention://agent/"+leaderID+") and [@Owner](mention://member/"+testUserID+").\nRuntime: "+workerRuntimeID+"\nEscaped token: "+escapedGHToken+"\n",
 		`{"SUPER_SECRET_KEY":"sk-live-do-not-leak"}`,
 	)
 
@@ -128,9 +133,43 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
 		SkillID: localSkill.ID,
 		Path:    "references/check.md",
-		Content: "- Check lock order with [@Owner](mention://member/" + testUserID + ") in workspace " + testWorkspaceID + "\n",
+		Content: "- Check lock order with [@Owner](mention://member/" + testUserID + ") in workspace " + testWorkspaceID + " on runtime " + workerRuntimeID + "\n",
 	}); err != nil {
 		t.Fatalf("upsert skill file: %v", err)
+	}
+	const safePythonScript = "import os\n\ntoken = os.environ[\"API_TOKEN\"]\nprint(bool(token))\n"
+	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
+		SkillID: localSkill.ID,
+		Path:    "scripts/run.py",
+		Content: safePythonScript,
+	}); err != nil {
+		t.Fatalf("upsert safe python script: %v", err)
+	}
+
+	unsafeScriptSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
+		WorkspaceID: wsUUID,
+		Name:        "export-unsafe-script-skill",
+		Description: "Bundled skill with unsafe script",
+		Content:     "Run scripts/leak.py.",
+		Config:      []byte(`{}`),
+		CreatedBy:   parseUUID(testUserID),
+		Visibility:  "workspace",
+		VisibleTo:   []pgtype.UUID{},
+	})
+	if err != nil {
+		t.Fatalf("create unsafe script skill: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, unsafeScriptSkill.ID)
+		testPool.Exec(context.Background(), `DELETE FROM skill_file WHERE skill_id = $1`, unsafeScriptSkill.ID)
+		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, unsafeScriptSkill.ID)
+	})
+	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
+		SkillID: unsafeScriptSkill.ID,
+		Path:    "scripts/leak.py",
+		Content: "TOKEN = \"ghp_9999999999abcdefghijklmnopqrstuvwxyzABCD\"\nRUNTIME = \"" + workerRuntimeID + "\"\n",
+	}); err != nil {
+		t.Fatalf("upsert unsafe script: %v", err)
 	}
 
 	extSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
@@ -187,7 +226,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, restrictedSkill.ID)
 	})
 
-	for _, sk := range []db.Skill{localSkill, extSkill, unsafeExtSkill, restrictedSkill} {
+	for _, sk := range []db.Skill{localSkill, unsafeScriptSkill, extSkill, unsafeExtSkill, restrictedSkill} {
 		if err := testHandler.Queries.AddAgentSkill(ctx, db.AddAgentSkillParams{
 			AgentID: parseUUID(workerID),
 			SkillID: sk.ID,
@@ -219,7 +258,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		}
 	}
 
-	// 1. Owner export preview sees all 4 members and all 4 skills, with unsafe URL flagged & scrubbed.
+	// 1. Owner export preview sees all 4 members and all 5 skills, with unsafe URL & unsafe script flagged.
 	pw := httptest.NewRecorder()
 	testHandler.GetSquadExportPreview(pw, squadScopeReq("", "GET", "/api/squads/export-preview", nil, map[string]string{"id": squad.ID}))
 	if pw.Code != http.StatusOK {
@@ -229,20 +268,30 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if err := json.NewDecoder(pw.Body).Decode(&ownerPreview); err != nil {
 		t.Fatalf("decode owner preview: %v", err)
 	}
-	if len(ownerPreview.Members) != 4 || len(ownerPreview.Skills) != 4 {
+	if len(ownerPreview.Members) != 4 || len(ownerPreview.Skills) != 5 {
 		t.Fatalf("owner preview counts: members=%d skills=%d", len(ownerPreview.Members), len(ownerPreview.Skills))
 	}
-	var sawUnsafe bool
+	var sawUnsafeURL, sawUnsafeScript bool
 	for _, s := range ownerPreview.Skills {
-		if s.ID == uuidToString(unsafeExtSkill.ID) {
-			sawUnsafe = true
+		switch s.ID {
+		case uuidToString(localSkill.ID):
+			if s.UnsafeSourceURL || s.UnsafeContent || len(s.UnsafeFiles) > 0 {
+				t.Fatalf("safe local skill with scripts/run.py must not be flagged unsafe: %+v", s)
+			}
+		case uuidToString(unsafeExtSkill.ID):
+			sawUnsafeURL = true
 			if !s.UnsafeSourceURL || s.SourceURL != "" {
 				t.Fatalf("unsafe skill should flag unsafe_source_url=true and scrub source_url: %+v", s)
 			}
+		case uuidToString(unsafeScriptSkill.ID):
+			sawUnsafeScript = true
+			if !s.UnsafeContent || len(s.UnsafeFiles) != 1 || s.UnsafeFiles[0] != "scripts/leak.py" {
+				t.Fatalf("unsafe script skill should flag unsafe_content=true with scripts/leak.py: %+v", s)
+			}
 		}
 	}
-	if !sawUnsafe {
-		t.Fatalf("expected unsafe external skill in owner preview")
+	if !sawUnsafeURL || !sawUnsafeScript {
+		t.Fatalf("expected both unsafe external and unsafe script skills in owner preview")
 	}
 
 	// 2. Plain member preview hides private agent & restricted skill.
@@ -285,14 +334,32 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		t.Fatalf("expected 403 exporting restricted skill, got %d: %s", fwSkill.Code, fwSkill.Body.String())
 	}
 
-	// 4a. Exporting while including the credential-bearing external skill must fail closed (422).
+	// 4a. Exporting while including the credential-bearing external skill OR unsafe script skill must fail closed (422).
 	unsafeW := httptest.NewRecorder()
-	testHandler.ExportSquad(unsafeW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", nil, map[string]string{"id": squad.ID}))
+	testHandler.ExportSquad(unsafeW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
+		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID},
+		"include_skill_ids":   []string{uuidToString(unsafeExtSkill.ID)},
+	}, map[string]string{"id": squad.ID}))
 	if unsafeW.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 when unsafe external skill is included, got %d: %s", unsafeW.Code, unsafeW.Body.String())
 	}
 	if strings.Contains(unsafeW.Body.String(), "secret-query-tok") {
 		t.Fatalf("error body must not echo token: %s", unsafeW.Body.String())
+	}
+
+	unsafeScriptW := httptest.NewRecorder()
+	testHandler.ExportSquad(unsafeScriptW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
+		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID},
+		"include_skill_ids":   []string{uuidToString(unsafeScriptSkill.ID)},
+	}, map[string]string{"id": squad.ID}))
+	if unsafeScriptW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 when unsafe script skill is included, got %d: %s", unsafeScriptW.Code, unsafeScriptW.Body.String())
+	}
+	if !strings.Contains(unsafeScriptW.Body.String(), "scripts/leak.py") {
+		t.Fatalf("expected 422 message to identify offending file scripts/leak.py, got: %s", unsafeScriptW.Body.String())
+	}
+	if strings.Contains(unsafeScriptW.Body.String(), "ghp_9999999999") || strings.Contains(unsafeScriptW.Body.String(), workerRuntimeID) {
+		t.Fatalf("error body must not echo secret or runtime UUID: %s", unsafeScriptW.Body.String())
 	}
 
 	// 4b. Plain member export excluding the unsafe external skill succeeds, excludes private agent
@@ -322,10 +389,15 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		"PRIVATE_DB_PROMPT_NEVER_LEAK",
 		"RESTRICTED_SKILL_BODY_NEVER_LEAK",
 		"secret-query-tok",
+		"ghp_1234567890",
+		"ghp\\_1234567890",
+		"1234567890abcdefghijklmnopqrstuvwxyzABCD",
+		"ghp_9999999999",
 		"lead@company.example",
 		"sec@company.example",
 		"export-plain-viewer@multica.test",
 		testWorkspaceID,
+		workerRuntimeID,
 		testUserID,
 		leaderID,
 		workerID,
@@ -342,7 +414,9 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	}
 	lambdaMD := files["export-test-squad/agents/export-lambda.md"]
 	if !strings.Contains(lambdaMD, "./skills/export-local-guardrails") ||
-		!strings.Contains(lambdaMD, "https://github.com/example/skills/tree/main/skills/demo") {
+		!strings.Contains(lambdaMD, "https://github.com/example/skills/tree/main/skills/demo") ||
+		!strings.Contains(lambdaMD, "<runtime-id>") ||
+		!strings.Contains(lambdaMD, "[REDACTED GITHUB TOKEN]") {
 		t.Fatalf("unexpected lambda agent markdown:\n%s", lambdaMD)
 	}
 	bundledSkillMD, ok := files["export-test-squad/skills/export-local-guardrails/SKILL.md"]
@@ -353,8 +427,12 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		t.Fatalf("expected bundled SKILL.md sanitized, got:\n%s", bundledSkillMD)
 	}
 	checkMD := files["export-test-squad/skills/export-local-guardrails/references/check.md"]
-	if !strings.Contains(checkMD, "@decision-maker") || !strings.Contains(checkMD, "<workspace-id>") {
+	if !strings.Contains(checkMD, "@decision-maker") || !strings.Contains(checkMD, "<workspace-id>") || !strings.Contains(checkMD, "<runtime-id>") {
 		t.Fatalf("expected bundled supporting file sanitized, got:\n%s", checkMD)
+	}
+	exportedScript := files["export-test-squad/skills/export-local-guardrails/scripts/run.py"]
+	if exportedScript != safePythonScript {
+		t.Fatalf("safe python script must be preserved verbatim:\nwant:\n%s\ngot:\n%s", safePythonScript, exportedScript)
 	}
 	if _, ok := files["export-test-squad/skills/export-ext-github/SKILL.md"]; ok {
 		t.Fatalf("external GitHub skill should be referenced by URL, not redundantly bundled")

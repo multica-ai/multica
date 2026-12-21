@@ -110,7 +110,7 @@ export function ExportSquadModal({
         prev ??
         new Set(
           preview.skills
-            .filter((s) => !s.unsafe_source_url)
+            .filter((s) => !s.unsafe_source_url && !s.unsafe_content)
             .map((s) => s.id),
         ),
     );
@@ -149,13 +149,26 @@ export function ExportSquadModal({
   const selectedVisibleSkillIds = useMemo(
     () =>
       visibleSkills
-        .filter((s) => !s.unsafe_source_url && activeSkillIds.has(s.id))
+        .filter((s) => !s.unsafe_source_url && !s.unsafe_content && activeSkillIds.has(s.id))
         .map((s) => s.id),
     [visibleSkills, activeSkillIds],
   );
 
-  const hasUnsafeVisibleSkills = useMemo(
+  const hasUnsafeUrlSkills = useMemo(
     () => visibleSkills.some((s) => s.unsafe_source_url),
+    [visibleSkills],
+  );
+
+  const unsafeContentFiles = useMemo(
+    () =>
+      visibleSkills
+        .filter((s) => s.unsafe_content)
+        .flatMap((s) => s.unsafe_files ?? []),
+    [visibleSkills],
+  );
+
+  const hasUnsafeContentSkills = useMemo(
+    () => visibleSkills.some((s) => s.unsafe_content),
     [visibleSkills],
   );
 
@@ -414,7 +427,9 @@ export function ExportSquadModal({
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {visibleSkills.map((sk) => {
-                      const unsafe = !!sk.unsafe_source_url;
+                      const unsafeUrl = !!sk.unsafe_source_url;
+                      const unsafeContent = !!sk.unsafe_content;
+                      const unsafe = unsafeUrl || unsafeContent;
                       const checked = !unsafe && activeSkillIds.has(sk.id);
                       const external =
                         !unsafe &&
@@ -425,6 +440,11 @@ export function ExportSquadModal({
                       return (
                         <label
                           key={sk.id}
+                          title={
+                            unsafeContent && sk.unsafe_files?.length
+                              ? sk.unsafe_files.join(", ")
+                              : undefined
+                          }
                           className={cn(
                             "flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5",
                             unsafe
@@ -453,19 +473,28 @@ export function ExportSquadModal({
                                 : "text-muted-foreground",
                             )}
                           >
-                            {unsafe
+                            {unsafeUrl
                               ? t(($) => $.export_dialog.skill_origin_unsafe)
-                              : external
-                                ? t(($) => $.export_dialog.skill_origin_link)
-                                : t(($) => $.export_dialog.skill_origin_bundled)}
+                              : unsafeContent
+                                ? t(($) => $.export_dialog.skill_origin_unsafe_file)
+                                : external
+                                  ? t(($) => $.export_dialog.skill_origin_link)
+                                  : t(($) => $.export_dialog.skill_origin_bundled)}
                           </span>
                         </label>
                       );
                     })}
                   </div>
-                  {hasUnsafeVisibleSkills ? (
+                  {hasUnsafeUrlSkills ? (
                     <p role="status" className="text-caption text-warning">
                       {t(($) => $.export_dialog.unsafe_skill_hint)}
+                    </p>
+                  ) : null}
+                  {hasUnsafeContentSkills ? (
+                    <p role="status" className="text-caption text-warning">
+                      {t(($) => $.export_dialog.unsafe_file_hint, {
+                        files: unsafeContentFiles.join(", "),
+                      })}
                     </p>
                   ) : null}
                 </div>

@@ -213,6 +213,7 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		agentID   = "33333333-3333-4333-8333-333333333333"
 		humanID   = "44444444-4444-4444-8444-444444444444"
 		otherUUID = "55555555-5555-4555-8555-555555555555"
+		runtimeID = "66666666-6666-4666-8666-666666666666"
 	)
 	ctx := SanitizeContext{
 		WorkspaceID: wsID,
@@ -228,21 +229,27 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 			"owner@localhost":        "decision-maker",
 			"teammate@internal.corp": "",
 		},
+		RuntimeIDs: map[string]struct{}{
+			runtimeID: {},
+		},
 		KnownIDs: map[string]struct{}{
 			wsID:      {},
 			sqID:      {},
 			agentID:   {},
 			humanID:   {},
 			otherUUID: {},
+			runtimeID: {},
 		},
 	}
 
 	raw := strings.Join([]string{
-		"Workspace " + wsID + " squad " + sqID + " agent " + agentID + " other " + otherUUID + ".",
+		"Workspace " + wsID + " squad " + sqID + " agent " + agentID + " runtime " + runtimeID + " other " + otherUUID + ".",
 		"Contact owner@localhost or teammate@internal.corp or external@example.org.",
 		"Clone git@github.com:multica-ai/multica.git or browse https://github.com/multica-ai/multica.",
 		"Bad creds: https://user:secretpass@github.com/org/repo and https://api.example.com/hook?token=tok123&mode=fast#access_token=frag999.",
-		"Token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD and Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_val_1234567890.",
+		"Token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD and escaped ghp\\_abcdefghijklmnopqrstuvwxyz1234567890ABCD.",
+		"JWT Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_val_1234567890.",
+		`Safe code example: token = os.environ["API_TOKEN"]`,
 		"Link [@Owner](mention://member/" + humanID + ") and [/review](slash://skill/" + otherUUID + ").",
 	}, "\n")
 
@@ -254,6 +261,7 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		agentID,
 		humanID,
 		otherUUID,
+		runtimeID,
 		"owner@localhost",
 		"teammate@internal.corp",
 		"external@example.org",
@@ -261,6 +269,8 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 		"tok123",
 		"frag999",
 		"ghp_1234567890",
+		"ghp\\_abcdefghij",
+		"abcdefghijklmnopqrstuvwxyz1234567890ABCD",
 		"eyJhbGciOiJIUzI1NiJ9",
 		"mention://",
 		"slash://",
@@ -273,16 +283,68 @@ func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
 	for _, keep := range []string{
 		"<workspace-id>",
 		"<squad-id>",
+		"<runtime-id>",
 		"@lambda",
 		"@decision-maker",
 		"<redacted-id>",
 		"[REDACTED_EMAIL]",
 		"git@github.com:multica-ai/multica.git",
 		"https://github.com/multica-ai/multica",
+		`token = os.environ["API_TOKEN"]`,
 		"$review",
 	} {
 		if !strings.Contains(out, keep) {
 			t.Errorf("SanitizeText missing expected token %q:\n%s", keep, out)
+		}
+	}
+}
+
+func TestInspectUnsafeFileContent_PreservesSafeScriptsAndBlocksSecrets(t *testing.T) {
+	const (
+		wsID      = "11111111-1111-4111-8111-111111111111"
+		runtimeID = "66666666-6666-4666-8666-666666666666"
+	)
+	ctx := SanitizeContext{
+		WorkspaceID: wsID,
+		MemberEmails: map[string]string{
+			"dev@localhost": "",
+		},
+		RuntimeIDs: map[string]struct{}{
+			runtimeID: {},
+		},
+		KnownIDs: map[string]struct{}{
+			wsID:      {},
+			runtimeID: {},
+		},
+	}
+
+	if !IsProseFilePath("references/guide.md") || !IsProseFilePath("notes.txt") {
+		t.Fatalf("expected .md and .txt to be classified as prose files")
+	}
+	if IsProseFilePath("scripts/run.py") || IsProseFilePath("scripts/deploy.sh") || IsProseFilePath("config.json") {
+		t.Fatalf("expected code/config files to NOT be classified as prose files")
+	}
+
+	safeScript := "import os\n\ntoken = os.environ[\"API_TOKEN\"]\npassword = os.getenv(\"DB_PASSWORD\", \"\")\nprint(bool(token and password))\n"
+	if reason, unsafe := InspectUnsafeFileContent(safeScript, ctx); unsafe {
+		t.Fatalf("expected safe python script to pass untouched, got unsafe reason: %q", reason)
+	}
+
+	unsafeCases := []struct {
+		name    string
+		content string
+	}{
+		{"raw github token", `token = "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"`},
+		{"escaped github token", `token = "ghp\_1234567890abcdefghijklmnopqrstuvwxyzABCD"`},
+		{"bound runtime uuid", `RUNTIME_ID = "` + runtimeID + `"`},
+		{"workspace uuid", `WS_ID = "` + wsID + `"`},
+		{"member email", `OWNER = "dev@localhost"`},
+		{"credential url", `URL = "https://user:pass@internal.example/hook?token=abc"`},
+		{"internal mention", `DOC = "[@Owner](mention://member/44444444-4444-4444-8444-444444444444)"`},
+	}
+	for _, tc := range unsafeCases {
+		if _, unsafe := InspectUnsafeFileContent(tc.content, ctx); !unsafe {
+			t.Errorf("expected case %q to be blocked as unsafe", tc.name)
 		}
 	}
 }

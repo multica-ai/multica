@@ -50,6 +50,8 @@ type SquadExportSkillResponse struct {
 	OriginType      string   `json:"origin_type"` // "manual" | "github" | "skills_sh" | "clawhub" | "runtime_local"
 	SourceURL       string   `json:"source_url"`
 	UnsafeSourceURL bool     `json:"unsafe_source_url,omitempty"`
+	UnsafeContent   bool     `json:"unsafe_content,omitempty"`
+	UnsafeFiles     []string `json:"unsafe_files,omitempty"`
 	AgentIDs        []string `json:"agent_ids"`
 }
 
@@ -67,6 +69,16 @@ func (e *unsafeExportURLError) Error() string {
 	return fmt.Sprintf("skill %q has an external source URL that cannot be safely shared (%s); clean its source URL or exclude this skill before exporting", e.skillName, e.err.Error())
 }
 
+type unsafeExportFileError struct {
+	skillName string
+	filePath  string
+	reason    string
+}
+
+func (e *unsafeExportFileError) Error() string {
+	return fmt.Sprintf("skill %q file %q contains sensitive content (%s) and cannot be safely rewritten without corrupting the file; clean the file or exclude this skill before exporting", e.skillName, e.filePath, e.reason)
+}
+
 type loadedSquadExport struct {
 	workspaceID          pgtype.UUID
 	squad                db.Squad
@@ -77,6 +89,7 @@ type loadedSquadExport struct {
 	orderedSkillIDs      []string
 	restrictedSkills     map[string]struct{}
 	memberEmailsByUserID map[string]string
+	runtimeIDs           map[string]struct{}
 	knownIDs             map[string]struct{}
 	leaderAccessible     bool
 }
@@ -197,14 +210,33 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 	if err != nil {
 		return nil, fmt.Errorf("list workspace members: %w", err)
 	}
+	wsRuntimeIDs, err := h.Queries.ListAgentRuntimeIDsByWorkspace(ctx, wsUUID)
+	if err != nil {
+		return nil, fmt.Errorf("list workspace runtimes: %w", err)
+	}
 	userNameByID := make(map[string]string, len(wsMembers))
 	memberEmailsByUserID := make(map[string]string, len(wsMembers))
+	runtimeIDs := make(map[string]struct{}, len(wsRuntimeIDs))
 	knownIDs := map[string]struct{}{
 		strings.ToLower(uuidToString(wsUUID)):   {},
 		strings.ToLower(uuidToString(squad.ID)): {},
 	}
-	for aid := range agentByID {
+	for _, rid := range wsRuntimeIDs {
+		rs := strings.ToLower(uuidToString(rid))
+		if rs != "" {
+			runtimeIDs[rs] = struct{}{}
+			knownIDs[rs] = struct{}{}
+		}
+	}
+	for aid, ag := range agentByID {
 		knownIDs[strings.ToLower(aid)] = struct{}{}
+		if ag.RuntimeID.Valid {
+			rs := strings.ToLower(uuidToString(ag.RuntimeID))
+			if rs != "" {
+				runtimeIDs[rs] = struct{}{}
+				knownIDs[rs] = struct{}{}
+			}
+		}
 	}
 	for _, wm := range wsMembers {
 		uid := uuidToString(wm.UserID)
@@ -369,6 +401,7 @@ func (h *Handler) loadSquadExportData(r *http.Request, member db.Member, squad d
 		orderedSkillIDs:      orderedSkillIDs,
 		restrictedSkills:     restrictedSkills,
 		memberEmailsByUserID: memberEmailsByUserID,
+		runtimeIDs:           runtimeIDs,
 		knownIDs:             knownIDs,
 		leaderAccessible:     leaderAccessible,
 	}, nil
@@ -428,6 +461,49 @@ func (h *Handler) GetSquadExportPreview(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 
+	// Batch-inspect non-prose supporting files on bundled skills so preview
+	// warns users before export instead of silently corrupting or failing late.
+	bundledPreviewSkillIDs := make([]pgtype.UUID, 0, len(data.orderedSkillIDs))
+	for _, sid := range data.orderedSkillIDs {
+		if !isExternalSkillOrigin(data.skillOriginByID[sid]) {
+			bundledPreviewSkillIDs = append(bundledPreviewSkillIDs, data.skillsByID[sid].ID)
+		}
+	}
+	unsafeFilesBySkillID := make(map[string][]string)
+	if len(bundledPreviewSkillIDs) > 0 {
+		previewEmails := make(map[string]string, len(data.memberEmailsByUserID))
+		for _, email := range data.memberEmailsByUserID {
+			if lower := strings.ToLower(strings.TrimSpace(email)); lower != "" {
+				previewEmails[lower] = ""
+			}
+		}
+		previewCtx := squadpack.SanitizeContext{
+			WorkspaceID:  uuidToString(data.workspaceID),
+			SquadID:      uuidToString(data.squad.ID),
+			SquadName:    data.squad.Name,
+			MemberEmails: previewEmails,
+			RuntimeIDs:   data.runtimeIDs,
+			KnownIDs:     data.knownIDs,
+		}
+		fileRows, err := h.Queries.ListSkillFilesBySkillIDs(r.Context(), bundledPreviewSkillIDs)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to inspect bundled skill files")
+			return
+		}
+		for _, f := range fileRows {
+			if squadpack.IsProseFilePath(f.Path) {
+				continue
+			}
+			if _, unsafe := squadpack.InspectUnsafeFileContent(f.Content, previewCtx); unsafe {
+				sid := uuidToString(f.SkillID)
+				unsafeFilesBySkillID[sid] = append(unsafeFilesBySkillID[sid], f.Path)
+			}
+		}
+		for sid := range unsafeFilesBySkillID {
+			sort.Strings(unsafeFilesBySkillID[sid])
+		}
+	}
+
 	skills := make([]SquadExportSkillResponse, 0, len(data.orderedSkillIDs))
 	for _, sid := range data.orderedSkillIDs {
 		sk := data.skillsByID[sid]
@@ -441,6 +517,7 @@ func (h *Handler) GetSquadExportPreview(w http.ResponseWriter, r *http.Request) 
 				unsafeURL = true
 			}
 		}
+		unsafeFiles := unsafeFilesBySkillID[sid]
 		skills = append(skills, SquadExportSkillResponse{
 			ID:              sid,
 			Name:            sk.Name,
@@ -448,6 +525,8 @@ func (h *Handler) GetSquadExportPreview(w http.ResponseWriter, r *http.Request) 
 			OriginType:      origin.OriginType,
 			SourceURL:       sourceURL,
 			UnsafeSourceURL: unsafeURL,
+			UnsafeContent:   len(unsafeFiles) > 0,
+			UnsafeFiles:     unsafeFiles,
 			AgentIDs:        data.skillAgentsByID[sid],
 		})
 	}
@@ -564,8 +643,9 @@ func (h *Handler) ExportSquad(w http.ResponseWriter, r *http.Request) {
 	bp, err := h.buildSquadBlueprint(r.Context(), data, selectedMembers, allowedSkillIDs)
 	if err != nil {
 		var urlErr *unsafeExportURLError
-		if errors.As(err, &urlErr) {
-			writeError(w, http.StatusUnprocessableEntity, urlErr.Error())
+		var fileErr *unsafeExportFileError
+		if errors.As(err, &urlErr) || errors.As(err, &fileErr) {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to build squad export package")
@@ -628,6 +708,7 @@ func (h *Handler) buildSquadBlueprint(
 		AgentHandles: agentHandles,
 		HumanHandles: humanHandles,
 		MemberEmails: memberEmails,
+		RuntimeIDs:   data.runtimeIDs,
 		KnownIDs:     data.knownIDs,
 	}
 
@@ -702,9 +783,19 @@ func (h *Handler) buildSquadBlueprint(
 		}
 		for _, f := range fileRows {
 			sid := uuidToString(f.SkillID)
+			content := f.Content
+			if squadpack.IsProseFilePath(f.Path) {
+				content = squadpack.SanitizeText(f.Content, sanitizeCtx)
+			} else if reason, unsafe := squadpack.InspectUnsafeFileContent(f.Content, sanitizeCtx); unsafe {
+				return squadpack.Blueprint{}, &unsafeExportFileError{
+					skillName: data.skillsByID[sid].Name,
+					filePath:  f.Path,
+					reason:    reason,
+				}
+			}
 			filesBySkillID[sid] = append(filesBySkillID[sid], squadpack.SkillFile{
 				Path:    f.Path,
-				Content: squadpack.SanitizeText(f.Content, sanitizeCtx),
+				Content: content,
 			})
 		}
 	}
