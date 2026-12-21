@@ -3707,6 +3707,27 @@ func (d *Daemon) repoBarePathIsLive(barePath string) bool {
 	return false
 }
 
+// workspaceGitHubEnabled reports whether the workspace's master GitHub switch
+// (`github_enabled`) is active. Defaults to true when absent or malformed.
+func (d *Daemon) workspaceGitHubEnabled(workspaceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok || len(ws.settings) == 0 {
+		return true
+	}
+	var s struct {
+		GitHubEnabled *bool `json:"github_enabled"`
+	}
+	if err := json.Unmarshal(ws.settings, &s); err != nil {
+		return true
+	}
+	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
+		return false
+	}
+	return true
+}
+
 // workspaceCoAuthoredByEnabled returns whether the Co-authored-by hook should
 // be installed for the given workspace. Defaults to true when either setting
 // is absent (new workspaces, older servers that don't send settings).
@@ -4073,6 +4094,14 @@ type coAuthoredByPublisher interface {
 	ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID string, enabled bool) error
 }
 
+// gitHubEnabledStatePublisher is the optional companion to coAuthoredByPublisher
+// that publishes the workspace's master `github_enabled` pause switch separately
+// from `co_authored_by_enabled`, so pausing GitHub stops Managed Bot triggerer
+// attribution too while toggling off non-managed branding alone does not (MUL-11664).
+type gitHubEnabledStatePublisher interface {
+	WriteGitHubEnabledState(workspaceID string, enabled bool) error
+}
+
 // persistCoAuthoredByState records the workspace's current Co-authored-by
 // verdict where the installed prepare-commit-msg hooks can see it, and brings
 // hooks written by earlier daemon releases — which read no state at all — in
@@ -4113,7 +4142,13 @@ func (d *Daemon) publishCoAuthoredByState(workspaceID string, verdict func(strin
 	ws.coAuthorPublishMu.Lock()
 	defer ws.coAuthorPublishMu.Unlock()
 
+	githubEnabled := d.workspaceGitHubEnabled(workspaceID)
 	enabled := verdict(workspaceID)
+	if ghPub, ok := d.repoCache.(gitHubEnabledStatePublisher); ok {
+		if err := ghPub.WriteGitHubEnabledState(workspaceID, githubEnabled); err != nil {
+			d.logger.Warn("record github enabled state failed", "workspace_id", workspaceID, "error", err)
+		}
+	}
 	if err := cache.WriteCoAuthoredByState(workspaceID, enabled); err != nil {
 		d.logger.Warn("record co-authored-by state failed", "workspace_id", workspaceID, "error", err)
 	}

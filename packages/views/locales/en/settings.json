@@ -1308,7 +1308,7 @@
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
     },
-    "feature_co_author_bot_description": "In Managed Bot mode, agents author commits and append the human triggerer as Co-authored-by (omitted when unlinked or on unattended runs)."
+    "feature_co_author_bot_description": "In Managed Bot mode, this applies only to non-managed repositories (unconnected repos or self-hosted Git). Connected GitHub repos attribute the human triggerer from Settings → Profile independently."
   },
   "vcs": {
     "section_title": "Self-hosted Git",

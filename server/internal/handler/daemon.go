@@ -4957,7 +4957,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
 			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
-				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+				// Use the non-blocking cache/env fast path during task claim so a
+				// slow or unreachable GitHub API never stalls batch claiming; live
+				// calibration runs at repo checkout in IssueDaemonGitHubRepoToken.
+				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
 			}
 		}
 	} else {
