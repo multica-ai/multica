@@ -1331,8 +1331,8 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 }
 
 func (s *ChatWakeupService) fail(ctx context.Context, w db.ChatWakeup, reason string, cause error) error {
-	ended, err := s.Tasks.Queries.EndChatWakeup(ctx, db.EndChatWakeupParams{
-		ID: w.ID, Status: "failed", EndReason: pgtype.Text{String: reason, Valid: true},
+	ended, err := s.Tasks.Queries.FailChatWakeup(ctx, db.FailChatWakeupParams{
+		ID: w.ID, UpdatedAt: w.UpdatedAt, EndReason: pgtype.Text{String: reason, Valid: true},
 		LastError: pgtype.Text{String: cause.Error(), Valid: true},
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
