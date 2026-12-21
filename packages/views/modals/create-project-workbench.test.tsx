@@ -41,7 +41,7 @@ vi.mock("@multica/core/paths", () => ({
     name: "Test Workspace",
     slug: "test-workspace",
     repos: [],
-    feature_flags: { project_workbench_v0: true },
+    feature_flags: { multica_v1: true },
   }),
   useWorkspacePaths: () => ({
     projectDetail: (id: string) => `/test-workspace/projects/${id}`,

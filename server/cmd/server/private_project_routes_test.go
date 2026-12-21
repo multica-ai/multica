@@ -507,7 +507,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	flagProvider := featureflag.NewStaticProvider()
-	flagProvider.Set(featureflags.ProjectWorkbenchV0, featureflag.Rule{
+	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
 		Default: false,
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
@@ -652,7 +652,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	}
 }
 
-// When project_workbench_v0 is disabled for a workspace, POST /api/projects/{id}/description/edits
+// When multica_v1 is disabled for a workspace, POST /api/projects/{id}/description/edits
 // must fail closed with 403 feature_disabled identically for insiders, outsiders, and
 // nonexistent project IDs (no existence oracle and no workbench writes when flag is off).
 func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProject(t *testing.T) {

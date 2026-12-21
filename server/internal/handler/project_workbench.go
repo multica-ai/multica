@@ -38,7 +38,7 @@ func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
 			})
 		}
 	}
-	return featureflags.ProjectWorkbenchV0Enabled(ctx, h.FeatureFlags)
+	return featureflags.MulticaV1Enabled(ctx, h.FeatureFlags)
 }
 
 func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
@@ -876,7 +876,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: uuidToString(project.WorkspaceID),
 	})
-	if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, h.FeatureFlags) {
+	if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
 		return
 	}
 	// Verify Lead Agent invocation permission AND private-project scope for

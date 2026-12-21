@@ -839,7 +839,7 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	if s.Tasks != nil {
 		ff = s.Tasks.FeatureFlags
 	}
-	if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, ff) {
+	if !featureflags.MulticaV1Enabled(wsCtx, ff) {
 		return ErrChatWakeupFeatureDisabled
 	}
 	if !session.ProjectID.Valid {

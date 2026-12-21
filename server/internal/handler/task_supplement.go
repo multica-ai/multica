@@ -645,7 +645,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
 			WorkspaceID: workspaceID,
 		})
-		if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, h.FeatureFlags) {
+		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return

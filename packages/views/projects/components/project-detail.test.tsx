@@ -927,7 +927,7 @@ describe("ProjectDetail mobile layout", () => {
 describe("ProjectDetail shared project with private Lead chat", () => {
   it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
     qc.setQueryData(["workspaces"], [
-      { id: "workspace-1", feature_flags: { project_workbench_v0: true } },
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,
@@ -948,7 +948,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
   it("opens the owner’s check-in panel from the compact project menu", async () => {
     mocks.isMobile = true;
     qc.setQueryData(["workspaces"], [
-      { id: "workspace-1", feature_flags: { project_workbench_v0: true } },
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,
@@ -965,7 +965,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
   it("renders ProjectWorkbench for the chat owner when the workspace flag is enabled", async () => {
     qc.setQueryData(["workspaces"], [
-      { id: "workspace-1", feature_flags: { project_workbench_v0: true } },
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,
@@ -981,7 +981,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
   it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
     qc.setQueryData(["workspaces"], [
-      { id: "workspace-1", feature_flags: { project_workbench_v0: true } },
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,

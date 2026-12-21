@@ -22,7 +22,7 @@ import { memberListOptions, agentListOptions, workspaceListOptions } from "@mult
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { PROJECT_WORKBENCH_V0_FLAG } from "@multica/core/feature-flags/keys";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
@@ -239,7 +239,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const wsId = useWorkspaceId();
   const { data: workspaceList = [] } = useQuery(workspaceListOptions());
   const workbenchEnabled =
-    workspaceList.find((w) => w.id === wsId)?.feature_flags?.[PROJECT_WORKBENCH_V0_FLAG] === true;
+    workspaceList.find((w) => w.id === wsId)?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);

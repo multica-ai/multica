@@ -28,7 +28,7 @@ func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
 	bus := events.New()
 	p := featureflag.NewStaticProvider()
 	if enabled {
-		p.Set(featureflags.ProjectWorkbenchV0, featureflag.Rule{
+		p.Set(featureflags.MulticaV1, featureflag.Rule{
 			Default: false,
 			AllowBy: "workspace_id",
 			Allow:   []string{testWorkspaceID},
@@ -81,7 +81,7 @@ func withMemberEvalCtx(t *testing.T, r *http.Request, userID string) *http.Reque
 }
 
 // TestProjectWorkbench_FeatureFlagGate verifies Must-fix #4 on HTTP write routes:
-// when project_workbench_v0 is disabled, classic project routes keep working
+// when multica_v1 is disabled, classic project routes keep working
 // while workbench-only fields and endpoints return 403 feature_disabled.
 func TestProjectWorkbench_FeatureFlagGate(t *testing.T) {
 	if testHandler == nil {

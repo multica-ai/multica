@@ -25,7 +25,7 @@ import (
 func projectWorkbenchFlags(workspaceIDs ...string) *featureflag.Service {
 	p := featureflag.NewStaticProvider()
 	if len(workspaceIDs) > 0 {
-		p.Set(featureflags.ProjectWorkbenchV0, featureflag.Rule{
+		p.Set(featureflags.MulticaV1, featureflag.Rule{
 			Default: false,
 			AllowBy: "workspace_id",
 			Allow:   workspaceIDs,
@@ -757,10 +757,10 @@ func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
 
 // TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat verifies
 // Round-2 Must-fix #2:
-//   - Turning project_workbench_v0 off blocks due Tick, WakeNow, and CheckClaim
+//   - Turning multica_v1 off blocks due Tick, WakeNow, and CheckClaim
 //     for wakeups on a Project main chat (no early return bypassing the flag).
 //   - Ordinary non-project Agent Chat wakeups continue to fire, WakeNow, and
-//     pass CheckClaim normally when project_workbench_v0 is off.
+//     pass CheckClaim normally when multica_v1 is off.
 func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *testing.T) {
 	ctx := context.Background()
 	pool := sharedTestPool(t)
@@ -833,7 +833,7 @@ func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *t
 		"wakeup_id":       projWakeupID,
 	})
 
-	// Turn project_workbench_v0 OFF for this workspace.
+	// Turn multica_v1 OFF for this workspace.
 	disabledFlags := projectWorkbenchFlags()
 	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: disabledFlags}
 	wkSvc := &ChatWakeupService{Tasks: taskSvc}
