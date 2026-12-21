@@ -175,8 +175,11 @@ type wallClockSchedule struct {
 }
 
 func (s wallClockSchedule) Next(t time.Time) time.Time {
+	if !s.fixedTime {
+		return s.nextWildcard(t)
+	}
 	next := s.spec.Next(t)
-	if !s.fixedTime || next.IsZero() {
+	if next.IsZero() {
 		return next
 	}
 	if repeatEnd, ok := repeatedSpanEnd(next); ok {
@@ -234,4 +237,36 @@ func hasFixedTime(cronExpr string) bool {
 		fields = fields[1:]
 	}
 	return len(fields) >= 2 && !strings.HasPrefix(fields[0], "*") && !strings.HasPrefix(fields[1], "*")
+}
+
+// nextWildcard matches only real minutes, including both copies of a repeated
+// minute. Stepping by an hour across a half-hour change can land at :30 and
+// skip the first half of the requested hour. Match on a constant-offset clock
+// and restart at the transition if the candidate would cross it.
+func (s wallClockSchedule) nextWildcard(t time.Time) time.Time {
+	loc := t.Location()
+	limit := t.Truncate(time.Second).Add(time.Second).Year() + 5
+	for start, after := t, t; start.Year() <= limit; {
+		_, seconds := start.Zone()
+		offset := time.Duration(seconds) * time.Second
+		wall := s.spec.Next(after.UTC().Add(offset))
+		if wall.IsZero() {
+			return time.Time{}
+		}
+		next := wall.Add(-offset).In(loc)
+		_, end := start.ZoneBounds()
+		// ZoneBounds can return a non-advancing end on December 31 of
+		// a leap year beyond the zone's explicit transition table.
+		if !end.IsZero() && !end.After(start) {
+			end = time.Date(start.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(loc)
+		}
+		if end.IsZero() || next.Before(end) {
+			if next.Year() > limit {
+				break
+			}
+			return next
+		}
+		start, after = end, end.Add(-time.Second)
+	}
+	return time.Time{}
 }
