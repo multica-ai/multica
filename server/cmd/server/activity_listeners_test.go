@@ -401,6 +401,9 @@ func TestActivityTaskCompleted(t *testing.T) {
 	bus := events.New()
 	registerActivityListeners(bus, queries)
 
+	var published int
+	bus.Subscribe(protocol.EventActivityCreated, func(events.Event) { published++ })
+
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
 	t.Cleanup(func() {
 		cleanupActivities(t, issueID)
@@ -422,15 +425,15 @@ func TestActivityTaskCompleted(t *testing.T) {
 		},
 	})
 
-	activities := listActivitiesForIssue(t, queries, issueID)
-	if len(activities) != 1 {
-		t.Fatalf("expected 1 activity, got %d", len(activities))
+	var count int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM activity_log WHERE issue_id = $1`, issueID).Scan(&count); err != nil {
+		t.Fatalf("count activity_log rows: %v", err)
 	}
-	if activities[0].Action != "task_completed" {
-		t.Fatalf("expected action 'task_completed', got %q", activities[0].Action)
+	if count != 0 {
+		t.Fatalf("expected 0 activity_log rows for task:completed, got %d", count)
 	}
-	if util.UUIDToString(activities[0].ActorID) != agentID {
-		t.Fatalf("expected actor_id %s, got %s", agentID, util.UUIDToString(activities[0].ActorID))
+	if published != 0 {
+		t.Fatalf("expected 0 activity:created events for task:completed, got %d", published)
 	}
 }
 
@@ -438,6 +441,9 @@ func TestActivityTaskFailed(t *testing.T) {
 	queries := db.New(testPool)
 	bus := events.New()
 	registerActivityListeners(bus, queries)
+
+	var published int
+	bus.Subscribe(protocol.EventActivityCreated, func(events.Event) { published++ })
 
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
 	t.Cleanup(func() {
@@ -460,12 +466,15 @@ func TestActivityTaskFailed(t *testing.T) {
 		},
 	})
 
-	activities := listActivitiesForIssue(t, queries, issueID)
-	if len(activities) != 1 {
-		t.Fatalf("expected 1 activity, got %d", len(activities))
+	var count int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM activity_log WHERE issue_id = $1`, issueID).Scan(&count); err != nil {
+		t.Fatalf("count activity_log rows: %v", err)
 	}
-	if activities[0].Action != "task_failed" {
-		t.Fatalf("expected action 'task_failed', got %q", activities[0].Action)
+	if count != 0 {
+		t.Fatalf("expected 0 activity_log rows for task:failed, got %d", count)
+	}
+	if published != 0 {
+		t.Fatalf("expected 0 activity:created events for task:failed, got %d", published)
 	}
 }
 
@@ -815,4 +824,69 @@ func TestActivityLeftoverDuplicatePointer(t *testing.T) {
 		wantActions(t, duplicateID, "duplicate_marked", "status_changed")
 		wantStatusMove(t, duplicateID, "cancelled", "todo")
 	})
+}
+
+func TestActivityIssueUpdated_ProjectParentStageAndBlockers(t *testing.T) {
+	queries := db.New(testPool)
+	bus := events.New()
+	registerActivityListeners(bus, queries)
+
+	projectID := workspaceFixture(t).Project(t, "Activity Project")
+	parentID := createTestIssue(t, testWorkspaceID, testUserID)
+	blockerID := createTestIssue(t, testWorkspaceID, testUserID)
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupActivities(t, issueID)
+		cleanupTestIssue(t, issueID)
+		cleanupTestIssue(t, parentID)
+		cleanupTestIssue(t, blockerID)
+	})
+
+	stage2 := int32(2)
+	bus.Publish(events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "member",
+		ActorID:     testUserID,
+		Payload: map[string]any{
+			"issue": handler.IssueResponse{
+				ID:            issueID,
+				WorkspaceID:   testWorkspaceID,
+				Title:         "activity structure test",
+				Status:        "todo",
+				Priority:      "none",
+				ProjectID:     &projectID,
+				ParentIssueID: &parentID,
+				Stage:         &stage2,
+			},
+			"project_changed":  true,
+			"parent_changed":   true,
+			"stage_changed":    true,
+			"blockers_added":   []string{blockerID},
+			"blockers_removed": []string{},
+		},
+	})
+
+	activities := listActivitiesForIssue(t, queries, issueID)
+	if len(activities) != 4 {
+		t.Fatalf("expected 4 activities (project, parent, stage, blocker_added), got %d", len(activities))
+	}
+	byAction := map[string]map[string]string{}
+	for _, a := range activities {
+		var d map[string]string
+		_ = json.Unmarshal(a.Details, &d)
+		byAction[a.Action] = d
+	}
+	if d := byAction["project_changed"]; d["to_id"] != projectID || d["to_name"] != "Activity Project" {
+		t.Errorf("project_changed details = %v, want to_id=%s to_name=Activity Project", d, projectID)
+	}
+	if d := byAction["parent_changed"]; d["to_id"] != parentID || d["to_identifier"] == "" {
+		t.Errorf("parent_changed details = %v, want to_id=%s and non-empty to_identifier", d, parentID)
+	}
+	if d := byAction["stage_changed"]; d["from"] != "" || d["to"] != "2" {
+		t.Errorf("stage_changed details = %v, want from='' to='2'", d)
+	}
+	if d := byAction["blocker_added"]; d["blocker_id"] != blockerID || d["blocker_identifier"] == "" {
+		t.Errorf("blocker_added details = %v, want blocker_id=%s and non-empty blocker_identifier", d, blockerID)
+	}
 }

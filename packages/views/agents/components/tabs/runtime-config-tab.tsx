@@ -308,7 +308,7 @@ export function RuntimeConfigTab({
         )}
         <Button onClick={handleSave} disabled={!dirty || !canSave} size="sm">
           {saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}

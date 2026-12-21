@@ -4,6 +4,7 @@
   "placeholder": "Busca o escribe lo que necesitas hacer...",
   "groups": {
     "pages": "Páginas",
+    "views": "Vistas",
     "commands": "Comandos",
     "members": "Miembros",
     "projects": "Proyectos",
@@ -16,12 +17,15 @@
     "autopilots": "Automatizaciones",
     "chats": "Chats",
     "skills": "Skills",
+    "docs": "Documentos",
+    "settings": "Configuración",
     "new": "Nuevo",
     "best_match": "Mejor coincidencia",
     "actions": "Acciones"
   },
   "commands": {
     "current_theme_aria": "Tema actual",
+    "current_mode_aria": "Modo actual",
     "new_issue": "Nueva tarea",
     "new_project": "Nuevo proyecto",
     "copy_issue_link": "Copiar enlace de la tarea",
@@ -31,6 +35,7 @@
     "new_autopilot": "Nueva automatización",
     "chat_with_agent": "Conversar con un agente",
     "change_theme": "Cambiar tema...",
+    "cycle_page_width": "Cambiar ancho de página",
     "send_feedback": "Enviar comentarios"
   },
   "toast": {
@@ -42,7 +47,6 @@
     "unsubscribed": "Suscripción cancelada",
     "label_added": "Etiqueta {{name}} añadida",
     "label_removed": "Etiqueta {{name}} quitada",
-    "label_failed": "No se ha podido añadir la etiqueta {{name}} a todas las tareas",
     "update_failed": "La actualización falló",
     "assigned": "{{identifier}} asignada a {{name}}"
   },
@@ -111,7 +115,8 @@
     "archive": "Archivar",
     "mark_unread": "Marcar como no leído",
     "mark_all_read": "Marcar toda la bandeja de entrada como leída",
-    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada"
+    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "chat": {
     "link_project": "Vincular a proyecto...",
@@ -128,7 +133,6 @@
     "project": "Proyecto",
     "parent": "Tarea principal",
     "quick_actions": "Acciones rápidas",
-    "theme": "Tema",
     "project_status": "Estado del proyecto",
     "no_project": "Sin proyecto",
     "current": "Actual"
@@ -136,17 +140,12 @@
   "theme": {
     "light": "Claro",
     "dark": "Oscuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar tienda de temas..."
   },
   "delegate": {
-    "heading": "Encargar a un agente",
-    "create_and_assign": "Nueva tarea y asignar a {{name}}",
-    "squad": "Squad",
-    "context_aria": "Creada con",
-    "parent": "Bajo {{identifier}}",
-    "pick_crumb": "Elegir",
-    "pick_another": "Encargar a otro agente o squad...",
-    "detected": "Instrucción"
+    "row": "Encargar a un agente: «{{prompt}}»",
+    "hint": "Crear con agente"
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",
@@ -159,17 +158,19 @@
     "agent": "Agente",
     "autopilot": "Automatización",
     "squad": "Squad",
-    "member": "Miembro"
+    "member": "Miembro",
+    "doc": "Documento",
+    "chat": "Chat",
+    "view": "Vista"
   },
   "footer": {
     "navigate": "Navegar",
     "select": "Selección",
     "open_in_new_tab": "Abrir en una pestaña nueva",
-    "delegate": "Crear y encargar a {{name}}",
-    "search_instead": "Buscar como palabras clave",
     "back": "Atrás",
     "prefix_commands": "Comandos",
     "prefix_issues": "Tareas",
     "prefix_people": "Personas y agentes"
-  }
+  },
+  "untitled_doc": "Sin título"
 }

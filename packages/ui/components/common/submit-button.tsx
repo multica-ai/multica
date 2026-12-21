@@ -3,6 +3,7 @@
 import type { ReactNode, SyntheticEvent } from "react";
 import { ArrowUp, Loader2, Square } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
   Tooltip,
   TooltipContent,
@@ -14,6 +15,10 @@ interface SubmitButtonProps {
   onClick: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** Replaces the default ArrowUp glyph while in send state (e.g. ListEnd when queuing). */
+  sendIcon?: ReactNode;
+  /** Optional action text beside the icon, collapsed for Stop and loading. */
+  sendLabel?: string;
   /**
    * Blocked on background work the user started (an attachment still
    * uploading) rather than on a missing precondition. Disables the button and
@@ -44,6 +49,8 @@ interface SubmitButtonProps {
   stopTooltip?: ReactNode;
   /** Accessible name for the icon-only stop button. */
   stopAriaLabel?: string;
+  /** Applied to the send button, after its own classes. */
+  className?: string;
 }
 
 /** Keep the composer focused so Send and Stop do not dismiss Android's keyboard. */
@@ -55,6 +62,8 @@ function SubmitButton({
   onClick,
   disabled,
   loading,
+  sendIcon,
+  sendLabel,
   busy,
   running,
   onStop,
@@ -63,68 +72,92 @@ function SubmitButton({
   ariaLabel,
   stopTooltip,
   stopAriaLabel,
+  className,
 }: SubmitButtonProps) {
-  if (running) {
-    const stopButton = (
-      <Button
-        size="icon-sm"
-        className="rounded-full"
-        onPointerDown={keepFocusInComposer}
-        onMouseDown={keepFocusInComposer}
-        onClick={onStop}
-        aria-label={stopAriaLabel}
-      >
-        <Square className="fill-current" aria-hidden="true" />
-      </Button>
-    );
-    return stopTooltip ? (
-      <Tooltip>
-        <TooltipTrigger render={stopButton} />
-        <TooltipContent side="top">{stopTooltip}</TooltipContent>
-      </Tooltip>
-    ) : stopButton;
-  }
+  const mode = running ? "stop" : loading || busy ? "loading" : "send";
+  const isDisabled = !running && !!(disabled || loading || busy);
+  const showReason = !running && isDisabled && !loading && disabledReason != null && disabledReason !== false;
+  const iconLayerClass =
+    "col-start-1 row-start-1 flex items-center justify-center transition-[opacity,scale] duration-150 ease-ui-out motion-reduce:transition-none";
 
-  const isDisabled = !!(disabled || loading || busy);
-  const showReason = isDisabled && !loading && disabledReason != null && disabledReason !== false;
-  const submitButton = (
+  const button = (
     <Button
       size="icon-sm"
       className={cn(
+        // eslint-disable-next-line no-restricted-syntax -- composer send button, the one round button
         "rounded-full",
-        showReason && "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:active:translate-y-0",
+        sendLabel && "w-auto",
+        showReason && "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed",
+        !running && className,
       )}
       disabled={isDisabled}
       focusableWhenDisabled={showReason}
-      {...(busy && !showReason ? { "aria-disabled": true } : {})}
-      aria-busy={loading || busy || undefined}
+      {...(!running && busy && !showReason ? { "aria-disabled": true } : {})}
+      aria-busy={!running && (loading || busy) ? true : undefined}
       onPointerDown={keepFocusInComposer}
       onMouseDown={keepFocusInComposer}
-      onClick={onClick}
-      aria-label={ariaLabel}
+      onClick={running ? onStop : onClick}
+      aria-label={running ? stopAriaLabel : ariaLabel}
     >
-      {loading || busy ? (
-        // `busy` spins too, not just greys out: an upload can be running with
-        // nothing else on screen to explain the disabled control (a reopened
-        // composer is still rebuilding its placeholder, or the user deleted
-        // it). A spinner says "waiting on something" without a hover; the
-        // tooltip says what.
-        <Loader2 className="animate-spin" aria-hidden="true" />
-      ) : (
-        <ArrowUp aria-hidden="true" />
+      {sendLabel && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "grid transition-[grid-template-columns,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
+            mode === "send" ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0",
+          )}
+        >
+          <span className="overflow-hidden text-caption font-medium">
+            <span className="pl-2.5 pr-0.5">{sendLabel}</span>
+          </span>
+        </span>
       )}
+      <span className={cn("grid place-items-center", sendLabel && "w-[calc(var(--button-height-sm)-2px)]")} aria-hidden="true">
+        <span
+          className={cn(
+            iconLayerClass,
+            mode === "stop" ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0",
+          )}
+        >
+          <Square className="fill-current" />
+        </span>
+        <span
+          className={cn(
+            iconLayerClass,
+            mode === "loading" ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0",
+          )}
+        >
+          {/* `busy` spins too, not just greys out: an upload can be running with
+              nothing else on screen to explain the disabled control (a reopened
+              composer is still rebuilding its placeholder, or the user deleted
+              it). A spinner says "waiting on something" without a hover; the
+              tooltip says what. */}
+          {mode === "loading" ? (
+            <Spinner className="size-4" aria-hidden="true" role={undefined} aria-label={undefined} />
+          ) : (
+            <Loader2 />
+          )}
+        </span>
+        <span
+          className={cn(
+            iconLayerClass,
+            mode === "send" ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0",
+          )}
+        >
+          {sendIcon ?? <ArrowUp />}
+        </span>
+      </span>
     </Button>
   );
-  const tooltipContent = showReason ? disabledReason : tooltip;
-  const submitControl = !tooltipContent
-    ? submitButton
-    : (
-        <Tooltip>
-          <TooltipTrigger render={submitButton} />
-          <TooltipContent side="top">{tooltipContent}</TooltipContent>
-        </Tooltip>
-      );
-  return submitControl;
+
+  const tooltipContent = running ? stopTooltip : showReason ? disabledReason : tooltip;
+  if (!tooltipContent) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent side="top">{tooltipContent}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export { SubmitButton, type SubmitButtonProps };

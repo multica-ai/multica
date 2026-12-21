@@ -8,12 +8,14 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // ClientVersion is the CLI version sent on every request as X-Client-Version.
@@ -86,6 +88,10 @@ type HTTPError struct {
 	// lets FormatError tell a 401 worth signing in again for from one where
 	// the right move is to stop (GH #7522).
 	TaskScoped bool
+	// RetryAfter is the response's Retry-After in seconds, 0 when absent. A
+	// 429 shows it so the caller knows how long to wait; the CLI never
+	// retries on its own.
+	RetryAfter int
 }
 
 func (e *HTTPError) Error() string {
@@ -110,11 +116,22 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		Path:       path,
 		StatusCode: resp.StatusCode,
 		Body:       strings.TrimSpace(string(data)),
-		TaskScoped: requestUsedTaskToken(resp),
+		TaskScoped: RequestUsedTaskToken(resp),
+		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
 	}
 }
 
-// requestUsedTaskToken reports whether the request that produced resp actually
+// retryAfterSeconds reads a delay-seconds Retry-After. The HTTP-date form is
+// not used by this API and reads as 0.
+func retryAfterSeconds(v string) int {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return secs
+}
+
+// RequestUsedTaskToken reports whether the request that produced resp actually
 // sent a task token.
 //
 // Reading the client's own Token field would be wrong twice over. DownloadFile
@@ -124,7 +141,7 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 // across a cross-host redirect, so the request that was sent is not always the
 // one the caller built. resp.Request is the request that actually went out,
 // after redirects, which is the only thing this claim can honestly rest on.
-func requestUsedTaskToken(resp *http.Response) bool {
+func RequestUsedTaskToken(resp *http.Response) bool {
 	if resp == nil || resp.Request == nil {
 		return false
 	}
@@ -144,15 +161,8 @@ const defaultHTTPTimeout = 30 * time.Second
 // number of seconds ("45"). Invalid or non-positive values fall back to the
 // default.
 func httpTimeout() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MULTICA_HTTP_TIMEOUT"))
-	if v == "" {
-		return defaultHTTPTimeout
-	}
-	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
 		return d
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
 }
@@ -160,8 +170,19 @@ func httpTimeout() time.Duration {
 // apiContextGrace is added on top of the HTTP transport timeout when deriving
 // a command-level context deadline, so the transport timeout (which produces a
 // clean, classifiable "request timed out" error) is the one that fires rather
-// than the outer context being canceled first.
-const apiContextGrace = 5 * time.Second
+// than the outer context being canceled first. It is a variable only so tests
+// that wait out a real command deadline can shorten it through
+// SetAPIContextGraceForTest.
+var apiContextGrace = 5 * time.Second
+
+// SetAPIContextGraceForTest replaces apiContextGrace and returns a function
+// that restores the previous value. Production code must not call it, and
+// callers must not run in parallel with other tests that derive API contexts.
+func SetAPIContextGraceForTest(grace time.Duration) (restore func()) {
+	previous := apiContextGrace
+	apiContextGrace = grace
+	return func() { apiContextGrace = previous }
+}
 
 // APITimeout returns the deadline budget for a single CLI API command. It is
 // always at least the configured HTTP transport timeout (see httpTimeout,
@@ -201,9 +222,26 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		WorkspaceID: workspaceID,
 		Token:       token,
-		HTTPClient:  &http.Client{Timeout: httpTimeout()},
+		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: DefaultTransport()},
 	}
 }
+
+// DefaultTransport is the RoundTripper for CLI clients that otherwise use
+// http.DefaultTransport. It stays nil (meaning DefaultTransport) unless an
+// extra CA bundle is configured — see httptransport.RootCAs — and is built
+// once so every client shares one connection pool.
+var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
+	if httptransport.RootCAs() == nil {
+		return nil
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	t := base.Clone()
+	httptransport.ApplyRootCAs(t)
+	return t
+})
 
 // clientCapabilities is the X-Client-Capabilities value every CLI request
 // advertises. It is a protocol detail, not a user-visible flag: the CLI always
@@ -218,7 +256,10 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 // which keeps signing regardless of this capability — so the signature in list
 // payloads was pure cost: raw bytes, a per-attachment RSA sign, and bytes that
 // differ on every read and therefore defeat agent prompt caching.
-const clientCapabilities = "stable_attachment_urls"
+//
+// workspace-guests-v1 keeps guests in workspace member and invitation lists,
+// which the server hides from clients that cannot render the guest role.
+const clientCapabilities = "stable_attachment_urls,workspace-guests-v1"
 
 func (c *APIClient) setHeaders(req *http.Request) {
 	req.Header.Set("X-Client-Capabilities", clientCapabilities)
@@ -316,6 +357,34 @@ func (c *APIClient) GetJSONWithHeaders(ctx context.Context, path string, out any
 	return resp.Header, nil
 }
 
+// GetJSONWithRequestHeaders performs a GET request with extra request headers
+// (for example Idempotency-Key) and returns the response headers on success.
+func (c *APIClient) GetJSONWithRequestHeaders(ctx context.Context, path string, headers map[string]string, out any) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.setHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+
+	resp, err := c.HTTPClient.Do(req)
+	err = wrapTransport(req, err)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, newHTTPError(http.MethodGet, path, resp)
+	}
+	if out == nil {
+		return resp.Header, nil
+	}
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+}
+
 // DeleteJSON performs a DELETE request.
 func (c *APIClient) DeleteJSON(ctx context.Context, path string) error {
 	return c.DeleteJSONResponse(ctx, path, nil)
@@ -323,6 +392,17 @@ func (c *APIClient) DeleteJSON(ctx context.Context, path string) error {
 
 // DeleteJSONResponse performs a DELETE request and optionally decodes the JSON response.
 func (c *APIClient) DeleteJSONResponse(ctx context.Context, path string, out any) error {
+	return c.deleteJSON(ctx, path, out, nil)
+}
+
+// DeleteJSONWithConflict lets callers consume a structured 409 in full before
+// deciding whether a follow-up request is safe. Other HTTP errors use the
+// usual bounded diagnostic body.
+func (c *APIClient) DeleteJSONWithConflict(ctx context.Context, path string, onConflict func(io.Reader) error) error {
+	return c.deleteJSON(ctx, path, nil, onConflict)
+}
+
+func (c *APIClient) deleteJSON(ctx context.Context, path string, out any, onConflict func(io.Reader) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.BaseURL+path, nil)
 	if err != nil {
 		return err
@@ -336,6 +416,9 @@ func (c *APIClient) DeleteJSONResponse(ctx context.Context, path string, out any
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusConflict && onConflict != nil {
+		return onConflict(resp.Body)
+	}
 	if resp.StatusCode >= 400 {
 		return newHTTPError(http.MethodDelete, path, resp)
 	}
@@ -373,14 +456,58 @@ func (c *APIClient) DeleteJSONWithBody(ctx context.Context, path string, body an
 
 // PostJSON performs a POST request with a JSON body.
 func (c *APIClient) PostJSON(ctx context.Context, path string, body any, out any) error {
+	_, err := c.PostJSONWithHeaders(ctx, path, body, nil, out)
+	return err
+}
+
+// PostJSONWithHeaders performs a POST request with extra request headers (for
+// example Idempotency-Key) and returns the response headers on success.
+func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body any, headers map[string]string, out any) (http.Header, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setHeaders(req)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+
+	resp, err := c.HTTPClient.Do(req)
+	err = wrapTransport(req, err)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, newHTTPError(http.MethodPost, path, resp)
+	}
+	if out == nil {
+		return resp.Header, nil
+	}
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+}
+
+// PostJSONRaw performs a POST request with a JSON body and returns the raw
+// response bytes and headers (used for binary exports such as .squad archives).
+func (c *APIClient) PostJSONRaw(ctx context.Context, path string, body any) ([]byte, http.Header, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
@@ -388,17 +515,18 @@ func (c *APIClient) PostJSON(ctx context.Context, path string, body any, out any
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return newHTTPError(http.MethodPost, path, resp)
+		return nil, nil, newHTTPError(http.MethodPost, path, resp)
 	}
-	if out == nil {
-		return nil
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, wrapBodyRead(req, err)
 	}
-	return wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+	return raw, resp.Header, nil
 }
 
 // PutJSON performs a PUT request with a JSON body.
@@ -802,7 +930,19 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		c.setHeaders(req)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
+	// Downloads may have a longer caller budget than ordinary API requests.
+	// Keep the shared client unchanged for concurrent requests and preserve
+	// its timeout when the caller has no deadline (or disabled client timeouts).
+	httpClient := c.HTTPClient
+	if deadline, ok := ctx.Deadline(); ok && httpClient.Timeout > 0 {
+		if remaining := time.Until(deadline); remaining > httpClient.Timeout {
+			clientCopy := *httpClient
+			clientCopy.Timeout = remaining
+			httpClient = &clientCopy
+		}
+	}
+
+	resp, err := httpClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
 		return nil, err
@@ -813,33 +953,22 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		return nil, newHTTPError(http.MethodGet, downloadURL, resp)
 	}
 
-	const maxDownloadSize = 100 << 20 // 100 MB
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("expected a complete download, got HTTP %d", resp.StatusCode)
+	}
+
+	const maxDownloadSize = 100 << 20 // 100 MiB
+	data, err := readDownload(resp.Body, maxDownloadSize)
 	return data, wrapBodyRead(req, err)
 }
 
-// HealthCheck hits the /health endpoint and returns the response body.
-func (c *APIClient) HealthCheck(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/health", nil)
+func readDownload(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
-		return "", err
+		return data, err
 	}
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
-	if err != nil {
-		return "", err
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("download exceeds %d-byte limit", limit)
 	}
-	defer resp.Body.Close()
-
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 400 {
-		return "", &HTTPError{
-			Method:     http.MethodGet,
-			Path:       "/health",
-			StatusCode: resp.StatusCode,
-			Body:       strings.TrimSpace(string(data)),
-			TaskScoped: requestUsedTaskToken(resp),
-		}
-	}
-	return strings.TrimSpace(string(data)), nil
+	return data, nil
 }

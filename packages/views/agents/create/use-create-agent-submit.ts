@@ -6,6 +6,9 @@ import { toast } from "sonner";
 import { buildCreateAgentRequest, type AgentDraft } from "@multica/core/agents";
 import { api, ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useModalStore } from "@multica/core/modals";
+import { useProjectDraftStore } from "@multica/core/projects";
+import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { Agent } from "@multica/core/types";
 import {
@@ -13,8 +16,14 @@ import {
   workspaceKeys,
 } from "@multica/core/workspace/queries";
 import { useNavigation } from "../../navigation";
-import { withSquadParam } from "./squad-param";
+import { recordRecentLeadAgentId } from "../../projects/components/lead-agent-selector-list";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  sanitizeReturnPath,
+  withSquadParam,
+} from "./squad-param";
 import { useT } from "../../i18n";
+import { usePaidFeatureErrorMessage } from "../../billing";
 
 interface AgentCreateErrors {
   nameError: string | null;
@@ -58,6 +67,7 @@ export function useCreateAgentSubmit(options: {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const qc = useQueryClient();
+  const paidFeatureError = usePaidFeatureErrorMessage();
 
   const [creating, setCreating] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -120,6 +130,20 @@ export function useCreateAgentSubmit(options: {
       // Reconcile other list projections in the background instead of making
       // navigation wait on a second network request.
       void qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
+      // When opened from CreateProjectModal's Lead Agent picker, return straight
+      // to the originating modal with the draft preserved and the new agent
+      // selected instead of stranding the user on the generic agent done page.
+      const returnOrigin = navigation.searchParams?.get("from");
+      if (returnOrigin === CREATE_PROJECT_RETURN_ORIGIN) {
+        const returnDest =
+          sanitizeReturnPath(navigation.searchParams?.get("return_to")) ??
+          paths.projects();
+        recordRecentLeadAgentId(wsId, agent.id);
+        useProjectDraftStore.getState().setDraft({ leadAgentId: agent.id });
+        navigation.replace(returnDest);
+        useModalStore.getState().open("create-project", { leadAgentId: agent.id });
+        return;
+      }
       // Replace, not push: back from the done step must not reopen a form
       // whose agent already exists.
       navigation.replace(withSquadParam(paths.newAgentDone(agent.id), squadId));
@@ -129,8 +153,11 @@ export function useCreateAgentSubmit(options: {
         t(($) => $.creation_studio.create_failed),
         t(($) => $.creation_studio.name_conflict),
       );
+      refreshFeaturesOnLockedError(qc, wsId, error);
       setNameError(nextErrors.nameError);
-      setFormError(nextErrors.formError);
+      setFormError(
+        nextErrors.formError === null ? null : paidFeatureError(error, nextErrors.formError),
+      );
       setCreating(false);
     }
   };

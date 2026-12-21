@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -222,6 +223,83 @@ func TestRedactGitLabToken(t *testing.T) {
 	}
 }
 
+// TestRedactMulticaTokens guards the mat_/mul_/mdt_/mcn_ credentials minted
+// by auth.GeneratePATToken and siblings (prefix + 40 hex characters). The
+// generic TOKEN=/Bearer rules only cover some surrounding syntax, so a bare
+// token in a CLI flag, error string, or JSON field used to reach the
+// database and WebSocket broadcast unredacted.
+func TestRedactMulticaTokens(t *testing.T) {
+	t.Parallel()
+	const hex40 = "0123456789abcdef0123456789abcdef01234567"
+	prefixes := []string{"mat_", "mul_", "mdt_", "mcn_"}
+	for _, prefix := range prefixes {
+		token := asm(prefix, hex40)
+		got := Text("retrying with --token " + token + " and moving on")
+		if strings.Contains(got, token) || strings.Contains(got, hex40) {
+			t.Fatalf("%s token not redacted: %s", prefix, got)
+		}
+		if got != "retrying with --token [REDACTED_MULTICA_TOKEN] and moving on" {
+			t.Fatalf("%s: surrounding text not preserved: %s", prefix, got)
+		}
+	}
+
+	// Nested JSON values are walked by InputMap through Text; a bare
+	// auth_token field must be masked the same way as a CLI flag.
+	token := asm("mat_", hex40)
+	got := InputMap(map[string]any{
+		"auth_token": token,
+		"args":       []any{"--token", token},
+	})
+	if got["auth_token"] != "[REDACTED_MULTICA_TOKEN]" {
+		t.Fatalf("InputMap auth_token = %#v, want the Multica placeholder", got["auth_token"])
+	}
+	args, ok := got["args"].([]any)
+	if !ok || len(args) != 2 || args[1] != "[REDACTED_MULTICA_TOKEN]" {
+		t.Fatalf("InputMap args = %#v, want the flag value redacted", got["args"])
+	}
+
+	// Wrong length, leftover test-style prefixes, and ordinary words that
+	// only share a letter prefix must stay untouched.
+	untouched := []string{
+		asm("mat_", "0123456789abcdef0123456789abcdef0123456"),   // 39 hex
+		asm("mat_", "0123456789abcdef0123456789abcdef012345678"), // 41 hex
+		"mat_self_mention_not_a_real_token",
+		"the matrix_0123456789abcdef0123456789abcdef01234567 id",
+	}
+	for _, input := range untouched {
+		if got := Text(input); got != input {
+			t.Fatalf("false positive redaction:\n  input:  %s\n  output: %s", input, got)
+		}
+	}
+}
+
+func TestRedactMulticaTokenContext(t *testing.T) {
+	t.Parallel()
+
+	const hex40 = "0123456789abcdef0123456789abcdef01234567"
+	token := asm("mat_", hex40)
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"environment assignment", "MULTICA_TOKEN=" + token, "MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN]"},
+		{
+			name:  "escaped JSON",
+			input: `{"value":"line1\n` + token + `\t` + token + `"}`,
+			want:  `{"value":"line1\n[REDACTED_MULTICA_TOKEN]\t[REDACTED_MULTICA_TOKEN]"}`,
+		},
+		{"embedded in an identifier", "prefix_" + token, "prefix_" + token},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Text(tt.input); got != tt.want {
+				t.Errorf("Text() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRedactJWT(t *testing.T) {
 	t.Parallel()
 	input := "token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
@@ -237,6 +315,77 @@ func TestRedactConnectionString(t *testing.T) {
 	got := Text(input)
 	if strings.Contains(got, "s3cret") {
 		t.Fatalf("connection string password not redacted: %s", got)
+	}
+}
+
+// TestRedactPrefixedCredentialKeepsTheName is the regression for #10269: the
+// generic rule matches the keyword anywhere in the name, so replacing the whole
+// match dropped the tail of a prefixed name ("GITEA_TOKEN=..." rendered as
+// "GITEA_[REDACTED CREDENTIAL]") and the reader could no longer tell which
+// variable the agent was handing over. The value is still masked.
+func TestRedactPrefixedCredentialKeepsTheName(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"reported example", "EXAMPLE_TOKEN=abc123def456", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"},
+		{"GitHub token", "GITHUB_TOKEN=" + asm("ghp_", strings.Repeat("a", 36)), "GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
+		{"quoted GitHub token", `GITHUB_TOKEN="` + asm("ghp_", strings.Repeat("a", 36)) + `"`, "GITHUB_TOKEN=[REDACTED CREDENTIAL]"},
+		{"incomplete marker", "EXAMPLE_TOKEN=[REDACTEDfixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"},
+		{"marker with adjacent value", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]fixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"},
+		{"prefixed token", "GITEA_TOKEN=" + asm("0123456789", "abcdef0123456789abcdef0123456789abcd"), "GITEA_TOKEN=[REDACTED CREDENTIAL]"},
+		{"prefixed api key", "JELLYFIN_API_KEY=" + asm("a1b2c3d4", "e5f60718293a4b5c6d7e8f90"), "JELLYFIN_API_KEY=[REDACTED CREDENTIAL]"},
+		{"colon separator", "export DB_PASSWORD: " + asm("hunter2", "-extra"), "export DB_PASSWORD: [REDACTED CREDENTIAL]"},
+		{"lowercase name", "gitea_token=" + asm("abc123", "def456"), "gitea_token=[REDACTED CREDENTIAL]"},
+		{"bare keyword", "TOKEN=" + asm("abc123", "xyz"), "TOKEN=[REDACTED CREDENTIAL]"},
+		{"two on one line", "A_TOKEN=" + asm("one1", "one2") + " B_SECRET=" + asm("two1", "two2"), "A_TOKEN=[REDACTED CREDENTIAL] B_SECRET=[REDACTED CREDENTIAL]"},
+		{"quoted API key", `OPENAI_API_KEY="` + asm("sk-", "proj-", strings.Repeat("a", 24)) + `"`, "OPENAI_API_KEY=[REDACTED CREDENTIAL]"},
+		{"quoted connection string", `DATABASE_URL="` + asm("postgres://user:", "pass@host/db") + `"`, "DATABASE_URL=[REDACTED CREDENTIAL]"},
+		{"quoted marker", `api_key="[REDACTED CREDENTIAL]"`, "api_key=[REDACTED CREDENTIAL]"},
+		// Only the exact markers Multica emits are kept; anything else that
+		// starts with "[REDACTED" is a value like any other.
+		{"marker-like value", "API_KEY=[REDACTED_" + asm("my_real", "_secret_key") + "]", "API_KEY=[REDACTED CREDENTIAL]"},
+		{"lowercase marker", "api_key=[redacted]", "api_key=[REDACTED CREDENTIAL]"},
+		{"unclosed marker before a log tag", "PASSWORD=[REDACTED_" + asm("real", "_secret_123") + " and some log [info]", "PASSWORD=[REDACTED CREDENTIAL] and some log [info]"},
+		{"unclosed marker before more fields", "TOKEN=[REDACTED_" + asm("secret", "_1") + " other_field=hello [tag]suffix", "TOKEN=[REDACTED CREDENTIAL] other_field=hello [tag]suffix"},
+		// As before this change, a value ends at the first space.
+		{"unknown marker label", "PASSWORD=[REDACTED " + asm("hunter", "2") + "]", "PASSWORD=[REDACTED CREDENTIAL] hunter2]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Text(tc.input)
+			if got != tc.want {
+				t.Fatalf("redaction rewrote the name:\n  got:  %s\n  want: %s", got, tc.want)
+			}
+			if again := Text(got); again != got {
+				t.Fatalf("second redaction changed the result:\n  got:  %s\n  want: %s", again, got)
+			}
+		})
+	}
+}
+
+// Every marker a redactor emits must survive the generic rule as a whole value.
+// A specific rule whose label is missing from credentialAssignment would render
+// as "NAME=[REDACTED CREDENTIAL] NEW LABEL]".
+func TestRedactKeepsEveryMarkerAsAWholeValue(t *testing.T) {
+	t.Parallel()
+	markers := []string{
+		base64Placeholder,
+		depthLimitPlaceholder,
+		"[REDACTED]",                 // agent diagnostic sanitizers
+		"[REDACTED URL CREDENTIALS]", // daemon dsh profile diagnostics
+	}
+	marker := regexp.MustCompile(`\[REDACTED[^\]]*\]`)
+	for _, p := range patterns {
+		markers = append(markers, marker.FindAllString(p.replacement, -1)...)
+	}
+	for _, m := range markers {
+		input := "API_KEY=" + m
+		if got := Text(input); got != input {
+			t.Errorf("marker rewritten:\n  got:  %s\n  want: %s", got, input)
+		}
 	}
 }
 
@@ -448,5 +597,19 @@ func TestRedactMultipleSecrets(t *testing.T) {
 	}
 	if strings.Contains(got, "ghp_") {
 		t.Fatal("GitHub token not redacted in multi-secret text")
+	}
+}
+
+func TestIsMarkerMatchesOnlyWholeMarkers(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"[REDACTED]", "[REDACTED CREDENTIAL]", "[REDACTED GITHUB TOKEN]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_NPM_TOKEN]"} {
+		if !IsMarker(v) {
+			t.Errorf("IsMarker(%q) = false, want true", v)
+		}
+	}
+	for _, v := range []string{"", "[REDACTED_DEMO123]", "[REDACTED hunter2]", "[REDACTED]demo", "x[REDACTED]", "[redacted]", "[REDACTED CREDENTIAL] hunter2"} {
+		if IsMarker(v) {
+			t.Errorf("IsMarker(%q) = true, want false", v)
+		}
 	}
 }

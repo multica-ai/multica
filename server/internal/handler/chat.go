@@ -9,15 +9,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -43,6 +47,9 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	var req CreateChatSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -88,6 +95,9 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
 		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+		return
+	}
+	if !h.requireChatProjectVisible(w, r, workspaceID, projectID, agent.ID) {
 		return
 	}
 
@@ -149,6 +159,19 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The explicit session is already visible in the creator's chat list, but
+	// only the creating client refetches that list itself. Tell the creator's
+	// other tabs and devices so they refresh it now instead of waiting for a
+	// later chat:done (#12305). Same event the channel /new path publishes.
+	resolvedSessionID := uuidToString(session.ID)
+	h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionCreatedPayload{
+		WorkspaceID:   workspaceID,
+		ChatSessionID: resolvedSessionID,
+		AgentID:       uuidToString(session.AgentID),
+		CreatorID:     uuidToString(session.CreatorID),
+		Title:         session.Title,
+	})
+
 	writeJSON(w, http.StatusCreated, chatSessionToResponse(session))
 }
 
@@ -158,6 +181,9 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	// Compute the accessible-agents set once and use it to drop sessions
 	// whose target agent the caller no longer has access to — without this,
@@ -182,10 +208,18 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	// common response slice via small per-branch loops.
 	var resp []ChatSessionResponse
 	if status == "all" {
-		rows, err := h.Queries.ListAllChatSessionsByCreator(r.Context(), db.ListAllChatSessionsByCreatorParams{
-			WorkspaceID: parseUUID(workspaceID),
-			CreatorID:   parseUUID(userID),
-		})
+		// The full list (active and archived) is what clients load and refetch
+		// after every chat event, so it reads the replica when one is
+		// configured; the access checks above still read primary. A refetch
+		// that reaches the replica before it replays the write that prompted
+		// it shows the previous list or unread count until the next chat event.
+		rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessChatSessionList, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.ListAllChatSessionsByCreatorRow, error) {
+				return q.ListAllChatSessionsByCreator(ctx, db.ListAllChatSessionsByCreatorParams{
+					WorkspaceID: parseUUID(workspaceID),
+					CreatorID:   parseUUID(userID),
+				})
+			})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list chat sessions")
 			return
@@ -249,6 +283,85 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// requireChatOwnerAccess gates every Chat route that acts as the caller's own
+// conversations. A task token's user id is its runtime owner whoever started
+// the run, so only a live task the owner started may list, read or write the
+// owner's chats; agents read their own session through /api/chat/history.
+// Returns false having already written the error response.
+func (h *Handler) requireActiveProjectMainChat(
+	w http.ResponseWriter,
+	r *http.Request,
+	session db.ChatSession,
+	agent db.Agent,
+	userID string,
+) bool {
+	if !session.IsProjectMain {
+		return true
+	}
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return false
+	}
+	if !session.ProjectID.Valid {
+		writeError(w, http.StatusConflict, "project has no active Lead Agent")
+		return false
+	}
+	proj, projErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+		ID:          session.ProjectID,
+		WorkspaceID: session.WorkspaceID,
+	})
+	if projErr != nil {
+		if isNotFound(projErr) {
+			writeError(w, http.StatusConflict, "project no longer exists")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load project")
+		}
+		return false
+	}
+	if proj.ArchivedAt.Valid {
+		writeProjectArchived(w)
+		return false
+	}
+	if !proj.ChatSessionID.Valid || proj.ChatSessionID != session.ID ||
+		!proj.LeadAgentID.Valid || proj.LeadAgentID != session.AgentID {
+		writeError(w, http.StatusConflict, "project has no active Lead Agent")
+		return false
+	}
+	if proj.Visibility == projectaccess.VisibilityPrivate {
+		principals := []pgtype.UUID{parseUUID(userID)}
+		if agent.OwnerID.Valid {
+			principals = append(principals, agent.OwnerID)
+		}
+		hidden, accessErr := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, principals...)
+		if accessErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check project access")
+			return false
+		}
+		if !hidden.CanSeeProject(proj.ID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) requireChatOwnerAccess(w http.ResponseWriter, r *http.Request, userID, workspaceID string) bool {
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return false
+	}
+	ok, err := h.requestRepresentsUser(r, userID, workspaceUUID)
+	if err != nil {
+		slog.Warn("resolve chat access failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return false
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, "chat access requires the session owner's verified human trigger")
+		return false
+	}
+	return true
+}
+
 func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request, userID, workspaceID, sessionID string) (db.ChatSession, bool) {
 	sessionUUID, ok := parseUUIDOrBadRequest(w, sessionID, "chat session id")
 	if !ok {
@@ -256,6 +369,9 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 	}
 	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
+		return db.ChatSession{}, false
+	}
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return db.ChatSession{}, false
 	}
 	session, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
@@ -411,6 +527,9 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 			projectID, ok = parseUUIDOrBadRequest(w, rawProjectID, "project_id")
 			if !ok {
+				return
+			}
+			if !h.requireChatProjectVisible(w, r, workspaceID, projectID, session.AgentID) {
 				return
 			}
 		}
@@ -662,6 +781,11 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	// refresh, and wakes the runtime so a queued successor is claimed now
 	// rather than at the daemon's next poll.
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
+	// After commit: a firing wakeup locks its row before the session, so
+	// ending wakeups inside the archive tx could deadlock with it.
+	if req.Archived {
+		h.chatWakeups().EndForArchivedSession(r.Context(), updated.ID)
+	}
 
 	resolvedSessionID := uuidToString(updated.ID)
 	status := updated.Status
@@ -677,9 +801,9 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 
 // DeleteChatSession hard-deletes a chat session owned by the caller. The
 // row lock + cancel + delete run inside a single tx so a concurrent
-// SendChatMessage cannot enqueue a task that would later be orphaned by
-// the FK ON DELETE SET NULL on agent_task_queue.chat_session_id. Cancel
-// failure aborts the delete; events fire only after commit.
+// SendChatMessage cannot enqueue a task that outlives the session as a run
+// with nowhere to deliver. Cancel failure aborts the delete; events and the
+// removal of the session's stored files follow the commit.
 func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -699,93 +823,23 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
-	// FOR UPDATE on the chat_session row blocks any concurrent INSERT into
-	// agent_task_queue that references it (the FK validation needs a
-	// KEY SHARE lock). After we commit the delete, the blocked INSERT
-	// fails its FK check, so it can't land an orphaned task.
-	if _, err := qtx.LockChatSessionForDelete(r.Context(), session.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Already gone — treat as idempotent success.
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to lock chat session")
+	deleted, err := service.DeleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
+		// Already gone — treat as idempotent success.
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-
-	// Claim, clear, prioritize, and direct send all lock the agent before task
-	// rows. Keep delete on the same agent -> task suffix after its session lock,
-	// otherwise a builder-agent delete can deadlock with a concurrent claim.
-	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+	var stepErr service.ChatDeleteStepError
+	if errors.As(err, &stepErr) {
+		writeError(w, http.StatusInternalServerError, stepErr.Msg)
 		return
 	}
-
-	cancelled, err := qtx.CancelAgentTasksByChatSession(r.Context(), session.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to cancel chat session tasks")
-		return
-	}
-	if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
-		return
-	}
-
-	reactionTargets, err := service.CaptureChannelReactionTargets(r.Context(), qtx, cancelled)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to capture channel reaction targets")
-		return
-	}
-
-	// channel_chat_session_binding used to carry a chat_session FK with
-	// ON DELETE CASCADE; MUL-3515 §4 dropped every channel_* foreign key, so
-	// prune the binding here in the same tx that deletes its chat_session.
-	if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session binding")
-		return
-	}
-	// channel_outbound_card_message is also keyed by chat_session_id with no FK
-	// and no reaper, so prune it in the same tx or a deleted chat session leaves
-	// permanent orphan card rows (#4810 follow-up).
-	if err := qtx.DeleteChannelOutboundCardMessagesBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session outbound cards")
-		return
-	}
-	// chat_draft_restore is keyed by chat_session_id with no FK either, so its
-	// pending restores are pruned here rather than by a DB cascade (#5219). The
-	// LockChatSessionForDelete above doubles as the deleter half of the
-	// draft-restore protocol: FinalizeDeferredCancelledChat takes the same
-	// chat_session lock before inserting a restore, so it cannot slip one past
-	// this sweep (see LockChatSessionForTask in chat.sql).
-	if err := qtx.DeleteChatDraftRestoresBySession(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete chat session draft restores")
-		return
-	}
-
-	// Same no-FK chore, for the agent configuration a builder conversation was
-	// editing. A no-op for ordinary chats, which never have one.
-	if err := qtx.DeleteAgentBuilderDraft(r.Context(), session.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete agent builder draft")
-		return
-	}
-
-	if err := qtx.DeleteChatSession(r.Context(), db.DeleteChatSessionParams{
-		ID:          session.ID,
-		WorkspaceID: session.WorkspaceID,
-	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete chat session")
 		return
 	}
-	if err := qtx.DeleteAgentLabelAssignmentsByAgent(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to remove chat session agent label assignments")
-		return
-	}
-	if err := qtx.DeleteSystemAgentByID(r.Context(), session.AgentID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clean up chat session agent")
-		return
-	}
+	cancelled, reactionTargets := deleted.Cancelled, deleted.ReactionTargets
 
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("commit chat session delete failed", "session_id", sessionID, "error", err)
@@ -800,6 +854,10 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	// cancelled and returned before the delete, so they still carry its id, but
 	// the row they would be resolved through is gone by now.
 	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, cancelled, reactionTargets)
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelled(r.Context(), deleted.CancelledAppRequests...)
+	}
+	h.deleteS3Objects(r.Context(), deleted.AttachmentURLs)
 
 	resolvedSessionID := uuidToString(session.ID)
 	h.publishChat(protocol.EventChatSessionDeleted, workspaceID, "member", userID, resolvedSessionID, protocol.ChatSessionDeletedPayload{
@@ -812,32 +870,13 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 // Chat Messages
 
 type SendChatMessageRequest struct {
+	service.ChatSendMode
+	SubmissionID  *string  `json:"submission_id"`
 	Content       string   `json:"content"`
 	AttachmentIDs []string `json:"attachment_ids"`
 }
 
-type SendChatMessageResponse struct {
-	MessageID     string `json:"message_id"`
-	TaskID        string `json:"task_id"`
-	SupportsQueue bool   `json:"supports_queue"`
-	Queued        bool   `json:"queued"`
-	// AttachmentIDs are the attachment rows actually bound to this message by
-	// the server. The client diffs these against the ids it requested so it
-	// can warn the user when an attachment silently failed to bind — no extra
-	// round-trip needed. No `omitempty`: a send that requested attachments but
-	// bound none must serialize `[]` (not be omitted), otherwise the client
-	// can't tell "all binds failed" from "older server without this field" and
-	// would silently skip the very warning this exists for. When no
-	// attachments were requested the value is nil → `null`, which the client's
-	// guard short-circuits on the requested-ids check.
-	AttachmentIDs []string `json:"attachment_ids"`
-	// CreatedAt anchors the chat StatusPill timer the instant the user
-	// hits send. Without it the front-end falls back to its local clock
-	// and the timer "snaps backwards" later when WS events deliver the
-	// real created_at. Returning it here means the pill renders 0s from
-	// the start with a stable anchor.
-	CreatedAt string `json:"created_at"`
-}
+type SendChatMessageResponse = service.ChatSubmissionResponse
 
 func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
@@ -852,7 +891,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Content == "" {
+	if req.Content == "" && req.SubmissionID == nil {
 		writeError(w, http.StatusBadRequest, "content is required")
 		return
 	}
@@ -865,6 +904,14 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var submissionID pgtype.UUID
+	if req.SubmissionID != nil {
+		submissionID, ok = parseUUIDOrBadRequest(w, *req.SubmissionID, "submission_id")
+		if !ok {
+			return
+		}
+	}
+
 	// Load chat session and re-check the private-agent gate on every send.
 	// The session's creator passed the gate at create time, but their
 	// workspace role (or the agent's owner) may have changed since — keep
@@ -874,6 +921,33 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if submissionID.Valid {
+		agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+			return
+		}
+		actorType, actorID := h.resolveActor(r, userID, workspaceID)
+		if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+			return
+		}
+		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
+		if err != nil {
+			h.writeChatSubmissionError(w, err)
+			return
+		}
+		if response != nil {
+			writeJSON(w, http.StatusCreated, response)
+			return
+		}
+	}
+
+	if req.Content == "" {
+		writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+
 	// Archived sessions are read-only: refuse to enqueue new agent work for
 	// them (see SetChatSessionArchived). The frontend disables the composer
 	// for status='archived' and only offers unarchive/delete there. Legacy
@@ -921,6 +995,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
+
 	// Detect whether this is the very first human message in the session,
 	// BEFORE we insert the new row. This scopes LLM auto-titling (MUL-4295) to
 	// the opening turn: we upgrade the default/original title exactly once, off
@@ -952,11 +1030,24 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// creator-only), so they are the task initiator and the run's originator —
 	// surfaced to the agent under `## On Behalf Of`. actorType/actorID were
 	// resolved above for the invoke gate.
-	sent, err := h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID))
+	var sent *service.DirectChatSendResult
+	if submissionID.Valid {
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
+	} else {
+		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
+	}
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrChatSubmissionConflict):
+			h.writeChatSubmissionError(w, err)
+		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
+			writeError(w, http.StatusNotFound, "chat session not found")
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
+		case errors.Is(err, service.ErrChatSessionAgentChanged):
+			writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
+		case errors.Is(err, service.ErrProjectLeadInactive):
+			writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
 			writeError(w, http.StatusConflict, "chat agent is archived")
 		case errors.Is(err, service.ErrChatTaskAgentNoRuntime):
@@ -967,8 +1058,15 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if sent.Replayed {
+		writeJSON(w, http.StatusCreated, sent.Acceptance)
+		return
+	}
 	msg := sent.Message
 	task := sent.Task
+	if sent.Steered {
+		h.notifyTaskSupplementAvailable(r.Context(), task)
+	}
 	currentTitle := session.Title
 	if sent.InitialTitle != "" {
 		currentTitle = sent.InitialTitle
@@ -1005,9 +1103,22 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		MessageID:     uuidToString(msg.ID),
 		Role:          "user",
 		Content:       req.Content,
-		TaskID:        uuidToString(task.ID),
+		TaskID:        uuidToString(msg.TaskID),
 		CreatedAt:     timestampToString(msg.CreatedAt),
 	})
+
+	// Project proactive check-in Guardrail 3: human activity in a Project's main
+	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
+	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
+			WorkspaceID:   session.WorkspaceID,
+			ChatSessionID: session.ID,
+		}); touchErr == nil {
+			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
+				"project_id": uuidToString(resumed.ID),
+			})
+		}
+	}
 
 	// First user message → kick off best-effort LLM auto-titling (MUL-4295).
 	// Fire-and-forget and non-blocking: the response below is written whether
@@ -1021,12 +1132,16 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, SendChatMessageResponse{
-		MessageID:     uuidToString(msg.ID),
-		TaskID:        uuidToString(task.ID),
-		SupportsQueue: true,
-		Queued:        sent.Queued,
-		CreatedAt:     timestampToString(task.CreatedAt),
-		AttachmentIDs: boundAttachmentIDs,
+		MessageID:        uuidToString(msg.ID),
+		TaskID:           uuidToString(task.ID),
+		SupportsQueue:    true,
+		Queued:           sent.Queued,
+		QueueAfterTaskID: sent.QueueAfterTaskID,
+		Steered:          sent.Steered,
+		MessageTaskID:    uuidToString(msg.TaskID),
+		MessageCreatedAt: timestampToString(msg.CreatedAt),
+		CreatedAt:        timestampToString(task.CreatedAt),
+		AttachmentIDs:    boundAttachmentIDs,
 	})
 }
 
@@ -1139,6 +1254,10 @@ func (h *Handler) RegenerateChatQuickActions(w http.ResponseWriter, r *http.Requ
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	}
+
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
 		return
 	}
 
@@ -1303,6 +1422,7 @@ type PendingChatTaskResponse struct {
 	// as today's bare "Waiting for local directory".
 	WaitReason    string                   `json:"wait_reason,omitempty"`
 	SupportsQueue bool                     `json:"supports_queue"`
+	CanSupplement bool                     `json:"can_supplement"`
 	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
@@ -1318,16 +1438,33 @@ func waitReasonForStatus(status string, reason pgtype.Text) string {
 }
 
 type QueuedChatTaskResponse struct {
-	TaskID    string `json:"task_id"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
-	MessageID string `json:"message_id,omitempty"`
-	Content   string `json:"content,omitempty"`
+	QueueAfterTaskID string `json:"queue_after_task_id,omitempty"`
+	TaskID           string `json:"task_id"`
+	Status           string `json:"status"`
+	CreatedAt        string `json:"created_at"`
+	MessageID        string `json:"message_id,omitempty"`
+	MessageKind      string `json:"message_kind,omitempty"`
+	Content          string `json:"content,omitempty"`
+	// WakeupID marks a turn a chat wakeup started. Its input is for the
+	// runtime, so Content is empty and clients show the wakeup's title.
+	WakeupID string `json:"wakeup_id,omitempty"`
 }
 
 type PrioritizeQueuedChatTaskResponse struct {
 	TaskID       string `json:"task_id"`
 	ActiveTaskID string `json:"active_task_id,omitempty"`
+}
+
+type ReorderQueuedChatTasksRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+type ReorderQueuedChatTasksResponse struct {
+	QueuedTasks []QueuedChatTaskResponse `json:"queued_tasks"`
+}
+
+type UpdateQueuedChatTaskRequest struct {
+	Content string `json:"content"`
 }
 
 // MarkChatSessionRead clears the session's unread_since (→ has_unread=false)
@@ -1506,6 +1643,9 @@ func (h *Handler) ListPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
@@ -1576,6 +1716,9 @@ func (h *Handler) HasPendingChatTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
+	if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
@@ -1640,18 +1783,23 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	head := tasks[0]
-	queued := make([]QueuedChatTaskResponse, 0, len(tasks)-1)
-	for _, task := range tasks[1:] {
-		if task.Status != "queued" {
+	queued := queuedChatPreviews(tasks[1:])
+
+	// Only advertise mid-turn steering when the session's CURRENT active agent
+	// has a running turn capable of receiving supplements. After a Project Lead
+	// hot-swap while the outgoing Lead is still finishing, sends queue for the
+	// incoming Lead instead of steering into the outgoing turn, so advertise
+	// Queue-only until the incoming Lead starts running.
+	var activeRunningTaskID pgtype.UUID
+	for _, t := range tasks {
+		// Automation turns share the hidden input kind but have their own policy.
+		if t.MessageKind == protocol.ChatMessageKindProjectCheckin && !t.AutopilotRunID.Valid {
 			continue
 		}
-		queued = append(queued, QueuedChatTaskResponse{
-			TaskID:    uuidToString(task.ID),
-			Status:    task.Status,
-			CreatedAt: timestampToString(task.CreatedAt),
-			MessageID: uuidToString(task.MessageID),
-			Content:   task.Content,
-		})
+		if t.Status == "running" && t.AgentID == session.AgentID {
+			activeRunningTaskID = t.ID
+			break
+		}
 	}
 
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
@@ -1660,8 +1808,58 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:     timestampToString(head.CreatedAt),
 		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
 		SupportsQueue: true,
+		CanSupplement: activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
 		QueuedTasks:   queued,
 	})
+}
+
+func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
+	if status != "running" || session.Status != "active" {
+		return false
+	}
+	if _, err := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); !errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	capability, err := h.Queries.GetTaskSupplementCapability(r.Context(), taskID)
+	if err != nil || capability.Capability != protocol.DaemonCapabilityTaskSupplementV1 {
+		return false
+	}
+	userID := requestUserID(r)
+	actorType, actorID := h.resolveActor(r, userID, uuidToString(session.WorkspaceID))
+	if actorType != "member" {
+		return false
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
+}
+
+// System kickoff and automated project check-in turns are never user-editable
+// queue entries; excluding them here (and in CancelQueuedAgentTasksForSession)
+// prevents editing or clearing human follow-ups from accidentally cancelling
+// automated check-ins.
+func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedChatTaskResponse {
+	queued := make([]QueuedChatTaskResponse, 0, len(tasks))
+	for _, task := range tasks {
+		if task.Status != "queued" ||
+			task.MessageKind == protocol.ChatMessageKindProjectKickoff ||
+			task.MessageKind == protocol.ChatMessageKindProjectCheckin {
+			continue
+		}
+		item := QueuedChatTaskResponse{
+			QueueAfterTaskID: task.QueueAfterTaskID,
+			TaskID:           uuidToString(task.ID),
+			Status:           task.Status,
+			CreatedAt:        timestampToString(task.CreatedAt),
+			MessageID:        uuidToString(task.MessageID),
+			MessageKind:      task.MessageKind,
+			Content:          task.Content,
+		}
+		if task.MessageKind == protocol.ChatMessageKindWakeup {
+			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
+		}
+		queued = append(queued, item)
+	}
+	return queued
 }
 
 // PrioritizeQueuedChatTask moves one queued follow-up ahead of its FIFO peers.
@@ -1742,6 +1940,301 @@ func (h *Handler) PrioritizeQueuedChatTask(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// ReorderQueuedChatTasks persists a user-chosen ordering for queued follow-ups
+// by permuting their existing (priority, created_at) slots under the agent's
+// claim lock. Because slots are reused rather than escalated, reordering never
+// inflates priority above other tasks and never disturbs the visible head.
+func (h *Handler) ReorderQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	sessionID := chi.URLParam(r, "sessionId")
+
+	var req ReorderQueuedChatTasksRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.TaskIDs) < 2 {
+		writeError(w, http.StatusBadRequest, "task_ids must contain at least 2 task ids")
+		return
+	}
+	reqUUIDs := make([]pgtype.UUID, 0, len(req.TaskIDs))
+	reqSet := make(map[pgtype.UUID]struct{}, len(req.TaskIDs))
+	for _, rawID := range req.TaskIDs {
+		parsed, ok := parseUUIDOrBadRequest(w, rawID, "task_ids")
+		if !ok {
+			return
+		}
+		if _, dup := reqSet[parsed]; dup {
+			writeError(w, http.StatusBadRequest, "task_ids must be distinct")
+			return
+		}
+		reqSet[parsed] = struct{}{}
+		reqUUIDs = append(reqUUIDs, parsed)
+	}
+
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	if !ok {
+		return
+	}
+	if session.Status != "active" {
+		writeError(w, http.StatusBadRequest, "chat session is archived")
+		return
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start reorder transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+		return
+	}
+
+	pending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pending chat tasks")
+		return
+	}
+	if len(pending) < 2 {
+		writeError(w, http.StatusConflict, "not enough queued tasks to reorder")
+		return
+	}
+
+	head := pending[0]
+	queuedFollowUps := make([]db.ListPendingChatTasksForSessionRow, 0, len(pending)-1)
+	eligibleByID := make(map[pgtype.UUID]db.ListPendingChatTasksForSessionRow, len(pending)-1)
+	for _, row := range pending[1:] {
+		if row.Status != "queued" {
+			continue
+		}
+		queuedFollowUps = append(queuedFollowUps, row)
+		if row.MessageKind == protocol.ChatMessageKindProjectKickoff ||
+			row.MessageKind == protocol.ChatMessageKindProjectCheckin ||
+			row.AutopilotRunID.Valid {
+			continue
+		}
+		eligibleByID[row.ID] = row
+	}
+	for _, id := range reqUUIDs {
+		if _, ok := eligibleByID[id]; !ok {
+			writeError(w, http.StatusConflict, "one or more tasks are no longer queued")
+			return
+		}
+	}
+
+	finalOrder := make([]db.ListPendingChatTasksForSessionRow, len(queuedFollowUps))
+	reqIdx := 0
+	for i, row := range queuedFollowUps {
+		if _, inReq := reqSet[row.ID]; inReq {
+			finalOrder[i] = eligibleByID[reqUUIDs[reqIdx]]
+			reqIdx++
+		} else {
+			finalOrder[i] = row
+		}
+	}
+
+	type queueSlot struct {
+		priority  int32
+		createdAt time.Time
+	}
+	slots := make([]queueSlot, len(queuedFollowUps))
+	for i, row := range queuedFollowUps {
+		slots[i] = queueSlot{priority: row.Priority, createdAt: row.CreatedAt.Time}
+	}
+	// Guarantee strict monotonicity (at >= 1ms granularity so Postgres
+	// timestamptz and JS Date.parse agree) so UUID tie-breaking can never invert
+	// the requested order or push a follow-up ahead of an unclaimed queued head.
+	if head.Status == "queued" && len(slots) > 0 && slots[0].priority == head.Priority {
+		if slots[0].createdAt.Sub(head.CreatedAt.Time) < time.Millisecond {
+			slots[0].createdAt = head.CreatedAt.Time.Add(time.Millisecond)
+		}
+	}
+	for i := 1; i < len(slots); i++ {
+		if slots[i].priority == slots[i-1].priority &&
+			slots[i].createdAt.Sub(slots[i-1].createdAt) < time.Millisecond {
+			slots[i].createdAt = slots[i-1].createdAt.Add(time.Millisecond)
+		}
+	}
+
+	for i, row := range finalOrder {
+		slot := slots[i]
+		if row.Priority == slot.priority && row.CreatedAt.Time.Equal(slot.createdAt) {
+			continue
+		}
+		if err := qtx.UpdateQueuedChatTaskOrder(r.Context(), db.UpdateQueuedChatTaskOrderParams{
+			ID:            row.ID,
+			ChatSessionID: session.ID,
+			Priority:      slot.priority,
+			CreatedAt:     pgtype.Timestamptz{Time: slot.createdAt, Valid: true},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reorder queued tasks")
+			return
+		}
+	}
+
+	updatedPending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload pending chat tasks")
+		return
+	}
+	broadcastTask, err := qtx.GetAgentTask(r.Context(), reqUUIDs[0])
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load reordered task")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit queued task order")
+		return
+	}
+	h.TaskService.BroadcastTaskQueued(r.Context(), broadcastTask)
+
+	var queued []QueuedChatTaskResponse
+	if len(updatedPending) > 1 {
+		queued = queuedChatPreviews(updatedPending[1:])
+	} else {
+		queued = []QueuedChatTaskResponse{}
+	}
+	writeJSON(w, http.StatusOK, ReorderQueuedChatTasksResponse{QueuedTasks: queued})
+}
+
+// UpdateQueuedChatTask edits the user prompt of a queued follow-up in place
+// under the agent's claim lock, without cancelling the task or disturbing any
+// active composer draft.
+func (h *Handler) UpdateQueuedChatTask(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	sessionID := chi.URLParam(r, "sessionId")
+	taskID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "taskId"), "task id")
+	if !ok {
+		return
+	}
+
+	var req UpdateQueuedChatTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+
+	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
+	if !ok {
+		return
+	}
+	if session.Status != "active" {
+		writeError(w, http.StatusBadRequest, "chat session is archived")
+		return
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start queued edit transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
+		return
+	}
+
+	pending, err := qtx.ListPendingChatTasksForSession(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pending chat tasks")
+		return
+	}
+
+	var target *db.ListPendingChatTasksForSessionRow
+	if len(pending) > 1 {
+		for i := range pending[1:] {
+			row := &pending[1+i]
+			if row.ID == taskID {
+				if row.Status == "queued" &&
+					!row.AutopilotRunID.Valid &&
+					row.MessageKind == protocol.ChatMessageKindMessage &&
+					row.MessageID.Valid {
+					target = row
+				}
+				break
+			}
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusConflict, "task is no longer editable in queue")
+		return
+	}
+
+	updatedMsg, err := qtx.UpdateQueuedChatMessageContent(r.Context(), db.UpdateQueuedChatMessageContentParams{
+		ID:            target.MessageID,
+		ChatSessionID: session.ID,
+		Content:       req.Content,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "task is no longer editable in queue")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update queued chat message")
+		return
+	}
+
+	queuedTask, err := qtx.GetAgentTask(r.Context(), target.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load updated queued task")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit queued message update")
+		return
+	}
+	h.TaskService.BroadcastTaskQueued(r.Context(), queuedTask)
+
+	writeJSON(w, http.StatusOK, QueuedChatTaskResponse{
+		QueueAfterTaskID: target.QueueAfterTaskID,
+		TaskID:           uuidToString(target.ID),
+		Status:           target.Status,
+		CreatedAt:        timestampToString(target.CreatedAt),
+		MessageID:        uuidToString(updatedMsg.ID),
+		MessageKind:      target.MessageKind,
+		Content:          updatedMsg.Content,
+	})
+}
+
 // ClearQueuedChatTasks cancels every queued follow-up without touching the
 // session's current positional head, even when that head is not claimed yet.
 func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
@@ -1755,10 +2248,12 @@ func (h *Handler) ClearQueuedChatTasks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID); err != nil {
+	deletedURLs, err := h.TaskService.CancelQueuedChatTasks(r.Context(), session.ID, session.AgentID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear queued tasks")
 		return
 	}
+	h.deleteS3Objects(r.Context(), deletedURLs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1841,6 +2336,9 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 	if task.ChatSessionID.Valid {
 		// Chat privacy: only the member who opened the conversation may
 		// cancel its task, even though the workspace is shared.
+		if !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+			return
+		}
 		cs, err := h.Queries.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
 			ID:          task.ChatSessionID,
 			WorkspaceID: wsUUID,
@@ -1854,6 +2352,29 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		// A run on a private doc belongs solely to its owner (or the task's
+		// originator if the doc was deleted): other members must not cancel it.
+		if task.DocID.Valid {
+			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{
+				ID:          task.DocID,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil {
+				if !isNotFound(err) || !task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID {
+					writeError(w, http.StatusNotFound, "task not found")
+					return
+				}
+			} else if doc.Visibility == docVisibilityPrivate && (!doc.OwnerID.Valid || uuidToString(doc.OwnerID) != userID) {
+				writeError(w, http.StatusNotFound, "task not found")
+				return
+			}
+		}
+		// A run on a private project is listed as restricted to members
+		// outside the project (MUL-8472); its id alone must not let them
+		// stop it.
+		if !h.requireTaskVisible(w, r, workspaceID, task, http.StatusNotFound, "task not found") {
+			return
+		}
 		// Issue / autopilot / quick_create tasks are all visible on the
 		// agent Activity tab + workspace snapshot, which gate private
 		// agents. Mirror that gate here.
@@ -1888,11 +2409,19 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if cancelled.Task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), wsUUID, cancelled.Task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(cancelled.Task.ID),
+			"agent_id": uuidToString(cancelled.Task.AgentID),
+		})
+	}
+
 	resp := CancelTaskByUserResponse{
 		AgentTaskResponse: taskToResponse(cancelled.Task, workspaceID),
 	}
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.AgentTaskResponse.Attribution})
 	if cancelled.CancelledChatMessage != nil {
+		h.deleteS3Objects(r.Context(), cancelled.CancelledChatMessage.DeletedAttachmentURLs)
 		attachments := make([]AttachmentResponse, 0, len(cancelled.CancelledChatMessage.Attachments))
 		attachmentMode := attachmentURLModeFromRequest(r)
 		for _, a := range cancelled.CancelledChatMessage.Attachments {
@@ -1928,6 +2457,9 @@ type ChatSessionResponse struct {
 	// Pinned marks a chat the user has stuck to the top of the list. Populated
 	// by list endpoints and by the pin/unpin + single-session responses.
 	Pinned bool `json:"pinned"`
+	// IsProjectMain marks the canonical 1:1 Lead Agent chat attached to a
+	// Project workbench (MUL-11612).
+	IsProjectMain bool `json:"is_project_main,omitempty"`
 	// ChannelSource is present only for Chats created from an external channel.
 	// IsCurrentChannelRoute distinguishes the active route generation from an
 	// older Chat that remains readable and writable in Multica.
@@ -1986,14 +2518,66 @@ type ChatLastMessage struct {
 	MessageKind string `json:"message_kind"`
 }
 
+// chatLastMessagePreviewMaxRunes caps ChatLastMessage.Content. The list only
+// renders a one-line snippet, but shipping each session's full last reply made
+// the list payload grow with every long agent answer (#9954).
+const chatLastMessagePreviewMaxRunes = 256
+
+// chatLastMessagePreview mirrors the list client's cleanup before applying the
+// cap. Complete fences become whitespace, and Markdown markers are dropped before
+// counting runes so they cannot crowd out visible text.
+func chatLastMessagePreview(content string) string {
+	const fence = "```"
+	var preview strings.Builder
+	preview.Grow(min(len(content), chatLastMessagePreviewMaxRunes))
+	remaining := chatLastMessagePreviewMaxRunes
+	pendingSpace := false
+
+	for len(content) > 0 && remaining > 0 {
+		if strings.HasPrefix(content, fence) {
+			if end := strings.Index(content[len(fence):], fence); end >= 0 {
+				content = content[end+2*len(fence):]
+				pendingSpace = preview.Len() > 0
+				continue
+			}
+		}
+
+		r, width := utf8.DecodeRuneInString(content)
+		content = content[width:]
+		switch r {
+		case '#', '*', '`', '>', '~':
+			continue
+		}
+		// JavaScript's whitespace includes BOM and excludes NEXT LINE.
+		if r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) {
+			pendingSpace = preview.Len() > 0
+			continue
+		}
+		if pendingSpace {
+			if remaining == 1 {
+				break
+			}
+			preview.WriteByte(' ')
+			remaining--
+			pendingSpace = false
+		}
+		preview.WriteRune(r)
+		remaining--
+	}
+	return preview.String()
+}
+
 // buildChatLastMessage assembles the preview from list-row columns; returns nil
 // when there is no last message (the LEFT JOIN produced a NULL timestamp).
 func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure pgtype.Text, kind string) *ChatLastMessage {
-	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff {
+	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff || kind == protocol.ChatMessageKindProjectKickoff {
 		return nil
 	}
+	if kind == protocol.ChatMessageKindWakeup || kind == protocol.ChatMessageKindProjectCheckin {
+		content = ""
+	}
 	return &ChatLastMessage{
-		Content:       content,
+		Content:       chatLastMessagePreview(content),
 		Role:          role,
 		CreatedAt:     timestampToString(at),
 		FailureReason: textToPtr(failure),
@@ -2020,6 +2604,10 @@ type ChatMessageResponse struct {
 	// QuickActions are sanitized follow-ups generated with this assistant turn.
 	// Always an empty array for legacy rows and user messages.
 	QuickActions []protocol.ChatQuickAction `json:"quick_actions"`
+	// WakeupID is set on a wakeup turn's input row (message_kind "wakeup"),
+	// whose content is withheld: it is the runtime's input, not something
+	// the person wrote.
+	WakeupID *string `json:"wakeup_id,omitempty"`
 	// Attachments linked to this message via chat_message_id. The chat
 	// bubble renders file cards from these, and the daemon claim path
 	// (daemon.go) pulls structured metadata from the same source so the
@@ -2030,20 +2618,24 @@ type ChatMessageResponse struct {
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 	return ChatSessionResponse{
-		ID:          uuidToString(s.ID),
-		WorkspaceID: uuidToString(s.WorkspaceID),
-		AgentID:     uuidToString(s.AgentID),
-		CreatorID:   uuidToString(s.CreatorID),
-		ProjectID:   uuidToPtr(s.ProjectID),
-		Title:       s.Title,
-		Status:      s.Status,
-		Pinned:      s.PinnedAt.Valid,
-		CreatedAt:   timestampToString(s.CreatedAt),
-		UpdatedAt:   timestampToString(s.UpdatedAt),
+		ID:            uuidToString(s.ID),
+		WorkspaceID:   uuidToString(s.WorkspaceID),
+		AgentID:       uuidToString(s.AgentID),
+		CreatorID:     uuidToString(s.CreatorID),
+		ProjectID:     uuidToPtr(s.ProjectID),
+		Title:         s.Title,
+		Status:        s.Status,
+		Pinned:        s.PinnedAt.Valid,
+		IsProjectMain: s.IsProjectMain,
+		CreatedAt:     timestampToString(s.CreatedAt),
+		UpdatedAt:     timestampToString(s.UpdatedAt),
 	}
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {
+	if m.MessageKind == protocol.ChatMessageKindWakeup || m.MessageKind == protocol.ChatMessageKindProjectCheckin {
+		m.Content = ""
+	}
 	return ChatMessageResponse{
 		ID:            uuidToString(m.ID),
 		ChatSessionID: uuidToString(m.ChatSessionID),
@@ -2054,8 +2646,9 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 		FailureReason: textToPtr(m.FailureReason),
 		ElapsedMs:     int8ToPtr(m.ElapsedMs),
 		MessageKind:   normalizeMessageKind(m.MessageKind),
-		QuickActions:  decodeChatQuickActions(m.QuickActions),
+		QuickActions:  service.DecodeChatQuickActions(m.QuickActions),
 		Attachments:   attachments,
+		WakeupID:      uuidToPtr(m.WakeupID),
 	}
 }
 
@@ -2066,32 +2659,14 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
 	visible := make([]db.ChatMessage, 0, len(messages))
 	for _, message := range messages {
-		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff {
+		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff ||
+			message.MessageKind == protocol.ChatMessageKindProjectKickoff {
 			continue
 		}
 		visible = append(visible, message)
 	}
 	return visible
 }
-
-func decodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
-	actions := make([]protocol.ChatQuickAction, 0)
-	if len(raw) == 0 {
-		return actions
-	}
-	if err := json.Unmarshal(raw, &actions); err != nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if actions == nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if len(actions) > chatQuickActionResponseLimit {
-		actions = actions[:chatQuickActionResponseLimit]
-	}
-	return actions
-}
-
-const chatQuickActionResponseLimit = 3
 
 // normalizeMessageKind maps a stored chat_message.message_kind to the value the
 // API exposes. Unknown / empty kinds degrade to 'message' so a future kind
@@ -2104,7 +2679,38 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindOnboardingKickoff
 	case protocol.ChatMessageKindOnboardingOpening:
 		return protocol.ChatMessageKindOnboardingOpening
+	case protocol.ChatMessageKindWakeup:
+		return protocol.ChatMessageKindWakeup
+	case protocol.ChatMessageKindProjectNotice:
+		return protocol.ChatMessageKindProjectNotice
+	case protocol.ChatMessageKindProjectKickoff:
+		return protocol.ChatMessageKindProjectKickoff
+	case protocol.ChatMessageKindProjectCheckin:
+		return protocol.ChatMessageKindProjectCheckin
 	default:
 		return protocol.ChatMessageKindMessage
 	}
+}
+
+// The activity update locks the project. Resume under that same lock so the
+// scheduler never sees an unadjusted due time or stale quiet hours.
+func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.Project{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	if err != nil {
+		return db.Project{}, err
+	}
+	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
+		enabled := true
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil))
+		if err != nil {
+			return db.Project{}, err
+		}
+	}
+	return p, tx.Commit(ctx)
 }

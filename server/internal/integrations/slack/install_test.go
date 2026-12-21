@@ -58,6 +58,18 @@ type fakeInstallQueries struct {
 	ownerWorkspaceID pgtype.UUID
 	ownerArchived    bool
 	ownerMissing     bool
+
+	// In-transaction authorization fixtures. Default (empty memberRole) models
+	// a workspace owner so existing tests keep passing without boilerplate.
+	memberRole    string
+	memberMissing bool
+	agentOwnerID  pgtype.UUID
+	agentMissing  bool
+
+	// Existing workspace installations & swap-cleanup tracking.
+	existingList     []db.ChannelInstallation
+	clearedBotRows   bool
+	clearedBotRowsID pgtype.UUID
 }
 
 // WithTx returns the same fake — the fake tx is a no-op token.
@@ -102,8 +114,46 @@ func (f *fakeInstallQueries) UpsertChannelInstallation(_ context.Context, arg db
 	}, nil
 }
 
+func (f *fakeInstallQueries) GetMemberByUserAndWorkspace(_ context.Context, arg db.GetMemberByUserAndWorkspaceParams) (db.Member, error) {
+	if f.memberMissing {
+		return db.Member{}, pgx.ErrNoRows
+	}
+	role := f.memberRole
+	if role == "" {
+		role = "owner"
+	}
+	return db.Member{
+		WorkspaceID: arg.WorkspaceID,
+		UserID:      arg.UserID,
+		Role:        role,
+	}, nil
+}
+
+func (f *fakeInstallQueries) GetAgentInWorkspace(_ context.Context, arg db.GetAgentInWorkspaceParams) (db.Agent, error) {
+	if f.agentMissing {
+		return db.Agent{}, pgx.ErrNoRows
+	}
+	return db.Agent{
+		ID:          arg.ID,
+		WorkspaceID: arg.WorkspaceID,
+		OwnerID:     f.agentOwnerID,
+	}, nil
+}
+
 func (f *fakeInstallQueries) ListChannelInstallationsByWorkspace(_ context.Context, _ db.ListChannelInstallationsByWorkspaceParams) ([]db.ChannelInstallation, error) {
+	if len(f.existingList) > 0 {
+		return f.existingList, nil
+	}
+	if f.existing != nil {
+		return []db.ChannelInstallation{*f.existing}, nil
+	}
 	return nil, nil
+}
+
+func (f *fakeInstallQueries) ClearChannelInstallationBotScopedRows(_ context.Context, installationID pgtype.UUID) (db.ClearChannelInstallationBotScopedRowsRow, error) {
+	f.clearedBotRows = true
+	f.clearedBotRowsID = installationID
+	return db.ClearChannelInstallationBotScopedRowsRow{}, nil
 }
 
 func (f *fakeInstallQueries) GetChannelInstallationInWorkspace(_ context.Context, _ db.GetChannelInstallationInWorkspaceParams) (db.ChannelInstallation, error) {

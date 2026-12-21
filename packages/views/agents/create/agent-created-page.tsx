@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ArrowRight, AtSign, CircleCheck, ListPlus, Users } from "@multica/ui/icons";
+import { ArrowRight, AtSign, CircleCheck, ListPlus, MessageSquare, Users } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
@@ -60,7 +60,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
             {stars && agent ? (
               <MulticaStarRow
                 count={stars}
-                enter="join"
+                join
                 delay={0.2}
                 className="absolute top-1/2 left-1/2 h-8 w-auto -translate-x-1/2 -translate-y-1/2 text-multica-paper/15"
                 lastClassName="fill-multica-paper"
@@ -119,6 +119,11 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                   assignee_id: agentId,
                 })
               }
+            />
+            <DoneAction
+              icon={MessageSquare}
+              title={t(($) => $.creation_studio.done.chat_title)}
+              href={`${paths.chat()}?agent=${encodeURIComponent(agentId)}`}
             />
             <DoneAction
               icon={AtSign}

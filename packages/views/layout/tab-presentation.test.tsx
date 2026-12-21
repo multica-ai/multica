@@ -99,7 +99,8 @@ function seed(qc: QueryClient) {
     { id: "ag1", name: "Robby", avatar_url: null },
   ] as never);
   qc.setQueryData(runtimeListOptions("ws1").queryKey, [
-    { id: "rt1", name: "Claude (host)", custom_name: "Prod Box", status: "online" },
+    { id: "rt1", name: "Claude (host)", custom_name: "Prod Box", provider: "claude", status: "online" },
+    { id: "rt2", name: "Codex (host)", custom_name: null, provider: "codex", status: "online" },
   ] as never);
 }
 
@@ -170,11 +171,19 @@ describe("useTabPresentation — live from cache", () => {
     });
   });
 
-  it("machine tab uses the runtime's custom name over the raw daemon name", () => {
+  it("machine tab shows the runtime's alias with its provider", () => {
     expect(presentationOf("/acme/runtimes/rt1")).toEqual({
       visual: { kind: "icon", icon: "Monitor" },
-      title: "Prod Box",
+      title: "Prod Box (Claude)",
     });
+  });
+
+  it("runtime tab without an alias keeps the daemon name", () => {
+    expect(presentationOf("/acme/runtimes/m1/runtime/rt2").title).toBe("Codex (host)");
+  });
+
+  it("runtime tab with an alias shows the provider", () => {
+    expect(presentationOf("/acme/runtimes/m1/runtime/rt1").title).toBe("Prod Box (Claude)");
   });
 
   it("chat container: MessageSquare icon + session title", () => {
@@ -427,8 +436,9 @@ describe("useTabPresentation — restored issue tabs", () => {
     );
     await waitFor(() => expect(result.current.title).toBe("MUL-7: Restore tabs"));
     expect(result.current.titleResolved).toBe(true);
+    expect(result.current.issueIdentity).toEqual({ id: issue.id, identifier: "MUL-7" });
     expect(qc.getQueryData(issueDetailOptions("ws1", issue.id).queryKey)).toEqual(issue);
-    expect(getIssue).toHaveBeenCalledExactlyOnceWith("MUL-7");
+    expect(getIssue).toHaveBeenCalledExactlyOnceWith("MUL-7", { workspace: { workspaceId: "ws1" } });
 
     act(() => onIssueUpdated(qc, "ws1", { ...issue, status: "done", status_category: "done", title: "Fixed" }));
     await waitFor(() => expect(result.current.visual).toMatchObject({ status: "done", category: "done" }));
@@ -442,7 +452,7 @@ describe("useTabPresentation — restored issue tabs", () => {
       useTabPresentation(`/acme/issues/${issue.id}`, undefined, { fetch: true }),
     ], { wrapper });
     await waitFor(() => expect(result.current.every((tab) => tab.title === "MUL-7: Restore tabs")).toBe(true));
-    expect(getIssue).toHaveBeenCalledExactlyOnceWith(issue.id);
+    expect(getIssue).toHaveBeenCalledExactlyOnceWith(issue.id, { workspace: { workspaceId: "ws1" } });
     expect(listIssueStatuses).toHaveBeenCalledExactlyOnceWith(true);
   });
 
@@ -504,7 +514,7 @@ describe("useTabPresentation — restored issue tabs", () => {
       () => useTabPresentation(`/acme/inbox?issue=${issue.id}`, "Saved", { fetch: true }), { wrapper },
     );
     await waitFor(() => expect(result.current.title).toBe("MUL-7: Restore tabs"));
-    expect(getIssue).toHaveBeenCalledExactlyOnceWith(issue.id);
+    expect(getIssue).toHaveBeenCalledExactlyOnceWith(issue.id, { workspace: { workspaceId: "ws1" } });
   });
 
   it.each(["n2", "unknown-notification"])("does not query an issue for the notification %s", async (key) => {

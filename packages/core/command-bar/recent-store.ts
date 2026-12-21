@@ -13,7 +13,7 @@ const EMPTY: RecentVisitEntry[] = [];
  * their own store (`useRecentIssuesStore`), which already has many readers;
  * the bar merges the two by `visitedAt`.
  */
-export type RecentVisitType = "project" | "agent" | "autopilot";
+export type RecentVisitType = "project" | "agent" | "autopilot" | "doc" | "chat" | "view";
 
 export interface RecentVisitEntry {
   type: RecentVisitType;

@@ -45,6 +45,7 @@ vi.mock("@multica/core/paths", async () => {
 
 // Mock @multica/views/navigation (AppLink + useNavigation)
 vi.mock("../../navigation", () => ({
+  useWarmRoute: () => undefined,
   AppLink: ({ children, href, ...props }: any) => (
     <a href={href} {...props}>
       {children}
@@ -264,7 +265,6 @@ vi.mock("@multica/core/api", () => ({
   api: {
     getBaseUrl: () => "http://127.0.0.1:8080",
     listIssues: (...args: any[]) => mockListIssues(...args),
-    listGroupedIssues: (...args: any[]) => mockListGroupedIssues(...args),
     listIssueTableGroups: (request: any) => mockListIssueTableGroups(request),
     listIssueTableRows: (request: any) => mockListIssueTableRows(request),
     listIssueTableFacets: (request: any) => mockListIssueTableFacets(request),
@@ -276,7 +276,6 @@ vi.mock("@multica/core/api", () => ({
   },
   getApi: () => ({
     listIssues: (...args: any[]) => mockListIssues(...args),
-    listGroupedIssues: (...args: any[]) => mockListGroupedIssues(...args),
     listIssueTableGroups: (request: any) => mockListIssueTableGroups(request),
     listIssueTableRows: (request: any) => mockListIssueTableRows(request),
     listIssueTableFacets: (request: any) => mockListIssueTableFacets(request),
@@ -309,6 +308,7 @@ const mockViewState = {
   dueDateFilters: [] as string[],
   advancedFilter: null,
   negatedFilters: [] as string[],
+  assigneeTypeFilter: "all" as "all" | "members" | "agents",
   propertyFilters: {} as Record<string, string[]>,
   cardPropertyIds: [] as string[],
   sortBy: "position" as const,
@@ -326,6 +326,7 @@ const mockViewState = {
   hiddenStatuses: [] as string[],
   setViewMode: vi.fn(),
   setGrouping: vi.fn(),
+  setAssigneeTypeFilter: vi.fn(),
   toggleStatusFilter: vi.fn(),
   togglePriorityFilter: vi.fn(),
   toggleAssigneeFilter: vi.fn(),
@@ -406,19 +407,6 @@ vi.mock("@multica/core/issues/stores/view-store-context", () => ({
   ViewStoreProvider: ({ children }: { children: React.ReactNode }) => children,
   useViewStore: (selector?: any) => (selector ? selector(mockViewState) : mockViewState),
   useViewStoreApi: () => ({ getState: () => mockViewState, setState: vi.fn(), subscribe: vi.fn() }),
-}));
-
-let mockScope = "all";
-
-vi.mock("@multica/core/issues/stores/issues-scope-store", () => ({
-  useIssuesScopeStore: Object.assign(
-    (selector?: any) => {
-      const state = { scopes: { issues: mockScope }, setScope: vi.fn() };
-      return selector ? selector(state) : state;
-    },
-    { getState: () => ({ scopes: { issues: mockScope }, setScope: vi.fn() }) },
-  ),
-  useIssuesScope: () => mockScope,
 }));
 
 vi.mock("@multica/core/issues/stores/selection-store", () => ({
@@ -711,7 +699,7 @@ describe("IssuesPage (shared)", () => {
     mockViewState.grouping = "status";
     mockViewState.statusFilters = [];
     mockViewState.priorityFilters = [];
-    mockScope = "all";
+    mockViewState.assigneeTypeFilter = "all";
   });
 
   it("shows loading skeletons initially", () => {
@@ -816,10 +804,21 @@ describe("IssuesPage (shared)", () => {
     expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
     unmount();
 
-    mockScope = "agents";
+    mockViewState.assigneeTypeFilter = "agents";
     renderWithQuery(<IssuesPage />);
     await screen.findByRole("heading", { name: "All issues" });
     expect(screen.getByRole("button", { name: "1 filter" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save as view" })).toBeInTheDocument();
+  });
+
+  it("shows filtered empty state instead of unfiltered empty state when assignee type matches nothing", async () => {
+    mockViewState.assigneeTypeFilter = "agents";
+    mockListIssues.mockResolvedValue({ issues: [], total: 0 });
+    renderWithQuery(<IssuesPage />);
+
+    await screen.findByText("No issues match these filters");
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
   });
 
   // The Members/Agents tabs filter server-side via assignee_types (the same
@@ -839,7 +838,7 @@ describe("IssuesPage (shared)", () => {
   }
 
   it("agents scope includes squad-assigned issues", async () => {
-    mockScope = "agents";
+    mockViewState.assigneeTypeFilter = "agents";
     mockViewState.viewMode = "list";
     mockListIssuesHonoringAssigneeTypes();
     renderWithQuery(<IssuesPage />);
@@ -855,7 +854,7 @@ describe("IssuesPage (shared)", () => {
   });
 
   it("members scope excludes squad-assigned issues", async () => {
-    mockScope = "members";
+    mockViewState.assigneeTypeFilter = "members";
     mockViewState.viewMode = "list";
     mockListIssuesHonoringAssigneeTypes();
     renderWithQuery(<IssuesPage />);

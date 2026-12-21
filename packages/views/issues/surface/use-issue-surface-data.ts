@@ -7,6 +7,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import { childIssueProgressOptions } from "@multica/core/issues/queries";
 import { issueSurfaceGanttOptions } from "@multica/core/issues/surface/repository";
 import type { IssueSurfaceQueryPlan } from "@multica/core/issues/surface/query-plan";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
 import {
   filterDependencyState,
   type FilterDependencySource,
@@ -115,6 +116,7 @@ export function useIssueSurfaceData({
   serverStatusBranches,
   serverGroupBranches,
   ganttShowCompleted,
+  assigneeTypeFilter,
   statusFilters,
   hiddenStatusKeys,
   statusDependency,
@@ -122,6 +124,8 @@ export function useIssueSurfaceData({
   assigneeFilters,
   includeNoAssignee,
   agentRunningFilter,
+  agentIdleFilter,
+  activeIssueIDs,
   unreadFilter,
   creatorFilters,
   projectFilters,
@@ -151,6 +155,7 @@ export function useIssueSurfaceData({
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
    *  rows without it, so the working scope has to honour it too. */
   ganttShowCompleted: boolean;
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   hiddenStatusKeys: IssueStatus[];
   /** The status catalog the columns and a custom status filter route through. */
@@ -159,6 +164,8 @@ export function useIssueSurfaceData({
   assigneeFilters: IssueFilterState["assigneeFilters"];
   includeNoAssignee: boolean;
   agentRunningFilter: boolean;
+  agentIdleFilter: boolean;
+  activeIssueIDs: ReadonlySet<string> | undefined;
   unreadFilter: boolean;
   creatorFilters: IssueFilterState["creatorFilters"];
   projectFilters: string[];
@@ -167,8 +174,8 @@ export function useIssueSurfaceData({
   labelFilters: string[];
   relationFilters: IssueRelationFilter[];
   relationContext: IssueRelationContext | undefined;
-  /** What the active relation values read: the viewer's agents for
-   *  "my_agents", their subscriptions for "subscribed". */
+  /** What the active relation values read: the viewer's agents and squads
+   *  for "my_agents", their subscriptions for "subscribed". */
   relationSources: readonly (FilterDependencySource | false)[];
   dueDateFilters: DueDateFilter[];
   /** The scoped, pruned rule tree. */
@@ -225,12 +232,13 @@ export function useIssueSurfaceData({
   const workingFilterContext = useMemo(
     () => ({
       runningIssueIds: workingIssueIDs,
+      activeIssueIds: activeIssueIDs,
       unreadIssueIds: unreadIssueIDs,
       projectStatusById,
       relation: relationContext,
       today,
     }),
-    [projectStatusById, relationContext, today, unreadIssueIDs, workingIssueIDs],
+    [activeIssueIDs, projectStatusById, relationContext, today, unreadIssueIDs, workingIssueIDs],
   );
   const bucketedIssues = serverStatusBranches.enabled
     ? serverStatusBranches.issues
@@ -251,6 +259,7 @@ export function useIssueSurfaceData({
 
   const baseFilterState = useMemo<IssueFilterState>(
     () => ({
+      assigneeTypeFilter,
       statusFilters,
       priorityFilters,
       assigneeFilters,
@@ -266,13 +275,16 @@ export function useIssueSurfaceData({
       negatedFilters,
       propertyFilters,
       workingOnly: agentRunningFilter,
+      idleOnly: agentIdleFilter,
       unreadOnly: unreadFilter,
       showSubIssues,
     }),
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
+      agentIdleFilter,
       unreadFilter,
       creatorFilters,
       dueDateFilters,
@@ -343,6 +355,7 @@ export function useIssueSurfaceData({
     () => ({
       ...baseFilterState,
       workingOnly: true,
+      idleOnly: false,
     }),
     [baseFilterState],
   );
@@ -449,11 +462,14 @@ export function useIssueSurfaceData({
 
   const activeFilters = useMemo(
     () => ({
+      assigneeTypeFilter,
       priorityFilters,
       assigneeFilters,
       includeNoAssignee,
       agentRunningFilter,
       runningIssueIds: workingIssueIDs,
+      agentIdleFilter,
+      activeIssueIds: activeIssueIDs,
       unreadFilter,
       unreadIssueIds: unreadIssueIDs,
       creatorFilters,
@@ -474,8 +490,11 @@ export function useIssueSurfaceData({
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
       creatorFilters,
+      agentIdleFilter,
+      activeIssueIDs,
       dueDateFilters,
       includeNoAssignee,
       includeNoProject,

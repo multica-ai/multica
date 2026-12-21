@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  AlarmClock,
   BellOff,
   BellRing,
   CalendarClock,
@@ -34,14 +35,19 @@ import {
   issueTimelineOptions,
 } from "@multica/core/issues/queries";
 import { useRetryIssueRun, useToggleIssueSubscriber } from "@multica/core/issues/mutations";
-import { useCommentCollapseStore, useResolvedExpandStore } from "@multica/core/issues/stores";
+import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
+import { useCommentCollapseStore, useHandoffExpandStore, useResolvedExpandStore } from "@multica/core/issues/stores";
+import { useIsGuest } from "@multica/core/permissions";
 import { quickActionListOptions } from "@multica/core/quick-actions";
+import { useShortcut } from "@multica/core/shortcuts";
 import type { AgentTask, Issue } from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
 import { resolvedThreadRootIds, rootCommentIds } from "../../issues/components/thread-utils";
 import { canRetryRun } from "../../issues/components/retry-run-button";
-import { useT } from "../../i18n";
+import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
+import { useLocale, useT } from "../../i18n";
 import { usePalette } from "../palette-context";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "../types";
 import { ContextHeading } from "./context-heading";
@@ -54,6 +60,18 @@ const ACTIVE_TASK_STATUSES = new Set<AgentTask["status"]>([
   "running",
 ]);
 
+// What a guest may do to an issue, mirroring the server's guest allowlist:
+// copy, pin, subscribe and fold comments. Anything else is left out.
+const GUEST_COMMAND_IDS = new Set([
+  "issue-copy-link",
+  "issue-copy-identifier",
+  "issue-pin",
+  "issue-snooze",
+  "issue-subscribe",
+  "issue-fold-comments",
+  "issue-unfold-comments",
+]);
+
 /** Commands for the issue on screen (`issue`) or a list selection (`issues`). */
 export function useIssueCommandGroup(
   target: IssueTarget | null,
@@ -61,6 +79,8 @@ export function useIssueCommandGroup(
 ): PaletteCommandGroup | null {
   const { t } = useT("search");
   const { t: tIssues } = useT("issues");
+  const { t: tInbox } = useT("inbox");
+  const locale = useLocale();
   const wsId = useWorkspaceId();
   const palette = usePalette();
   const queryClient = useQueryClient();
@@ -69,22 +89,42 @@ export function useIssueCommandGroup(
   const single: Issue | null = target?.kind === "single" ? target.issue : null;
   const singleId = single?.id ?? "";
   const actions = useIssueActions(single);
+  // A guest (MUL-9420) changes nothing about an issue and cannot read its
+  // runs or the workspace's quick actions.
+  const guest = useIsGuest(wsId);
 
   const { data: quickActions = [] } = useQuery({
     ...quickActionListOptions(wsId),
-    enabled: !!single,
+    enabled: !!single && !guest,
   });
   const activeQuickActions = useMemo(
     () => quickActions.filter((action) => action.status === "active"),
     [quickActions],
   );
-  const { data: tasks = [] } = useQuery({ ...issueTasksOptions(singleId), enabled: !!single });
+  const { data: tasks = [] } = useQuery({ ...issueTasksOptions(singleId), enabled: !!single && !guest });
   const { data: subscribers = [] } = useQuery({
     ...issueSubscribersOptions(singleId),
     enabled: !!single,
   });
   const toggleSubscriber = useToggleIssueSubscriber(singleId);
   const retryRun = useRetryIssueRun(singleId);
+  const { canDelete } = useIssueDeletion(wsId);
+  const deletable = !!target && (target.kind === "single" ? canDelete(target.issue) : target.issues.every(canDelete));
+  const { data: snoozedList } = useQuery({
+    ...snoozedInboxOptions(wsId),
+    enabled: !!single,
+  });
+  const snoozed = findSnoozedInboxIssue(snoozedList, singleId);
+  const snoozeShortcut = useShortcut("snoozeInboxItem");
+  const statusShortcut = useShortcut("setIssueStatus");
+  const assigneeShortcut = useShortcut("assignIssue");
+  const priorityShortcut = useShortcut("setIssuePriority");
+  const labelsShortcut = useShortcut("setIssueLabels");
+  const dueDateShortcut = useShortcut("setIssueDueDate");
+  const projectShortcut = useShortcut("moveIssueToProject");
+  const quickActionShortcut = useShortcut("runIssueQuickAction");
+  const copyLinkShortcut = useShortcut("copyIssueLink");
+  const copyIdShortcut = useShortcut("copyIssueId");
 
   return useMemo(() => {
     if (!target) return null;
@@ -101,6 +141,7 @@ export function useIssueCommandGroup(
         keywords: ["status", "state", "状态"],
         page: { type: "issue-status", target },
         crumb,
+        shortcut: statusShortcut,
         primary: true,
       },
       {
@@ -110,6 +151,7 @@ export function useIssueCommandGroup(
         keywords: ["assign", "assignee", "owner", "agent", "指派", "负责人"],
         page: { type: "issue-assignee", target },
         crumb,
+        shortcut: assigneeShortcut,
         primary: true,
       },
       {
@@ -119,6 +161,7 @@ export function useIssueCommandGroup(
         keywords: ["priority", "urgent", "优先级"],
         page: { type: "issue-priority", target },
         crumb,
+        shortcut: priorityShortcut,
         primary: true,
       },
     ];
@@ -133,6 +176,7 @@ export function useIssueCommandGroup(
           hint: t(($) => $.issue.quick_actions_available, { count: activeQuickActions.length }),
           page: { type: "issue-quick-action", issue: single },
           crumb,
+          shortcut: quickActionShortcut,
           primary: true,
         });
       }
@@ -141,6 +185,7 @@ export function useIssueCommandGroup(
         label: t(($) => $.commands.copy_issue_link),
         icon: Link2,
         keywords: ["copy", "link", "share", "url", single.identifier.toLowerCase()],
+        shortcut: copyLinkShortcut,
         run: () => void actions.copyLink(),
         primary: true,
       });
@@ -154,6 +199,7 @@ export function useIssueCommandGroup(
         keywords: ["label", "tag", "标签"],
         page: { type: "issue-labels", target },
         crumb,
+        shortcut: labelsShortcut,
       },
       {
         id: "issue-due-date",
@@ -162,6 +208,7 @@ export function useIssueCommandGroup(
         keywords: ["due", "date", "deadline", "截止"],
         page: { type: "issue-due-date", target },
         crumb,
+        shortcut: dueDateShortcut,
       },
       {
         id: "issue-project",
@@ -170,6 +217,7 @@ export function useIssueCommandGroup(
         keywords: ["project", "move", "项目"],
         page: { type: "issue-project", target },
         crumb,
+        shortcut: projectShortcut,
       },
     );
 
@@ -262,10 +310,25 @@ export function useIssueCommandGroup(
           run: actions.togglePin,
         },
         {
+          id: "issue-snooze",
+          label: tInbox(($) => $.snooze.action),
+          icon: AlarmClock,
+          keywords: ["snooze", "remind", "reminder", "later", "延后", "提醒"],
+          hint: snoozed
+            ? tInbox(($) => $.snooze.back_at, {
+                time: formatSnoozeTime(new Date(snoozed.snoozed_until), new Date(), locale),
+              })
+            : undefined,
+          page: { type: "issue-snooze", issue: single },
+          crumb,
+          shortcut: snoozeShortcut,
+        },
+        {
           id: "issue-copy-identifier",
           label: t(($) => $.commands.copy_identifier, { identifier: single.identifier }),
           icon: Copy,
           keywords: ["copy", "id", "identifier", single.identifier.toLowerCase()],
+          shortcut: copyIdShortcut,
           run: () => {
             void copyText(single.identifier).then((ok) => {
               if (ok) {
@@ -289,6 +352,7 @@ export function useIssueCommandGroup(
               .then((entries) => {
                 useCommentCollapseStore.getState().collapseAll(single.id, rootCommentIds(entries));
                 useResolvedExpandStore.getState().collapseAll(single.id);
+                useHandoffExpandStore.getState().collapseAll(single.id);
               })
               .catch(() => {});
           },
@@ -306,30 +370,36 @@ export function useIssueCommandGroup(
                 useResolvedExpandStore
                   .getState()
                   .expandAll(single.id, resolvedThreadRootIds(entries));
+                useHandoffExpandStore.getState().expandAll(
+                  single.id,
+                  entries.filter((e) => e.type === "comment" && e.actor_type === "agent").map((e) => e.id),
+                );
               })
               .catch(() => {});
           },
         },
-        {
+      );
+      if (deletable) {
+        commands.push({
           id: "issue-delete",
           label: t(($) => $.issue.delete),
           icon: Trash2,
           keywords: ["delete", "remove", "删除"],
           destructive: true,
           run: () => actions.openDeleteConfirm({ onDeletedFallbackPath }),
-        },
-      );
+        });
+      }
     } else if (target.kind === "batch") {
-      commands.push(
-        {
-          id: "issue-parent",
-          label: t(($) => $.issue.set_parent),
-          icon: Network,
-          keywords: ["parent", "sub", "父任务"],
-          page: { type: "issue-parent", target },
-          crumb,
-        },
-        {
+      commands.push({
+        id: "issue-parent",
+        label: t(($) => $.issue.set_parent),
+        icon: Network,
+        keywords: ["parent", "sub", "父任务"],
+        page: { type: "issue-parent", target },
+        crumb,
+      });
+      if (deletable) {
+        commands.push({
           id: "issue-delete",
           label: t(($) => $.issue.delete_selected, { count: target.issues.length }),
           icon: Trash2,
@@ -341,9 +411,12 @@ export function useIssueCommandGroup(
               issues: target.issues,
               clearSelection: target.clearSelection,
             }),
-        },
-      );
+        });
+      }
     }
+
+    const visible = guest ? commands.filter((command) => GUEST_COMMAND_IDS.has(command.id)) : commands;
+    if (visible.length === 0) return null;
 
     return {
       id: isSingle ? "context-issue" : "context-issues",
@@ -356,18 +429,33 @@ export function useIssueCommandGroup(
       ) : (
         <ContextHeading label={crumb} />
       ),
-      commands,
+      commands: visible,
     };
   }, [
     actions,
     activeQuickActions.length,
+    assigneeShortcut,
+    copyIdShortcut,
+    copyLinkShortcut,
+    deletable,
+    dueDateShortcut,
+    labelsShortcut,
+    priorityShortcut,
+    projectShortcut,
+    quickActionShortcut,
+    statusShortcut,
+    guest,
+    locale,
     onDeletedFallbackPath,
     palette,
     queryClient,
     retryRun,
     single,
+    snoozeShortcut,
+    snoozed,
     subscribers,
     t,
+    tInbox,
     tIssues,
     target,
     tasks,

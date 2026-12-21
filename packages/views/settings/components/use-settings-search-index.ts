@@ -1,9 +1,23 @@
 "use client";
 
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useConfigStore } from "@multica/core/config";
+import { dingtalkInstallationsOptions } from "@multica/core/dingtalk";
+import { larkInstallationsOptions } from "@multica/core/lark";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
+import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
+import { slackInstallationsOptions } from "@multica/core/slack";
+import { telegramInstallationsOptions } from "@multica/core/telegram";
+import type { MemberRole } from "@multica/core/types";
+import { useVoiceSettingsStore } from "@multica/core/voice";
+import { wecomInstallationsOptions } from "@multica/core/wecom";
+import { weixinInstallationsOptions } from "@multica/core/weixin";
 import { useT } from "../../i18n";
+import { localVoiceAPI } from "../../platform/local-voice";
 import type { SettingsSearchEntry } from "./settings-search";
-import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
+import { CHANNEL_INTEGRATIONS, type ChannelIntegration } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 const NOTIFICATION_GROUPS = [
@@ -11,7 +25,9 @@ const NOTIFICATION_GROUPS = [
   "status_changes",
   "comments",
   "mentions",
+  "reactions",
   "updates",
+  "new_issues",
   "agent_activity",
 ] as const;
 
@@ -22,19 +38,64 @@ export interface SettingsSearchPage {
 
 export type SettingsSearchIndexEntry = SettingsSearchEntry;
 
+export interface SettingsSearchIndexOptions {
+  /** Current workspace role when already resolved by the caller. */
+  role?: MemberRole | null;
+}
+
 /**
  * The searchable settings for the pages currently in the navigation. Anchors
  * here must match the `anchor` props on the corresponding `SettingsSection` /
- * `SettingsRow`; entries for hidden pages (feature flags, desktop-only) are
- * dropped so a result never lands on a page the user cannot open, and rows
- * that only render on some platforms are indexed under the same condition.
+ * `SettingsRow`; entries for hidden pages (feature flags, desktop-only),
+ * disabled deployment integrations (self-hosted Git), or role-gated rows
+ * (owner-only delete/private-projects, manager-only share links) are dropped
+ * so a result never lands on a missing control, while visible read-only items
+ * remain searchable.
  */
 export function useSettingsSearchIndex(
   pages: readonly SettingsSearchPage[],
+  options?: SettingsSearchIndexOptions,
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const vcsAvailable = useConfigStore((s) => s.vcsIntegrationAvailable);
+  const voiceInputEnabled = useVoiceSettingsStore((s) => s.enabled);
+  const voiceHistoryAvailable = localVoiceAPI()?.history !== undefined;
+  const role: MemberRole | null = options?.role ?? null;
+  const isOwner = role === "owner";
+  const canManageWorkspace = role === "owner" || role === "admin";
+
+  // Reads what the Notifications and Channels tabs loaded; never fetches on its own.
+  const { data: notificationPreferences } = useQuery({
+    ...notificationPreferenceOptions(wsId),
+    enabled: false,
+  });
+  const larkCached = useQuery({ ...larkInstallationsOptions(wsId), enabled: false }).data;
+  const slackCached = useQuery({ ...slackInstallationsOptions(wsId), enabled: false }).data;
+  const dingtalkCached = useQuery({ ...dingtalkInstallationsOptions(wsId), enabled: false }).data;
+  const wecomCached = useQuery({ ...wecomInstallationsOptions(wsId), enabled: false }).data;
+  const telegramCached = useQuery({ ...telegramInstallationsOptions(wsId), enabled: false }).data;
+  const weixinCached = useQuery({ ...weixinInstallationsOptions(wsId), enabled: false }).data;
+  const channelConfigured: Record<ChannelIntegration, boolean | undefined> = {
+    lark: larkCached?.configured,
+    slack: slackCached?.configured,
+    dingtalk: dingtalkCached?.configured,
+    wecom: wecomCached?.configured,
+    telegram: telegramCached?.configured,
+    weixin: weixinCached?.configured,
+  };
+  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter(
+    (channel) => canManageWorkspace || channelConfigured[channel] !== false,
+  ).join(",");
+
+  const commentsOn =
+    notificationPreferenceValue(notificationPreferences?.preferences ?? {}, "comments") !== "muted";
   return useMemo(() => {
     const visible = new Set(pages.map((page) => page.value));
+    const visibleChannels = visibleChannelsKey
+      ? (visibleChannelsKey.split(",") as ChannelIntegration[])
+      : [];
     const rows: SettingsSearchIndexEntry[] = [
       // Personal
       { tab: "profile", anchor: "avatar", title: t(($) => $.account.avatar_label) },
@@ -45,6 +106,18 @@ export function useSettingsSearchIndex(
         title: t(($) => $.account.profile_description_label),
         description: t(($) => $.account.profile_description_hint),
       },
+      {
+        tab: "profile",
+        anchor: "git-identity",
+        title: t(($) => $.account.git_identity.section_title),
+        description: t(($) => $.account.git_identity.section_description),
+      },
+      {
+        tab: "profile",
+        anchor: "delete-account",
+        title: t(($) => $.account.delete.title),
+        description: t(($) => $.account.delete.description),
+      },
       { tab: "preferences", anchor: "language", title: t(($) => $.preferences.language.title) },
       {
         tab: "preferences",
@@ -52,7 +125,90 @@ export function useSettingsSearchIndex(
         title: t(($) => $.preferences.timezone.title),
         description: t(($) => $.preferences.timezone.hint),
       },
-      { tab: "preferences", anchor: "theme", title: t(($) => $.preferences.theme.title) },
+      { tab: "appearance", anchor: "mode", title: t(($) => $.appearance.mode.title) },
+      {
+        tab: "appearance",
+        anchor: "theme",
+        title: t(($) => $.appearance.theme.title),
+        description: t(($) => $.appearance.theme.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "theme-import",
+        title: t(($) => $.appearance.own.title),
+        description: t(($) => $.appearance.own.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "ui-text",
+        title: t(($) => $.appearance.ui_text.title),
+        description: t(($) => $.appearance.ui_text.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "ui-cjk-font",
+        title: `${t(($) => $.appearance.ui_text.title)} · ${t(($) => $.appearance.cjk_font.title)}`,
+        description: t(($) => $.appearance.cjk_font.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "font-size",
+        title: t(($) => $.appearance.font_size.title),
+        description: t(($) => $.appearance.font_size.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "content-text",
+        title: t(($) => $.appearance.content_text.title),
+        description: t(($) => $.appearance.content_text.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "content-cjk-font",
+        title: `${t(($) => $.appearance.content_text.title)} · ${t(($) => $.appearance.cjk_font.title)}`,
+        description: t(($) => $.appearance.cjk_font.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "code-font",
+        title: t(($) => $.appearance.code_font.title),
+        description: t(($) => $.appearance.code_font.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "content-size",
+        title: `${t(($) => $.appearance.content_text.title)} · ${t(($) => $.appearance.content_size.title)}`,
+        description: t(($) => $.appearance.content_size.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "content-leading",
+        title: t(($) => $.appearance.content_leading.title),
+      },
+      {
+        tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "density",
+        title: t(($) => $.appearance.density.title),
+        description: t(($) => $.appearance.density.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "reduce-motion",
+        title: t(($) => $.appearance.reduce_motion.title),
+        description: t(($) => $.appearance.reduce_motion.description),
+      },
+      {
+        tab: "appearance",
+        anchor: "high-contrast",
+        title: t(($) => $.appearance.high_contrast.title),
+        description: t(($) => $.appearance.high_contrast.description),
+      },
       {
         tab: "preferences",
         anchor: "sticky-comment-bar",
@@ -63,6 +219,24 @@ export function useSettingsSearchIndex(
         anchor: "running-agent-reply",
         title: t(($) => $.preferences.running_agent_reply.title),
         description: t(($) => $.preferences.running_agent_reply.hint),
+      },
+      {
+        tab: "preferences",
+        anchor: "comment-images",
+        title: t(($) => $.preferences.comment_images.title),
+        description: t(($) => $.preferences.comment_images.hint),
+      },
+      {
+        tab: "preferences",
+        anchor: "auto-fold-agent-handoffs",
+        title: t(($) => $.preferences.auto_fold_agent_handoffs.title),
+        description: t(($) => $.preferences.auto_fold_agent_handoffs.hint),
+      },
+      {
+        tab: "preferences",
+        anchor: "auto-fold-comments",
+        title: t(($) => $.preferences.auto_fold_comments.title),
+        description: t(($) => $.preferences.auto_fold_comments.hint),
       },
       {
         tab: "preferences",
@@ -97,6 +271,36 @@ export function useSettingsSearchIndex(
         title: t(($) => $.notifications.groups[group].label),
         description: t(($) => $.notifications.groups[group].description),
       })),
+      // The row is hidden while comments are off; Comments is the closest spot.
+      {
+        tab: "notifications",
+        anchor: commentsOn ? "squad_handoffs" : "comments",
+        title: t(($) => $.notifications.groups.squad_handoffs.label),
+        description: t(($) => $.notifications.groups.squad_handoffs.description),
+      },
+      {
+        tab: "notifications",
+        anchor: "others_issues",
+        title: t(($) => $.notifications.others_issues.label),
+        description: t(($) => $.notifications.others_issues.description),
+      },
+      {
+        tab: "notifications",
+        anchor: "auto_archive_completed",
+        title: t(($) => $.notifications.leaving.auto_label),
+        description: t(($) => $.notifications.leaving.auto_description),
+      },
+      {
+        tab: "notifications",
+        anchor: "archived",
+        title: t(($) => $.notifications.leaving.archived_label),
+        description: t(($) => $.notifications.leaving.archived_description),
+      },
+      {
+        tab: "notifications",
+        anchor: "chat_replies",
+        title: t(($) => $.notifications.groups.chat_replies.label),
+      },
       {
         tab: "notifications",
         anchor: "system",
@@ -123,10 +327,74 @@ export function useSettingsSearchIndex(
         description: t(($) => $.shortcuts.description),
       },
       {
-        tab: "apps",
-        title: t(($) => $.page.tabs.apps),
-        description: t(($) => $.composio.page_description),
+        tab: "voice-input",
+        title: t(($) => $.page.tabs.voice_input),
+        description: t(($) => $.voice_input.description),
       },
+      {
+        tab: "voice-input",
+        anchor: "voice-enabled",
+        title: t(($) => $.voice_input.enabled.title),
+        description: t(($) => $.voice_input.enabled.hint),
+      },
+      ...(voiceInputEnabled
+        ? [
+            {
+              tab: "voice-input",
+              anchor: "voice-model",
+              title: t(($) => $.voice_input.model_title),
+              description: t(($) => $.voice_input.model_hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-shortcut",
+              title: t(($) => $.voice_input.shortcut.title),
+              description: t(($) => $.voice_input.shortcut.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-activation",
+              title: t(($) => $.voice_input.activation.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-language",
+              title: t(($) => $.voice_input.language.title),
+              description: t(($) => $.voice_input.language.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-fillers",
+              title: t(($) => $.voice_input.fillers.title),
+              description: t(($) => $.voice_input.fillers.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-vocabulary",
+              title: t(($) => $.voice_input.vocabulary.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-device",
+              title: t(($) => $.voice_input.device.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-test",
+              title: t(($) => $.voice_input.test.title),
+            },
+          ]
+        : []),
+      ...(voiceHistoryAvailable
+        ? [
+            {
+              tab: "voice-input",
+              anchor: "voice-history",
+              title: t(($) => $.voice_input.history.title),
+              description: t(($) => $.voice_input.history.description),
+            },
+          ]
+        : []),
       // Workspace
       { tab: "workspace", anchor: "name", title: t(($) => $.workspace.name_label) },
       { tab: "workspace", anchor: "description", title: t(($) => $.workspace.description_label) },
@@ -142,16 +410,23 @@ export function useSettingsSearchIndex(
         anchor: "issue-prefix",
         title: t(($) => $.workspace.issue_prefix_label),
       },
+      ...(isOwner
+        ? [
+            {
+              tab: "workspace",
+              anchor: "private-projects",
+              title: t(($) => $.private_projects.title),
+            },
+          ]
+        : []),
       { tab: "workspace", anchor: "leave", title: t(($) => $.workspace.leave_title) },
-      { tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) },
+      ...(isOwner
+        ? [{ tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) }]
+        : []),
       { tab: "members", anchor: "invitations", title: t(($) => $.members.pending_label) },
-      { tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) },
-      {
-        tab: "wakeups",
-        anchor: "child-done",
-        title: t(($) => $.wakeups.child_done_title),
-        description: t(($) => $.wakeups.child_done_description),
-      },
+      ...(canManageWorkspace
+        ? [{ tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) }]
+        : []),
       {
         tab: "labels",
         title: t(($) => $.page.tabs.labels),
@@ -169,7 +444,15 @@ export function useSettingsSearchIndex(
       },
       { tab: "code", anchor: "code-hosting", title: t(($) => $.code.hosting_title) },
       { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
-      { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
+      ...(vcsAvailable
+        ? [{ tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) }]
+        : []),
+      {
+        tab: "code",
+        anchor: "agent-git-identity",
+        title: t(($) => $.code.agent_git_identity.section_title),
+        description: t(($) => $.code.agent_git_identity.section_description),
+      },
       {
         tab: "code",
         anchor: "repositories",
@@ -202,9 +485,9 @@ export function useSettingsSearchIndex(
         title: t(($) => $.pr_merge_status.label),
         description: t(($) => $.pr_merge_status.description),
       },
-      ...CHANNEL_INTEGRATIONS.map((channel) => ({
+      ...visibleChannels.map((channel) => ({
         tab: "channels",
-        integration: channel,
+        anchor: channel,
         title: t(($) => $[channel].section_title),
         description: t(($) => $[channel].page_description),
       })),
@@ -212,6 +495,17 @@ export function useSettingsSearchIndex(
         tab: "mcp",
         title: t(($) => $.page.tabs.mcp),
         description: t(($) => $.mcp.description),
+      },
+      {
+        tab: "multica-mcp",
+        title: t(($) => $.page.tabs.multica_mcp),
+        description: t(($) => $.multica_mcp.description),
+      },
+      // Device (desktop only; dropped on web when not in `pages`)
+      {
+        tab: "storage",
+        title: t(($) => $.desktop.storage.title),
+        description: t(($) => $.desktop.storage.description),
       },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the
@@ -230,5 +524,15 @@ export function useSettingsSearchIndex(
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
     ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t]);
+  }, [
+    canManageWorkspace,
+    commentsOn,
+    isOwner,
+    pages,
+    t,
+    vcsAvailable,
+    visibleChannelsKey,
+    voiceHistoryAvailable,
+    voiceInputEnabled,
+  ]);
 }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Outlet, useParams } from "react-router-dom";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { Outlet, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import {
@@ -11,9 +11,13 @@ import { isWorkspaceDeletePending } from "@multica/core/workspace/pending-delete
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
+import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
 import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
+import { ScrollRestorationProvider } from "@multica/views/platform";
+import { createScrollRestorationAdapter } from "@/platform/tab-coordinator";
+import { DocumentTitleSync } from "./document-title-sync";
 
 /**
  * Which mounted layout instance currently owns the platform workspace
@@ -21,10 +25,7 @@ import { useWindowOverlayStore } from "@/stores/window-overlay-store";
  * guards) and read by the unmount cleanup, which must not release a singleton
  * a successor has already taken over (MUL-6303 / #7086).
  *
- * Module scope rather than context: the two instances that have to agree here
- * never share a React tree. Desktop mounts exactly one tab at a time and keys
- * the host on the active tab id (tab-content.tsx), so switching or opening a
- * tab tears the whole router subtree down and builds a new one beside it.
+ * A reload or workspace change can replace the host in the same commit.
  */
 let singletonOwner: symbol | null = null;
 
@@ -46,11 +47,11 @@ let singletonOwner: symbol | null = null;
  * the WindowOverlay takes over (zero valid workspaces).
  */
 export function WorkspaceRouteLayout() {
+  const tabId: string | undefined = useLocation().state?.tabId;
+  const adapter = useMemo(() => tabId ? createScrollRestorationAdapter(tabId) : null, [tabId]);
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
   // Identity for this mounted instance. A Symbol so two layouts can never
-  // compare equal — including the incoming and outgoing layout of a
-  // same-workspace tab swap, which carry the same slug and workspace id and
-  // are therefore indistinguishable by value.
+  // compare equal, even when reload creates a successor with the same slug.
   const [instanceId] = useState(() => Symbol("workspace-route-layout"));
   const user = useAuthStore((s) => s.user);
   const isAuthLoading = useAuthStore((s) => s.isLoading);
@@ -175,8 +176,16 @@ export function WorkspaceRouteLayout() {
 
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
+      <DocumentTitleSync />
       <WorkspacePresencePrefetch />
-      <Outlet />
+      <VoiceWorkspaceWords />
+      <Suspense fallback={null}>
+        {adapter ? (
+          <ScrollRestorationProvider key={tabId} adapter={adapter}>
+            <Outlet />
+          </ScrollRestorationProvider>
+        ) : <Outlet />}
+      </Suspense>
       {/* Source-attribution backfill: same Dialog the web shell mounts
        *  inside DashboardLayout. Desktop's WorkspaceRouteLayout doesn't
        *  wrap DashboardLayout, so the modal has to be wired in directly

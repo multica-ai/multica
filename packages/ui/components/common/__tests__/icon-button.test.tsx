@@ -144,7 +144,37 @@ describe("TooltipHint", () => {
     );
 
     const button = screen.getByRole("button", { name: "Save" });
-    expect(button).not.toHaveAttribute("data-slot", "tooltip-trigger");
+    expect(button).not.toHaveAttribute("data-trigger");
+  });
+
+  it("overrides the provider open delay when delay is passed", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <TooltipProvider delay={TOOLTIP_OPEN_DELAY}>
+          <TooltipHint label="Instant" delay={0}>
+            <button type="button">Instant</button>
+          </TooltipHint>
+          <TooltipHint label="Default">
+            <button type="button">Default</button>
+          </TooltipHint>
+        </TooltipProvider>,
+      );
+
+      await hover(screen.getByRole("button", { name: "Default" }));
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(document.querySelector("[data-slot='tooltip-content']")).toBeNull();
+
+      await hover(screen.getByRole("button", { name: "Instant" }));
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Instant");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -218,6 +248,39 @@ describe("DeferredTooltip", () => {
         vi.advanceTimersByTime(550);
       });
       expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Collapse thread");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays shut while the pointer is on a nested IconButton", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 10_000);
+      renderWithTooltips(
+        <DeferredTooltip
+          content="Open issue"
+          trigger={
+            <div data-testid="row">
+              Issue title
+              <IconButton label="Copy link">
+                <svg />
+              </IconButton>
+            </div>
+          }
+        />,
+      );
+      const row = screen.getByTestId("row");
+      const nested = screen.getByRole("button", { name: "Copy link" });
+
+      fireEvent.pointerEnter(row, { pointerType: "mouse" });
+      fireEvent.pointerOver(nested, { pointerType: "mouse" });
+      await act(async () => {
+        vi.advanceTimersByTime(TOOLTIP_OPEN_DELAY + 50);
+      });
+      expect(
+        screen.queryAllByText("Open issue").some((el) => el.closest("[data-slot='tooltip-content']")),
+      ).toBe(false);
     } finally {
       vi.useRealTimers();
     }

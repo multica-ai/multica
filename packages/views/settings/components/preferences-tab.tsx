@@ -11,7 +11,6 @@ import {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Popover,
   PopoverContent,
@@ -24,12 +23,12 @@ import {
   CommandItem,
   CommandList,
 } from "@multica/ui/components/ui/command";
-import { useTheme } from "@multica/ui/components/common/theme-provider";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import {
   useCommentComposerStore,
+  type CommentImageLayout,
   type RunningAgentReply,
 } from "@multica/core/issues/stores";
 import {
@@ -37,17 +36,16 @@ import {
   type IssueOpenMode,
 } from "@multica/core/issues/stores/issue-opening-store";
 import {
-  MANUAL_CREATE_FIELDS,
-  QUICK_CREATE_FIELDS,
+  ISSUE_CREATE_FIELDS,
   useIssueCreateSettingsStore,
-  type ManualCreateField,
-  type QuickCreateField,
+  type IssueCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { api } from "@multica/core/api";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
+import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SettingsCard,
   SettingsRow,
@@ -57,9 +55,10 @@ import {
 
 /**
  * Preferences on one page. The settings here are stored in three different
- * places — the account (language, timezone), this device (theme, composer,
- * chat) and this device for the current workspace (create-dialog fields) —
- * so each section carries a scope badge instead of splitting them into tabs.
+ * places — the account (language, timezone), this device (composer, chat,
+ * opening issues) and this device for the current workspace (create-dialog
+ * fields) — so each section carries a scope badge instead of splitting them
+ * into tabs. Theme, style and frame colour live on the Appearance page.
  * Changes apply immediately; only failures are announced.
  */
 export function PreferencesTab() {
@@ -78,16 +77,6 @@ export function PreferencesTab() {
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.preferences.appearance_title)}
-        scope="device"
-        anchor="appearance"
-      >
-        <SettingsCard>
-          <ThemeRow />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
         title={t(($) => $.preferences.comments_title)}
         scope="device"
         anchor="comments"
@@ -95,7 +84,11 @@ export function PreferencesTab() {
         <SettingsCard>
           <StickyCommentBarRow />
           <RunningAgentReplyRow />
+          <CommentImageLayoutRow />
+          <AutoFoldAgentHandoffsRow />
+          <AutoFoldLongCommentsRow />
           <FloatingChatRow />
+          <QuickChatAgentRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -118,28 +111,6 @@ export function PreferencesTab() {
         <IssueFieldsMatrix />
       </SettingsSection>
     </SettingsTab>
-  );
-}
-
-function ThemeRow() {
-  const { t } = useT("settings");
-  const { theme, setTheme } = useTheme();
-  const value = theme === "light" || theme === "dark" ? theme : "system";
-  return (
-    <SettingsRow anchor="theme" label={t(($) => $.preferences.theme.title)}>
-      <div role="group" aria-label={t(($) => $.preferences.theme.title)}>
-        <SegmentedToggle
-          value={value}
-          onChange={setTheme}
-          buttonClassName="px-3 py-1 text-label"
-          options={[
-            ["light", t(($) => $.preferences.theme.light)],
-            ["dark", t(($) => $.preferences.theme.dark)],
-            ["system", t(($) => $.preferences.theme.system)],
-          ]}
-        />
-      </div>
-    </SettingsRow>
   );
 }
 
@@ -248,6 +219,72 @@ function RunningAgentReplyRow() {
   );
 }
 
+function CommentImageLayoutRow() {
+  const { t } = useT("settings");
+  const value = useCommentComposerStore((s) => s.imageLayout);
+  const setValue = useCommentComposerStore((s) => s.setImageLayout);
+  const label = t(($) => $.preferences.comment_images.title);
+  return (
+    <SettingsRow
+      anchor="comment-images"
+      label={label}
+      description={t(($) => $.preferences.comment_images.hint)}
+    >
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<CommentImageLayout>
+          value={value}
+          onChange={setValue}
+          buttonClassName="px-3 py-1 text-label"
+          options={[
+            ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
+            ["full", t(($) => $.preferences.comment_images.full)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function AutoFoldAgentHandoffsRow() {
+  const { t } = useT("settings");
+  const autoFold = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
+  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
+  const label = t(($) => $.preferences.auto_fold_agent_handoffs.title);
+  return (
+    <SettingsRow
+      anchor="auto-fold-agent-handoffs"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_agent_handoffs.hint)}
+    >
+      <Switch
+        checked={autoFold}
+        onCheckedChange={setAutoFold}
+        aria-label={label}
+      />
+    </SettingsRow>
+  );
+}
+
+function AutoFoldLongCommentsRow() {
+  const { t } = useT("settings");
+  const autoFold = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const setAutoFold = useCommentComposerStore((s) => s.setAutoFoldLongComments);
+  const label = t(($) => $.preferences.auto_fold_comments.title);
+  return (
+    <SettingsRow
+      anchor="auto-fold-comments"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_comments.hint)}
+    >
+      <Switch
+        checked={autoFold}
+        onCheckedChange={setAutoFold}
+        aria-label={label}
+      />
+    </SettingsRow>
+  );
+}
+
 /**
  * What a plain click on an issue card or row opens across the issue views.
  * The hint carries the one non-obvious part: Shift+Click opens the other one,
@@ -302,82 +339,31 @@ function FloatingChatRow() {
 }
 
 /**
- * Which fields each create-issue dialog keeps on its toolbar, as one field ×
- * dialog grid. A field toggled off stays reachable from the dialog's ⋯
- * overflow and re-surfaces while it holds a value, so hiding is never
- * destructive. Quick create supports fewer fields; those cells show a dash.
+ * Which optional fields the unified create-issue dialog keeps directly on its
+ * toolbar. A field toggled off stays reachable from the dialog's ⋯ overflow
+ * and re-surfaces whenever it holds a non-default value.
  */
 function IssueFieldsMatrix() {
   const { t } = useT("settings");
-  const quickFields = useIssueCreateSettingsStore((s) => s.quickCreateFields);
-  const setQuickVisible = useIssueCreateSettingsStore(
-    (s) => s.setQuickCreateFieldVisible,
+  const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
+  const setFieldVisible = useIssueCreateSettingsStore(
+    (s) => s.setIssueCreateFieldVisible,
   );
-  const manualFields = useIssueCreateSettingsStore((s) => s.manualCreateFields);
-  const setManualVisible = useIssueCreateSettingsStore(
-    (s) => s.setManualCreateFieldVisible,
-  );
-  const quickLabel = t(($) => $.preferences.issue_fields.quick);
-  const manualLabel = t(($) => $.preferences.issue_fields.manual);
 
   return (
     <SettingsCard>
-      <table className="w-full text-body">
-        <thead>
-          <tr className="border-b border-surface-border bg-muted/20 text-caption font-medium text-muted-foreground">
-            <th scope="col" className="px-4 py-2 text-left font-medium">
-              {t(($) => $.preferences.issue_fields.field)}
-            </th>
-            <th scope="col" className="w-32 px-4 py-2 text-center font-medium">
-              {quickLabel}
-            </th>
-            <th scope="col" className="w-32 px-4 py-2 text-center font-medium">
-              {manualLabel}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-surface-border">
-          {MANUAL_CREATE_FIELDS.map((field: ManualCreateField) => {
-            const fieldLabel = t(($) => $.issue.fields[field]);
-            const quickSupported = (QUICK_CREATE_FIELDS as readonly string[]).includes(field);
-            return (
-              <tr key={field}>
-                <th scope="row" className="px-4 py-2.5 text-left font-normal">
-                  {fieldLabel}
-                </th>
-                <td className="px-4 py-2.5 text-center">
-                  {quickSupported ? (
-                    <Checkbox
-                      checked={quickFields.includes(field as QuickCreateField)}
-                      onCheckedChange={(checked) =>
-                        setQuickVisible(field as QuickCreateField, checked === true)
-                      }
-                      aria-label={`${fieldLabel} · ${quickLabel}`}
-                    />
-                  ) : (
-                    <span
-                      className="text-faint-foreground"
-                      aria-label={t(($) => $.preferences.issue_fields.unsupported)}
-                      title={t(($) => $.preferences.issue_fields.unsupported)}
-                    >
-                      —
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-center">
-                  <Checkbox
-                    checked={manualFields.includes(field)}
-                    onCheckedChange={(checked) =>
-                      setManualVisible(field, checked === true)
-                    }
-                    aria-label={`${fieldLabel} · ${manualLabel}`}
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      {ISSUE_CREATE_FIELDS.map((field: IssueCreateField) => {
+        const fieldLabel = t(($) => $.issue.fields[field]);
+        return (
+          <SettingsRow key={field} label={fieldLabel}>
+            <Switch
+              checked={fields.includes(field)}
+              onCheckedChange={(checked) => setFieldVisible(field, checked === true)}
+              aria-label={fieldLabel}
+            />
+          </SettingsRow>
+        );
+      })}
     </SettingsCard>
   );
 }
@@ -453,7 +439,7 @@ function TimezoneRow() {
             <button
               type="button"
               aria-label={t(($) => $.preferences.timezone.title)}
-              className="flex h-7 w-full items-center gap-1.5 rounded-md border border-input bg-transparent pl-2.5 pr-2 text-left text-body outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+              className="flex h-7 w-full items-center gap-1.5 rounded-md border border-input bg-transparent pl-2.5 pr-2 text-left text-body outline-none transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/30 dark:hover:bg-input/50"
             />
           }
         >
@@ -466,7 +452,7 @@ function TimezoneRow() {
           </span>
           <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-0">
+        <PopoverContent align="end" className="w-80 overflow-hidden rounded-menu p-0">
           {/* Plain substring matching: fuzzy ranking puts "Antarctica/Vostok"
               next to "Asia/Tokyo" for "tok", which reads as a wrong result. */}
           <Command

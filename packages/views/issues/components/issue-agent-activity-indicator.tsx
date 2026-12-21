@@ -11,6 +11,7 @@ import {
 } from "@multica/ui/components/ui/hover-card";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { squadListOptions } from "@multica/core/workspace/queries";
 import type { AgentTask, IssueWakeupSummaryRow, PausedWakeup } from "@multica/core/types";
 import { pausedWakeupsOptions, workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
 import { cn } from "@multica/ui/lib/utils";
@@ -18,6 +19,7 @@ import type { AvatarSize } from "@multica/ui/lib/avatar-size";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { AgentActivityHoverContent } from "../../agents/components/agent-activity-hover-content";
 import { selectIssueTasks, type IssueTaskGroups } from "../surface/activity";
+import { groupExecutionTasksByActor } from "../surface/execution-actors";
 import { useT } from "../../i18n";
 import { useWakeupText } from "./wakeup-presentation";
 
@@ -51,6 +53,11 @@ interface IssueAgentActivityIndicatorProps {
   // Whether hovering opens the activity card. Opt OUT where the card's only
   // incremental information is not worth a popup (Inbox — see below).
   hoverCard?: boolean;
+  /** When the row already renders this actor's avatar (e.g. as assignee in a
+   *  compact right-pane list), suppress the duplicate avatar stack when the
+   *  sole active executor is that same actor, keeping only the status label. */
+  dedupeActorId?: string | null;
+  className?: string;
 }
 
 /**
@@ -95,6 +102,8 @@ export const IssueAgentActivityIndicator = memo(
     issueId,
     size = "xs",
     hoverCard = true,
+    dedupeActorId,
+    className,
   }: IssueAgentActivityIndicatorProps) {
     const { t } = useT("issues");
     const wsId = useWorkspaceId();
@@ -126,20 +135,28 @@ export const IssueAgentActivityIndicator = memo(
       select,
     });
 
-    const { agentIds, opacity } = useMemo(() => {
+    const { data: squads } = useQuery(squadListOptions(wsId));
+    const knownSquadIds = useMemo(
+      () => (squads ? new Set(squads.map((s) => s.id)) : null),
+      [squads],
+    );
+
+    const { agentIds, actors, opacity } = useMemo(() => {
       // Stack heads: prefer running. If 0 running, fall back to queued.
       // Each case is visually distinct (running gets shimmer, queued gets
       // muted text) so the indicator always offers a face to hover.
       const primary =
         groups.running.length > 0 ? groups.running : groups.queued;
       const uniqueAgents = [...new Set(primary.map((t) => t.agent_id))];
+      const grouped = groupExecutionTasksByActor(primary, knownSquadIds);
       return {
         agentIds: uniqueAgents,
+        actors: grouped.map(({ type, id }) => ({ type, id })),
         opacity: (groups.running.length > 0 ? "full" : "half") as
           | "full"
           | "half",
       };
-    }, [groups]);
+    }, [groups, knownSquadIds]);
 
     const wakeupCount = wakeups[0]?.active_count ?? 0;
     const hasTasks = agentIds.length > 0;
@@ -160,14 +177,22 @@ export const IssueAgentActivityIndicator = memo(
         : t(($) => $.agent_activity.status_queued)
       : waitingLabel;
 
+    const hideDuplicateAvatar =
+      !!dedupeActorId &&
+      actors.length === 1 &&
+      actors[0]?.id === dedupeActorId;
+
     const badge = hasTasks ? (
       <>
-        <AgentAvatarStack
-          agentIds={agentIds}
-          size={size}
-          opacity={opacity}
-          max={3}
-        />
+        {!hideDuplicateAvatar && (
+          <AgentAvatarStack
+            agentIds={agentIds}
+            actors={actors}
+            size={size}
+            opacity={opacity}
+            max={3}
+          />
+        )}
         <ShimmerText
           active={isRunning}
           className="text-micro text-muted-foreground"
@@ -214,7 +239,7 @@ export const IssueAgentActivityIndicator = memo(
 
     if (!hoverCard) {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1">{badge}</span>
+        <span className={cn("inline-flex shrink-0 items-center gap-1", className)}>{badge}</span>
       );
     }
 
@@ -229,7 +254,10 @@ export const IssueAgentActivityIndicator = memo(
               aria-label={`${label}${wakeupTriggered ? ` · ${t(($) => $.wakeups.triggered_by_wakeup)}` : ""}${wakeupCount ? ` · ${t(($) => $.wakeups.upcoming, { count: wakeupCount })}` : ""}`}
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                className,
+              )}
             />
           }
         >

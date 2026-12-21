@@ -162,7 +162,7 @@ func (h *History) ChannelOverview(ctx context.Context, chatSessionID pgtype.UUID
 	if err != nil {
 		return channel.HistoryPage{}, fmt.Errorf("read slack channel: %w", err)
 	}
-	nextCursor := historyNextCursor(resp.Messages, limit, start)
+	nextCursor := channelHistoryNextCursor(resp, limit, start, opts.Before)
 	raw, err := h.filterRouteGeneration(ctx, t, resp.Messages, start, end)
 	if err != nil {
 		return channel.HistoryPage{}, err
@@ -198,6 +198,7 @@ func (h *History) Thread(ctx context.Context, chatSessionID pgtype.UUID, threadI
 	}
 
 	var raw []slack.Message
+	var nextCursor string
 	if ts == "" {
 		// No thread to read (a DM, or a group whose root could not be recovered):
 		// fall back to the channel's linear conversation.
@@ -216,6 +217,7 @@ func (h *History) Thread(ctx context.Context, chatSessionID pgtype.UUID, threadI
 		if herr != nil {
 			return channel.HistoryPage{}, fmt.Errorf("read slack thread: %w", herr)
 		}
+		nextCursor = channelHistoryNextCursor(resp, limit, start, opts.Before)
 		raw = resp.Messages
 	} else {
 		if historyCursorReachedStart(opts.Before, start) {
@@ -235,8 +237,8 @@ func (h *History) Thread(ctx context.Context, chatSessionID pgtype.UUID, threadI
 			return channel.HistoryPage{}, fmt.Errorf("read slack thread: %w", rerr)
 		}
 		raw = msgs
+		nextCursor = historyNextCursor(raw, limit, start, false)
 	}
-	nextCursor := historyNextCursor(raw, limit, start)
 	raw, err = h.filterRouteGeneration(ctx, t, raw, start, end)
 	if err != nil {
 		return channel.HistoryPage{}, err
@@ -285,8 +287,20 @@ func historyCursorReachedStart(before, start string) bool {
 	return before != "" && start != "" && !slackTSLess(start, before)
 }
 
-func historyNextCursor(raw []slack.Message, limit int, historyStart string) string {
-	if len(raw) < limit || len(raw) == 0 {
+// Slack may return fewer messages than requested even when more exist. Use
+// its pagination signals without replacing Multica's timestamp-based cursor
+// with Slack's opaque token. This applies only to conversations.history.
+func channelHistoryNextCursor(resp *slack.GetConversationHistoryResponse, limit int, start, before string) string {
+	hasMore := resp.HasMore || resp.ResponseMetaData.NextCursor != ""
+	next := historyNextCursor(resp.Messages, limit, start, hasMore)
+	if next != "" && before != "" && !slackTSLess(next, before) {
+		return ""
+	}
+	return next
+}
+
+func historyNextCursor(raw []slack.Message, limit int, historyStart string, hasMore bool) string {
+	if len(raw) == 0 || (!hasMore && len(raw) < limit) {
 		return ""
 	}
 	oldest := raw[0].Timestamp

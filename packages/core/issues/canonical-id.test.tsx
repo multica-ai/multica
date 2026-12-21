@@ -74,7 +74,7 @@ describe("useCanonicalIssue", () => {
     await waitFor(() => expect(result.current.issue).toEqual(issue));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(getIssue).toHaveBeenCalledTimes(1);
-    expect(getIssue).toHaveBeenCalledWith(ISSUE_UUID);
+    expect(getIssue).toHaveBeenCalledWith(ISSUE_UUID, { workspace: { workspaceId: "ws-1" } });
   });
 
   it("resolves an identifier to the issue UUID", async () => {
@@ -86,7 +86,7 @@ describe("useCanonicalIssue", () => {
     await waitFor(() => expect(result.current.canonicalId).toBe(ISSUE_UUID));
     expect(result.current.isResolving).toBe(false);
     expect(result.current.issue).toEqual(issue);
-    expect(getIssue).toHaveBeenCalledWith("TRS-134");
+    expect(getIssue).toHaveBeenCalledWith("TRS-134", { workspace: { workspaceId: "ws-1" } });
   });
 
   // The whole point of `initialData` over a post-resolve cache seed: the
@@ -123,6 +123,22 @@ describe("useCanonicalIssue", () => {
     // Let any follow-up fetch settle before counting.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  // In-app links carry the identifier, often to an issue a list, peek or
+  // create already cached by UUID.
+  it("opens an identifier URL from the issue cached by UUID without a request", async () => {
+    qc.setQueryData(issueKeys.detail("ws-1", ISSUE_UUID), issue);
+
+    const { result } = renderHook(() => useCanonicalIssue("ws-1", "TRS-134"), {
+      wrapper: createWrapper(qc),
+    });
+
+    expect(result.current.canonicalId).toBe(ISSUE_UUID);
+    expect(result.current.isResolving).toBe(false);
+    expect(result.current.issue).toEqual(issue);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(getIssue).not.toHaveBeenCalled();
   });
 
   // The realtime updaters patch `issueKeys.detail(wsId, issue.id)` with the

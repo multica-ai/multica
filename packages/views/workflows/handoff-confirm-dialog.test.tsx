@@ -88,10 +88,10 @@ describe("WorkflowHandoffConfirmDialog (MUL-7420)", () => {
     expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: false });
   });
 
-  it("words a run that has not started as queued and cancels it", async () => {
+  it.each(["queued", "deferred"])("words a %s run as waiting and cancels it", async (status) => {
     previewWorkflowHandoff.mockResolvedValue({
       ...handoff,
-      previous_runs: [{ task_id: "t1", agent_id: "forge", status: "queued", started_at: new Date().toISOString() }],
+      previous_runs: [{ task_id: "t1", agent_id: "forge", status, started_at: new Date().toISOString() }],
     });
     const { onConfirm } = renderDialog();
 
@@ -107,5 +107,78 @@ describe("WorkflowHandoffConfirmDialog (MUL-7420)", () => {
     const { onConfirm } = renderDialog();
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: false }));
     expect(screen.queryByText(/Move MUL-8121/)).toBeNull();
+  });
+
+  it("calls onNoHandoff instead of onConfirm when the server finds no handoff", async () => {
+    previewWorkflowHandoff.mockResolvedValue({ ...handoff, handoff: false, handler_type: null, handler_id: null });
+    const onConfirm = vi.fn();
+    const onNoHandoff = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkflowHandoffConfirmDialog
+          issue={{ id: "issue-1", identifier: "MUL-8121" }}
+          toStatus="code_review"
+          onCancel={vi.fn()}
+          onConfirm={onConfirm}
+          onNoHandoff={onNoHandoff}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(onNoHandoff).toHaveBeenCalledTimes(1));
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("offers 'Don't start yet' with independent stopPreviousRuns when allowSuppressRun is set", async () => {
+    previewWorkflowHandoff.mockResolvedValue(handoff);
+    const onConfirm = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkflowHandoffConfirmDialog
+          issue={{ id: "issue-1", identifier: "MUL-8121" }}
+          toStatus="code_review"
+          allowSuppressRun
+          onCancel={vi.fn()}
+          onConfirm={onConfirm}
+        />
+      </QueryClientProvider>,
+    );
+
+    const dontStart = await screen.findByRole("button", { name: "Don't start yet" });
+    fireEvent.click(dontStart);
+    expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: true, suppressRun: true });
+
+    // Unchecking "Stop Forge" preserves stopPreviousRuns: false independently of suppressRun.
+    onConfirm.mockClear();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(dontStart);
+    expect(onConfirm).toHaveBeenCalledWith({ stopPreviousRuns: false, suppressRun: true });
+  });
+
+  it("hides 'Don't start yet' when the handoff targets a human member", async () => {
+    previewWorkflowHandoff.mockResolvedValue({
+      ...handoff,
+      handler_type: "member",
+      handler_id: "user-1",
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkflowHandoffConfirmDialog
+          issue={{ id: "issue-1", identifier: "MUL-8121" }}
+          toStatus="code_review"
+          allowSuppressRun
+          onCancel={vi.fn()}
+          onConfirm={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Move MUL-8121 to “Code review”\?/)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Move to Code review" })).not.toBeDisabled(),
+    );
+    expect(screen.queryByRole("button", { name: "Don't start yet" })).toBeNull();
   });
 });
