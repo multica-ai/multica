@@ -191,12 +191,10 @@ func antigravityMcpServer(entry map[string]any, env *antigravityMcpEnvResolver) 
 			headers[key] = value
 		}
 	}
-	headers = env.applyEnvHTTPHeaders(headers, entry["env_http_headers"])
-	for key, refs := range headerMissing {
-		if _, kept := headers[key]; kept {
-			for name := range refs {
-				missing[name] = true
-			}
+	headers = env.applyEnvHTTPHeaders(headers, headerMissing, entry["env_http_headers"])
+	for _, refs := range headerMissing {
+		for name := range refs {
+			missing[name] = true
 		}
 	}
 	if headers != nil {
@@ -262,9 +260,8 @@ func (r *antigravityMcpEnvResolver) expand(value string, missing map[string]bool
 // asks for. As in Codex, a header whose variable is unset or blank is skipped,
 // and so is one whose name or value is not a valid HTTP header, which keeps a
 // static header of the same name. Otherwise the value replaces that static
-// header, compared without regard to case since header names are
-// case-insensitive.
-func (r *antigravityMcpEnvResolver) applyEnvHTTPHeaders(headers map[string]any, raw any) map[string]any {
+// header and discards its unresolved references, matching names case-insensitively.
+func (r *antigravityMcpEnvResolver) applyEnvHTTPHeaders(headers map[string]any, headerMissing map[string]map[string]bool, raw any) map[string]any {
 	mapping, ok := raw.(map[string]any)
 	if !ok || r == nil {
 		return headers
@@ -293,6 +290,7 @@ func (r *antigravityMcpEnvResolver) applyEnvHTTPHeaders(headers map[string]any, 
 		for existing := range headers {
 			if strings.EqualFold(existing, name) {
 				delete(headers, existing)
+				delete(headerMissing, existing)
 			}
 		}
 		headers[name] = value

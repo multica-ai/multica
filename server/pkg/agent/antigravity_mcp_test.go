@@ -125,8 +125,8 @@ func TestAntigravityMcpEnvResolverReportsOnlyUnresolvedReferences(t *testing.T) 
 
 	env := newAntigravityMcpEnvResolver([]string{"TOKEN=abc${private_fragment}", "REPLACEMENT=r", "BAD=line\n"})
 	raw := json.RawMessage(`{"mcpServers":{"remote":{"url":"https://example.test/mcp",
-		"headers":{"Cookie":"${TOKEN}","X-Replaced":"${GONE}","X-Static":"keep","X-Left":"${STILL_MISSING}"},
-		"env_http_headers":{"x-replaced":"REPLACEMENT","X-Static":"BAD","Bad Name":"REPLACEMENT"}}}}`)
+		"headers":{"Cookie":"${TOKEN}","X-Replaced":"${GONE}","X-Exact":"${GONE_EXACT}","X-Static":"keep","X-Left":"${STILL_MISSING}"},
+		"env_http_headers":{"x-replaced":"REPLACEMENT","X-Exact":"REPLACEMENT","X-Static":"BAD","Bad Name":"REPLACEMENT"}}}}`)
 	servers, _, err := antigravityMcpServers(raw, env)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +134,7 @@ func TestAntigravityMcpEnvResolverReportsOnlyUnresolvedReferences(t *testing.T) 
 	want := map[string]any{"remote": map[string]any{"url": "https://example.test/mcp", "headers": map[string]any{
 		"Cookie":     "abc${private_fragment}",
 		"x-replaced": "r",
+		"X-Exact":    "r",
 		"X-Static":   "keep",
 		"X-Left":     "${STILL_MISSING}",
 	}}}
@@ -153,12 +154,15 @@ func TestAntigravityMcpEnvResolverReportsOnlyUnresolvedReferences(t *testing.T) 
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}}
 	dir, _, err := backend.prepareAntigravityMcp(ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"remote":{
-		"url":"https://example.test/mcp","headers":{"Cookie":"${AGY_MCP_LOG_TOKEN}","X-Left":"${AGY_MCP_LOG_MISSING}"}}}}`)})
+		"url":"https://example.test/mcp",
+		"headers":{"Cookie":"${AGY_MCP_LOG_GONE}","X-Token":"${AGY_MCP_LOG_TOKEN}","X-Left":"${AGY_MCP_LOG_MISSING}"},
+		"env_http_headers":{"Cookie":"AGY_MCP_LOG_TOKEN"}}}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	removeAntigravityMcpDir(dir)
-	if !strings.Contains(logs.String(), "AGY_MCP_LOG_MISSING") || strings.Contains(logs.String(), "private_fragment") {
+	if !strings.Contains(logs.String(), "AGY_MCP_LOG_MISSING") ||
+		strings.Contains(logs.String(), "AGY_MCP_LOG_GONE") || strings.Contains(logs.String(), "private_fragment") {
 		t.Fatalf("log = %s", logs.String())
 	}
 }
