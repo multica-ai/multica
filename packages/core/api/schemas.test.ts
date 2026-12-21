@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
+  GitHubInstallationSchema,
   IssueSchema,
   AppConfigSchema,
   WecomInstallationSchema,
@@ -2890,5 +2891,34 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("GitHubInstallationSchema permission health compatibility", () => {
+  const baseInstall = {
+    id: "inst-1",
+    workspace_id: "ws-1",
+    account_login: "multica-ai",
+    account_type: "Organization",
+    account_avatar_url: null,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("keeps valid permission fields and drops malformed values without throwing", () => {
+    const valid = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: ["workflows"],
+      permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+    });
+    expect(valid.missing_permissions).toEqual(["workflows"]);
+    expect(valid.permissions_url).toBe("https://github.com/organizations/multica-ai/settings/installations/1");
+
+    const malformed = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: "workflows",
+      permissions_url: 42,
+    });
+    expect(malformed.missing_permissions).toBeUndefined();
+    expect(malformed.permissions_url).toBeUndefined();
   });
 });

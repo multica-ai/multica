@@ -1308,7 +1308,22 @@
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
       "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
     },
-    "feature_co_author_bot_description": "No modo Bot gerenciado, o agente é o autor principal do commit e adiciona quem acionou em Co-authored-by (omitido sem vínculo ou em execuções autônomas)."
+    "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "permissions_update_needed": "Atualização de permissões necessária",
+    "permissions_update_action": "Atualizar permissões",
+    "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",
+    "permissions_missing_list": "Permissões ausentes: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Conectar instalação existente",
+    "install_new": "Instalar em outra conta ou organização"
   },
   "vcs": {
     "section_title": "Git auto-hospedado",
@@ -1938,7 +1953,7 @@
       "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir PRs. Workspaces existentes mantêm o modo de compatibilidade até a troca.",
       "bot_label": "Identidade Bot gerenciada (multica[bot])",
       "bot_badge": "Recomendado",
-      "bot_description": "Repositórios conectados usam multica[bot] no ambiente local e na nuvem. O agente assina como autor do commit e adiciona quem acionou via Co-authored-by.",
+      "bot_description": "Repositórios conectados usam multica[bot] para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
       "host_label": "Identidade Git da máquina local",
       "host_badge": "Compatibilidade",
       "host_description": "Mantém o comportamento anterior usando a configuração e credenciais Git locais. Útil enquanto ajusta regras de CLA ou revisão.",

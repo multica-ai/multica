@@ -911,7 +911,7 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+	wakeupID := dbfx.Insert(t, "issue_wakeup", testutil.Cols{
 		"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": issueID,
 		"agent_id": agent, "created_by": testUserID, "instruction": "wake on comments",
 		"kind": "event", "mode": "continuous",
@@ -933,9 +933,11 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// This transaction's own row counts: nothing else writes through it.
+	// Receipt cleanup is part of the delete statement. Any receipt written
+	// by an AFTER trigger would remain for this wakeup after it returns.
+	// The statistics view can retain counts from earlier work on this connection.
 	var receipts int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(n_tup_ins), 0)::bigint FROM pg_stat_xact_user_tables WHERE relname = 'issue_wakeup_receipt'`).Scan(&receipts); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id = $1`, parseUUID(wakeupID)).Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
 	if receipts != 0 {

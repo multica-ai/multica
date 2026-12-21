@@ -1014,6 +1014,31 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 		y, mo, d := now.AddDate(0, 0, offsetDays).Date()
 		return buildDay(y, mo, d, h, minVal)
 	}
+	wallTimePassed := func(y int, m time.Month, d, h, minVal int) bool {
+		ny, nm, nd := now.Date()
+		if y != ny {
+			return y < ny
+		}
+		if m != nm {
+			return m < nm
+		}
+		if d != nd {
+			return d < nd
+		}
+		return h*60+minVal <= now.Hour()*60+now.Minute()
+	}
+	resolveOrAdvance := func(y int, m time.Month, d, h, minVal int, next func() (time.Time, bool)) (time.Time, bool) {
+		if t, ok := buildDay(y, m, d, h, minVal); ok {
+			if t.After(now) {
+				return t, true
+			}
+			return next()
+		}
+		if !wallTimePassed(y, m, d, h, minVal) {
+			return time.Time{}, false
+		}
+		return next()
+	}
 
 	if m := inboxRelDayRe.FindStringSubmatch(value); m != nil {
 		offset := 0
@@ -1063,10 +1088,10 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 		} else {
 			diff = (target - todayDow + 7) % 7
 			if diff == 0 {
-				t, ok := buildOffsetDay(0, h, minVal)
-				if !ok || !t.After(now) {
-					diff = 7
-				}
+				ny, nm, nd := now.Date()
+				return resolveOrAdvance(ny, nm, nd, h, minVal, func() (time.Time, bool) {
+					return buildOffsetDay(7, h, minVal)
+				})
 			}
 		}
 		return buildOffsetDay(diff, h, minVal)
@@ -1115,32 +1140,29 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 			return buildOffsetDay(sat, h, minVal)
 		case "eod", "end of day":
 			h, minVal := pickTime(inboxEveningHour)
-			t, ok := buildOffsetDay(0, h, minVal)
-			if !ok || !t.After(now) {
+			ny, nm, nd := now.Date()
+			return resolveOrAdvance(ny, nm, nd, h, minVal, func() (time.Time, bool) {
 				return buildOffsetDay(1, h, minVal)
-			}
-			return t, true
+			})
 		case "eow", "end of week":
 			fri := (5 - int(now.Weekday()) + 7) % 7
 			h, minVal := pickTime(inboxEveningHour)
 			if fri == 0 {
-				t, ok := buildOffsetDay(0, h, minVal)
-				if !ok || !t.After(now) {
-					fri = 7
-				}
+				ny, nm, nd := now.Date()
+				return resolveOrAdvance(ny, nm, nd, h, minVal, func() (time.Time, bool) {
+					return buildOffsetDay(7, h, minVal)
+				})
 			}
 			return buildOffsetDay(fri, h, minVal)
 		case "eom", "end of month":
 			y, mo, _ := now.Date()
 			last := time.Date(y, mo+1, 0, 0, 0, 0, 0, loc).Day()
 			h, minVal := pickTime(inboxMorningHour)
-			t, ok := buildDay(y, mo, last, h, minVal)
-			if !ok || !t.After(now) {
+			return resolveOrAdvance(y, mo, last, h, minVal, func() (time.Time, bool) {
 				nextMonthAnchor := time.Date(y, mo+1, 1, 0, 0, 0, 0, loc)
 				nextLast := time.Date(nextMonthAnchor.Year(), nextMonthAnchor.Month()+1, 0, 0, 0, 0, 0, loc).Day()
 				return buildDay(nextMonthAnchor.Year(), nextMonthAnchor.Month(), nextLast, h, minVal)
-			}
-			return t, true
+			})
 		}
 	}
 
@@ -1234,11 +1256,10 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 	}
 
 	if h, minVal, ok := parseInboxClockTail(value, false); ok {
-		t, ok := buildOffsetDay(0, h, minVal)
-		if !ok || !t.After(now) {
+		ny, nm, nd := now.Date()
+		return resolveOrAdvance(ny, nm, nd, h, minVal, func() (time.Time, bool) {
 			return buildOffsetDay(1, h, minVal)
-		}
-		return t, true
+		})
 	}
 
 	return time.Time{}, false

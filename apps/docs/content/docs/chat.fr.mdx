@@ -54,7 +54,7 @@ Sur la page de discussion des applications web et de bureau, les fichiers Markdo
 
 Inutile de quitter la page en cours pour discuter. Les pages de l'espace de travail peuvent ouvrir une discussion dans une fenêtre flottante. Cette fenêtre et la page **Discussion** partagent les mêmes conversations : une discussion commencée d'un côté se poursuit de l'autre.
 
-Dans une fenêtre large, la discussion rapide se trouve à l'extrémité droite de la barre d'état, en bas de l'application :
+Dans une fenêtre de bureau large (Web sans écran tactile principal ou application Desktop), la discussion rapide se trouve à l'extrémité droite de la barre d'état, en bas de l'application :
 
 - **Demander à Multica** démarre une nouvelle discussion.
 - Une discussion obtient une puce dans la barre pendant que l'agent y travaille, tant qu'elle contient une réponse non lue, et dès que vous l'avez ouverte dans la fenêtre flottante. Un indicateur qui tourne sur la puce signale que l'agent répond, un point de couleur une réponse non lue ; survolez la puce pour voir le titre et l'état de la discussion. Cliquez sur une puce pour ouvrir cette discussion, puis de nouveau pour fermer la fenêtre. Les puces qui ne tiennent pas passent dans un menu **+N**.
@@ -62,7 +62,9 @@ Dans une fenêtre large, la discussion rapide se trouve à l'extrémité droite 
 - **Historique des discussions**, le dernier bouton de la barre, liste vos discussions récentes avec les mêmes marques « en cours » et « non lu ». Choisissez-en une pour l'ouvrir, ou cliquez sur **Toutes les discussions** pour aller sur la page **Discussion**.
 - La fenêtre s'ouvre au-dessus du bouton ou de la puce sur lequel vous avez cliqué.
 
-Une fenêtre étroite n'a pas de barre d'état : c'est un bouton de discussion rond, en bas à droite, qui ouvre la fenêtre. Le bouton pulse légèrement pendant qu'un agent répond, et son info-bulle indique quand une discussion est en cours ou contient des réponses non lues.
+Sur les écrans Web tactiles larges (tablettes, smartphones pliables dépliés, téléphones en mode paysage), la barre d'état inférieure et la fenêtre flottante sont masquées pour préserver l'espace vertical. Ouvrez **Discussion** directement depuis le rail de navigation gauche : les actions de discussion depuis Équipe et la recherche mènent aussi directement à la page **Discussion**, et `⌘J` / `⇧⌘J` n'ouvrent pas de fenêtre flottante.
+
+Une fenêtre étroite (comme un téléphone en mode portrait) n'a pas de barre d'état : c'est un bouton de discussion rond, en bas à droite, qui ouvre la fenêtre. Le bouton pulse légèrement pendant qu'un agent répond, et son info-bulle indique quand une discussion est en cours ou contient des réponses non lues.
 
 - Appuyez sur `⌘J` (`Ctrl+J` sous Windows et Linux) pour ouvrir ou fermer la fenêtre flottante ; à l'ouverture, le curseur se place dans la zone de saisie. La touche fonctionne aussi pendant que vous tapez dans cette zone. Vous pouvez la modifier dans **Paramètres → Raccourcis** ; voir [Recherche, raccourcis et préférences](/shortcuts).
 - Appuyez sur `⇧⌘J` (`Ctrl+Maj+J` sous Windows et Linux) pour démarrer plutôt une nouvelle discussion, comme avec **Demander à Multica** ; `⌘J` rouvre la dernière discussion ouverte. Appuyez de nouveau sur la nouvelle discussion pour fermer la fenêtre.
@@ -92,15 +94,19 @@ Si la session locale n'existe plus, si le contexte ne peut pas être poursuivi, 
 
 Pendant l'exécution de l'agent, l'interface affiche la phase en cours et l'activité des outils. Dépliez **Afficher les détails** pour inspecter l'exécution en entier.
 
+Sur le Web et dans Desktop, la discussion et la [transcription de l'exécution](/tasks) réservent un emplacement pendant que l'agent écrit un bloc `html` ou `mermaid`. L'aperçu s'y affiche dès que le bloc se ferme, même si la réponse continue. Si la réponse s'arrête en plein bloc, vous pouvez copier le code source incomplet.
+
 Pour l'interrompre, cliquez sur le bouton Arrêter à côté de la zone de saisie (affiché quand la zone est vide). Le contenu déjà renvoyé dans la conversation est conservé.
 
 Si l'agent n'avait encore rien produit, le message que vous venez d'envoyer est retiré de la conversation et revient dans la zone de saisie, pièces jointes comprises : vous pouvez le corriger et le renvoyer. L'arrêt met parfois un moment à aboutir ; recharger la page ou fermer la fenêtre entre-temps ne fait pas perdre le message, qui revient dans la zone de saisie à la prochaine ouverture de la conversation. Si la zone contient déjà un autre brouillon, le message attend que vous la vidiez.
 
 ## Envoyer des messages pendant une réponse
 
-Vous pouvez écrire pendant que l’agent répond. Lorsque l’exécution en cours prend en charge le guidage, vous pouvez choisir entre **Guider** (ajoute le message — pièces jointes comprises — à la réponse en cours au prochain point sûr sans l’arrêter) et **File** (met le message en attente pour un nouveau tour après la fin de la réponse). Mettez votre daemon à jour pour activer cette fonction.
+Vous pouvez écrire pendant que l’agent répond. Lorsque l’exécution en cours prend en charge le guidage, vous pouvez choisir entre **Guider** (ajoute le message — pièces jointes comprises — à la réponse en cours au prochain point sûr sans l’arrêter) et **File** (met le message en attente pour un nouveau tour après la fin de la réponse). Le guidage nécessite un daemon et un [outil de codage IA](/providers) compatibles.
 
-Définissez votre comportement par défaut dans **Paramètres → Préférences → Commentaires et chat → Lors d’une réponse à un agent en cours d’exécution** (enregistré par appareil et partagé avec les commentaires de tâches sur cet appareil, par défaut **Ajouter à l’exécution en cours** ; à configurer séparément dans les réglages mobiles). Sur le web et sur ordinateur, un sélecteur compact **Guider | File** apparaît en bas à gauche du champ de saisie pendant l’exécution ; le choix ne vaut que pour le message en cours et revient ensuite à votre préférence par défaut. Appuyez sur **Option / Alt + votre raccourci d’envoi** pour envoyer un message dans l’autre mode sans changer le sélecteur. Sur mobile, le mode par défaut de l’appareil est affecté au bouton d’envoi principal et l’autre mode reste accessible juste à côté.
+Sur le Web et dans Desktop, **Paramètres → Préférences → Commentaires et discussion → En répondant à un agent en cours d'exécution** règle le mode par défaut des discussions et des commentaires de tâches sur cet appareil. Le choix initial est **Ajouter à l'exécution en cours**. En bas à gauche du champ, choisissez **Guider** ou **File** pour ce seul message. Maintenez `Option` / `Alt` en utilisant le raccourci d'envoi pour envoyer dans l'autre mode une fois.
+
+Sur mobile, ouvrez **More**, touchez votre profil et réglez **Preferences → When replying to a running agent** sur chaque téléphone. Quand les deux modes sont disponibles, le bouton principal utilise le mode par défaut du téléphone, le bouton voisin utilise l'autre.
 
 Les messages contenant un lien de skill, envoyés avant le début de la réponse ou destinés à un runtime incompatible sont verrouillés sur **File**. Un message non transmis avant la fin de la réponse rejoint automatiquement la file ; inutile de le renvoyer. Si vous arrêtez pendant la transmission, Chat attend son résultat avant de mettre les messages non transmis en file. En cas de nouvelle tentative automatique, les instructions supplémentaires restent associées à la demande initiale pour être traitées ensemble. Lors de la reprise de la même session, les instructions déjà transmises ne sont pas renvoyées.
 

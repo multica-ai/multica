@@ -3008,6 +3008,7 @@ func (h *Handler) finalizeClaimDelivery(
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
 			response.RuntimeOwnerID = ""
+			response.RuntimeMode = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -3037,6 +3038,7 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
+			response.RuntimeMode = locked.RuntimeMode
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -4957,7 +4959,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
 			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
-				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+				// Use the non-blocking cache/env fast path during task claim so a
+				// slow or unreachable GitHub API never stalls batch claiming; live
+				// calibration runs at repo checkout in IssueDaemonGitHubRepoToken.
+				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
 			}
 		}
 	} else {

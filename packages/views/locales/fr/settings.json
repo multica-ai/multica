@@ -1308,7 +1308,22 @@
       "verification_failed": "Impossible de vérifier votre accès à l’installation GitHub. Réessayez ; si cela se répète, demandez à votre opérateur Multica de vérifier la configuration de la GitHub App.",
       "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica."
     },
-    "feature_co_author_bot_description": "En mode Bot géré, l'agent est auteur principal du commit et ajoute le déclencheur en Co-authored-by (omis si non lié ou en exécution autonome)."
+    "feature_co_author_bot_description": "En mode Bot géré, ce réglage s'applique uniquement aux dépôts non gérés (non connectés ou Git auto-hébergé). Les dépôts GitHub connectés attribuent indépendamment le déclencheur depuis Paramètres → Profil.",
+    "permissions_update_needed": "Mise à jour des permissions requise",
+    "permissions_update_action": "Mettre à jour",
+    "permissions_missing_workflows": "Permission Workflows manquante ; approuvez-la sur GitHub pour modifier la configuration CI",
+    "permissions_missing_list": "Permissions manquantes : {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Connecter une installation existante",
+    "install_new": "Installer sur un autre compte ou une autre organisation"
   },
   "vcs": {
     "section_title": "Git auto-hébergé",
@@ -1938,7 +1953,7 @@
       "section_description": "Choisissez l'identité utilisée par les agents pour pousser du code et ouvrir des PR. Les espaces existants conservent le mode compatibilité.",
       "bot_label": "Identité Bot gérée (multica[bot])",
       "bot_badge": "Recommandé",
-      "bot_description": "Les dépôts connectés utilisent multica[bot] en local et dans le cloud. L'agent est auteur du commit et le déclencheur est ajouté via Co-authored-by.",
+      "bot_description": "Les dépôts connectés utilisent multica[bot] pour le code, les PR et la CI en local et dans le cloud ; sur votre machine locale, la création de dépôt, ses paramètres et les dépôts externes basculent automatiquement sur gh local.",
       "host_label": "Identité Git de la machine hôte",
       "host_badge": "Compatibilité",
       "host_description": "Conserve le comportement existant avec la configuration Git et les identifiants locaux. Utile pendant l'adaptation des règles CLA ou de revue.",

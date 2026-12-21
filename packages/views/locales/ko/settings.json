@@ -1298,7 +1298,22 @@
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
       "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
     },
-    "feature_co_author_bot_description": "관리형 Bot 모드에서는 에이전트가 주 작성자가 되며 트리거한 사용자를 Co-authored-by로 추가합니다(미연결 또는 자동 실행 시 생략)."
+    "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다.",
+    "permissions_update_needed": "권한 업데이트 필요",
+    "permissions_update_action": "권한 업데이트",
+    "permissions_missing_workflows": "CI 워크플로 권한이 없습니다. GitHub에서 승인하면 CI 설정을 바로 업데이트할 수 있습니다",
+    "permissions_missing_list": "누락된 권한: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "기존 설치 연결",
+    "install_new": "다른 계정 또는 조직에 설치"
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",
@@ -1922,7 +1937,7 @@
       "section_description": "에이전트가 코드를 푸시하고 PR을 생성할 때 사용할 신원을 선택합니다. 기존 워크스페이스는 호환 모드를 유지합니다.",
       "bot_label": "관리형 Bot 신원 (multica[bot])",
       "bot_badge": "권장",
-      "bot_description": "연결된 저장소에서 로컬과 클라우드 모두 multica[bot]으로 푸시하고 PR을 생성하며, 커밋 작성자는 에이전트, 트리거한 사용자는 Co-authored-by로 기록됩니다.",
+      "bot_description": "연결된 저장소의 코드·PR·CI 작업은 로컬과 클라우드 모두 multica[bot]으로 실행되며, 본인 로컬 기기에서의 저장소 생성·설정 변경·외부 저장소 작업은 로컬 gh로 자동 폴백합니다.",
       "host_label": "런타임 호스트 Git 신원 유지",
       "host_badge": "호환 모드",
       "host_description": "실행 머신의 로컬 Git 설정과 자격 증명을 사용하는 기존 동작을 유지합니다. CLA 또는 리뷰 규칙을 조정하는 동안 유용합니다.",

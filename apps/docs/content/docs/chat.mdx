@@ -54,7 +54,7 @@ On the full Chat page on web and desktop, Markdown and PDF files open beside the
 
 You don't have to leave the page you're on to chat. Workspace pages can open a chat in a floating window. The window and the **Chat** page share the same conversations, so you can pick up a chat from either one.
 
-In a wide window, quick chat sits at the right end of the status bar along the bottom of the app:
+In a wide desktop window (non-touch web or the Desktop app), quick chat sits at the right end of the status bar along the bottom of the app:
 
 - **Ask Multica** starts a new chat.
 - A chat gets a chip in the bar while the agent is working on it, while it has a reply you haven't read, and once you've opened it in the floating window. A spinner on the chip means the agent is replying, and a colored dot means an unread reply; hover the chip to see the chat's title and state. Click a chip to open that chat, and click it again to close the window. Chips that don't fit go into a **+N** menu.
@@ -62,7 +62,9 @@ In a wide window, quick chat sits at the right end of the status bar along the b
 - **Chat history**, the last button in the bar, lists your recent chats with the same running and unread marks. Pick one to open it, or click **All chats** to go to the **Chat** page.
 - The window opens above the button or chip you clicked.
 
-A narrow window has no status bar. Instead, a round chat button in the bottom-right corner opens the window. The button pulses gently while an agent is replying, and its tooltip says when a chat is running or has unread replies.
+On wide touch-primary web viewports (tablets, unfolded foldables, landscape phones), the bottom status bar and floating chat overlay are hidden to keep more vertical space for content. Open **Chat** from the permanent left navigation rail instead — "Chat with …" actions in Team and Search go straight to the **Chat** page there, and `⌘J` / `⇧⌘J` do not open an overlay.
+
+A narrow window (such as a portrait phone) has no status bar. Instead, a round chat button in the bottom-right corner opens the window. The button pulses gently while an agent is replying, and its tooltip says when a chat is running or has unread replies.
 
 - Press `⌘J` (`Ctrl+J` on Windows and Linux) to open or close the floating window; opening it puts the cursor in the message input. The key works while you're typing in that input, too. You can rebind it under **Settings → Shortcuts**; see [Search, shortcuts, and preferences](/shortcuts).
 - Press `⇧⌘J` (`Ctrl+Shift+J` on Windows and Linux) to start a new chat instead, the same as **Ask Multica**; `⌘J` reopens the chat you had open last. Press it again on the new chat to close the window.
@@ -92,15 +94,19 @@ If the local session no longer exists, the context can't be continued, or the pr
 
 While the agent runs, the UI shows the current phase and tool activity. Expand **View details** to inspect the run in full.
 
+On Web and Desktop, Chat and the [run transcript](/tasks) show a placeholder while the agent writes an `html` or `mermaid` block. The preview appears in place as soon as the block closes, even if the reply continues. If the reply stops mid-block, you can copy the unfinished source.
+
 To interrupt, click the stop button next to the input (shown while the input is empty). Content already returned to the conversation is kept.
 
 If the agent hadn't produced anything yet, the message you just sent is taken back out of the conversation and returned to the input, attachments included, so you can edit and resend it. Stopping sometimes takes a moment to finish; refreshing the page or closing the window in the meantime doesn't lose the message, and it comes back to the input the next time you open that conversation. If the input already holds another draft, the message waits until you clear it.
 
 ## Send messages while a reply is in progress
 
-You can keep typing while the agent is replying. When the active run supports steering, you can choose between **Steer** (adds the message — attachments included — to the current reply at the next safe boundary without stopping it) and **Queue** (holds the message for a fresh turn after the current reply finishes). Upgrade your daemon to enable steering.
+You can keep typing while the agent is replying. When the active run supports steering, you can choose between **Steer** (adds the message — attachments included — to the current reply at the next safe boundary without stopping it) and **Queue** (holds the message for a fresh turn after the current reply finishes). Steering requires a compatible daemon and a [supported AI coding tool](/providers).
 
-Set your personal default in **Settings → Preferences → Comments & chat → When replying to a running agent** (shared with issue comments on this device, defaulting to **Add to current run**; set separately in mobile Settings on each phone). On web and desktop, a compact **Steer | Queue** switch appears in the bottom-left of the input while a steerable run is active; changing it applies only to the current message and returns to your default afterward. Press **Option / Alt + your send shortcut** to send a single message in the opposite mode without switching. On mobile, your device default claims the primary send button while the other mode stays one tap away beside it.
+On Web and Desktop, **Settings → Preferences → Comments & chat → When replying to a running agent** sets the default for both chat and issue comments on this device. It starts at **Add to current run**. Use **Steer** or **Queue** at the bottom left of the input to change it for one message. Hold `Option` / `Alt` with your send shortcut to use the other mode once.
+
+On mobile, open **More**, tap your profile and set the default under **Preferences → When replying to a running agent**. When both modes are available, the main send button uses this phone’s default and the button beside it uses the other mode.
 
 Messages with skill links, and messages sent before a reply starts or to a runtime without steering support, are locked to **Queue** (hover the **Queue** label to see why). If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
 
