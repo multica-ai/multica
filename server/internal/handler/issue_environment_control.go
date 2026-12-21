@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -491,7 +492,7 @@ func (h *Handler) ReportEnvironmentCommandResult(w http.ResponseWriter, r *http.
 		}
 	}
 	if req.OK && req.Output != nil {
-		output := redact.Text(strings.ToValidUTF8(*req.Output, "\uFFFD"))
+		output := redact.Text(util.SanitizeTextForPostgres(*req.Output))
 		if len(output) > maxEnvironmentLogBytes {
 			output = strings.ToValidUTF8(output[len(output)-maxEnvironmentLogBytes:], "")
 		}
