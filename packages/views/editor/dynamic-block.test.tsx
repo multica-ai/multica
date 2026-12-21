@@ -66,19 +66,77 @@ describe("DynamicBlock", () => {
 
     // The title always shows; only the actions wait for hover or focus.
     expect(actions.textContent).not.toContain("Latency");
+    expect(screen.queryByText("HTML")).toBeNull();
     expect(actions.className).toContain(hiddenUntilHover);
     expect(actions.className).toContain("group-hover/dynamic-block:opacity-100");
     expect(actions.className).toContain("group-focus-within/dynamic-block:opacity-100");
 
     // Preview is the way back from the source view, so it cannot hide.
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => expect(actions.className).not.toContain(hiddenUntilHover));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(actions.className).toContain(hiddenUntilHover));
 
     // The copy confirmation stays readable after the pointer leaves.
     fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
     await waitFor(() => expect(actions.className).not.toContain(hiddenUntilHover));
+  });
+
+  it("hides placeholder kind labels on untitled previews while keeping actions in the dedicated header row", () => {
+    const onReload = vi.fn();
+    const { container } = render(
+      <DynamicBlock
+        kind="html"
+        source="<p>chart</p>"
+        onReload={onReload}
+        preview={() => <div data-testid="content">chart</div>}
+      />,
+    );
+
+    const header = container.querySelector<HTMLElement>("[data-dynamic-block-header]");
+    const preview = container.querySelector<HTMLElement>("[data-dynamic-block-preview]");
+    const actions = container.querySelector<HTMLElement>("[data-dynamic-block-actions]");
+    expect(header).not.toBeNull();
+    expect(header?.contains(actions)).toBe(true);
+    expect(preview?.contains(actions)).toBe(false);
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByText("HTML")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
+  it.each([
+    { label: "titled", title: "Latency" },
+    { label: "untitled", title: undefined },
+  ])("keeps focus on the view toggle button across Source and Preview round-trips ($label)", ({ title }) => {
+    render(
+      <DynamicBlock
+        kind="html"
+        title={title}
+        source="<p>chart</p>"
+        preview={() => <div data-testid="content">chart</div>}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Source" });
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Preview" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Source" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("has no fullscreen button unless the kind offers one", () => {
@@ -172,11 +230,11 @@ describe("DynamicBlock", () => {
 
     // Opt-in source peek shows the streaming source and offers one-click copy.
     copyTextMock.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => expect(container.textContent).toContain("streaming..."));
     fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
     await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("<div>streaming..."));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
 
     // Transitioning out of generating upgrades the exact same frame in place.
     rerender(
@@ -209,7 +267,7 @@ describe("DynamicBlock", () => {
         preview={() => null}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
     });
