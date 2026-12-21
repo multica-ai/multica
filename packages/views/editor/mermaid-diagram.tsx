@@ -187,8 +187,8 @@ const MERMAID_LAYOUT_CACHE_PREFIX = "multica:mermaid:layout:";
 
 // `.mermaid-diagram` padding, top plus bottom (1rem each) in standalone mode.
 const DIAGRAM_PADDING_Y_PX = 32;
-// Framed preview upper-bound inset: 20px top (untitled) + 4px bottom + 2px gap + 22px zoom row.
-const FRAMED_INSET_Y_PX = 48;
+// Framed preview inset: 12px top + 4px bottom + 2px gap + 22px compact zoom row.
+const FRAMED_INSET_Y_PX = 40;
 
 /**
  * Tallest the inline preview draws a fitted diagram: the frame's collapse

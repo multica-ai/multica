@@ -83,7 +83,7 @@ describe("DynamicBlock", () => {
     await waitFor(() => expect(actions.className).not.toContain(hiddenUntilHover));
   });
 
-  it("omits the header bar on untitled previews and restores it in the source view", () => {
+  it("hides placeholder kind labels on untitled previews while keeping actions in the dedicated header row", () => {
     const onReload = vi.fn();
     const { container } = render(
       <DynamicBlock
@@ -94,18 +94,49 @@ describe("DynamicBlock", () => {
       />,
     );
 
-    expect(container.querySelector("[data-dynamic-block-header]")).toBeNull();
+    const header = container.querySelector<HTMLElement>("[data-dynamic-block-header]");
+    const preview = container.querySelector<HTMLElement>("[data-dynamic-block-preview]");
+    const actions = container.querySelector<HTMLElement>("[data-dynamic-block-actions]");
+    expect(header).not.toBeNull();
+    expect(header?.contains(actions)).toBe(true);
+    expect(preview?.contains(actions)).toBe(false);
     expect(screen.queryByText("HTML")).toBeNull();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Source" }));
-    expect(container.querySelector("[data-dynamic-block-header]")).not.toBeNull();
+    expect(screen.getByText("HTML")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(container.querySelector("[data-dynamic-block-header]")).toBeNull();
+    expect(screen.queryByText("HTML")).toBeNull();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
+  it.each([
+    { label: "titled", title: "Latency" },
+    { label: "untitled", title: undefined },
+  ])("keeps focus on the view toggle button across Source and Preview round-trips ($label)", ({ title }) => {
+    render(
+      <DynamicBlock
+        kind="html"
+        title={title}
+        source="<p>chart</p>"
+        preview={() => <div data-testid="content">chart</div>}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Source" });
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Preview" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Source" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("has no fullscreen button unless the kind offers one", () => {

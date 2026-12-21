@@ -33,7 +33,6 @@ import { DeferredTooltip } from "../common/deferred-tooltip";
 import {
   DYNAMIC_BLOCK_CHROME_PX,
   DYNAMIC_BLOCK_GENERATING_BODY_PX,
-  dynamicBlockChromePx,
 } from "../editor/dynamic-block";
 import {
   MermaidBlock,
@@ -223,9 +222,8 @@ export function CodeBlockShell({
   );
 }
 
-function generatingReservedPx(title?: string | null): number {
-  return dynamicBlockChromePx(title) + DYNAMIC_BLOCK_GENERATING_BODY_PX;
-}
+const GENERATING_RESERVED_PX =
+  DYNAMIC_BLOCK_CHROME_PX + DYNAMIC_BLOCK_GENERATING_BODY_PX;
 
 /**
  * The rich leaf for a dynamic fence (`html` / `mermaid`).
@@ -256,7 +254,7 @@ export function RichFenceBlock({
 }) {
   const [fromGenerating, setFromGenerating] = useState(generating);
   if (generating && !fromGenerating) setFromGenerating(true);
-  const reservedHeightPx = useReservedHeightPx(language, body, title, generating, fromGenerating);
+  const reservedHeightPx = useReservedHeightPx(language, body, generating, fromGenerating);
   return (
     <LazyRichBlock
       reservedHeightPx={reservedHeightPx}
@@ -276,7 +274,7 @@ const DEFAULT_RESERVED_PX: Record<RichFenceLanguage, number> = {
   html: HTML_BLOCK_DEFAULT_RESERVED_PX,
 };
 
-const cachedReservedPx: Record<RichFenceLanguage, (body: string, title?: string | null) => number> = {
+const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
   mermaid: reservedMermaidBlockHeightPx,
   html: reservedHtmlBlockHeightPx,
 };
@@ -285,8 +283,8 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string, title?: string 
  * Reserved height for a block: the default on the first frame, then the
  * session-cached real height once mounted. While `generating` is true — and
  * while loading immediately after a `generating` → closed handoff — holds the
- * generating frame height so Mermaid never jumps and HTML never dips before
- * the real preview measures.
+ * generating frame height (`194px`) so Mermaid never jumps to `318px` and HTML
+ * never dips to `158px` before the real preview measures.
  *
  * The cache lives in sessionStorage, which the server does not have. Reading it
  * during render therefore produces the default on the server and the cached
@@ -298,26 +296,22 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string, title?: string 
 function useReservedHeightPx(
   language: RichFenceLanguage,
   body: string,
-  title: string | null | undefined,
   generating: boolean,
   fromGenerating: boolean,
 ): number {
   const holdGeneratingHeight = generating || fromGenerating;
-  const generatingHeight = generatingReservedPx(title);
-  const defaultHeight =
-    DEFAULT_RESERVED_PX[language] - DYNAMIC_BLOCK_CHROME_PX + dynamicBlockChromePx(title);
   const [height, setHeight] = useState(
-    holdGeneratingHeight ? generatingHeight : defaultHeight,
+    holdGeneratingHeight ? GENERATING_RESERVED_PX : DEFAULT_RESERVED_PX[language],
   );
   useEffect(() => {
     if (holdGeneratingHeight) {
       setHeight((current) =>
-        current === generatingHeight ? current : generatingHeight,
+        current === GENERATING_RESERVED_PX ? current : GENERATING_RESERVED_PX,
       );
       return;
     }
-    const cached = cachedReservedPx[language](body, title);
+    const cached = cachedReservedPx[language](body);
     setHeight((current) => (current === cached ? current : cached));
-  }, [language, body, title, holdGeneratingHeight, generatingHeight]);
+  }, [language, body, holdGeneratingHeight]);
   return height;
 }

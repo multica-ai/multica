@@ -42,11 +42,11 @@ import { resetMountedBlocks } from "./mounted-block-registry";
 
 const CHART = "flowchart LR\n  A --> B";
 const CACHED_HEIGHT = 412;
-// What the shell reserves for an untitled block: the 2px frame borders (no
-// header bar in preview) plus the body — the 280px skeleton, or the cached
-// drawn height plus the diagram's 48px framed inset (padding + compact zoom).
-const SKELETON_BLOCK_HEIGHT = 2 + 280;
-const CACHED_BLOCK_HEIGHT = 2 + CACHED_HEIGHT + 48;
+// What the shell reserves for the whole block: the 34px header chrome (32px
+// bar + 2px borders) plus the body — the 280px skeleton, or the cached drawn
+// height plus the diagram's 40px framed inset (padding + compact zoom).
+const SKELETON_BLOCK_HEIGHT = 34 + 280;
+const CACHED_BLOCK_HEIGHT = 34 + CACHED_HEIGHT + 40;
 
 /** Mirrors the layout-cache key: editor/mermaid-diagram.tsx + utils/source-hash.ts. */
 function cacheKey(chart: string): string {

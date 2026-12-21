@@ -37,7 +37,6 @@ import {
   DYNAMIC_BLOCK_MIN_BODY_PX,
   DynamicBlock,
   DynamicBlockSkeleton,
-  dynamicBlockChromePx,
   useValueWhileVisible,
   type DynamicBlockEditing,
   type DynamicBlockError,
@@ -102,11 +101,12 @@ export const HTML_BLOCK_DEFAULT_RESERVED_PX = DYNAMIC_BLOCK_CHROME_PX + DYNAMIC_
  * NOT safe to call during render (reads sessionStorage); see
  * useReservedHeightPx in rich-content/rich-code-block.tsx.
  */
-export function reservedHtmlBlockHeightPx(html: string, title?: string | null): number {
-  const chromePx = dynamicBlockChromePx(title);
+export function reservedHtmlBlockHeightPx(html: string): number {
   const cached = readCachedHeight(html);
-  if (cached == null) return chromePx + DYNAMIC_BLOCK_MIN_BODY_PX;
-  return chromePx + Math.min(bodyHeightPx(cached), DYNAMIC_BLOCK_COLLAPSE_AT_PX);
+  if (cached == null) return HTML_BLOCK_DEFAULT_RESERVED_PX;
+  return (
+    DYNAMIC_BLOCK_CHROME_PX + Math.min(bodyHeightPx(cached), DYNAMIC_BLOCK_COLLAPSE_AT_PX)
+  );
 }
 
 interface HtmlBlockPreviewProps {

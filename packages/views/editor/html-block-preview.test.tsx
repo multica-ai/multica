@@ -70,9 +70,11 @@ describe("HtmlBlockPreview — frame", () => {
     expect(screen.getByRole("button", { name: "Copy source" })).toBeTruthy();
   });
 
-  it("omits the title bar when the fence has no title and keeps source toggle available", () => {
+  it("hides placeholder kind text when the fence has no title while keeping actions outside the preview", () => {
     const { container } = render(<HtmlBlockPreview html="<p>hi</p>" />);
-    expect(container.querySelector("[data-dynamic-block-header]")).toBeNull();
+    const header = container.querySelector("[data-dynamic-block-header]");
+    const actions = container.querySelector("[data-dynamic-block-actions]");
+    expect(header?.contains(actions)).toBe(true);
     expect(screen.queryByText("HTML")).toBeNull();
     expect(screen.getByRole("button", { name: "Source" })).toBeTruthy();
   });

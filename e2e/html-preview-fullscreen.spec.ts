@@ -297,8 +297,8 @@ test.describe("HTML preview fullscreen", () => {
     await block.scrollIntoViewIfNeeded();
     const iframe = block.locator("iframe");
     await expect(iframe).toBeVisible();
-    // Collapsed, not expanded: the 480px clamp plus the 2px frame borders (untitled preview omits the header bar).
-    await expect.poll(async () => (await block.boundingBox())?.height).toBe(482);
+    // Collapsed, not expanded: the 480px clamp plus the 34px frame chrome (32px header + 2px borders).
+    await expect.poll(async () => (await block.boundingBox())?.height).toBe(514);
     const blockHeight = (await block.boundingBox())!.height;
     const frameElement = await iframe.elementHandle();
     const frame = (await frameElement!.contentFrame())!;
@@ -474,5 +474,141 @@ test.describe("HTML preview fullscreen", () => {
       ),
       contentType: "application/json",
     });
+  });
+
+  // Regression (MUL-11755): untitled HTML preview controls must stay outside
+  // the interactive iframe on both desktop hover and narrow touch, never shift
+  // surrounding prose on hover, and never block top-left/top-right HTML buttons.
+  test("untitled HTML top-corner controls remain clickable on desktop and touch without shifting prose", async ({
+    page,
+    browser,
+  }) => {
+    const cornerHtml = `<style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      main { position: relative; height: 140px; font-family: sans-serif; }
+      #sort { position: absolute; top: 10px; left: 12px; width: 64px; height: 24px; }
+      #filter { position: absolute; top: 10px; right: 12px; width: 64px; height: 24px; }
+    </style>
+    <main>
+      <button id="sort" onclick="this.textContent='Sorted'">Sort</button>
+      <button id="filter" onclick="this.textContent='Filtered'">Filter</button>
+    </main>`;
+    const untitledMarkdown = ["```html", cornerHtml, "```", "", "Following prose"].join("\n");
+    const issue = await api.createIssue("Untitled HTML corner controls", {
+      description: untitledMarkdown,
+    });
+    const comment = await api.createComment(issue.id, untitledMarkdown);
+
+    // 1. Desktop: verify both editor description (left "Add title" + right actions)
+    //    and readonly reply keep top-left/top-right buttons unobstructed and prose steady.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const descBlock = page.locator('[data-dynamic-code-block] [data-dynamic-block="html"]');
+    const reply = page.locator(`[data-comment-content="${comment.id}"]`);
+    const replyBlock = reply.locator('[data-dynamic-block="html"]');
+    await expect(descBlock.locator("iframe")).toHaveCSS("height", "140px");
+    await expect(replyBlock.locator("iframe")).toHaveCSS("height", "140px");
+
+    const nextProse = reply.getByText("Following prose", { exact: true });
+    const yBeforeHover = (await nextProse.boundingBox())!.y;
+    await replyBlock.hover();
+    await expect(replyBlock.locator("[data-dynamic-block-actions]")).toHaveCSS("opacity", "1");
+    expect((await nextProse.boundingBox())!.y).toBe(yBeforeHover);
+
+    // Click center of the 64x24 Filter button at (top:10px, right:12px) inside the reply iframe.
+    const replyIframeBox = (await replyBlock.locator("iframe").boundingBox())!;
+    await page.mouse.click(replyIframeBox.x + replyIframeBox.width - 12 - 32, replyIframeBox.y + 10 + 12);
+    await expect(replyBlock.locator("iframe").contentFrame().locator("#filter")).toHaveText("Filtered");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Editor description: hover to reveal "Add title" and actions, then click both corners.
+    await descBlock.hover();
+    const descIframeBox = (await descBlock.locator("iframe").boundingBox())!;
+    await page.mouse.click(descIframeBox.x + 12 + 32, descIframeBox.y + 10 + 12);
+    await expect(descBlock.locator("iframe").contentFrame().locator("#sort")).toHaveText("Sorted");
+    await page.mouse.click(descIframeBox.x + descIframeBox.width - 12 - 32, descIframeBox.y + 10 + 12);
+    await expect(descBlock.locator("iframe").contentFrame().locator("#filter")).toHaveText("Filtered");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // 2. Simulated touch (narrow 390px viewport, ~346px block): tap center of Filter.
+    const token = api.getToken();
+    const touchContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    try {
+      await touchContext.addInitScript((t) => {
+        localStorage.setItem("multica_token", t!);
+        localStorage.setItem("multica:chat:isOpen", "false");
+      }, token);
+      const touchPage = await touchContext.newPage();
+      await touchPage.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
+        waitUntil: "domcontentloaded",
+      });
+      const touchReplyBlock = touchPage.locator(
+        `[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`,
+      );
+      await expect(touchReplyBlock.locator("iframe")).toHaveCSS("height", "140px");
+      await expect(touchReplyBlock.locator("[data-dynamic-block-actions]")).toHaveCSS("opacity", "1");
+      const touchIframeBox = (await touchReplyBlock.locator("iframe").boundingBox())!;
+      await touchPage.touchscreen.tap(
+        touchIframeBox.x + touchIframeBox.width - 12 - 32,
+        touchIframeBox.y + 10 + 12,
+      );
+      await expect(
+        touchReplyBlock.locator("iframe").contentFrame().locator("#filter"),
+      ).toHaveText("Filtered");
+      await expect(touchPage.getByRole("dialog")).toHaveCount(0);
+    } finally {
+      await touchContext.close();
+    }
+  });
+
+  // Regression (MUL-11755): pressing Enter on Source/Preview must keep keyboard
+  // focus on the toggle button for consecutive round-trips on titled & untitled blocks.
+  test("keyboard Enter toggles Source and Preview back and forth without losing focus", async ({
+    page,
+  }) => {
+    const issue = await api.createIssue("Keyboard view toggle focus");
+    const comment = await api.createComment(
+      issue.id,
+      [
+        '```html title="Latency"',
+        '<style>body{margin:0}</style><main style="height:120px">Titled</main>',
+        "```",
+        "",
+        "```html",
+        '<style>body{margin:0}</style><main style="height:120px">Untitled</main>',
+        "```",
+      ].join("\n"),
+    );
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const blocks = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    await expect(blocks).toHaveCount(2);
+
+    for (const index of [0, 1]) {
+      const block = blocks.nth(index);
+      const header = block.locator("[data-dynamic-block-header]");
+      const initialHeaderHeight = (await header.boundingBox())!.height;
+
+      const sourceBtn = block.getByRole("button", { name: "Source", exact: true });
+      await sourceBtn.focus();
+      await expect(sourceBtn).toBeFocused();
+
+      await page.keyboard.press("Enter");
+      const previewBtn = block.getByRole("button", { name: "Preview", exact: true });
+      await expect(previewBtn).toBeVisible();
+      await expect(previewBtn).toBeFocused();
+      expect((await header.boundingBox())!.height).toBe(initialHeaderHeight);
+
+      await page.keyboard.press("Enter");
+      await expect(sourceBtn).toBeVisible();
+      await expect(sourceBtn).toBeFocused();
+      expect((await header.boundingBox())!.height).toBe(initialHeaderHeight);
+    }
   });
 });

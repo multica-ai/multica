@@ -91,10 +91,11 @@
   padding: 0.75rem 1rem 0.25rem;
 }
 
-/* Untitled previews omit the header bar; add slightly more top breathing room
-   so short diagrams stay optically centered and clear of the floating actions. */
+/* Untitled previews keep an empty 32px top bar above the body; dropping the
+   extra top padding centers short diagrams between the 32px top bar and the
+   28px hidden zoom row at the bottom. */
 .rich-text-editor [data-dynamic-block-untitled] .mermaid-diagram[data-framed] {
-  padding-top: 1.25rem;
+  padding-top: 0;
 }
 
 .rich-text-editor .mermaid-diagram[data-framed] .mermaid-diagram-zoom {

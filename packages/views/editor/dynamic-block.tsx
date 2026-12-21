@@ -5,10 +5,11 @@
  * (MUL-7649): ```html previews and ```mermaid diagrams.
  *
  * A dynamic block sits in the message body as a quiet, flat hairline canvas
- * (MUL-11755). Titled blocks keep a borderless muted caption in the top-left;
- * untitled previews omit the header bar at rest and float compact icon actions
- * on hover or focus. Content past DYNAMIC_BLOCK_COLLAPSE_AT_PX folds behind a
- * fade and "Show all". Loading and error states live inside the same frame.
+ * (MUL-11755). A dedicated borderless top bar keeps actions outside the
+ * preview body so interactive HTML controls are never covered on desktop or
+ * touch; untitled previews hide placeholder kind text at rest. Content past
+ * DYNAMIC_BLOCK_COLLAPSE_AT_PX folds behind a fade and "Show all". Loading
+ * and error states live inside the same frame.
  *
  * The kinds supply only the preview; the frame owns the chrome, the source
  * view and the error panel.
@@ -40,6 +41,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -62,12 +64,6 @@ export const DYNAMIC_BLOCK_MIN_BODY_PX = 120;
 export const DYNAMIC_BLOCK_GENERATING_BODY_PX = 156;
 /** Title bar (32px) plus the frame's top and bottom borders. */
 export const DYNAMIC_BLOCK_CHROME_PX = 34;
-/** Frame top and bottom borders when an untitled preview omits the title bar. */
-export const DYNAMIC_BLOCK_BORDER_PX = 2;
-
-export function dynamicBlockChromePx(title?: string | null): number {
-  return title?.trim() ? DYNAMIC_BLOCK_CHROME_PX : DYNAMIC_BLOCK_BORDER_PX;
-}
 
 // Kind names are identifiers (the fence language), not translatable copy.
 const KIND_LABEL: Record<DynamicBlockKind, string> = {
@@ -204,7 +200,6 @@ export function DynamicBlock({
   const [copied, setCopied] = useState(false);
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [titleEditing, setTitleEditing] = useState(false);
   // Overflow state for previews the frame must measure itself (mermaid). A
   // preview that reports its height makes this read obsolete — the collapse
   // decision then lands in the same render the height arrives, so the clamp
@@ -237,10 +232,10 @@ export function DynamicBlock({
   const kindLabel = KIND_LABEL[kind];
   const trimmedTitle = title?.trim();
   const hasTitle = Boolean(trimmedTitle);
-  // Titled blocks, source view, and active title editing render an in-flow
-  // header row; untitled previews stay pure canvas at rest and float compact
-  // actions on hover or focus (MUL-11755).
-  const showHeaderBar = hasTitle || view === "source" || titleEditing;
+  // Untitled previews keep the dedicated h-8 bar above the preview body so
+  // actions never cover interactive HTML or shift prose on hover, while hiding
+  // any placeholder kind title at rest (MUL-11755).
+  const untitledPreview = !hasTitle && view === "preview";
   // The actions stay up while they carry state the reader has to see: the
   // source view (Preview is how to get back), copy confirmation, and during
   // live generation (so the source peek stays discoverable). In the editor
@@ -260,91 +255,11 @@ export function DynamicBlock({
     !actionsPinned &&
     "group-focus-within/dynamic-block:opacity-100 group-hover/dynamic-block:opacity-100 [@media(hover:hover)]:opacity-0";
 
-  const actions = (
-    <div
-      data-dynamic-block-actions=""
-      contentEditable={chromeEditable}
-      suppressContentEditableWarning
-      className={cn(
-        "flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
-        !showHeaderBar &&
-          "absolute top-1.5 right-1.5 z-sticky rounded-md border border-border/70 bg-surface/90 p-0.5 backdrop-blur-xs dark:border-surface-border/80",
-        revealClasses,
-      )}
-    >
-      {view === "source" ? (
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={() => setView("preview")}
-        >
-          <Eye aria-hidden className="size-3.5" />
-          {t(($) => $.dynamic_block.preview)}
-        </Button>
-      ) : (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground [@media(pointer:coarse)]:size-7"
-          onClick={() => setView("source")}
-          label={t(($) => $.dynamic_block.source)}
-        >
-          <CodeXml className="size-3.5" />
-        </IconButton>
-      )}
-      {!generating && view === "preview" && onReload && (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground [@media(pointer:coarse)]:size-7"
-          onClick={() => {
-            setReloadSpinCount((n) => n + 1);
-            onReload();
-          }}
-          label={t(($) => $.attachment.reload)}
-        >
-          <RotateCw
-            style={{ rotate: `${reloadSpinCount * 360}deg` }}
-            className="size-3.5 transition-[rotate] duration-200 ease-ui-out motion-reduce:transition-none"
-          />
-        </IconButton>
-      )}
-      {!generating && onFullscreen && (
-        <IconButton
-          ref={fullscreenButtonRef}
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground [@media(pointer:coarse)]:size-7"
-          onClick={onFullscreen}
-          label={t(($) => $.code_block.fullscreen)}
-        >
-          <Maximize2 className="size-3.5" />
-        </IconButton>
-      )}
-      {(!generating || (view === "source" && source.length > 0)) && (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground [@media(pointer:coarse)]:size-7"
-          onClick={handleCopy}
-          label={t(($) => $.dynamic_block.copy_source)}
-        >
-          <CopyCheckIcon copied={copied} className="size-3.5" />
-        </IconButton>
-      )}
-    </div>
-  );
-
   return (
     <div
       data-dynamic-block={kind}
       data-dynamic-block-generating={generating ? "" : undefined}
-      data-dynamic-block-untitled={!showHeaderBar ? "" : undefined}
+      data-dynamic-block-untitled={untitledPreview ? "" : undefined}
       // Read by the editor's arrow keys (CodeBlockExtension).
       data-dynamic-block-view={editing ? view : undefined}
       // No outer margin: the lazy shell around the block owns that spacing.
@@ -355,54 +270,120 @@ export function DynamicBlock({
         className,
       )}
     >
-      {showHeaderBar ? (
+      <div
+        data-dynamic-block-header=""
+        contentEditable={chromeEditable}
+        suppressContentEditableWarning
+        className={cn(
+          "flex h-8 items-center gap-1.5 pr-1.5 pl-3",
+          view === "source" && "border-b border-border/75 dark:border-surface-border/75",
+        )}
+      >
+        {!untitledPreview && (
+          <Icon aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
+        )}
+        {editing?.onTitleChange ? (
+          <DynamicBlockTitleInput
+            title={trimmedTitle ?? null}
+            kindLabel={kindLabel}
+            onChange={editing.onTitleChange}
+            buttonClassName={untitledPreview ? cn("transition-[opacity,color,background-color] duration-150 ease-ui-out motion-reduce:transition-none", revealClasses) : undefined}
+          />
+        ) : !untitledPreview ? (
+          <TruncatedTooltip content={trimmedTitle}>
+            <span className="min-w-0 truncate text-caption font-medium text-muted-foreground">
+              {trimmedTitle || kindLabel}
+            </span>
+          </TruncatedTooltip>
+        ) : null}
+        <span className="flex-1" />
+        {/* Actions stay in their dedicated top row above the preview body so
+            they never occlude interactive HTML controls on desktop or touch,
+            and fade in on hover or focus without shifting surrounding prose. */}
         <div
-          data-dynamic-block-header=""
-          contentEditable={chromeEditable}
-          suppressContentEditableWarning
+          data-dynamic-block-actions=""
           className={cn(
-            "flex h-8 items-center gap-1.5 pr-1.5 pl-3",
-            view === "source" && "border-b border-border/75 dark:border-surface-border/75",
+            "flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+            revealClasses,
           )}
         >
-          <Icon aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
-          {editing?.onTitleChange ? (
-            <DynamicBlockTitleInput
-              title={trimmedTitle ?? null}
-              kindLabel={kindLabel}
-              initialEditing={titleEditing}
-              onEditingChange={setTitleEditing}
-              onChange={editing.onTitleChange}
-            />
-          ) : (
-            <TruncatedTooltip content={trimmedTitle}>
-              <span className="min-w-0 truncate text-caption font-medium text-muted-foreground">
-                {trimmedTitle || kindLabel}
-              </span>
-            </TruncatedTooltip>
-          )}
-          <span className="flex-1" />
-          {actions}
-        </div>
-      ) : (
-        <>
-          {editing?.onTitleChange && (
-            <button
-              type="button"
-              contentEditable={chromeEditable}
-              suppressContentEditableWarning
-              onClick={() => setTitleEditing(true)}
-              className={cn(
-                "absolute top-1.5 left-1.5 z-sticky inline-flex h-6 items-center gap-1 rounded-md border border-border/70 bg-surface/90 px-2 text-caption text-muted-foreground backdrop-blur-xs transition-[opacity,color,background-color] duration-150 ease-ui-out hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none dark:border-surface-border/80",
-                revealClasses,
-              )}
+          {/* One persistent button element across Preview <-> Source so keyboard
+              focus stays on the toggle for repeated Enter/Space switches. */}
+          <Tooltip disabled={view === "source"}>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={view === "source" ? "secondary" : "ghost"}
+                  size={view === "source" ? "xs" : "icon-xs"}
+                  aria-label={view === "source" ? undefined : t(($) => $.dynamic_block.source)}
+                  className={
+                    view === "source"
+                      ? undefined
+                      : "text-muted-foreground [@media(pointer:coarse)]:size-7"
+                  }
+                  onClick={() => setView(view === "source" ? "preview" : "source")}
+                />
+              }
             >
-              {t(($) => $.dynamic_block.add_title)}
-            </button>
+              {view === "source" ? (
+                <>
+                  <Eye aria-hidden className="size-3.5" />
+                  {t(($) => $.dynamic_block.preview)}
+                </>
+              ) : (
+                <CodeXml className="size-3.5" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              {t(($) => $.dynamic_block.source)}
+            </TooltipContent>
+          </Tooltip>
+          {!generating && view === "preview" && onReload && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground [@media(pointer:coarse)]:size-7"
+              onClick={() => {
+                setReloadSpinCount((n) => n + 1);
+                onReload();
+              }}
+              label={t(($) => $.attachment.reload)}
+            >
+              <RotateCw
+                style={{ rotate: `${reloadSpinCount * 360}deg` }}
+                className="size-3.5 transition-[rotate] duration-200 ease-ui-out motion-reduce:transition-none"
+              />
+            </IconButton>
           )}
-          {actions}
-        </>
-      )}
+          {!generating && onFullscreen && (
+            <IconButton
+              ref={fullscreenButtonRef}
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground [@media(pointer:coarse)]:size-7"
+              onClick={onFullscreen}
+              label={t(($) => $.code_block.fullscreen)}
+            >
+              <Maximize2 className="size-3.5" />
+            </IconButton>
+          )}
+          {(!generating || (view === "source" && source.length > 0)) && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground [@media(pointer:coarse)]:size-7"
+              onClick={handleCopy}
+              label={t(($) => $.dynamic_block.copy_source)}
+            >
+              <CopyCheckIcon copied={copied} className="size-3.5" />
+            </IconButton>
+          )}
+        </div>
+      </div>
       <div
         data-dynamic-block-preview=""
         hidden={!fullscreen && view !== "preview"}
@@ -467,29 +448,26 @@ export function DynamicBlock({
 /**
  * The editor's title: reads like the read-only title, renames in place on
  * click. Enter or leaving the field saves; Escape keeps the old title. A blank
- * title removes the attribute, and the header hides again in preview.
+ * title removes the attribute, hiding the label at rest in preview.
  */
 function DynamicBlockTitleInput({
   title,
   kindLabel,
-  initialEditing = false,
-  onEditingChange,
   onChange,
+  buttonClassName,
 }: {
   title: string | null;
   kindLabel: string;
-  initialEditing?: boolean;
-  onEditingChange?: (editing: boolean) => void;
   onChange: (title: string) => void;
+  buttonClassName?: string;
 }) {
   const { t } = useT("editor");
-  const [draft, setDraft] = useState<string | null>(() => (initialEditing ? (title ?? "") : null));
+  const [draft, setDraft] = useState<string | null>(null);
   // Escape unmounts the field, which blurs it; the blur must not save.
   const discarded = useRef(false);
 
   const commit = (value: string) => {
     setDraft(null);
-    onEditingChange?.(false);
     if (discarded.current) {
       discarded.current = false;
       return;
@@ -531,11 +509,11 @@ function DynamicBlockTitleInput({
     <TooltipHint label={title ? t(($) => $.dynamic_block.rename) : t(($) => $.dynamic_block.add_title)}>
       <button
         type="button"
-        onClick={() => {
-          setDraft(title ?? "");
-          onEditingChange?.(true);
-        }}
-        className="-mx-1 min-w-0 truncate rounded-sm px-1 text-left text-caption font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+        onClick={() => setDraft(title ?? "")}
+        className={cn(
+          "-mx-1 min-w-0 truncate rounded-sm px-1 text-left text-caption font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+          buttonClassName,
+        )}
       >
         {title || t(($) => $.dynamic_block.add_title)}
       </button>

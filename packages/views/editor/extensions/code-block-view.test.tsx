@@ -137,10 +137,13 @@ describe("CodeBlockView — ```html in the editor", () => {
     expect(sourceRegion().hidden).toBe(true);
   });
 
-  it("omits the title bar when the fence has no title and offers an Add title action", async () => {
+  it("hides placeholder kind text when the fence has no title and keeps Add title in the header row", async () => {
     await mount(codeBlock("html", "<p>hi</p>"));
-    expect(document.querySelector("[data-dynamic-block-header]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Add title" })).toBeTruthy();
+    const header = document.querySelector("[data-dynamic-block-header]");
+    const addTitle = screen.getByRole("button", { name: "Add title" });
+    expect(header?.contains(addTitle)).toBe(true);
+    expect(addTitle.className).toContain("[@media(hover:hover)]:opacity-0");
+    expect(screen.queryByText("HTML")).toBeNull();
   });
 
   it("takes its content's height and collapses a tall document", async () => {

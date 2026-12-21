@@ -332,9 +332,9 @@ describe("MermaidDiagram inline presentation", () => {
     );
 
     const frame = await findFrame();
-    // 480px collapse cap minus 48px framed inset (keeps both titled and untitled diagrams under 480px).
-    expect(frame.style.height).toBe("432px");
-    expect(frame.parentElement?.style.maxHeight).toBe("432px");
+    // 480px collapse cap minus 40px framed inset (12px top + 4px bottom + 2px gap + 22px zoom row).
+    expect(frame.style.height).toBe("440px");
+    expect(frame.parentElement?.style.maxHeight).toBe("440px");
   });
 
   it("never upscales a diagram that already fits", async () => {
