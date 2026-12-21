@@ -754,12 +754,12 @@ export function ChatInput({
         commitInput,
         draftAttachments.filter((attachment) => uniqueActiveIds.includes(attachment.id)),
       ] as const;
+      // The server may already be running a turn while this composer still
+      // looks idle. Queue opts out of steering even then. An idle session
+      // still starts its first turn immediately.
       const shouldQueue =
-        !!isRunning &&
-        !!allowSubmitWhileRunning &&
-        (canSteerWhileRunning !== true ||
-          hasActiveSkillRef(content) ||
-          (forcedMode ?? defaultRunReply) === "after_run");
+        (forcedMode ?? defaultRunReply) === "after_run" ||
+        (isRunning && (canSteerWhileRunning !== true || hasActiveSkillRef(content)));
       const accepted = shouldQueue
         ? await onSend(...sendArgs, { queue: true })
         : await onSend(...sendArgs);

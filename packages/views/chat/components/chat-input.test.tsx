@@ -1051,8 +1051,20 @@ describe("ChatInput project context", () => {
     expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), []);
   });
 
-  it("queues with { queue: true } and offers no alternate while steering capability is unconfirmed", async () => {
+  it("keeps the queue preference when the running turn has not reached the composer yet", async () => {
     useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ onSend });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "rapid follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("rapid follow-up", undefined, expect.any(Function), [], { queue: true }),
+    );
+  });
+
+  it.each(["steer", "after_run"] as const)("locks %s to Queue until steering is confirmed", async (mode) => {
+    useCommentComposerStore.setState({ runningAgentReply: mode });
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: undefined, onSend };
     const { rerender } = renderInput(props);
@@ -1075,7 +1087,7 @@ describe("ChatInput project context", () => {
     // the other mode becomes reachable.
     rerender(element({ ...props, canSteerWhileRunning: true }));
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "next" } });
-    expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: mode === "steer" ? "Send" : "Queue message" })).toBeInTheDocument();
     expect(editorProps.last?.onAlternateSubmit).toBeTypeOf("function");
   });
 
@@ -1283,24 +1295,28 @@ describe("ChatInput project context", () => {
     expect(await screen.findByRole("button", { name: "Send" })).not.toBeDisabled();
   });
 
-  // Attachments no longer force the queue — a running turn takes
-  // them (the server inlines the references), so the draft keeps the steer
-  // hint and the send carries the attachment ids.
-  it("keeps steering a running turn when the draft carries attachments", async () => {
+  // Attachment binding is independent of the chosen reply mode.
+  it.each([
+    { mode: "steer", running: true, button: "Send", queue: undefined },
+    { mode: "after_run", running: false, button: "Send", queue: true },
+    { mode: "after_run", running: true, button: "Queue message", queue: true },
+  ] as const)("sends attachments with $mode when running=$running", async ({ mode, running, button, queue }) => {
+    useCommentComposerStore.setState({ runningAgentReply: mode });
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+    renderInput({ isRunning: running, allowSubmitWhileRunning: running, canSteerWhileRunning: running, onSend });
 
     await act(async () => {
       dropHandlers.onDrop?.([new File(["x"], "run.png", { type: "image/png" })]);
       await Promise.resolve();
     });
-    await screen.findByRole("button", { name: "Send" });
+    await screen.findByRole("button", { name: button });
     fireEvent.change(screen.getByTestId("editor"), {
       target: { value: "check ![shot](/api/attachments/att-1/download)" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    const [content, ids] = onSend.mock.calls[0]!;
+    const [content, ids, , , options] = onSend.mock.calls[0]!;
+    expect(options?.queue).toBe(queue);
     expect(ids).toEqual(["att-1"]);
     expect(String(content)).toContain("/api/attachments/att-1/download");
   });
