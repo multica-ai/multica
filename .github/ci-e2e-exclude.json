@@ -1,0 +1,14 @@
+[
+  "server/internal/daemon/**",
+  "server/internal/cli/**",
+  "server/internal/testutil/**",
+  "server/internal/delegatedrecoverybackfill/**",
+  "server/internal/issueactivitybackfill/**",
+  "server/internal/secretrekey/**",
+  "server/cmd/multica/**",
+  "server/cmd/agent_secrets/**",
+  "server/cmd/backfill_*/**",
+  "server/cmd/maintenance/**",
+  "server/cmd/qoder-runtime/**",
+  "server/cmd/rekey_secrets/**"
+]

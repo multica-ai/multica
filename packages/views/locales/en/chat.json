@@ -50,10 +50,6 @@
     "no_projects": "No projects yet",
     "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade",
     "queue_send_tooltip": "Queue message",
-    "run_mode_aria": "Send mode while running",
-    "run_mode_steer": "Steer",
-    "run_mode_steer_desc": "Read after the current step without stopping the run.",
-    "run_mode_queue": "Queue",
     "run_mode_queue_reason_skill": "Messages with an explicit skill run in their own turn.",
     "run_mode_queue_reason_unsupported": "This run does not support steering; your message will start after it finishes."
   },
