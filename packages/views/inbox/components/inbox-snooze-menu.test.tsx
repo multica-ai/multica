@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useModalStore } from "@multica/core/modals";
 import { ModalRegistry } from "../../modals/registry";
 import { renderWithI18n } from "../../test/i18n";
-import { InboxSnoozeMenu } from "./inbox-snooze-menu";
+import { InboxSnoozeMenu, SNOOZE_MENU_CLASS } from "./inbox-snooze-menu";
 
 vi.mock("../../modals/limit-recovery-dialog", () => ({ LimitRecoveryDialog: () => null }));
 
@@ -19,7 +19,15 @@ async function findDay(date: Date): Promise<HTMLElement> {
   );
 }
 
-function Harness({ initialOpen = true }: { initialOpen?: boolean }) {
+function Harness({
+  initialOpen = true,
+  onUnsnooze,
+  onCancel,
+}: {
+  initialOpen?: boolean;
+  onUnsnooze?: () => void;
+  onCancel?: () => void;
+}) {
   const [open, setOpen] = useState(initialOpen);
   return (
     <>
@@ -31,6 +39,8 @@ function Harness({ initialOpen = true }: { initialOpen?: boolean }) {
         open={open}
         onOpenChange={setOpen}
         onSnooze={onSnooze}
+        onUnsnooze={onUnsnooze}
+        onCancel={onCancel}
         trigger={<button type="button">Snooze</button>}
       />
     </>
@@ -214,5 +224,48 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.change(input, { target: { value: "m" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 20, 9, 0));
+  });
+
+  it("reserves the trailing Enter icon slot and truncates labels on every row to avoid hover reflow", async () => {
+    renderWithI18n(<Harness onCancel={vi.fn()} onUnsnooze={vi.fn()} />);
+    const menu = await screen.findByRole("menu");
+    expect(SNOOZE_MENU_CLASS).toContain("w-96");
+    expect(menu.className).toContain("w-96");
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items.length).toBeGreaterThan(2);
+
+    // Every row mounts the trailing Enter icon (invisible while inactive) and
+    // keeps its primary label single-line truncated.
+    for (const item of items) {
+      const enterIcon = item.querySelector("svg.icon-corner-down-left");
+      expect(enterIcon).not.toBeNull();
+      expect(enterIcon).toHaveClass("invisible");
+      expect(item.querySelector(".truncate")).not.toBeNull();
+    }
+
+    // Hovering a row only flips visibility on that row's reserved Enter icon
+    // without adding/removing icons on any row.
+    fireEvent.mouseEnter(items[2]!);
+    items.forEach((item, index) => {
+      const enterIcon = item.querySelector("svg.icon-corner-down-left");
+      expect(enterIcon).not.toBeNull();
+      if (index === 2) {
+        expect(enterIcon).not.toHaveClass("invisible");
+      } else {
+        expect(enterIcon).toHaveClass("invisible");
+      }
+    });
+
+    // Typed candidates keep the same reserved Enter icon invariant.
+    vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "next monday" } });
+    const typedItems = screen.getAllByRole("menuitem");
+    expect(typedItems[0]!.querySelector("svg.icon-corner-down-left")).not.toHaveClass("invisible");
+    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).toHaveClass("invisible");
+    fireEvent.mouseEnter(typedItems[1]!);
+    expect(typedItems[0]!.querySelector("svg.icon-corner-down-left")).toHaveClass("invisible");
+    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).not.toHaveClass("invisible");
   });
 });

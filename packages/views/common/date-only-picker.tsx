@@ -242,9 +242,10 @@ export function DateOnlyPopoverBody({
                   <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                     {candidate.dateOnly}
                   </span>
-                  {isActive && (
-                    <CornerDownLeft className="size-3 shrink-0 text-muted-foreground" />
-                  )}
+                  <CornerDownLeft
+                    aria-hidden="true"
+                    className={`size-3 shrink-0 text-muted-foreground ${isActive ? "" : "invisible"}`}
+                  />
                 </button>
               );
             })}
@@ -264,7 +265,7 @@ export function DateOnlyPopoverBody({
         onClick={onClear}
         className="flex w-full items-center gap-3 border-b px-3 py-2 text-left text-body transition-colors hover:bg-accent"
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
           {emptyLabel}
         </span>
         <Check className={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${date ? "invisible" : ""}`} />
