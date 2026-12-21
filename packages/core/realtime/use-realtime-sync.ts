@@ -2303,8 +2303,7 @@ export function useRealtimeSync(
       // `chat:done` is creator-private (routed exclusively to ChatSessionOwnerID),
       // unlike workspace-wide `task:completed`. Count only real completed replies.
       const chatWsId = payload.notification?.workspace_id ?? getCurrentWsId();
-      const isMeaningfulReply =
-        payload.message_kind !== "no_response" && payload.message_kind !== "onboarding_kickoff";
+      const isMeaningfulReply = payload.message_kind !== "no_response";
       if (chatWsId && payload.task_id && isMeaningfulReply) {
         useStarPromptStore.getState().reportTaskCompleted({
           wsId: chatWsId,

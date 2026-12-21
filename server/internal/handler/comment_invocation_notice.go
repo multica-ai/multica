@@ -55,6 +55,24 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 	h.noteTriggerFailure(ctx, issue, content.String(), comment.ID)
 }
 
+// markdownInlineEscaper neutralizes inline markdown metacharacters in
+// user-authored labels before they are interpolated into system notices.
+// Backslash goes first so it never double-escapes an escape added here.
+var markdownInlineEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	"`", "\\`",
+	`*`, `\*`,
+	`_`, `\_`,
+	`~`, `\~`,
+	`[`, `\[`,
+	`]`, `\]`,
+	`<`, `\<`,
+)
+
+func escapeMarkdownInline(s string) string {
+	return markdownInlineEscaper.Replace(s)
+}
+
 // noteTriggerFailure extends the existing runtime refusal comments. Notices
 // are best-effort and bypass the comment-trigger pipeline to avoid new runs.
 func (h *Handler) noteTriggerFailure(ctx context.Context, issue db.Issue, content string, parentID pgtype.UUID, logAttrs ...slog.Attr) {

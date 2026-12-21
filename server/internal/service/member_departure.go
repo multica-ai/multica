@@ -11,30 +11,28 @@ import (
 // RetiredMemberAssets is what RetireMemberAssets changed, so the caller can
 // publish events once the transaction commits.
 type RetiredMemberAssets struct {
-	ArchivedAgents    []db.Agent
-	CancelledTasks    []db.AgentTaskQueue
-	TransferredAgents []db.Agent
-	PausedAutopilots  []db.Autopilot
-	DisabledWakeups   int64
-	EndedChatWakeups  int64
+	ArchivedAgents   []db.Agent
+	CancelledTasks   []db.AgentTaskQueue
+	PausedAutopilots []db.Autopilot
+	DisabledWakeups  int64
+	EndedChatWakeups int64
 }
 
 // IsEmpty reports whether nothing was changed.
 func (r RetiredMemberAssets) IsEmpty() bool {
-	return len(r.ArchivedAgents) == 0 && len(r.CancelledTasks) == 0 && len(r.TransferredAgents) == 0 &&
+	return len(r.ArchivedAgents) == 0 && len(r.CancelledTasks) == 0 &&
 		len(r.PausedAutopilots) == 0 && r.DisabledWakeups == 0 && r.EndedChatWakeups == 0
 }
 
 // RetireMemberAssets stops everything a departing member left running in a
-// workspace beyond their own runtimes (MUL-10284): the agents they own wherever
-// they run, the tasks they started on any runtime, the autopilots they created,
-// and their issue and chat wakeups. Their product agents (Mika) are handed to
-// heir instead of archived; an invalid heir leaves them in place.
+// workspace beyond their own runtimes (MUL-10284): the user agents they own
+// wherever they run, the tasks they started on any runtime, the autopilots they
+// created, and their issue and chat wakeups.
 //
 // It runs inside the caller's transaction: the member-removal flow, and the
 // backfill for members removed before this existed. Archiving and pausing are
 // reversible, so an admin can take over anything worth keeping.
-func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userID, archivedBy, heir pgtype.UUID) (RetiredMemberAssets, error) {
+func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userID, archivedBy pgtype.UUID) (RetiredMemberAssets, error) {
 	var out RetiredMemberAssets
 	var err error
 
@@ -83,17 +81,6 @@ func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userI
 		}
 	}
 
-	if heir.Valid && heir != userID {
-		out.TransferredAgents, err = qtx.TransferProductAgentsOwner(ctx, db.TransferProductAgentsOwnerParams{
-			NewOwnerID:  heir,
-			WorkspaceID: workspaceID,
-			OwnerID:     userID,
-		})
-		if err != nil {
-			return out, fmt.Errorf("transfer product agents: %w", err)
-		}
-	}
-
 	out.PausedAutopilots, err = qtx.PauseAutopilotsByCreator(ctx, db.PauseAutopilotsByCreatorParams{
 		WorkspaceID: workspaceID,
 		UserID:      userID,
@@ -117,28 +104,4 @@ func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userI
 		return out, fmt.Errorf("end chat wakeups: %w", err)
 	}
 	return out, nil
-}
-
-// MemberAssetHeir picks who inherits a departing member's product agents: the
-// member who removed them, or, when they left on their own (or the actor is
-// gone), the longest-standing other owner. Returns an invalid UUID when no
-// such member exists.
-func MemberAssetHeir(ctx context.Context, qtx *db.Queries, workspaceID, departing, actor pgtype.UUID) (pgtype.UUID, error) {
-	members, err := qtx.ListMembers(ctx, workspaceID)
-	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("list members: %w", err)
-	}
-	if actor.Valid && actor != departing {
-		for _, m := range members {
-			if m.UserID == actor && (m.Role == "owner" || m.Role == "admin") {
-				return actor, nil
-			}
-		}
-	}
-	for _, m := range members {
-		if m.Role == "owner" && m.UserID != departing {
-			return m.UserID, nil
-		}
-	}
-	return pgtype.UUID{}, nil
 }

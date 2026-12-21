@@ -40,10 +40,6 @@ vi.mock("@multica/core/paths", () => ({
   useRequiredWorkspaceSlug: () => "workspace-test",
 }));
 vi.mock("@multica/core/realtime", () => ({ useWSEvent: useWSEventMock }));
-vi.mock("@multica/core/onboarding", () => ({
-  memberNeedsMikaSetup: () => false,
-  useBootstrapMika: () => ({ isPending: false, mutateAsync: vi.fn() }),
-}));
 vi.mock("../../navigation", () => ({
   AppLink: ({ href, children, ...props }: { href: string; children: ReactNode }) => (
     <a href={href} {...props}>

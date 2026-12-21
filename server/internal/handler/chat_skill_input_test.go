@@ -15,7 +15,7 @@ func TestMemberChatSkillMessageTrustBoundary(t *testing.T) {
 	messages := []db.ChatMessage{
 		{Role: "user", MessageKind: protocol.ChatMessageKindMessage, Content: "member selection"},
 		{Role: "assistant", MessageKind: protocol.ChatMessageKindMessage, Content: "agent selection"},
-		{Role: "user", MessageKind: "onboarding_kickoff", Content: "system selection"},
+		{Role: "user", MessageKind: protocol.ChatMessageKindWakeup, Content: "system selection"},
 		{Role: "user", MessageKind: protocol.ChatMessageKindMessage, ChannelIngested: true, Content: "channel quotation"},
 	}
 	for _, tc := range []struct {
@@ -60,9 +60,9 @@ func TestDirectChatSkillClaimUsesActualSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A system kickoff shares role=user and the same input owner. It
+			// A system wakeup shares role=user and the same input owner. It
 			// must remain context without earning a member skill invocation.
-			dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": sessionID, "task_id": uuidToString(sent.Task.ID), "role": "user", "message_kind": protocol.ChatMessageKindOnboardingKickoff, "content": "[/system](slash://skill/system)"})
+			dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": sessionID, "task_id": uuidToString(sent.Task.ID), "role": "user", "message_kind": protocol.ChatMessageKindWakeup, "content": "[/system](slash://skill/system)"})
 			req := newDaemonTokenRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil, testWorkspaceID, daemonID)
 			req = withURLParam(req, "runtimeId", runtimeID)
 			var wire struct {

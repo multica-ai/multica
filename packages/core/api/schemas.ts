@@ -34,7 +34,6 @@ import type {
   ChatWakeup,
   PrioritizeQueuedChatTaskResponse,
   SendChatMessageResponse,
-  StartMikaOnboardingResponse,
   Comment,
   CreateBillingCheckoutSessionResponse,
   CreateBillingPortalSessionResponse,
@@ -1170,7 +1169,7 @@ export const ChatMessageSchema = z.object({
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup"])
+    .enum(["message", "no_response", "wakeup"])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion
@@ -2838,8 +2837,6 @@ const ChatLastMessageSchema = z.object({
   message_kind: z.enum([
     "message",
     "no_response",
-    "onboarding_kickoff",
-    "onboarding_opening",
     "wakeup",
   ]).optional().catch(undefined),
 }).loose();
@@ -2985,15 +2982,6 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
   attachment_ids: z.array(z.string()).nullish().transform((ids) => ids ?? undefined),
 }).loose();
 
-// `started` is the only field the flow branches on, and a malformed response
-// must not be read as "the opening landed" — parseWithFallback's fallback says
-// it did not, which leaves the flow's own retry as the recovery path.
-export const StartMikaOnboardingResponseSchema: z.ZodType<StartMikaOnboardingResponse> = z.object({
-  started: z.boolean(),
-  message_id: z.string().nullish().transform((id) => id ?? undefined),
-  created_at: z.string().nullish().transform((at) => at ?? undefined),
-}).loose();
-
 export const PrioritizeQueuedChatTaskResponseSchema:
   z.ZodType<PrioritizeQueuedChatTaskResponse> = z.object({
     task_id: z.string(),
@@ -3129,8 +3117,6 @@ export const SquadSchema = z.object({
   name: z.string(),
   description: z.string().default(""),
   instructions: z.string().default(""),
-  system_key: z.string().optional(),
-  system_instructions: z.string().optional(),
   avatar_url: z.string().nullable().optional().transform((v) => v ?? null),
   leader_id: z.string(),
   creator_id: z.string(),

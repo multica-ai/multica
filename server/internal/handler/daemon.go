@@ -33,6 +33,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/mikamigration"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -3777,15 +3778,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if runtime.Provider == "openclaw" {
 		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
 	}
-	// System agents carry a product-owned instruction layer that ships with
-	// this binary instead of being copied into their row at creation. Skipped
-	// on quick-create (MUL-11485) so filing stays neutral and fast.
-	if !isQuickCreateClaim && agent.SystemKey.String == service.MikaSystemKey {
-		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
+	// Rolling-upgrade isolation: if a pre-upgrade pod created a legacy Mika
+	// row after migration 954 and before LegacyMikaDrainJob swept it, preserve
+	// its Chief of Staff instructions on claim so the task does not run blank.
+	if !isQuickCreateClaim && agent.Kind == "user" && agent.SystemKey.String == mikamigration.LegacyMikaSystemKey {
+		resp.Agent.Instructions = mikamigration.ComposeGraduatedInstructions(agent.Name, agent.Instructions)
 	}
 	if !isQuickCreateClaim {
 		if useSkillRefs {
-			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
+			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, legacySkillRedirects)
 			if err != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 			}
@@ -3797,7 +3798,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 			}
 			agentSkillCount = len(skills)
-			builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
+			builtinSkills := h.TaskService.BuiltinSkills(legacySkillRedirects)
 			builtinSkillCount = len(builtinSkills)
 			skills = append(skills, builtinSkills...)
 			resp.Agent.Skills = skills

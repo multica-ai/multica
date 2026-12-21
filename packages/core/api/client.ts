@@ -65,7 +65,6 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
-  MikaBootstrapResponse,
   CreateAgentRequest,
   AgentBuilderRuntimeSwitch,
   AgentBuilderSession,
@@ -157,7 +156,6 @@ import type {
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
   SendChatMessageResponse,
-  StartMikaOnboardingResponse,
   CancelTaskResponse,
   Project,
   ArchiveProjectResponse,
@@ -362,10 +360,10 @@ import {
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
+  ChatSessionSchema,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   SendChatMessageResponseSchema,
-  StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
   IssueDuplicatesResponseSchema,
   ChildIssueProgressResponseSchema,
@@ -391,6 +389,7 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_SESSION,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
@@ -2577,11 +2576,16 @@ export class ApiClient {
   }
 
   // Agents
-  async listAgents(params?: { workspace_id?: string; include_archived?: boolean }): Promise<Agent[]> {
+  async listAgents(
+    params?: { workspace_id?: string; include_archived?: boolean },
+    workspace?: WorkspaceScope,
+  ): Promise<Agent[]> {
     const search = new URLSearchParams();
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
     if (params?.include_archived) search.set("include_archived", "true");
-    return this.fetch(`/api/agents?${search}`);
+    return this.fetch(`/api/agents?${search}`, {
+      headers: workspaceHeader(workspace),
+    });
   }
 
   async getAgent(id: string): Promise<Agent> {
@@ -2605,39 +2609,14 @@ export class ApiClient {
     }
   }
 
-  async createAgent(data: CreateAgentRequest): Promise<Agent> {
+  async createAgent(
+    data: CreateAgentRequest,
+    workspace?: WorkspaceScope,
+  ): Promise<Agent> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch("/api/agents", {
       method: "POST",
-      body: JSON.stringify(data),
-    });
-  }
-
-  /**
-   * Provisions the workspace's built-in Chief of Staff, or returns the
-   * existing one.
-   *
-   * Only a runtime and a language are sent: name, description, avatar,
-   * permissions, and the system instruction layer are server constants, so a
-   * client cannot mint an agent that would claim them. The server is also the
-   * idempotency boundary — calling twice yields the same agent.
-   */
-  async createMikaAgent(
-    data: {
-      runtime_id: string;
-      language: "en" | "zh" | "ko" | "ja";
-      /** Empty means "whatever the runtime defaults to". */
-      model?: string;
-      /** Label for the onboarding conversation, used only if this call is the
-       *  one that creates it. The session's identity is the member and Mika,
-       *  never this string — it is localized. */
-      session_title?: string;
-    },
-    workspaceSlug?: string,
-  ): Promise<MikaBootstrapResponse> {
-    return this.fetch("/api/agents/mika", {
-      method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }
@@ -4943,13 +4922,17 @@ export class ApiClient {
       agent_id: string;
       title?: string;
       project_id?: string | null;
+      reuse_if_empty?: boolean;
     },
     workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
-    return this.fetch("/api/chat/sessions", {
+    const raw: unknown = await this.fetch("/api/chat/sessions", {
       method: "POST",
       headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ChatSessionSchema, EMPTY_CHAT_SESSION, {
+      endpoint: "POST /api/chat/sessions",
     });
   }
 
@@ -5090,26 +5073,6 @@ export class ApiClient {
     );
     if (!response) throw new Error("invalid send chat message response");
     return response;
-  }
-
-  async startMikaOnboarding(
-    sessionId: string,
-    data: {
-      language: "en" | "zh" | "ko" | "ja";
-    },
-    workspaceSlug?: string,
-  ): Promise<StartMikaOnboardingResponse> {
-    const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/onboarding`, {
-      method: "POST",
-      headers: workspaceHeader(workspaceSlug),
-      body: JSON.stringify(data),
-    });
-    return parseWithFallback(
-      raw,
-      StartMikaOnboardingResponseSchema,
-      { started: false },
-      { endpoint: "POST /api/chat/sessions/:id/onboarding" },
-    );
   }
 
   async getPendingChatTask(sessionId: string): Promise<ChatPendingTask> {

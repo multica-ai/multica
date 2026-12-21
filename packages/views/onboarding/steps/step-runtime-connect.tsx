@@ -14,12 +14,12 @@ import {
   runtimeDisplayLabel,
 } from "@multica/core/runtimes";
 import type { AgentRuntime } from "@multica/core/types";
-import { MikaIntro } from "../components/mika-intro";
 import {
   StepFooter,
+  StepHeading,
 } from "../components/step-shell";
 import { useRuntimePicker } from "../components/use-runtime-picker";
-import { MikaRuntimeChoice } from "../../runtimes/components/mika-runtime-choice";
+import { RuntimeModelChoice } from "../../runtimes/components/runtime-model-choice";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 
@@ -204,13 +204,16 @@ function FancyView({
       setSkipping(false);
     }
   };
-  // Starting with Mika only makes sense when a runtime is selected.
+  // Continuing with a starter agent only makes sense when a runtime is selected.
   const canContinue = phase === "found" && selected !== null;
   const handleContinue = async () => {
     if (!canContinue || submitting) return;
     setSubmitting(true);
     try {
       await onNext(selected, model);
+    } catch {
+      // OnboardingFlow surfaces the error toast; keep the step mounted and
+      // re-enable Continue in finally so the member can retry.
     } finally {
       setSubmitting(false);
     }
@@ -237,8 +240,6 @@ function FancyView({
         key={phase}
         className="animate-onboarding-enter flex flex-col gap-8 pt-2 sm:pt-6"
       >
-        <MikaIntro />
-
         {phase === "scanning" && <ScanningView />}
         {phase === "found" && (
           <FoundView
@@ -308,18 +309,20 @@ function ScanningView() {
   const { t } = useT("onboarding");
   return (
     <div>
-      <h2 className="text-title-sm font-medium tracking-tight text-foreground">
-        {t(($) => $.step_runtime.scanning_headline)}
-      </h2>
-      <p className="mt-2 text-body text-muted-foreground">
-        {t(($) => $.step_runtime.scanning_lede_prefix)}
-        <span className="font-medium text-foreground">{"Claude Code"}</span>
-        {", "}
-        <span className="font-medium text-foreground">{"Codex"}</span>
-        {", "}
-        <span className="font-medium text-foreground">{"Cursor"}</span>
-        {t(($) => $.step_runtime.scanning_lede_suffix)}
-      </p>
+      <StepHeading
+        title={t(($) => $.step_runtime.scanning_headline)}
+        description={
+          <>
+            {t(($) => $.step_runtime.scanning_lede_prefix)}
+            <span className="font-medium text-foreground">{"Claude Code"}</span>
+            {", "}
+            <span className="font-medium text-foreground">{"Codex"}</span>
+            {", "}
+            <span className="font-medium text-foreground">{"Cursor"}</span>
+            {t(($) => $.step_runtime.scanning_lede_suffix)}
+          </>
+        }
+      />
       <div className="mt-10 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         <SkeletonRuntimeCard />
         <SkeletonRuntimeCard />
@@ -364,9 +367,10 @@ function FoundView({
 
   return (
     <div>
-      <h2 className="text-title-sm font-medium tracking-tight text-foreground">
-        {t(($) => $.step_runtime.found_headline)}
-      </h2>
+      <StepHeading
+        title={t(($) => $.step_runtime.found_headline)}
+        description={t(($) => $.step_runtime.found_lede)}
+      />
 
       <div className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 px-4 py-2.5 text-caption">
         <span className="font-semibold text-foreground">
@@ -391,7 +395,7 @@ function FoundView({
       </div>
 
       <div className="mt-6 flex flex-col gap-4">
-        <MikaRuntimeChoice
+        <RuntimeModelChoice
           workspaceSlug={wsSlug}
           runtimes={runtimes}
           currentUserId={currentUserId}
@@ -422,24 +426,26 @@ function EmptyView({
   return (
     <div>
       <div className="flex items-start justify-between gap-4">
-        <h2 className="text-title-sm font-medium tracking-tight text-foreground">
-          {t(($) => $.step_runtime.empty_headline)}
-        </h2>
+        <StepHeading
+          title={t(($) => $.step_runtime.empty_headline)}
+          description={
+            <>
+              {t(($) => $.step_runtime.empty_lede_prefix)}
+              <span className="font-medium text-foreground">{"Claude Code"}</span>
+              {", "}
+              <span className="font-medium text-foreground">{"Codex"}</span>
+              {", "}
+              <span className="font-medium text-foreground">{"Cursor"}</span>
+              {t(($) => $.step_runtime.empty_lede_suffix)}
+            </>
+          }
+        />
         <RefreshButton
           onClick={onRefresh}
           refreshing={refreshing}
-          className="mt-2 shrink-0"
+          className="mt-1 shrink-0"
         />
       </div>
-      <p className="mt-2 text-body text-muted-foreground">
-        {t(($) => $.step_runtime.empty_lede_prefix)}
-        <span className="font-medium text-foreground">{"Claude Code"}</span>
-        {", "}
-        <span className="font-medium text-foreground">{"Codex"}</span>
-        {", "}
-        <span className="font-medium text-foreground">{"Cursor"}</span>
-        {t(($) => $.step_runtime.empty_lede_suffix)}
-      </p>
 
       <div className="mt-10 flex flex-col gap-3.5">
         <EmptyCard

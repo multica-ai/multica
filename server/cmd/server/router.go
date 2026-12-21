@@ -2853,10 +2853,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
-				// The workspace's built-in Chief of Staff. Server-owned: the
-				// caller supplies only a runtime and a language, so a client
-				// cannot mint an agent carrying `system_key` and thereby claim
-				// the system instruction layer. Idempotent per workspace.
+				// M1 legacy desktop onboarding compatibility shim (MUL-11610):
+				// provisions an ordinary user agent (no system_key, no built-in
+				// prompt layering) plus an empty chat session for pre-upgrade
+				// Desktop builds. Remove in M2 once older builds have updated.
 				r.Post("/mika", h.CreateMikaAgent)
 				// Set or remove env keys on many agents at once from the
 				// agents list. Same access rule as /{id}/env below, applied
@@ -3032,6 +3032,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/archive", h.SetChatSessionArchived)
 					r.Delete("/", h.DeleteChatSession)
 					r.Post("/messages", h.SendChatMessage)
+					// M1 legacy desktop onboarding compatibility shim (MUL-11610):
+					// no-op 200 OK {"started":false} for pre-upgrade Desktop
+					// builds so onboarding lands on a blank chat without writing
+					// legacy kickoff/opening messages. Remove in M2.
 					r.Post("/onboarding", h.StartMikaOnboarding)
 					// Explicit "refresh" of a turn's quick actions: re-runs the
 					// daemon suggestion pass for the latest assistant reply (MUL-5149).

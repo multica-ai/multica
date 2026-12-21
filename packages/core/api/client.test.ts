@@ -2472,13 +2472,20 @@ describe("ApiClient explicit workspace targeting", () => {
     return (init.headers as Record<string, string>)["X-Workspace-Slug"];
   }
 
-  it("sends the given slug on Mika creation", async () => {
-    const fetchMock = stubOk({ id: "agent-1" });
-    await new ApiClient("https://api.example.test").createMikaAgent(
-      { runtime_id: "runtime-1", language: "en" },
+  it("sends the given slug on ordinary agent listing and creation", async () => {
+    const listMock = stubOk([]);
+    await new ApiClient("https://api.example.test").listAgents(
+      { workspace_id: "ws-2" },
       "proxima-centauri",
     );
-    expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
+    expect(slugHeaderOf(listMock)).toBe("proxima-centauri");
+
+    const createMock = stubOk({ id: "agent-1" });
+    await new ApiClient("https://api.example.test").createAgent(
+      { name: "Assistant", runtime_id: "runtime-1" },
+      "proxima-centauri",
+    );
+    expect(slugHeaderOf(createMock)).toBe("proxima-centauri");
   });
 
   it("sends the given slug when listing another workspace's runtimes", async () => {
@@ -2738,73 +2745,6 @@ describe("ApiClient unsubscribe endpoints", () => {
       new ApiClient("https://api.example.test")
         .unsubscribeFromIssueSubtree("issue-1", "user-1", "member"),
     ).rejects.toBeInstanceOf(ApiError);
-  });
-});
-
-describe("ApiClient startMikaOnboarding", () => {
-  it("returns the opening a well-formed response reports", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            started: true,
-            message_id: "message-1",
-            created_at: "2026-01-01T00:00:00Z",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      ),
-    );
-
-    await expect(
-      new ApiClient("https://api.example.test").startMikaOnboarding("session-1", {
-        language: "en",
-      }),
-    ).resolves.toEqual({
-      started: true,
-      message_id: "message-1",
-      created_at: "2026-01-01T00:00:00Z",
-    });
-  });
-
-  it("falls back to started=false when the response is malformed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ started: "yes" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
-    );
-
-    // started=false is the safe reading: the flow treats it as "someone else
-    // already opened this conversation" and navigates, rather than acting on a
-    // body it could not understand.
-    await expect(
-      new ApiClient("https://api.example.test").startMikaOnboarding("session-1", {
-        language: "en",
-      }),
-    ).resolves.toEqual({ started: false });
-  });
-
-  it("tolerates a backend that omits the optional opening fields", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ started: false }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
-    );
-
-    await expect(
-      new ApiClient("https://api.example.test").startMikaOnboarding("session-1", {
-        language: "en",
-      }),
-    ).resolves.toEqual({ started: false });
   });
 });
 

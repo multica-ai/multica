@@ -119,7 +119,7 @@ describe("useRealtimeSync — star prompt ownership scoping", () => {
     expect(useStarPromptStore.getState().moment).toBeNull();
   });
 
-  it("counts creator-private chat:done meaningful replies and skips no_response / onboarding_kickoff", () => {
+  it("counts creator-private chat:done meaningful replies and skips no_response", () => {
     const { ws, emit } = createRecordingWs();
     renderHook(() => useRealtimeSync(ws, stores), { wrapper });
 
@@ -134,12 +134,6 @@ describe("useRealtimeSync — star prompt ownership scoping", () => {
         chat_session_id: "my-session",
         task_id: "chat-t2",
         message_kind: "no_response",
-        notification: { workspace_id: "ws-1", title: "Reply" },
-      });
-      emit("chat:done", {
-        chat_session_id: "my-session",
-        task_id: "chat-t3",
-        message_kind: "onboarding_kickoff",
         notification: { workspace_id: "ws-1", title: "Reply" },
       });
     });

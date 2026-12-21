@@ -195,11 +195,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 
 	// The runtime block above only reaches the member's own runtimes. What they
 	// own or started elsewhere in the workspace stops here too (MUL-10284).
-	heir, err := service.MemberAssetHeir(ctx, qtx, workspaceID, userID, archivedBy)
-	if err != nil {
-		return empty, err
-	}
-	result.Retired, err = service.RetireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy, heir)
+	result.Retired, err = service.RetireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy)
 	if err != nil {
 		return empty, err
 	}
@@ -490,11 +486,6 @@ func (h *Handler) publishRevocation(ctx context.Context, result revocationResult
 			"agent": broadcastAgentResponse(h.agentToResponse(agent)),
 		})
 	}
-	for _, agent := range result.Retired.TransferredAgents {
-		h.publish(protocol.EventAgentStatus, workspaceIDStr, actorType, actorIDStr, map[string]any{
-			"agent": broadcastAgentResponse(h.agentToResponse(agent)),
-		})
-	}
 	for _, ap := range result.Retired.PausedAutopilots {
 		h.publish(protocol.EventAutopilotUpdated, workspaceIDStr, actorType, actorIDStr, map[string]any{
 			"autopilot": autopilotToResponse(ap, nil),
@@ -543,7 +534,6 @@ func logRevocation(result revocationResult, workspaceID, userID string, attrs ..
 		"daemon_tokens_revoked", len(result.RevokedTokenHashes),
 		"owned_agents_archived", len(result.Retired.ArchivedAgents),
 		"started_tasks_cancelled", len(result.Retired.CancelledTasks),
-		"product_agents_transferred", len(result.Retired.TransferredAgents),
 		"autopilots_paused", len(result.Retired.PausedAutopilots),
 		"issue_wakeups_disabled", result.Retired.DisabledWakeups,
 		"chat_wakeups_ended", result.Retired.EndedChatWakeups,

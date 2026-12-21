@@ -35,9 +35,14 @@ const chatSessionTitleMaxLen = 200
 // Chat Sessions
 
 type CreateChatSessionRequest struct {
-	AgentID   string  `json:"agent_id"`
-	Title     string  `json:"title"`
-	ProjectID *string `json:"project_id"`
+	AgentID      string  `json:"agent_id"`
+	Title        string  `json:"title"`
+	ProjectID    *string `json:"project_id"`
+	ReuseIfEmpty bool    `json:"reuse_if_empty,omitempty"`
+}
+
+func emptyChatSessionReuseLockKey(workspaceID, userID, agentID string) string {
+	return "chat-session-empty-reuse:" + workspaceID + ":" + userID + ":" + agentID
 }
 
 func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +78,10 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+	}
+	if req.ReuseIfEmpty && projectID.Valid {
+		writeError(w, http.StatusBadRequest, "reuse_if_empty cannot be combined with project_id")
+		return
 	}
 
 	// Verify agent exists in workspace.
@@ -113,6 +122,20 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if req.ReuseIfEmpty {
+		// Serialize concurrent onboarding/idempotent session opens for the same
+		// (workspace, creator, agent) so two tabs converge on one blank session,
+		// while ordinary "New Chat" requests omit reuse_if_empty and keep
+		// opening multiple sessions concurrently.
+		if _, err := tx.Exec(r.Context(),
+			"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+			emptyChatSessionReuseLockKey(workspaceID, userID, uuidToString(agentID)),
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock chat session create")
+			return
+		}
+	}
+
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), workspaceUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "workspace not found")
@@ -120,6 +143,25 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "failed to lock workspace")
 		return
+	}
+	if req.ReuseIfEmpty {
+		existing, lookupErr := qtx.GetOldestEmptyActiveChatSessionForCreatorAgent(r.Context(), db.GetOldestEmptyActiveChatSessionForCreatorAgentParams{
+			WorkspaceID: workspaceUUID,
+			CreatorID:   parseUUID(userID),
+			AgentID:     agentID,
+		})
+		if lookupErr == nil {
+			if err := tx.Commit(r.Context()); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to commit chat session lookup")
+				return
+			}
+			writeJSON(w, http.StatusOK, chatSessionToResponse(existing))
+			return
+		}
+		if !errors.Is(lookupErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to look up empty chat session")
+			return
+		}
 	}
 	if projectID.Valid {
 		if _, err := qtx.LockProjectForChatSessionCreate(r.Context(), db.LockProjectForChatSessionCreateParams{
@@ -1236,7 +1278,6 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list chat messages")
 		return
 	}
-	messages = visibleChatMessages(messages)
 
 	messageIDs := make([]pgtype.UUID, len(messages))
 	for i, m := range messages {
@@ -1270,12 +1311,9 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A session can contain one server-authored onboarding kickoff. Fetch one
-	// extra row beyond the normal lookahead so hiding it cannot make a visible
-	// page appear shorter or lose its next cursor.
 	messages, err := h.Queries.ListChatMessagesPage(r.Context(), db.ListChatMessagesPageParams{
 		ChatSessionID:   session.ID,
-		Limit:           int32(limit + 2),
+		Limit:           int32(limit + 1),
 		BeforeCreatedAt: beforeCreatedAt,
 		BeforeID:        beforeID,
 	})
@@ -1283,7 +1321,6 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list chat messages")
 		return
 	}
-	messages = visibleChatMessages(messages)
 	hasMore := len(messages) > limit
 	if hasMore {
 		messages = messages[:limit]
@@ -2145,7 +2182,7 @@ func chatLastMessagePreview(content string) string {
 // buildChatLastMessage assembles the preview from list-row columns; returns nil
 // when there is no last message (the LEFT JOIN produced a NULL timestamp).
 func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure pgtype.Text, kind string) *ChatLastMessage {
-	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff {
+	if !at.Valid || kind == "onboarding_kickoff" {
 		return nil
 	}
 	if kind == protocol.ChatMessageKindWakeup {
@@ -2226,21 +2263,6 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 	}
 }
 
-// visibleChatMessages removes product-authored context that is sent to the
-// agent runtime but is never part of the member-visible conversation. The
-// daemon reads its task-scoped input through ListChatInputMessages, so this
-// user-facing filter does not remove the kickoff from Mika's execution.
-func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
-	visible := make([]db.ChatMessage, 0, len(messages))
-	for _, message := range messages {
-		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff {
-			continue
-		}
-		visible = append(visible, message)
-	}
-	return visible
-}
-
 func decodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
 	actions := make([]protocol.ChatQuickAction, 0)
 	if len(raw) == 0 {
@@ -2267,10 +2289,6 @@ func normalizeMessageKind(kind string) string {
 	switch kind {
 	case protocol.ChatMessageKindNoResponse:
 		return protocol.ChatMessageKindNoResponse
-	case protocol.ChatMessageKindOnboardingKickoff:
-		return protocol.ChatMessageKindOnboardingKickoff
-	case protocol.ChatMessageKindOnboardingOpening:
-		return protocol.ChatMessageKindOnboardingOpening
 	case protocol.ChatMessageKindWakeup:
 		return protocol.ChatMessageKindWakeup
 	default:

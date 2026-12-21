@@ -16,15 +16,14 @@ import (
 )
 
 // memberAssetsFixture adds, on top of setupRevocationFixture, what a departing
-// member leaves running outside their own runtime (MUL-10284): an agent and a
-// product agent they own on a colleague's runtime, tasks they started on a
-// colleague's agent, an autopilot and a wakeup they created. Each comes with a
-// colleague-owned twin that must survive.
+// member leaves running outside their own runtime (MUL-10284): an agent they
+// own on a colleague's runtime, tasks they started on a colleague's agent, an
+// autopilot and a wakeup they created. Each comes with a colleague-owned twin
+// that must survive.
 type memberAssetsFixture struct {
 	revocationFixture
 	OwnedAgentID         string
 	OwnedAgentTaskID     string
-	ProductAgentID       string
 	InitiatedTaskID      string
 	OriginatedTaskID     string
 	ColleagueTaskID      string
@@ -45,12 +44,6 @@ func setupMemberAssetsFixture(t *testing.T, slug string) memberAssetsFixture {
 		"workspace_id": fx.WorkspaceID,
 		"visibility":   "workspace",
 		"owner_id":     fx.TargetUserID,
-	})
-	productAgentID := dbfx.Agent(t, "Mika", colleagueRuntimeID, testutil.Cols{
-		"workspace_id": fx.WorkspaceID,
-		"visibility":   "workspace",
-		"owner_id":     fx.TargetUserID,
-		"system_key":   "mika",
 	})
 	colleagueAgentID := dbfx.Agent(t, "Colleague agent", colleagueRuntimeID, testutil.Cols{
 		"workspace_id": fx.WorkspaceID,
@@ -75,7 +68,6 @@ func setupMemberAssetsFixture(t *testing.T, slug string) memberAssetsFixture {
 		revocationFixture: fx,
 		OwnedAgentID:      ownedAgentID,
 		OwnedAgentTaskID:  dbfx.Task(t, ownedAgentID, testutil.Cols{"runtime_id": colleagueRuntimeID}),
-		ProductAgentID:    productAgentID,
 		InitiatedTaskID: dbfx.Task(t, colleagueAgentID, testutil.Cols{
 			"runtime_id":        colleagueRuntimeID,
 			"initiator_user_id": fx.TargetUserID,
@@ -108,24 +100,13 @@ func setupMemberAssetsFixture(t *testing.T, slug string) memberAssetsFixture {
 	}
 }
 
-func assertMemberAssetsRetired(t *testing.T, fx memberAssetsFixture, heir string) {
+func assertMemberAssetsRetired(t *testing.T, fx memberAssetsFixture) {
 	t.Helper()
 
 	var ownedArchived bool
 	dbfx.QueryRow(t, `SELECT archived_at IS NOT NULL FROM agent WHERE id = $1`, fx.OwnedAgentID).Scan(&ownedArchived)
 	if !ownedArchived {
 		t.Error("agent the member owns on a colleague's runtime was not archived")
-	}
-
-	var productArchived bool
-	var productOwner string
-	dbfx.QueryRow(t, `SELECT archived_at IS NOT NULL, owner_id::text FROM agent WHERE id = $1`, fx.ProductAgentID).
-		Scan(&productArchived, &productOwner)
-	if productArchived {
-		t.Error("product agent was archived")
-	}
-	if productOwner != heir {
-		t.Errorf("product agent owner = %s, want %s", productOwner, heir)
 	}
 
 	taskStatus := func(id string) string {
@@ -176,12 +157,10 @@ func TestDeleteMember_RetiresAssetsBeyondOwnRuntimes(t *testing.T) {
 	testutil.Call(t, testHandler.DeleteMember, req).Want(http.StatusNoContent)
 
 	assertRevoked(t, fx.revocationFixture)
-	assertMemberAssetsRetired(t, fx, testUserID)
+	assertMemberAssetsRetired(t, fx)
 }
 
-// A member who leaves on their own cannot inherit their own product agent; it
-// goes to the remaining owner.
-func TestLeaveWorkspace_RetiresAssetsAndHandsProductAgentToOwner(t *testing.T) {
+func TestLeaveWorkspace_RetiresAssets(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -194,7 +173,7 @@ func TestLeaveWorkspace_RetiresAssetsAndHandsProductAgentToOwner(t *testing.T) {
 	testutil.Call(t, testHandler.LeaveWorkspace, req).Want(http.StatusNoContent)
 
 	assertRevoked(t, fx.revocationFixture)
-	assertMemberAssetsRetired(t, fx, testUserID)
+	assertMemberAssetsRetired(t, fx)
 }
 
 // Members removed before the asset rules existed are found by
@@ -232,18 +211,14 @@ func TestRetireMemberAssets_BackfillsDepartedMember(t *testing.T) {
 	defer tx.Rollback(ctx)
 	qtx := testHandler.Queries.WithTx(tx)
 	workspaceID, userID := parseUUID(fx.WorkspaceID), parseUUID(fx.TargetUserID)
-	heir, err := service.MemberAssetHeir(ctx, qtx, workspaceID, userID, pgtype.UUID{})
-	if err != nil {
-		t.Fatalf("MemberAssetHeir: %v", err)
-	}
-	if _, err := service.RetireMemberAssets(ctx, qtx, workspaceID, userID, pgtype.UUID{}, heir); err != nil {
+	if _, err := service.RetireMemberAssets(ctx, qtx, workspaceID, userID, pgtype.UUID{}); err != nil {
 		t.Fatalf("RetireMemberAssets: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	assertMemberAssetsRetired(t, fx, testUserID)
+	assertMemberAssetsRetired(t, fx)
 	if listed() {
 		t.Error("departed member is still listed after the backfill")
 	}

@@ -14,7 +14,7 @@ import {
   completeOnboarding,
   ONBOARDING_STEP_ORDER,
   saveQuestionnaire,
-  useBootstrapMika,
+  useBootstrapStarterAgent,
   type OnboardingStep,
   type QuestionnaireAnswers,
 } from "@multica/core/onboarding";
@@ -28,9 +28,8 @@ import { StepRuntimeConnect } from "./steps/step-runtime-connect";
 import { StepPlatformFork } from "./steps/step-platform-fork";
 import { OnboardingLogoutButton } from "./components/onboarding-logout-button";
 import {
-  getMikaOnboarding,
   getInstallRuntimeIssue,
-  pickContentLang,
+  STARTER_AGENT_INSTRUCTIONS,
 } from "./templates";
 import { useT } from "../i18n";
 import { issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
@@ -92,20 +91,20 @@ function mergeQuestionnaire(
 
 /**
  * Shell's onComplete contract carries the workspace plus an optional
- * destination. Runtime-connected onboarding opens the real Mika conversation
- * started by the final step; runtime-skipped onboarding opens the guide issue
- * it created; the Welcome skip lands on the workspace issue list.
+ * destination. Runtime-connected onboarding creates an ordinary starter agent
+ * via `POST /api/agents` and opens a blank chat with it; runtime-skipped
+ * onboarding opens the guide issue it created; the Welcome skip lands on the
+ * workspace issue list.
  *
  * Three exit shapes feed onComplete:
  *   - Skip-existing (Welcome): completeOnboarding marks onboarded; navigate
  *     to the existing workspace's issue list.
  *   - Runtime-skipped (no runtime on Step 3): create one install-runtime guide
  *     issue assigned to the member, mark onboarding complete, and open that
- *     issue. Once a runtime appears, the Runtimes page offers the same Mika
- *     bootstrap used by the connected path.
- *   - Runtime-connected: create or repair the workspace's Mika on the selected
- *     runtime, start one hidden onboarding kickoff, mark onboarding complete,
- *     and open Mika's real chat. No fixed specialist team is created.
+ *     issue.
+ *   - Runtime-connected: create an ordinary workspace agent on the selected
+ *     runtime, open a blank chat session with it, mark onboarding complete,
+ *     and land on that chat.
  *
  * Both workspace-provisioning exits finish their writes BEFORE
  * completeOnboarding: it refreshes the user, and the web shell unmounts this
@@ -166,9 +165,16 @@ export function OnboardingFlow({
   // Raised by whichever step has a request in flight; locks Back and the
   // rail. Only the workspace step sets it today.
   const [stepBusy, setStepBusy] = useState(false);
-  const bootstrapMika = useBootstrapMika(workspace?.id ?? "");
-  // Keyed by workspace so retrying Skip after completeOnboarding failed reuses
-  // the guide issue instead of creating a second one.
+  const bootstrapStarterAgent = useBootstrapStarterAgent(workspace?.id ?? "");
+  // Keyed by workspace + runtime + model so retrying after completeOnboarding
+  // failed reuses the already-created starter chat session without duplicates,
+  // while switching runtime or model starts fresh for the new selection.
+  const starterChatRef = useRef<{
+    workspaceId: string;
+    runtimeId: string;
+    model: string;
+    sessionId: string;
+  } | null>(null);
   const guideIssueRef = useRef<{ workspaceId: string; issueRef: IssueRouteRef } | null>(
     null,
   );
@@ -257,10 +263,10 @@ export function OnboardingFlow({
       setWorkspace(ws);
       // Deliberately NOT setCurrentWorkspace: that singleton is also written by
       // the desktop tab system, which reclaims it whenever the new workspace
-      // has no tab group yet. Racing it sent the rest of this flow — Mika, the
-      // session, the kickoff — into the previously-active workspace. Every call
-      // from here on names its target workspace instead, and the switch happens
-      // once, on the navigation in onComplete.
+      // has no tab group yet. Racing it sent the rest of this flow — starter
+      // agent and chat creation — into the previously-active workspace. Every
+      // call from here on names its target workspace instead, and the switch
+      // happens once, on the navigation in onComplete.
       advanceFrom("workspace");
     },
     [advanceFrom],
@@ -269,32 +275,57 @@ export function OnboardingFlow({
   const handleRuntimeNext = useCallback(
     async (rt: AgentRuntime | null, model?: string) => {
       if (!workspace) return;
-      // A connected runtime provisions only Mika and immediately opens the
-      // real interactive onboarding conversation. Specialists are created
-      // later, only when the member's actual workflow justifies them.
+      // A connected runtime creates one ordinary starter agent via the regular
+      // agent API and opens a blank chat session with it.
       if (rt) {
-        const contentLang = pickContentLang(i18n.language);
         try {
           // The earlier questionnaire saves are deliberately optimistic. Flush
-          // the latest snapshot here so the server-authored kickoff can read
-          // reliable role/use-case context instead of racing the last PATCH.
+          // the latest snapshot before completing onboarding so analytics and
+          // user profile data stay in sync.
           await saveQuestionnaire(answers);
-          const result = await bootstrapMika.mutateAsync({
-            workspaceSlug: workspace.slug,
-            runtimeId: rt.id,
-            model,
-            ...getMikaOnboarding(contentLang),
-          });
+          const normalizedModel = model ?? "";
+          let sessionId =
+            starterChatRef.current?.workspaceId === workspace.id &&
+            starterChatRef.current.runtimeId === rt.id &&
+            starterChatRef.current.model === normalizedModel
+              ? starterChatRef.current.sessionId
+              : null;
+          if (!sessionId) {
+            const result = await bootstrapStarterAgent.mutateAsync({
+              workspaceId: workspace.id,
+              workspaceSlug: workspace.slug,
+              runtimeId: rt.id,
+              model,
+              ownerId: user.id,
+              name: t(($) => $.starter_agent.name),
+              description: t(($) => $.starter_agent.description),
+              instructions: STARTER_AGENT_INSTRUCTIONS,
+            });
+            const resolvedSessionId =
+              typeof result?.chatSession?.id === "string"
+                ? result.chatSession.id.trim()
+                : "";
+            if (!resolvedSessionId) {
+              throw new Error(t(($) => $.errors.starter_agent_setup_failed));
+            }
+            sessionId = resolvedSessionId;
+            starterChatRef.current = {
+              workspaceId: workspace.id,
+              runtimeId: rt.id,
+              model: normalizedModel,
+              sessionId,
+            };
+          }
           await completeOnboarding("full", workspace.id);
           onComplete(workspace, {
             kind: "chat",
-            sessionId: result.chatSession.id,
+            sessionId,
           });
         } catch (err) {
           toast.error(
             err instanceof Error
               ? err.message
-              : t(($) => $.errors.mika_setup_failed),
+              : t(($) => $.errors.starter_agent_setup_failed),
           );
           throw err;
         }
@@ -348,7 +379,7 @@ export function OnboardingFlow({
       }
       onComplete(workspace, { kind: "issue", issueRef });
     },
-    [answers, bootstrapMika, i18n.language, workspace, onComplete, t, user.id],
+    [answers, bootstrapStarterAgent, i18n.language, workspace, onComplete, t, user.id],
   );
 
   const handleBack = useCallback((from: OnboardingStep) => {
@@ -374,10 +405,10 @@ export function OnboardingFlow({
   // Once a workspace exists there is nothing left to cancel, so new-workspace
   // mode drops the back affordance on the runtime step. Walking back would
   // reach the workspace step, whose own back button means "leave" — and
-  // leaving there would strand a workspace with no runtime, no Mika, and no
-  // guidance. The remaining exits both end somewhere coherent: Skip runs the
-  // runtime-skipped path (create the guide issue and open it), and
-  // continuing provisions Mika.
+  // leaving there would strand a workspace with no runtime, no starter agent,
+  // and no guidance. The remaining exits both end somewhere coherent: Skip runs
+  // the runtime-skipped path (create the guide issue and open it), and
+  // continuing creates the starter agent and opens chat.
   // Log out lives at the foot of the progress rail rather than pinned to the
   // window corner: pinned put it outside the measure and above Back, which
   // read as a second header row.

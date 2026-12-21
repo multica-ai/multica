@@ -1039,7 +1039,9 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 				holds = append(holds, fmt.Sprintf("%d unfinished task(s) of its built-in agents are pinned to another runtime", n))
 			}
 			parts = append(parts, fmt.Sprintf("It is held in place because %s.", strings.Join(holds, " and ")))
-			parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
+			if len(blockers.agents) > 0 {
+				parts = append(parts, "Reassign or archive them first.")
+			}
 			if blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0 {
 				parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
 			}

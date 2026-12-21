@@ -22,9 +22,9 @@ import {
   StepHeading,
 } from "../components/step-shell";
 import {
-  MikaRuntimeChoice,
-  type MikaRuntimeSelection,
-} from "../../runtimes/components/mika-runtime-choice";
+  RuntimeModelChoice,
+  type RuntimeModelSelection,
+} from "../../runtimes/components/runtime-model-choice";
 import { countRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { useRuntimePicker } from "../components/use-runtime-picker";
 import { useT } from "../../i18n";
@@ -101,6 +101,9 @@ export function StepPlatformFork({
     try {
       await onNext(picker.selected, model || undefined);
       setDialog(null);
+    } catch {
+      // OnboardingFlow surfaces the error toast; keep the dialog open so the
+      // member can retry connecting without re-opening it.
     } finally {
       setConnecting(false);
     }
@@ -300,8 +303,8 @@ function CliInstallDialog({
   onClose: () => void;
   onConnect: () => void | Promise<void>;
   runtimes: AgentRuntime[];
-  choice: MikaRuntimeSelection;
-  onChoiceChange: (next: MikaRuntimeSelection) => void;
+  choice: RuntimeModelSelection;
+  onChoiceChange: (next: RuntimeModelSelection) => void;
   hasRuntimes: boolean;
   canConnect: boolean;
   selectedName: string | null;
@@ -331,7 +334,7 @@ function CliInstallDialog({
                 {/* Cap the runtime list at ~4 rows visible, scroll the rest.
                     Keeps the commands above always reachable even when
                     a user has many machines registered. */}
-                <MikaRuntimeChoice
+                <RuntimeModelChoice
                   workspaceSlug={workspaceSlug}
                   layout="list"
                   runtimes={runtimes}

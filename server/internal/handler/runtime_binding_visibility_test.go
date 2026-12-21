@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/mikamigration"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -174,37 +174,89 @@ func TestAgentBuilderBindingRechecksRuntimeOnlineInTransaction(t *testing.T) {
 	}
 }
 
-func TestMikaExistingAgentRecheckDoesNotRequireRuntimeAccess(t *testing.T) {
+func TestMikaExistingAgentRecheckReusesConcurrentOrdinaryAgent(t *testing.T) {
 	if testHandler == nil {
 		t.Fatal("database-backed handler fixture is required")
 	}
-	h := *testHandler
-	fx, runtimeID, _, req := runtimeBindingVisibilityRequest(t, &h, "mika create")
-	existingID := ""
-	h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
-		// Another provisioning request wins after this request's fast lookup.
-		existingID = fx.Agent(t, service.MikaDefaultName, "", testutil.Cols{
-			"system_key": service.MikaSystemKey,
+
+	t.Run("matching concurrent compat agent is reused", func(t *testing.T) {
+		h := *testHandler
+		fx, runtimeID, _, req := runtimeBindingVisibilityRequest(t, &h, "mika create")
+		existingID := ""
+		h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
+			// Another compat bootstrap wins after this request's fast lookup,
+			// creating a matching ordinary Mika on the same runtime.
+			existingID = fx.Agent(t, mikaCompatDefaultName, runtimeID, testutil.Cols{
+				"instructions":    mikamigration.ComposeGraduatedInstructions(mikaCompatDefaultName, ""),
+				"visibility":      "workspace",
+				"permission_mode": "public_to",
+			})
+			fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, $3)`, existingID, fx.WorkspaceID, fx.UserID)
+			return testPool.Begin(ctx)
 		})
-		fx.Exec(t, `UPDATE agent_runtime SET visibility = 'private' WHERE id = $1`, runtimeID)
-		return testPool.Begin(ctx)
-	})
-	var response struct {
-		AgentID string `json:"agent_id"`
-		Created bool   `json:"created"`
-	}
-	testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
-		agent, created, ok := h.resolveMikaAgent(w, r, fx.WorkspaceID, fx.UserID, createMikaAgentRequest{
-			RuntimeID: runtimeID, Language: "en",
-		})
-		if ok {
-			writeJSON(w, http.StatusOK, map[string]any{"agent_id": uuidToString(agent.ID), "created": created})
+		var response struct {
+			AgentID string `json:"agent_id"`
+			Created bool   `json:"created"`
 		}
-	}, req).Want(http.StatusOK).JSON(&response)
-	if response.AgentID != existingID || response.Created {
-		t.Fatalf("existing Mika was not reused: response=%+v existing=%q", response, existingID)
-	}
-	if got := fx.Count(t, `SELECT count(*) FROM agent WHERE workspace_id = $1`, fx.WorkspaceID); got != 1 {
-		t.Fatalf("idempotent Mika request left %d agents, want 1", got)
-	}
+		testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
+			agent, created, ok := h.resolveMikaCompatAgent(w, r, fx.WorkspaceID, fx.UserID, createMikaCompatRequest{
+				RuntimeID: runtimeID, Language: "en",
+			})
+			if ok {
+				writeJSON(w, http.StatusOK, map[string]any{"agent_id": uuidToString(agent.ID), "created": created})
+			}
+		}, req).Want(http.StatusOK).JSON(&response)
+		if response.AgentID != existingID || response.Created {
+			t.Fatalf("matching concurrent compat agent was not reused: response=%+v existing=%q", response, existingID)
+		}
+		if got := fx.Count(t, `SELECT count(*) FROM agent WHERE workspace_id = $1`, fx.WorkspaceID); got != 1 {
+			t.Fatalf("idempotent request left %d agents, want 1", got)
+		}
+	})
+
+	t.Run("non-matching concurrent Mika creates separate agent", func(t *testing.T) {
+		h := *testHandler
+		fx, runtimeID, _, req := runtimeBindingVisibilityRequest(t, &h, "mika create")
+		existingID := ""
+		h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
+			// Another request wins with an unbound, non-compat Mika; strict
+			// matching must refuse to hijack it and create a separate agent on
+			// the selected runtime.
+			existingID = fx.Agent(t, mikaCompatDefaultName, "", testutil.Cols{
+				"instructions":    "",
+				"visibility":      "workspace",
+				"permission_mode": "public_to",
+			})
+			fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, $3)`, existingID, fx.WorkspaceID, fx.UserID)
+			return testPool.Begin(ctx)
+		})
+		var response struct {
+			AgentID   string `json:"agent_id"`
+			Name      string `json:"name"`
+			RuntimeID string `json:"runtime_id"`
+			Created   bool   `json:"created"`
+		}
+		testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
+			agent, created, ok := h.resolveMikaCompatAgent(w, r, fx.WorkspaceID, fx.UserID, createMikaCompatRequest{
+				RuntimeID: runtimeID, Language: "en",
+			})
+			if ok {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"agent_id":   uuidToString(agent.ID),
+					"name":       agent.Name,
+					"runtime_id": uuidToString(agent.RuntimeID),
+					"created":    created,
+				})
+			}
+		}, req).Want(http.StatusOK).JSON(&response)
+		if !response.Created || response.AgentID == existingID {
+			t.Fatalf("non-matching concurrent Mika should not be reused: response=%+v existing=%q", response, existingID)
+		}
+		if response.RuntimeID != runtimeID || response.Name != "Mika 2" {
+			t.Fatalf("expected separate Mika 2 on selected runtime %q, got %+v", runtimeID, response)
+		}
+		if got := fx.Count(t, `SELECT count(*) FROM agent WHERE workspace_id = $1`, fx.WorkspaceID); got != 2 {
+			t.Fatalf("expected 2 agents (existing unbound + new compat), got %d", got)
+		}
+	})
 }

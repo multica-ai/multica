@@ -991,6 +991,11 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register delegated failure recovery", "error", err)
 	}
+	// M1 transitional drain: graduates any legacy Mika rows or onboarding
+	// messages committed by pre-upgrade pods during a rolling deployment.
+	if err := schedulerMgr.Register(scheduler.LegacyMikaDrainJob(pool)); err != nil {
+		slog.Error("scheduler: register legacy mika drain", "error", err)
+	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()
