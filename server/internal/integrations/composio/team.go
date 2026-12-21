@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -232,21 +233,36 @@ func (s *Service) revokeUpstream(ctx context.Context, connectedAccountID string)
 	}
 }
 
-// removeUpstream deletes a connected account at Composio, revoking its
-// provider grant first. Revoke is best effort: Composio refuses it with 400
-// for every account that is not OAuth2 (API key, bearer token, Basic) and with
-// 409 for one that is no longer ACTIVE, and neither may leave the account
-// stuck as connected here. Delete is what removes Composio's copy of the
-// credential, so its failure is returned. 404 from either means already gone.
+// removeUpstream revokes a connected account's provider grant and then
+// deletes it at Composio. Deleting does not revoke the provider's tokens, so
+// any revoke failure that may have left the grant live is returned and the
+// caller keeps the account for a retry. 404 from either call means it is
+// already gone.
 func (s *Service) removeUpstream(ctx context.Context, connectedAccountID string) error {
-	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !isNotFound(err) {
-		slog.WarnContext(ctx, "composio: revoke connected account failed; deleting it anyway",
-			"connected_account_id", connectedAccountID, "error", err)
+	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !nothingToRevoke(err) {
+		return fmt.Errorf("composio: revoke connection: %w", err)
 	}
 	if err := s.sdk.DeleteConnectedAccount(ctx, connectedAccountID); err != nil && !isNotFound(err) {
 		return fmt.Errorf("composio: delete connected account: %w", err)
 	}
 	return nil
+}
+
+// nothingToRevoke reports whether Composio refused a revoke because the
+// account holds no grant it can revoke: 400 for an auth scheme other than
+// OAuth2 (API key, bearer token, Basic), 409 for an account that is no longer
+// ACTIVE, 404 for one that no longer exists. Such an account must still be
+// deletable, or it stays connected with no way to remove it.
+func nothingToRevoke(err error) bool {
+	var apiErr *sdk.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.HTTPStatus {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict:
+		return true
+	}
+	return false
 }
 
 // customAuthCreator is the part of *sdk.Client that registers an auth config
