@@ -194,37 +194,45 @@ func TestBuildMetaSkillContentSlimKindMatrix(t *testing.T) {
 		kindIssue: true, kindAutopilotRunOnly: true,
 		kindQuickCreate: true, kindChat: true,
 	}
+	nonQuickCreateKinds := map[taskKind]bool{
+		kindIssue: true, kindAutopilotRunOnly: true, kindChat: true,
+	}
 	issueKinds := map[taskKind]bool{kindIssue: true}
 	checks := []sectionCheck{
 		{"# Multica Agent Runtime", allKinds},
-		{"## Background Task Safety", allKinds},
-		{"## Agent Identity", allKinds},
+		{"## Background Task Safety", nonQuickCreateKinds},
+		{"## Agent Identity", nonQuickCreateKinds},
 		{"## Available Commands", allKinds},
 		{"## Issue Body Formatting", allKinds},
 		{"### Workflow", allKinds},
 		{"## Important: Always Use the `multica` CLI", allKinds},
 		{"## Output", allKinds},
 		{"## Comment Formatting", issueKinds},
-		{"## Repositories", map[taskKind]bool{
-			kindIssue: true, kindAutopilotRunOnly: true, kindChat: true,
-		}},
+		{"## Repositories", nonQuickCreateKinds},
+		{"## Project Context", nonQuickCreateKinds},
 		{"## Instruction Precedence", issueKinds},
 		{"## Sub-issue Creation", issueKinds},
-		// Quick-create included: it used to be skipped here and carry its own
-		// copy in issue_context.md, which nothing read. One index, one place.
-		{"## Skills", allKinds},
+		// Quick-create skips execution-time skills (MUL-11485); all other kinds
+		// use the brief as their single skill index (MUL-6984).
+		{"## Skills", nonQuickCreateKinds},
 		{"## Mentions", issueKinds},
 		{"## Attachments", issueKinds},
 	}
 
 	fixtures := map[taskKind]TaskContextForEnv{
 		kindChat: {ChatSessionID: "c-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindQuickCreate: {QuickCreatePrompt: "p", AgentName: "Eve", AgentID: "eve-1",
+			AgentInstructions: "Squad Operating Protocol", WorkspaceContext: "ws ctx",
+			RequestingUserName: "Alice", RequestingUserProfileDescription: "CEO",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindAutopilotRunOnly: {AutopilotRunID: "r-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 		kindIssue: {IssueID: "i-1", AgentName: "Eve", AgentID: "eve-1",
+			ProjectID: "p-1", ProjectTitle: "Proj", ProjectDescription: "desc",
 			Repos: baseRepo, AgentSkills: baseSkill},
 	}
 
@@ -375,11 +383,10 @@ func TestSlimQuickCreateAvailableCommands(t *testing.T) {
 func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
 	t.Parallel()
 	for name, ctx := range map[string]TaskContextForEnv{
-		"comment":      {IssueID: "i", TriggerCommentID: "c"},
-		"assignment":   {IssueID: "i"},
-		"autopilot":    {AutopilotRunID: "r"},
-		"quick-create": {QuickCreatePrompt: "p"},
-		"chat":         {ChatSessionID: "c"},
+		"comment":    {IssueID: "i", TriggerCommentID: "c"},
+		"assignment": {IssueID: "i"},
+		"autopilot":  {AutopilotRunID: "r"},
+		"chat":       {ChatSessionID: "c"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agy := buildMetaSkillContent("antigravity", ctx)

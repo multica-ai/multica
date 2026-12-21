@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -528,5 +528,48 @@ describe("builtin `/` menu — cached quick action content", () => {
       { type: "text", text: "/note " },
     ]);
     collapse.mockRestore();
+  });
+});
+
+describe("SlashCommandList selection and hover guard", () => {
+  it("resets selection to the first item when query changes and ignores stationary hover", () => {
+    const list: SlashCommandItem[] = [
+      { id: "s1", label: "deploy", description: "Ship changes" },
+      { id: "s2", label: "review", description: "Review code" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<SlashCommandListRef>();
+
+    const { container, rerender } = render(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="" command={command} />
+      </I18nWrapper>,
+    );
+
+    const selectedLabel = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.dataset.selected === "true",
+      )?.textContent ?? "";
+
+    const secondBtn = container.querySelectorAll<HTMLButtonElement>("button")[1]!;
+    fireEvent.mouseEnter(secondBtn, { clientX: 80, clientY: 90 });
+    fireEvent.mouseMove(secondBtn, { clientX: 80, clientY: 90 });
+    expect(selectedLabel()).toContain("/deploy");
+
+    // Genuine pointer move selects /review.
+    fireEvent.mouseMove(secondBtn, { clientX: 84, clientY: 90 });
+    expect(selectedLabel()).toContain("/review");
+
+    // Typing narrows the query and synchronously resets selection back to row 0.
+    rerender(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="d" command={command} />
+      </I18nWrapper>,
+    );
+    expect(selectedLabel()).toContain("/deploy");
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", label: "deploy" }));
   });
 });

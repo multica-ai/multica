@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
-import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
+import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
 import { createShortcutChord } from "@multica/core/shortcuts";
 import {
   AlarmClock,
@@ -389,16 +389,10 @@ function SnoozeArt() {
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const [now] = useState(() => new Date());
-  const presetLabel: Record<InboxSnoozePreset, string> = {
-    hours_1: t(($) => $.snooze.hours_1),
-    hours_3: t(($) => $.snooze.hours_3),
-    today: t(($) => $.snooze.today),
-    tomorrow: t(($) => $.snooze.tomorrow),
-    next_week: t(($) => $.snooze.next_week),
-  };
-  const options = inboxSnoozeOptions(now);
-  const relativeOptions = options.filter((o) => o.group === "relative");
-  const calendarOptions = options.filter((o) => o.group === "calendar");
+  // Keep this small illustration to four representative choices.
+  const options = inboxSnoozeOptions(now).filter(({ preset }) =>
+    preset === "hours_1" || preset === "hours_3" || preset === "tomorrow" || preset === "next_week",
+  );
   const renderRow = (option: (typeof options)[number], active: boolean) => (
     <div
       key={option.preset}
@@ -407,7 +401,7 @@ function SnoozeArt() {
         active && "bg-accent",
       )}
     >
-      <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+      <span className="min-w-0 truncate">{t(($) => $.snooze[option.preset])}</span>
       <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
         {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
       </span>
@@ -429,9 +423,9 @@ function SnoozeArt() {
       </Surface>
       <Menu className="top-[2.75rem] left-[8.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
-        {relativeOptions.map((option, i) => renderRow(option, i === 0))}
+        {options.slice(0, 2).map((option, i) => renderRow(option, i === 0))}
         <div className="-mx-1 my-1 h-px bg-border" />
-        {calendarOptions.map((option) => renderRow(option, false))}
+        {options.slice(2).map((option) => renderRow(option, false))}
       </Menu>
     </>
   );

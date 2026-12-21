@@ -980,7 +980,7 @@ func createRuntimeGCFixtureWorkspace(t *testing.T, ctx context.Context, suffix s
 		t.Fatalf("create workspace fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID)
 	})
 	return workspaceID
 }

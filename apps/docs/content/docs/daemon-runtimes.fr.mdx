@@ -20,7 +20,7 @@ Par exemple, si un ordinateur sur lequel sont installés Claude Code et Codex es
 
 Les outils de codage IA qu'invoque un runtime local, leurs propres identifiants de connexion et vos répertoires de code locaux restent tous sur l'ordinateur connecté. Le serveur Multica n'exécute pas de commandes à la place des outils locaux et ne téléverse pas automatiquement l'intégralité de votre répertoire de travail.
 
-Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Ce contenu peut inclure des extraits de code ou d'autres éléments de contexte du projet qu'un agent a choisi de lire et d'inclure dans ses réponses.
+Pour permettre à l'équipe de collaborer, le serveur stocke les tâches, les commentaires, la configuration des agents, le contexte des exécutions, les enregistrements d'exécution et les résultats que les agents renvoient. Le daemon envoie au serveur les entrées des outils et un aperçu de leurs sorties pour le [journal d’exécution](/tasks). La lecture d’un fichier ou une commande `git diff` peut y faire apparaître du code, même si l’agent ne le cite pas dans sa réponse.
 
 <Callout type="warning">
 « Exécution locale » ne signifie pas que chaque secret n'existe que sur cette machine. Les variables d'environnement personnalisées d'un agent et la configuration MCP sont stockées sur le serveur, et leur affichage est limité par les règles applicables aux valeurs sensibles ; les variables d'environnement personnalisées sont envoyées au runtime au moment de l'exécution.
@@ -61,7 +61,7 @@ Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt no
 
 Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change.
 
-Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Si vous venez d'installer un outil ou de vous y connecter, redémarrez le daemon pour qu'il le détecte.
+Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes. Pour lancer la détection immédiatement, redémarrez le daemon.
 
 Pour démarrer, le daemon a besoin de détecter au moins un outil de codage IA intégré pris en charge. Les méthodes d'installation et les noms des exécutables figurent dans [Installer les outils de codage IA](/install-agent-runtime).
 
@@ -100,6 +100,12 @@ La commande enregistrée est `multica daemon start --foreground` pour ce profil,
 - Sous macOS, et sous Linux avec une unité utilisateur systemd, l'entrée enregistrée relance le daemon après une mise à jour de la CLI et après un arrêt inattendu du daemon. Un LaunchAgent enregistré par une ancienne CLI ne le fait qu'à partir de votre prochaine ouverture de session.
 - Si un fichier que Multica n'a pas créé occupe déjà cet emplacement (votre propre unité systemd, par exemple), `enable` et `disable` refusent de le modifier.
 - Un daemon lancé par Desktop est géré par Desktop ; `daemon start` n'affiche pas d'indication et ne met pas à jour d'enregistrement pour lui.
+
+### Redémarrer le démon de la CLI [#restarting-cli]
+
+Dans **Runtimes**, ouvrez votre machine et choisissez **Redémarrer la CLI**. Seul le propriétaire peut redémarrer un processus CLI compatible, en ligne et identifié sans ambiguïté. Le démon vérifie la connexion avant l’arrêt et relit la configuration au démarrage. Tous les espaces de travail qui le partagent sont brièvement déconnectés. Vous pouvez annuler pendant l’attente des exécutions. La demande en attente expire après 30 minutes.
+
+Pour une ancienne version, une machine hors ligne ou plusieurs processus, suivez le guide du terminal. Si vous avez modifié des variables d’environnement, lancez `multica daemon restart` dans ce terminal avec le même `--profile` et les mêmes options. Utilisez `multica daemon status --output json` avant et après pour vérifier l’absence de tâches actives, puis le nouveau PID et l’état `running`. Vérifiez l’état avant de réessayer si le résultat est incertain. Consultez les enregistrements et les commandes de secours, puis lancez une exécution pour tester le routage tiers.
 
 ### Mettre à jour la CLI depuis Runtimes [#updating-cli]
 
@@ -218,7 +224,7 @@ Le répertoire de suivi peut donc encore apparaître dans `multica daemon disk-u
 
 ### Cache de dépôts partagé
 
-Le daemon garde un cache de dépôt nu par dépôt de l'espace de travail, sous `.repos/<id-espace-de-travail>/` dans la racine des espaces de travail. Les exécutions du même espace de travail sur cette machine le partagent : chaque checkout crée un git worktree à partir du cache et ne récupère que les nouveaux commits, sans recloner. Les exécutions Codex sous Linux et Windows font exception et reçoivent un clone autonome avec `.git` dans le répertoire de travail, car le bac à sable workspace-write de Codex laisse en lecture seule les métadonnées Git situées hors du répertoire de travail.
+Le daemon garde un cache de dépôt nu par dépôt de l'espace de travail, sous `.repos/<id-espace-de-travail>/` dans la racine des espaces de travail. Les exécutions du même espace de travail sur cette machine le partagent : chaque checkout crée un git worktree à partir du cache et ne récupère que les nouveaux commits, sans recloner. Un nouveau checkout d'un identifiant de commit complet déjà présent dans le cache ignore le fetch distant ; `origin/*` peut donc être en retard par rapport au dépôt distant tant que `git fetch origin` n'a pas été exécuté. Les exécutions Codex sous Linux et Windows font exception et reçoivent un clone autonome avec `.git` dans le répertoire de travail, car le bac à sable workspace-write de Codex laisse en lecture seule les métadonnées Git situées hors du répertoire de travail.
 
 Les nouveaux noms de répertoire de cache utilisent jusqu'à 16 caractères ASCII du nom du dépôt et un hachage de 12 caractères, pour qu'une longue URL distante n'allonge pas les chemins des métadonnées Git sous Windows. Lors d'une synchronisation ou d'un checkout, un cache existant passe au nom court si aucun worktree enregistré ne reste après nettoyage des entrées obsolètes et si la destination n'existe pas. Son contenu est conservé sans nouveau clonage. Les caches avec des worktrees enregistrés gardent leur chemin d'origine afin de préserver les checkouts liés. Si la migration échoue, le daemon enregistre un avertissement et continue d'utiliser le cache existant ; une opération ultérieure pourra réessayer.
 

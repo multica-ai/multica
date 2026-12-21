@@ -25,6 +25,8 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 
 La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création manuelle.
 
+Sur le Web et dans Desktop, ouvrez la date de début, l'échéance ou une propriété personnalisée de type date. Saisissez `vendredi` au-dessus du calendrier, vérifiez la date proposée et appuyez sur `Entrée`. La commande **Définir l'échéance** accepte la même saisie. Ces champs enregistrent uniquement le jour. Pour réveiller un agent à une heure précise, utilisez un [réveil de tâche](/issue-wakeups#create).
+
 ![Détail d'une tâche : description, discussion, propriétés à droite et journal d'exécution](/images/docs/quickstart-run-result.webp)
 
 ## Créer une tâche
@@ -39,7 +41,7 @@ Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cli
 
 <IssueDraftDemo />
 
-- L'agent reprend fidèlement votre demande et n'ajoute ni exigence ni critère d'acceptation que vous n'avez pas formulés.
+- L'agent conserve par défaut le texte original de votre demande, sans consulter de liens externes ni ajouter d'exigence ou de critère d'acceptation que vous n'avez pas formulés.
 - Si la demande nomme un assigné (« confie-la à Lei Li »), l'agent l'assigne. Sinon, l'assigné est ce que vous avez choisi dans **Créé par** : l'agent lui-même, ou le squad. Les nouvelles tâches démarrent en `todo` ; quand l'assigné est un agent, il commence donc à la traiter dès qu'elle existe.
 - Le projet, la priorité et la date d'échéance choisis dans la fenêtre sont repris tels quels ; l'agent n'en déduit pas d'autres du texte. Le projet est visible par défaut, la priorité et l'échéance sont dans le menu **⋯**. Les champs toujours affichés se règlent dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
 - Avec **En créer un autre** activé, la fenêtre reste ouverte après chaque envoi pour enchaîner la demande suivante.
@@ -136,6 +138,8 @@ Les entrées d'activité et les exécutions de niveau supérieur terminées sans
 Les fichiers que les membres et les agents envoient dans les commentaires sont rassemblés dans la section **Livrables** du panneau latéral de la tâche. Elle affiche les 3 dernières images et les 4 derniers autres fichiers ; « Voir les livrables » ouvre l'ensemble, groupé par commentaire, avec des filtres images, documents, vidéos et autres. `G` dans la visionneuse ouvre la même page. Les pièces jointes de la description sont des éléments d'entrée et ne comptent pas.
 
 Envoyer de nouveau un fichier de même nom et de même type ajoute une version au même livrable. La section ne l'affiche qu'une fois, avec son numéro de version (par exemple `v2`), et chaque carte de fichier dans les commentaires indique sa version. Dans la visionneuse, cliquez sur le numéro de version pour passer à une version plus ancienne, et sur **Afficher dans les commentaires** pour revenir au commentaire qui l'a envoyée.
+
+Ouvrez un fichier Markdown ou PDF depuis la description, un commentaire ou les **Livrables** pour le lire dans le panneau de droite. Le statut et le responsable restent modifiables dans l’en-tête. Faites glisser le séparateur pour régler la largeur. Le bouton du panneau ou `Cmd/Ctrl + /` masque ou rétablit tout le panneau. Revenez à la disposition initiale avec la flèche de retour ou **×** si le panneau était fermé. Dans une fenêtre étroite, le document s’ouvre en plein écran.
 
 <DeliverablesDemo />
 

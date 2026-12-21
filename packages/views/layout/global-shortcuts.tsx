@@ -10,6 +10,7 @@ import {
   formatShortcut,
   getShortcut,
   isEditableShortcutTarget,
+  isPlainShortcut,
   isPortalLayerShortcutTarget,
   isShortcutModifierKey,
   isShortcutRecorderTarget,
@@ -283,6 +284,13 @@ export function GlobalShortcuts() {
       }
       const first = sequences().find((sequence) => shortcutMatchesEvent(sequence.first, event))?.first;
       if (!first) return;
+      // The focused attachment preview uses G for its overview. Yield at
+      // capture time so its key handler can run, leaving G sequences elsewhere.
+      if (
+        isPlainShortcut(first, "G") &&
+        event.target instanceof Element &&
+        event.target.closest('[role="region"][aria-keyshortcuts~="G"]')
+      ) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       pending = { first, timer: setTimeout(clearPending, SHORTCUT_SEQUENCE_TIMEOUT_MS) };

@@ -22,7 +22,7 @@ describe("What's new hero art", () => {
     ["community-themes", ["Themes", "Search themes", "Install", "In use"]],
     ["environment-controls", ["Environments", "2 running", "Running", "Switch to window", "View logs"]],
     ["chat-annotations", ["1 annotation", "Add a comment...", "Add"]],
-    ["inbox-snooze", ["Inbox", "Snooze until...", "In 1 hour", "In 3 hours", "Next week"]],
+    ["inbox-snooze", ["Inbox", "Snooze until...", "An hour from now", "In 3 hours", "Next week"]],
     ["desktop-voice-input", ["Release to insert", "Leave a comment..."]],
     ["chat-wakeups", ["Will report back: PR #128", "ends in 24 hours", "Back to report · it happened · PR #128"]],
     ["chat-steering", ["Making edits", "Add to current run"]],

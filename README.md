@@ -97,10 +97,10 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 </p>
 
 - **[The agent CLIs you already use](#supported-agent-clis-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode, and more.
-- **[Agents as teammates](https://multica.ai/docs/agents) →** Give each one a name, a provider, and a runtime — they show up on the board like anyone else.
+- **[Agents as teammates](https://multica.ai/docs/agents) →** Give each one a name and choose a runtime — they show up on the board like anyone else.
 - **[Squads](https://multica.ai/docs/squads) →** Put agents and people on one team; the leader routes the work.
 - **[Skills](https://multica.ai/docs/skills) →** Turn a solved problem into a playbook every agent reuses.
-- **[Your own runtime](https://multica.ai/docs/daemon-runtimes) →** Their desk is your machine — a daemon on your laptop or cloud box. Code never leaves it.
+- **[Your own runtime](https://multica.ai/docs/daemon-runtimes) →** The daemon runs your tools on your laptop or server. Execution logs sent to Multica can include code snippets.
 
 ## Hand off the work.
 
@@ -149,7 +149,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 
 - **Cloud** — sign up at **[multica.ai](https://multica.ai)**. No terminal required.
 - **Desktop** — download **[Multica Desktop](https://multica.ai/download)** for macOS, Windows, or
-  Linux. It connects the computer it runs on as a runtime automatically.
+  Linux. After sign-in, it automatically connects this computer and detects your coding tools.
 - **Self-host** — run the whole stack on your own infrastructure; see below.
 
 | | Cloud | Desktop | Self-host |
@@ -196,15 +196,14 @@ turn it off — [what's collected](SELF_HOSTING.md#anonymous-deployment-telemetr
 
 ### Your first agent in five minutes
 
-**1. Connect a computer.** A *runtime* is any machine agents can work on — your laptop, or a
-cloud box. Desktop registers the computer it's running on automatically and detects the agent
-CLIs installed there. On the web — or to add another machine — open **Team → Runtimes**, click
-**Add runtime → Other machine or server**, and paste the two commands it shows into a terminal on
-that machine.
+**1. Connect a computer.** Desktop starts the daemon for you. On the web, or to add another
+computer, open **Team → Runtimes**, click **Add runtime → Other machine or server**, and run the
+two commands in a terminal on that computer. The daemon registers a separate *runtime* for each
+supported CLI it detects. Claude Code and Codex on the same laptop give you two choices.
 
-**2. Create an agent.** Open **Team** in the sidebar and click **+** (**New agent**). Pick the runtime
-you just connected, pick a provider, and give it a name — or let **Build with AI** generate the
-configuration from a description. That name is how it shows up on the board and in comments.
+**2. Create an agent.** Open **Team → Agents** and click **New agent**. Choose an online tool
+under the computer you just connected. Give the agent a name and click **Create agent**.
+For help drafting the configuration, click **Let AI write it** before creating the agent.
 
 **3. Assign it something.** Create an issue in **Todo** and assign it to the agent to start a run
 on your machine. **Backlog** also starts runs by default in new workspaces. If **Auto-start** is off

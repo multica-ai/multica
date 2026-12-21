@@ -150,12 +150,9 @@
     "unarchived": "通知を元に戻しました",
     "deleted": "通知を削除しました",
     "unsubscribed_archived": "購読を解除してアーカイブしました",
-    "unsubscribed_archived_subtree": "このタスクとサブタスクの購読を解除しました",
-    "unsubscribed_hint": "今後の更新はインボックスに届きません。@メンションは引き続き通知されます。",
+    "unsubscribed_archived_subtree": "サブタスクも含め購読解除しました",
     "undo": "元に戻す",
-    "done_archived": "{{label}} を完了にしてアーカイブしました",
-    "done_archived_undo_hint": "元に戻すとステータスを「{{status}}」に戻し、受信トレイに復元します",
-    "done_archived_partial_undo_hint": "元に戻すとステータスを {{status}} に戻します"
+    "done_archived": "完了してアーカイブしました"
   },
   "kept": {
     "archived": "アーカイブ済み",
@@ -194,7 +191,7 @@
     "done_archive_failed": "完了にできませんでした",
     "undo_done_archive_failed": "元に戻せませんでした",
     "undo_done_conflict": "この課題は別の場所で変更されたため、最新の状態に更新しました",
-    "done_archived_partial": "{{label}} を完了にしましたが、アーカイブに失敗しました"
+    "done_archived_partial": "完了（アーカイブに失敗）"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
@@ -223,12 +220,18 @@
     "change_time": "時間を変更",
     "hours_1": "1 時間後",
     "hours_3": "3 時間後",
-    "today": "今日",
+    "today": "今朝",
+    "evening": "今日の夕方",
     "tomorrow": "明日",
     "next_week": "来週",
-    "pick_time": "日時を選択…",
-    "picker_title": "日時を選択",
-    "picker_back": "戻る",
+    "next_month": "1 か月後",
+    "input_placeholder": "例: monday、fri 3pm、2d、dec 25...",
+    "input_invalid": "時刻を認識できません。monday、fri 3pm、2d、dec 25 などを入力してください。",
+    "pick_time": "カスタム...",
+    "picker_title": "通知をスヌーズする日時",
+    "previous_month_button": "前の月",
+    "next_month_button": "次の月",
+    "apply": "適用",
     "picker_time": "時刻",
     "picker_hour": "時",
     "picker_minute": "分",
@@ -246,7 +249,11 @@
     "view_empty": "スヌーズ中の項目はありません",
     "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
     "cancel": "スヌーズをキャンセル",
-    "toast_cancelled": "スヌーズをキャンセルしました"
+    "toast_cancelled": "スヌーズをキャンセルしました",
+    "input_past": "過去の時刻です。未来の時刻を入力してください。",
+    "input_too_far": "1 年の上限を超えています。1 年以内の日時を入力してください。",
+    "disambiguate_tomorrow_monday": "明日（来週の月曜）",
+    "disambiguate_following_monday": "再来週の月曜"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",
@@ -270,6 +277,6 @@
     "filtered_remaining_other": "インボックスに他の通知が {{count}} 件あります",
     "clear_and_continue": "フィルターを解除して続ける",
     "undo_item": "{{label}} を元に戻す",
-    "just_done_archived": "{{label}} を完了にしてアーカイブしました"
+    "just_done_archived": "{{label}} を完了・アーカイブしました"
   }
 }

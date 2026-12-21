@@ -71,6 +71,7 @@
     "./chat/floating-chat": "./chat/floating-chat.tsx",
     "./chat/floating-chat-visibility": "./chat/floating-chat-visibility.ts",
     "./settings": "./settings/index.ts",
+    "./settings/layout": "./settings/components/settings-layout.tsx",
     "./lark": "./lark/index.ts",
     "./slack": "./slack/index.ts",
     "./dingtalk": "./dingtalk/index.ts",

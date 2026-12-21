@@ -20,7 +20,10 @@ import { ISSUE_BAR_HIDE_LABEL, type IssueBarContainer } from "./issue-bar-contai
 
 type IssueBarActionsProps = {
   issue: Issue;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   onMarkDuplicate?: () => void;
   isDuplicate?: boolean;
 };
@@ -130,14 +133,17 @@ export function InboxIssueActions({
   container = "inbox-inline",
   ...props
 }: IssueBarActionsProps & { container?: IssueBarContainer }) {
-  const update = (updates: Partial<UpdateIssueRequest>) => {
+  const update = (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => {
     if (updates.status) {
       noteInboxBarAction(issue.id, { type: "status", status: updates.status });
     } else if ("assignee_id" in updates) {
       const assignee = updates.assignee_type && updates.assignee_id ? { type: updates.assignee_type, id: updates.assignee_id } : null;
       noteInboxBarAction(issue.id, { type: "assignee", assignee });
     }
-    onUpdate(updates);
+    onUpdate(updates, options);
   };
 
   return (

@@ -198,6 +198,10 @@
       "quick": "智能体创建",
       "manual": "手动创建",
       "unsupported": "智能体创建时不支持此字段"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "默认折叠小队内部过程评论",
+      "hint": "默认折叠任务评论区中智能体之间的中间交接评论；讨论首条、提及成员、决策提问、运行中或失败记录以及最终结论保持展开。"
     }
   },
   "appearance": {
@@ -215,7 +219,6 @@
       "title": "主题",
       "description": "全局的颜色、边框、阴影和圆角。",
       "default": "默认",
-      "pop": "波普",
       "built_in": "内置",
       "installed": "已安装",
       "remove": "移除 {{name}}",
@@ -247,8 +250,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主题商店",
+      "browse": "浏览主题商店...",
       "title": "主题",
-      "description": "你安装的主题，以及社区制作的主题。",
+      "description": "你安装的主题，以及官方和社区制作的主题。",
       "description_local": "你安装的主题。",
       "search": "搜索主题",
       "installed_only": "只看已安装",
@@ -274,7 +279,7 @@
       "installed_toast": "已安装\"{{name}}\"。",
       "updated": "已将\"{{name}}\"更新到 {{version}}。",
       "install_failed": "无法安装\"{{name}}\"",
-      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题会经过自动检查，但均由社区制作。"
+      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题上架前都会经过自动检查。"
     },
     "updates": {
       "title": "商店主题",

@@ -130,7 +130,7 @@ func addAutopilotQuotaMember(t *testing.T, f *autopilotQuotaFixture, role string
 	}
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, f.workspaceID, userID)
-		f.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		f.pool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID
 }

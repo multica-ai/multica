@@ -118,7 +118,8 @@
   "theme": {
     "light": "Clair",
     "dark": "Sombre",
-    "system": "Système"
+    "system": "Système",
+    "browse_store": "Parcourir la boutique de thèmes..."
   },
   "toast": {
     "link_copied": "Lien copié",

@@ -159,5 +159,9 @@
   },
   "navigation": {
     "open_in_new_tab": "Abrir em nova aba"
+  },
+  "date_input": {
+    "placeholder": "Tente fri, in 2 weeks, dec 25...",
+    "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."
   }
 }

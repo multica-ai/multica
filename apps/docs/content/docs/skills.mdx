@@ -108,7 +108,7 @@ For Oh-My-Pi, the inherited list and runtime copies follow the runtime command's
 
 ### Check skill delivery and tool calls [#skill-execution]
 
-In the issue’s execution log, open the run and select the **Context received** icon. The receipt lists workspace skills for that run. A skill marked **Not verified** with a file path means Multica wrote the complete skill package to that location. Whether the runtime read or executed the skill is still unverified. **Not delivered** means delivery failed.
+In the issue’s execution log, open the run and select **Context receipt**. For each workspace skill, **Written to disk** means Multica wrote the complete package to the path shown. The receipt is recorded before launch, so it cannot confirm whether the runtime read or used the skill. **Not delivered** indicates a delivery failure.
 
 Tool rows show the calls the runtime reported. If OpenCode runs a skill script directly, the log may show only the shell command. Check the tool output to see what ran.
 

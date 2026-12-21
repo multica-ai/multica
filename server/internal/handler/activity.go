@@ -73,6 +73,11 @@ type TimelineEntry struct {
 	SupplementStatus        string                      `json:"supplement_status,omitempty"`
 	SupplementFailureReason *string                     `json:"supplement_failure_reason,omitempty"`
 	SupplementDeliveredAt   *string                     `json:"supplement_delivered_at,omitempty"`
+	// Server-authoritative classification of whether this comment is a
+	// carried-forward intermediate agent-to-agent handoff eligible for default
+	// timeline folding (MUL-11552). Populated on comment rows; omitted on
+	// activity rows.
+	HandoffFoldable *bool `json:"handoff_foldable,omitempty"`
 }
 
 // timelineHardCap bounds the per-issue timeline payload. Sized as a defensive
@@ -259,6 +264,15 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := h.mergeTimeline(r, comments, activities, !wantWrapped)
+	tasks, err := h.Queries.ListTasksByIssue(ctx, issue.ID)
+	if err != nil {
+		slog.Warn("list timeline: failed to list tasks for handoff classification", "issue_id", uuidToString(issue.ID), "error", err)
+	}
+	var settledCommentID string
+	if cursor, cursorErr := h.Queries.GetIssueNotifyCursor(ctx, issue.ID); cursorErr == nil && cursor.LastSettledCommentID.Valid {
+		settledCommentID = uuidToString(cursor.LastSettledCommentID)
+	}
+	annotateTimelineHandoffFoldable(entries, tasks, settledCommentID)
 	// The current-member directory deliberately excludes departed members, but
 	// timeline attribution must remain readable after they leave. Hydrate only
 	// the member ids already present in this authorised issue response; lookup

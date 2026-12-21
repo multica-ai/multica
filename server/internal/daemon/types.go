@@ -150,6 +150,7 @@ type Task struct {
 	IssueStatus                   string                 `json:"issue_status,omitempty"`                     // the issue's status key at claim time; sent whether or not the delta is known
 	IssueAssigneeType             string                 `json:"issue_assignee_type,omitempty"`              // "agent", "member" or "squad" at claim time; empty when unassigned
 	IssueAssigneeID               string                 `json:"issue_assignee_id,omitempty"`                // assignee UUID at claim time; empty when unassigned
+	FirstTurnIssue                json.RawMessage        `json:"first_turn_issue,omitempty"`                 // MUL-11514: on a cold start on an issue with no comments, the issue record as `multica issue get <id> --compact --output json` prints it for this run's agent. Present only when the server established both, so it answers workflow steps 1 and 2; absent (old server, any read failed, comments exist, record too large) keeps the opening reads
 	ChatSessionID                 string                 `json:"chat_session_id,omitempty"`                  // non-empty for chat tasks
 	ExternalSessionID             string                 `json:"external_session_id,omitempty"`              // opaque external channel session context for this task
 	ChatChannelType               string                 `json:"chat_channel_type,omitempty"`                // "slack" when the chat session is backed by an IM channel; empty for a web-only chat. Drives the channel-awareness block in the prompt

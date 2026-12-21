@@ -48,7 +48,14 @@
     "change_project_context": "Alterar contexto do projeto",
     "remove_project_context": "Remover contexto do projeto",
     "no_projects": "Nenhum projeto ainda",
-    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização"
+    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização",
+    "queue_send_tooltip": "Enfileirar mensagem",
+    "run_mode_aria": "Modo de envio durante a execução",
+    "run_mode_steer": "Guiar",
+    "run_mode_steer_desc": "Lida após a etapa atual sem interromper a execução.",
+    "run_mode_queue": "Fila",
+    "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
+    "run_mode_queue_reason_unsupported": "Esta execução não suporta envio durante a execução; iniciará após terminar."
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",

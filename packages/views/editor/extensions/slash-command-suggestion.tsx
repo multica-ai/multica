@@ -5,8 +5,8 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
-  useState,
 } from "react";
 import type { Editor } from "@tiptap/core";
 import type { SuggestionOptions } from "@tiptap/suggestion";
@@ -20,6 +20,8 @@ import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
 } from "./suggestion-popup";
 import {
   isPickerAcceptKey,
@@ -68,15 +70,21 @@ export const SlashCommandList = forwardRef<
   SlashCommandListProps
 >(function SlashCommandList({ items, query, command, hideOnEmpty = false }, ref) {
   const { t } = useT("editor");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+  const handleRowMouseMove = usePointerHoverGuard();
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [items]);
+  const selectedIndex = useMemo(() => {
+    if (items.length === 0) return -1;
+    if (selectedKey === null) return 0;
+    const idx = items.findIndex((item) => item.id === selectedKey);
+    return idx === -1 ? 0 : idx;
+  }, [items, selectedKey]);
 
   useEffect(() => {
-    itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+    if (selectedIndex >= 0) {
+      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+    }
   }, [selectedIndex]);
 
   const selectItem = useCallback(
@@ -97,7 +105,8 @@ export const SlashCommandList = forwardRef<
       if (direction !== null) {
         if (items.length === 0) return false;
         const delta = direction === "next" ? 1 : items.length - 1;
-        setSelectedIndex((i) => (i + delta) % items.length);
+        const next = ((selectedIndex < 0 ? 0 : selectedIndex) + delta) % items.length;
+        setSelectedKey(items[next]!.id);
         return true;
       }
       // Enter is the canonical accept; plain Tab is an additive alias (see
@@ -169,7 +178,7 @@ export const SlashCommandList = forwardRef<
                   isSelected ? "bg-accent" : "hover:bg-accent/50"
                 }`}
                 onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setSelectedIndex(index)}
+                onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
                 onClick={() => selectItem(index)}
               >
                 <span className="font-medium">/{item.label}</span>

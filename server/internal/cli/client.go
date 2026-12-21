@@ -918,7 +918,22 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		return nil, newHTTPError(http.MethodGet, downloadURL, resp)
 	}
 
-	const maxDownloadSize = 100 << 20 // 100 MB
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("expected a complete download, got HTTP %d", resp.StatusCode)
+	}
+
+	const maxDownloadSize = 100 << 20 // 100 MiB
+	data, err := readDownload(resp.Body, maxDownloadSize)
 	return data, wrapBodyRead(req, err)
+}
+
+func readDownload(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return data, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("download exceeds %d-byte limit", limit)
+	}
+	return data, nil
 }

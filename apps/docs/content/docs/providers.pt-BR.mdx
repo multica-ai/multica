@@ -82,7 +82,7 @@ Todas as ferramentas da tabela se conectam da mesma forma: o daemon do Multica e
    ```
 
    No Windows, use `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` na primeira linha. Instâncias auto-hospedadas usam os comandos em [Guia rápido de auto-hospedagem](/self-host-quickstart).
-3. Verifique se a ferramenta aparece como um runtime sob aquele computador na página **Runtimes** ou com `multica runtime list`. Após instalar outra ferramenta, execute `multica daemon restart` ou reabra o Desktop.
+3. Verifique se a ferramenta aparece como um runtime sob aquele computador na página **Runtimes** ou com `multica runtime list`. Enquanto está em execução, o daemon procura novas ferramentas a cada dois minutos.
 4. [Crie um agente](/agents-create) naquele runtime e atribua uma tarefa a ele.
 
 Se a ferramenta estiver instalada em um local que o `PATH` do daemon não alcança, aponte `MULTICA_<PREFIX>_PATH` para ela; veja [Variáveis de ambiente](/environment-variables#daemon-configuration). Um computador pode hospedar várias ferramentas, e um espaço de trabalho pode combinar computadores, permitindo que uma equipe execute Claude Code em uma máquina e Codex ou Kimi em outra a partir do mesmo quadro.
