@@ -607,7 +607,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `files list/upsert/delete <skill-id>` | Gérer les fichiers d'un skill | `list` : `--with-content` ; `upsert` / `delete` : `--base-revision` (refuse d'écraser une modification concurrente avec HTTP 409) |
 | | `label list/add/remove <skill-id>` | Gérer les étiquettes d'un skill | `add` / `remove` : `<label-id>` accepte un UUID complet ou un préfixe court |
 | `squad` | `list/get/create/update/delete` | Gérer les squads (`delete` archive) | `create` / `update` : `--name`, `--description`, `--instructions` / `--instructions-file`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` ou `direct` ; voir [Mode de collaboration](/squads#mode-de-collaboration)) |
-| | `export <squad>` | Exporter un squad en archive ZIP `.squad` sans secret ou en dossier extrait (format `SQUAD.md`) | `--out` (`<slug>.squad` par défaut), `--dir` (extraire dans un dossier), `--exclude-member` (répétable), `--exclude-skill` (répétable) |
+| | `export <squad>` | Exporter un squad en archive ZIP `.squad` portable ou en dossier extrait (format `SQUAD.md`). Exclut automatiquement les configurations gérées (variables d'environnement, MCP, runtimes) et les e-mails des membres ; vérifiez les instructions, fichiers de skill et URL source avant de partager | `--out` (`<slug>.squad` par défaut), `--dir` (extraire dans un dossier), `--exclude-member` (répétable), `--exclude-skill` (répétable) |
 | | `briefs <squad>` | Afficher le contexte de squad que reçoit chaque agent membre ; nécessite le droit de gérer le squad | `--agent` (nom ou ID) |
 | | `member list/add/set-role/remove` | Gérer les membres d'un squad | |
 | | `activity <issue-id> <outcome>` | Enregistrer une évaluation du chef | |

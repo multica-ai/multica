@@ -616,7 +616,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `files list/upsert/delete <skill-id>` | Manage the files inside a skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejects stale overwrites with HTTP 409) |
 | | `label list/add/remove <skill-id>` | Manage labels on a skill | `add` / `remove`: `<label-id>` accepts a full UUID or short prefix |
 | `squad` | `list/get/create/update/delete` | Manage squads (`delete` archives) | `create` / `update`: `--name`, `--description`, `--instructions` / `--instructions-file`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` or `direct`; see [Collaboration mode](/squads#collaboration-mode)) |
-| | `export <squad>` | Export a squad into a zero-secret `.squad` ZIP archive or unpacked directory (`SQUAD.md` format) | `--out` (default `<slug>.squad`), `--dir` (extract to directory), `--exclude-member` (repeatable), `--exclude-skill` (repeatable) |
+| | `export <squad>` | Export a squad into a portable `.squad` ZIP archive or unpacked directory (`SQUAD.md` format). Automatically excludes managed configs (env vars, MCP, runtimes) and member emails; review prompts, skill files, and source URLs before sharing | `--out` (default `<slug>.squad`), `--dir` (extract to directory), `--exclude-member` (repeatable), `--exclude-skill` (repeatable) |
 | | `briefs <squad>` | Show the squad context each agent member receives; requires permission to manage the squad | `--agent` (name or ID) |
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
