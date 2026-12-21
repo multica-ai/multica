@@ -145,6 +145,15 @@ func TestForegroundLogReleaseMovesToErrLog(t *testing.T) {
 	if !strings.Contains(terminal.String(), "failed to start new daemon") {
 		t.Errorf("terminal missing the post-release line:\n%s", terminal.String())
 	}
+	// finish closes the handle release opened, so the file can be removed
+	// (Windows refuses while a handle without FILE_SHARE_DELETE is open) and
+	// later lines fall back to stderr instead of a closed file.
+	if logs.errLog != nil {
+		t.Error("finish left daemon.err.log open")
+	}
+	if err := os.Remove(errLogPath); err != nil {
+		t.Errorf("remove daemon.err.log after finish: %v", err)
+	}
 }
 
 // A shell-attached terminal is the only sink: no file is ever touched.

@@ -49,6 +49,7 @@ type foregroundDaemonLog struct {
 	mu      sync.Mutex
 	pending *lockedBuffer      // file-bound lines before ownership
 	rotator *lumberjack.Logger // set while daemon.log is ours
+	errLog  *os.File           // daemon.err.log opened by release; closed in finish
 	logger  *slog.Logger
 	// fileOnly writes the exit error where the file sink currently is,
 	// without repeating it on the terminal: daemon.log while owned,
@@ -121,7 +122,7 @@ func (l *foregroundDaemonLog) release() {
 	l.fileOnly = nil
 	if l.terminal != nil {
 		if f, err := openBoundedErrLog(l.errLogPath); err == nil {
-			// Left open: the process exits right after a handoff.
+			l.errLog = f
 			l.logger, l.fileOnly = logger_pkg.NewTeeLoggerDefault(l.component, l.terminal, f, l.level)
 		}
 	}
@@ -145,6 +146,15 @@ func (l *foregroundDaemonLog) finish(err error) {
 	if l.rotator != nil {
 		_ = l.rotator.Close()
 		l.rotator = nil
+	}
+	if l.errLog != nil {
+		// Nothing may write to the closed file after this: fall back to the
+		// process's own stderr, as the handoff path did before release opened
+		// the file.
+		l.logger = logger_pkg.NewWriterLoggerDefault(l.component, os.Stderr, l.level, true)
+		l.fileOnly = nil
+		_ = l.errLog.Close()
+		l.errLog = nil
 	}
 }
 
