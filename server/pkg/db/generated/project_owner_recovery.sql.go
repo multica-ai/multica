@@ -60,7 +60,7 @@ func (q *Queries) ListPrivateProjectMembers(ctx context.Context, workspaceID pgt
 
 const listPrivateProjects = `-- name: ListPrivateProjects :many
 
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours FROM project
 WHERE workspace_id = $1 AND visibility = 'private'
 ORDER BY created_at DESC, id DESC
 `
@@ -119,6 +119,7 @@ func (q *Queries) ListPrivateProjects(ctx context.Context, workspaceID pgtype.UU
 			&i.CheckinLastActivityAt,
 			&i.CheckinLastOverviewHash,
 			&i.CheckinLastResourcesHash,
+			&i.CheckinQuietHours,
 		); err != nil {
 			return nil, err
 		}

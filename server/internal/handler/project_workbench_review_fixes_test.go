@@ -295,6 +295,10 @@ func TestProjectWorkbench_PrivateScopeAndSimultaneousVisibilityUpdate(t *testing
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("second member updating checkin_enabled = %d %s, want 403", rec.Code, rec.Body.String())
 	}
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(teammate, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"checkin_quiet_hours": service.CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "UTC"},
+	}), teammate), "id", proj.ID)).Want(http.StatusForbidden)
+
 }
 
 // TestProjectWorkbench_DeleteCleansUpMainChatAndWakeups verifies Must-fix #2:
@@ -2273,5 +2277,48 @@ func TestProjectWorkbench_MarkPendingReceiptsForLeadClear_DistinguishesAutoRetry
 	}
 	if len(second) != 0 {
 		t.Fatalf("expected 0 rows on second call, got %d", len(second))
+	}
+}
+
+func TestProjectWorkbench_QuietHours(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	agent := createHandlerTestAgent(t, "QuietHoursLead", []byte("[]"))
+	var p ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Quiet hours", "lead_agent_id": agent, "checkin_enabled": true, "checkin_interval_seconds": 3600,
+	}), testUserID)).Want(http.StatusCreated).JSON(&p)
+	cleanupCreatedProject(t, p.ID, p.ChatSessionID)
+	update := func(body map[string]any, code int) {
+		res := testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+p.ID, body), testUserID), "id", p.ID)).Want(code)
+		if code == http.StatusOK {
+			res.JSON(&p)
+		}
+	}
+	update(map[string]any{"checkin_quiet_hours": map[string]any{"enabled": true, "start": "08:00", "end": "08:00", "timezone": "UTC"}}, 400)
+	now := time.Now().UTC().Truncate(time.Minute)
+	end := now.Add(3 * time.Hour)
+	window := service.CheckinQuietHours{Enabled: true, Start: now.Add(15 * time.Minute).Format("15:04"), End: end.Format("15:04"), Timezone: "UTC"}
+	update(map[string]any{"checkin_quiet_hours": window}, 200)
+	assertNext := func() {
+		t.Helper()
+		if p.CheckinNextAt == nil {
+			t.Fatal("missing timer")
+		}
+		next, err := time.Parse(time.RFC3339, *p.CheckinNextAt)
+		if err != nil || !next.Equal(end) || service.ProjectQuietHours(p.CheckinQuietHours) != window {
+			t.Fatalf("lost plan: %+v", p)
+		}
+	}
+	assertNext()
+	update(map[string]any{"checkin_interval_seconds": 1800}, 200)
+	assertNext()
+	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false, checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
+
+	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	if err != nil || !resumed.CheckinEnabled || !resumed.CheckinNextAt.Time.Equal(end) {
+		t.Fatalf("resume: %+v %v", resumed, err)
 	}
 }

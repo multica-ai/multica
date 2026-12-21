@@ -130,6 +130,8 @@ type ProjectCheckinStatus struct {
 	MessageID     string     `json:"message_id,omitempty"`
 	Brief         string     `json:"brief,omitempty"`
 	NextAt        *time.Time `json:"next_at,omitempty"`
+	Quiet         bool       `json:"quiet,omitempty"`
+	QuietBoundary *time.Time `json:"quiet_boundary,omitempty"`
 	Overdue       bool       `json:"overdue"`
 }
 
@@ -148,7 +150,14 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, now 
 	state := ProjectCheckinStatus{Status: "idle"}
 	if p.CheckinEnabled && p.CheckinNextAt.Valid {
 		state.NextAt = &p.CheckinNextAt.Time
-		state.Overdue = !p.CheckinNextAt.Time.After(now)
+		if quiet, boundary := ProjectQuietHours(p.CheckinQuietHours).Boundary(now); !boundary.IsZero() {
+			state.Quiet = quiet
+			state.QuietBoundary = &boundary
+			if quiet && !state.NextAt.After(now) {
+				state.NextAt = &boundary
+			}
+		}
+		state.Overdue = !state.NextAt.After(now)
 	}
 	var snapshot checkinSnapshot
 	if !p.CheckinLastTaskID.Valid {
@@ -261,7 +270,11 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if !manual {
 			result.CheckinNextAt = pgtype.Timestamptz{Time: now.Add(interval), Valid: true}
 		}
+		hours := ProjectQuietHours(proj.CheckinQuietHours)
 		record := func(outcome, note string) error {
+			if !manual && result.CheckinNextAt.Valid {
+				result.CheckinNextAt.Time = hours.Next(result.CheckinNextAt.Time)
+			}
 			if outcome != "" {
 				result.CheckinLastOutcome = pgtype.Text{String: outcome, Valid: true}
 				result.CheckinLastNote = pgtype.Text{String: note, Valid: true}
@@ -293,6 +306,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			return pause("project_closed", "paused_closed", "Project archived or closed")
 		}
 
+		// A delayed tick may have crossed into quiet hours. Leave the scan
+		// watermark and last outcome intact, including changes made overnight.
+		if !manual {
+			if quiet, end := hours.Boundary(now); quiet {
+				result.CheckinNextAt.Time = end
+				return record("", "")
+			}
+		}
 		loadSession := qtx.LockChatSessionForEnqueue
 		if readOnly {
 			loadSession = qtx.GetChatSession

@@ -2012,6 +2012,7 @@ type Project struct {
 	CheckinLastActivityAt    pgtype.Timestamptz `json:"checkin_last_activity_at"`
 	CheckinLastOverviewHash  pgtype.Text        `json:"checkin_last_overview_hash"`
 	CheckinLastResourcesHash pgtype.Text        `json:"checkin_last_resources_hash"`
+	CheckinQuietHours        []byte             `json:"checkin_quiet_hours"`
 }
 
 type ProjectFolder struct {
