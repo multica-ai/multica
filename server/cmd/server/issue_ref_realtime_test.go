@@ -318,6 +318,30 @@ func TestRegisterListeners_ReadableDuplicateMarkKeepsWorkspaceFanout(t *testing.
 	}
 }
 
+// duplicateMarkMoved must not depend on another reader having decoded the
+// frame first.
+func TestDuplicateMarkMovedDecodesUnparsedFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prev string
+		want bool
+	}{
+		{"moved", ppSecretIssue2, true},
+		{"unchanged", ppSecretIssue, false},
+	} {
+		out := testOutbound(t, events.Event{Type: protocol.EventIssueUpdated, Payload: map[string]any{
+			"duplicate_of_issue_id": ppSecretIssue, "prev_duplicate_of_issue_id": tc.prev,
+		}})
+		if got := duplicateMarkMoved(out); got != tc.want {
+			t.Errorf("%s: moved = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	broken := &outboundEvent{Event: events.Event{Type: protocol.EventIssueUpdated}, frame: []byte(`{"payload":`)}
+	if duplicateMarkMoved(broken) {
+		t.Error("an unreadable frame must not report a move")
+	}
+}
+
 func TestIssueRefReaders_ProjectedIssueResponse(t *testing.T) {
 	ctx := context.Background()
 	a := newPrivateProjectAudience(fakeAudienceQuerier{})

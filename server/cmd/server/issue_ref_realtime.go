@@ -98,9 +98,13 @@ func duplicateMarkMoved(e *outboundEvent) bool {
 	if e.Type == protocol.EventActivityCreated {
 		return true
 	}
-	// A non-empty reader map means IssueRefReaders already decoded the frame.
-	top := e.parsed.top
-	return jsonString(top[duplicateMarkKeys[0]]) != jsonString(top[duplicateMarkKeys[1]])
+	// Usually cached by IssueRefReaders. An unreadable frame reports no move;
+	// strippedFrame then fails on the same frame and the event is dropped.
+	p, err := e.payload()
+	if err != nil {
+		return false
+	}
+	return jsonString(p.top[duplicateMarkKeys[0]]) != jsonString(p.top[duplicateMarkKeys[1]])
 }
 
 // anyRefReader reports whether anyone may read one of the references
