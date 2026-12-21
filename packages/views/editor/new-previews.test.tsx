@@ -187,12 +187,14 @@ function buildDocx({
         `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
         `</Relationships>`,
     ),
-    "word/_rels/document.xml.rels": strToU8(
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-        documentRels +
-        `</Relationships>`,
-    ),
+    ...(documentRels && {
+      "word/_rels/document.xml.rels": strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+          documentRels +
+          `</Relationships>`,
+      ),
+    }),
     "word/document.xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8"?>` +
         `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
@@ -384,12 +386,54 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     ]);
   });
 
-  it("DocxPreview splits pages where Word last paginated the document", async () => {
+  it("DocxPreview links fields even without word/_rels/document.xml.rels", async () => {
     const data = buildDocx({
       body:
-        docxParagraph("Page one") +
-        `<w:p><w:r><w:lastRenderedPageBreak/><w:t>Page two</w:t></w:r></w:p>`,
+        `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+        `<w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.org/form" </w:instrText></w:r>` +
+        `<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Open Form</w:t></w:r>` +
+        `<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`,
     });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => null} />);
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector('a[href="https://example.org/form"]')?.textContent).toBe("Open Form");
+  });
+
+  it("DocxPreview replaces the pages and styles when refetched in the same frame", async () => {
+    const data = buildDocx({ body: docxParagraph("Only once") });
+    const preview = (bytes: ArrayBuffer) => (
+      <DocxPreview data={bytes} onBackdropClick={() => {}} onErrorFallback={() => null} />
+    );
+    const { rerender } = render(preview(data));
+    const doc = await renderedDocxFrame();
+    const firstPage = doc.querySelector("section.docx");
+    const styles = doc.querySelectorAll("#docx-styles style").length;
+    rerender(preview(data.slice(0)));
+    await waitFor(() => expect(doc.querySelector("section.docx")).not.toBe(firstPage));
+    expect(doc.querySelectorAll("section.docx")).toHaveLength(1);
+    expect(doc.querySelectorAll("#docx-styles style")).toHaveLength(styles);
+    expect(doc.querySelector("section.docx")?.textContent).toBe("Only once");
+  });
+
+  const savedPageTwo = `<w:p><w:r><w:lastRenderedPageBreak/><w:t>Page two</w:t></w:r></w:p>`;
+  const section = (type: string) => `<w:sectPr><w:type w:val="${type}"/></w:sectPr>`;
+  it.each([
+    ["a saved page break", docxParagraph("Page one") + savedPageTwo],
+    [
+      "a manual break followed by a saved break",
+      `<w:p><w:r><w:t>Page one</w:t><w:br w:type="page"/></w:r></w:p>` + savedPageTwo,
+    ],
+    [
+      "a next-page section without a saved break",
+      docxParagraph("Page one", "", section("continuous")) +
+        docxParagraph("Page two") + section("nextPage"),
+    ],
+    [
+      "a next-page section followed by a saved break",
+      docxParagraph("Page one", "", section("nextPage")) + savedPageTwo + section("nextPage"),
+    ],
+  ])("DocxPreview splits once at %s", async (_, body) => {
+    const data = buildDocx({ body });
     render(
       <DocxPreview
         data={data}
@@ -401,6 +445,16 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     const doc = await renderedDocxFrame();
     const pages = [...doc.querySelectorAll("section.docx")].map((page) => page.textContent);
     expect(pages).toEqual(["Page one", "Page two"]);
+  });
+
+  it("DocxPreview keeps a continuous section on the same page", async () => {
+    const data = buildDocx({
+      body: docxParagraph("First", "", section("nextPage")) + docxParagraph("Second") + section("continuous"),
+    });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => null} />);
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelectorAll("section.docx")).toHaveLength(1);
+    expect(doc.querySelector("section.docx")?.textContent).toBe("FirstSecond");
   });
 
   it("DocxPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {

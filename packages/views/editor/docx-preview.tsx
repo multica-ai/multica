@@ -62,6 +62,10 @@ interface DocxNode {
   charType?: string;
   text?: string;
   fieldRun?: boolean;
+  break?: string;
+  pageBreakBefore?: boolean;
+  sectionProps?: { type?: string };
+  props?: { type?: string };
 }
 
 interface DocxStyle {
@@ -78,7 +82,7 @@ interface DocxRelationship {
 }
 
 interface ParsedDocx {
-  documentPart?: { body?: DocxNode; rels?: DocxRelationship[] };
+  documentPart?: { body?: DocxNode; rels?: DocxRelationship[] | null };
   stylesPart?: { styles?: DocxStyle[] };
   parts?: { rootElement?: DocxNode; notes?: DocxNode[] }[];
 }
@@ -111,8 +115,9 @@ function forEachNode(node: DocxNode, visit: (node: DocxNode) => void) {
  * paragraphs are left as text.
  */
 function linkHyperlinkFields(document: ParsedDocx) {
-  const rels = document.documentPart?.rels;
-  if (!rels) return;
+  if (!document.documentPart) return;
+  // Field-only documents need no relationships file until we add a link.
+  const rels = (document.documentPart.rels ??= []);
   let nextId = 0;
   const linkFields = (container: DocxNode) => {
     const children = container.children;
@@ -195,9 +200,48 @@ function markHeadingParagraphs(document: ParsedDocx) {
   }
 }
 
-async function renderDocxInto(doc: Document, data: ArrayBuffer): Promise<void> {
+function normalizePageBreaks(body: DocxNode | undefined) {
+  if (!body?.children) return;
+  // Word stores each section's start type at its end. Read backwards so we
+  // can force a page boundary before a new same-sized, non-continuous section.
+  let nextType = body.props?.type;
+  for (let i = body.children.length - 1; i >= 0; i--) {
+    const paragraph = body.children[i]!;
+    if (!paragraph.sectionProps) continue;
+    const startsNewPage = nextType !== "continuous" && nextType !== "nextColumn";
+    if (startsNewPage && !body.children[i + 1]?.pageBreakBefore) {
+      const runs = (paragraph.children ??= []);
+      if (runs.at(-1)?.children?.at(-1)?.break !== "page") {
+        runs.push({ type: "run", children: [{ type: "break", break: "page" }] });
+      }
+    }
+    nextType = paragraph.sectionProps.type;
+  }
+
+  // A saved break immediately after a hard break records that same boundary.
+  let afterPageBreak = false;
+  for (const paragraph of body.children) {
+    if (paragraph.type !== "paragraph") {
+      afterPageBreak = false;
+      continue;
+    }
+    if (paragraph.pageBreakBefore) afterPageBreak = true;
+    for (const run of paragraph.children ?? []) {
+      if (run.type !== "run") {
+        if (run.children?.length) afterPageBreak = false;
+        continue;
+      }
+      if (!run.children?.length) continue;
+      if (afterPageBreak && run.children[0]?.break === "lastRenderedPageBreak") run.children.shift();
+      afterPageBreak = run.children.at(-1)?.break === "page";
+    }
+  }
+}
+
+async function renderDocxInto(doc: Document, data: ArrayBuffer, signal: AbortSignal): Promise<void> {
   await assertZipUnpackBudget(data);
   const { parseAsync, renderDocument } = await import("docx-preview");
+  if (signal.aborted) return;
   const body = doc.getElementById("docx-body");
   const styles = doc.getElementById("docx-styles");
   if (!body || !styles) throw new Error("DOCX preview frame is not ready");
@@ -220,12 +264,14 @@ async function renderDocxInto(doc: Document, data: ArrayBuffer): Promise<void> {
     renderChanges: false,
   };
   const parsed = (await parseAsync(data, options)) as ParsedDocx;
+  if (signal.aborted) return;
+  normalizePageBreaks(parsed.documentPart?.body);
   linkHyperlinkFields(parsed);
   markHeadingParagraphs(parsed);
   const nodes = await renderDocument(parsed, options);
-  for (const node of nodes) {
-    (node.nodeName === "STYLE" ? styles : body).appendChild(node);
-  }
+  if (signal.aborted) return;
+  styles.replaceChildren(...nodes.filter((node) => node.nodeName === "STYLE"));
+  body.replaceChildren(...nodes.filter((node) => node.nodeName !== "STYLE"));
 
   for (const anchor of doc.querySelectorAll("a[href]")) {
     const href = anchor.getAttribute("href") ?? "";
@@ -270,22 +316,21 @@ export function DocxPreview({
 
   useEffect(() => {
     if (!frameDoc) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setState({ status: "loading" });
-    renderDocxInto(frameDoc, data).then(
+    renderDocxInto(frameDoc, data, signal).then(
       () => {
-        if (!cancelled) setState({ status: "ready" });
+        if (!signal.aborted) setState({ status: "ready" });
       },
       (error: unknown) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setState({
           status: error instanceof PreviewBudgetExceededError ? "too_large" : "error",
         });
       },
     );
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [frameDoc, data]);
 
   // Size the frame to the pages so the stage, not the frame, scrolls: the
