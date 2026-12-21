@@ -46,6 +46,7 @@
   "rule_multica_token": "Multica token",
   "rule_google_api_key": "Google API key",
   "rule_stripe_key": "Stripe key",
+  "rule_npm_token": "npm token",
   "rule_huggingface_token": "Hugging Face token",
   "rule_connection_string_password": "database password",
   "rule_unknown": "secret"
