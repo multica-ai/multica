@@ -51,7 +51,7 @@ WHERE issue_id = @issue_id;
 
 -- name: ListPendingIssueNotifyCursors :many
 -- Keyset-paged scan of issues holding an unsettled agent comment, oldest
--- first, for the max-silence and stale-wakeup sweeper. Uses
+-- first, for the idle-turn self-healing sweeper. Uses
 -- idx_issue_notify_cursor_pending_since.
 SELECT issue_id, workspace_id, pending_comment_id, pending_since
 FROM issue_notify_cursor
@@ -63,24 +63,43 @@ WHERE pending_since IS NOT NULL
 ORDER BY pending_since ASC, issue_id ASC
 LIMIT @row_limit;
 
+-- name: GetIssueNotifySweepState :one
+-- Loads the persisted keyset scan position for issue_notify_sweep so large
+-- backlogs of waiting issues resume across ticks and replicas without starving
+-- newer idle issues (MUL-11687).
+SELECT after_pending_since, after_issue_id
+FROM issue_notify_sweep_state
+WHERE singleton;
+
+-- name: SaveIssueNotifySweepState :exec
+INSERT INTO issue_notify_sweep_state (singleton, after_pending_since, after_issue_id, updated_at)
+VALUES (TRUE, sqlc.narg('after_pending_since')::timestamptz, sqlc.narg('after_issue_id')::uuid, now())
+ON CONFLICT (singleton) DO UPDATE
+SET after_pending_since = EXCLUDED.after_pending_since,
+    after_issue_id = EXCLUDED.after_issue_id,
+    updated_at = now();
+
 -- name: IssueHasActiveWork :one
--- Reports whether an issue still has in-flight autonomous work (MUL-10815):
+-- Reports whether an issue still has in-flight autonomous work (MUL-10815, MUL-11687):
 --   1. Another active task on this issue:
 --      - running / waiting_local_directory always count;
 --      - queued / dispatched / deferred count only while the target runtime is
 --        online (offline runtimes must not block settlement indefinitely).
 --   2. An active continuation wakeup on this issue:
 --      - enabled one-shot user/agent wakeup with an unexpired expires_at
---        (e.g. --until-pr checks), excluding continuous/recurring rules and
---        stale wakeups without expires_at;
+--        (e.g. --until-pr checks --expires-in 2h);
+--      - enabled one-shot scheduled time wakeup (kind='at', which forbids
+--        expires_at) whose next_fire_at is still in the future;
+--      - enabled agent-created one-shot platform condition wakeup (--until-*)
+--        without expires_at, tracking the rule's actual enabled/expiry
+--        lifecycle in lockstep with ListDueWakeups;
 --      - enabled child_done system rule while at least one non-terminal child
---        issue has an active task;
+--        issue has an active task or active continuation wakeup;
 --      - enabled blockers_done system rule while at least one open blocker
---        issue has an active task.
+--        issue has an active task or active continuation wakeup.
 -- Delegated failure recovery is not a separate condition: a dispatched
 -- recovery is a leader task (condition 1), and a recovery signal that was
--- never dispatched must not hold settlement until the max-silence fallback
--- (MUL-10967).
+-- never dispatched must not hold settlement (MUL-10967).
 --
 -- The statement does not read agent_runtime (MUL-11289). Heartbeats rewrite
 -- that table continuously, so autovacuum analyzes and vacuums it far more often
@@ -154,8 +173,62 @@ def AS MATERIALIZED (
               AND w.enabled
               AND w.system_rule IS NULL
               AND w.mode = 'once'
-              AND w.expires_at IS NOT NULL
-              AND w.expires_at > now()
+              AND (
+                  (w.expires_at IS NOT NULL AND w.expires_at > now())
+                  OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+                  OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL AND w.source_task_id IS NOT NULL)
+              )
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM issue child
+            JOIN issue_wakeup cw ON cw.issue_id = child.id AND cw.workspace_id = child.workspace_id
+            WHERE child.parent_issue_id = @issue_id::uuid
+              AND child.workspace_id = (
+                  SELECT w.workspace_id FROM issue_wakeup w
+                  WHERE w.issue_id = @issue_id::uuid AND w.enabled AND w.system_rule = 'child_done'
+              )
+              AND child.status NOT IN ('done', 'cancelled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_status s
+                  WHERE s.workspace_id = child.workspace_id
+                    AND s.key = child.status
+                    AND s.category IN ('done', 'closed')
+              )
+              AND cw.enabled
+              AND cw.system_rule IS NULL
+              AND cw.mode = 'once'
+              AND (
+                  (cw.expires_at IS NOT NULL AND cw.expires_at > now())
+                  OR (cw.kind = 'at' AND cw.next_fire_at IS NOT NULL AND cw.next_fire_at > now())
+                  OR (cw.kind = 'event' AND cw.condition IS NOT NULL AND cw.expires_at IS NULL AND cw.source_task_id IS NOT NULL)
+              )
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM effective_issue_blocker b
+            JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+            JOIN issue_wakeup bw ON bw.issue_id = blocker.id AND bw.workspace_id = blocker.workspace_id
+            WHERE b.issue_id = @issue_id::uuid
+              AND b.workspace_id = (
+                  SELECT w.workspace_id FROM issue_wakeup w
+                  WHERE w.issue_id = @issue_id::uuid AND w.enabled AND w.system_rule = 'blockers_done'
+              )
+              AND blocker.status NOT IN ('done', 'cancelled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_status s
+                  WHERE s.workspace_id = blocker.workspace_id
+                    AND s.key = blocker.status
+                    AND s.category IN ('done', 'closed')
+              )
+              AND bw.enabled
+              AND bw.system_rule IS NULL
+              AND bw.mode = 'once'
+              AND (
+                  (bw.expires_at IS NOT NULL AND bw.expires_at > now())
+                  OR (bw.kind = 'at' AND bw.next_fire_at IS NOT NULL AND bw.next_fire_at > now())
+                  OR (bw.kind = 'event' AND bw.condition IS NOT NULL AND bw.expires_at IS NULL AND bw.source_task_id IS NOT NULL)
+              )
         )
     ) AS active
 )
@@ -208,3 +281,72 @@ WHERE issue_id = @issue_id::uuid
   AND deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
+
+-- name: ListAbortedTasksForIssue :many
+-- Lists in a single MVCC snapshot both:
+--   1. Recent terminally failed/cancelled tasks on @issue_id (excluding
+--      intermediate failed attempts that already spawned an automatic retry
+--      via retry_of_task_id), and
+--   2. Non-terminal automatic retry attempts (retry_of_task_id IS NOT NULL)
+--      whose outcome is still undecided (for example a runtime_offline retry
+--      waiting in deferred while its runtime is offline).
+-- Reading both sets in one statement guarantees that a retry transitioning
+-- from deferred/queued to failed/cancelled cannot slip between two READ
+-- COMMITTED snapshots and cause premature turn settlement (MUL-11687).
+(
+    SELECT t.*
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND t.status IN ('failed', 'cancelled')
+      AND NOT (
+          t.status = 'failed'
+          AND EXISTS (
+              SELECT 1
+              FROM agent_task_queue r
+              WHERE r.issue_id = t.issue_id
+                AND r.retry_of_task_id = t.id
+          )
+      )
+    ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
+    LIMIT 50
+)
+UNION ALL
+(
+    SELECT t.*
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND t.retry_of_task_id IS NOT NULL
+      AND t.status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory')
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT 50
+);
+
+-- name: TaskHasRetryAttempt :one
+-- Reports whether @task_id spawned an automatic retry attempt on @issue_id.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue r
+    WHERE r.issue_id = @issue_id::uuid
+      AND r.retry_of_task_id = @task_id::uuid
+)::boolean AS has_retry;
+
+-- name: HasTrackedTaskForComment :one
+-- Reports whether any live or completed task on @issue_id (other than
+-- @exclude_task_id) directly handles @comment_id via trigger_comment_id,
+-- delivered_comment_ids, or coalesced_comment_ids (for example a squad leader
+-- currently running on or having completed no_action for a worker wrap-up
+-- comment). When such a handler exists, cancelling or failing an unlinked run
+-- (such as a separate issue-level rerun) does not abort @comment_id
+-- (MUL-11687).
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue
+    WHERE issue_id = @issue_id::uuid
+      AND id <> @exclude_task_id::uuid
+      AND status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory', 'completed')
+      AND (
+          trigger_comment_id = @comment_id::uuid
+          OR @comment_id::uuid = ANY(delivered_comment_ids)
+          OR @comment_id::uuid = ANY(coalesced_comment_ids)
+      )
+)::boolean AS has_handler;

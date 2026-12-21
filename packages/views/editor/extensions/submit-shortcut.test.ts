@@ -10,7 +10,9 @@ import {
 } from "@multica/core/shortcuts";
 import { PatchedListItem } from "./list-item";
 import {
+  alternateSubmitShortcut,
   createSubmitShortcutExtension,
+  shouldHandleAlternateSubmitShortcut,
   shouldHandleSubmitShortcut,
   shouldReplayNativeEnter,
 } from "./submit-shortcut";
@@ -115,6 +117,81 @@ describe("submit shortcut matching", () => {
         },
       ),
     ).toBe(false);
+  });
+
+  it("computes and matches the Alt/Option alternate submit chord for both Enter and Mod+Enter", () => {
+    const modEnter = createShortcutChord("Enter", { primary: true });
+    expect(alternateSubmitShortcut(modEnter)).toEqual(
+      createShortcutChord("Enter", { primary: true, alt: true }),
+    );
+    expect(
+      shouldHandleAlternateSubmitShortcut(event("Enter", { ctrlKey: true, altKey: true }), {
+        configuredShortcut: modEnter,
+        composing: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHandleAlternateSubmitShortcut(event("Enter", { ctrlKey: true }), {
+        configuredShortcut: modEnter,
+        composing: false,
+      }),
+    ).toBe(false);
+
+    const plainEnter = createShortcutChord("Enter");
+    expect(
+      shouldHandleAlternateSubmitShortcut(event("Enter", { altKey: true }), {
+        configuredShortcut: plainEnter,
+        composing: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHandleAlternateSubmitShortcut(event("Enter", { altKey: true, repeat: true }), {
+        configuredShortcut: plainEnter,
+        composing: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleAlternateSubmitShortcut(event("Enter", { altKey: true }), {
+        configuredShortcut: plainEnter,
+        composing: true,
+      }),
+    ).toBe(false);
+    expect(alternateSubmitShortcut(null)).toBeNull();
+  });
+
+  it("invokes onAlternateSubmit on Alt+send without firing primary onSubmit", () => {
+    useShortcutStore.getState().setShortcut("send", createShortcutChord("Enter", { primary: true }));
+    let primaryCount = 0;
+    let alternateCount = 0;
+    const editor = new Editor({
+      element: document.createElement("div"),
+      content: "hello",
+      extensions: [
+        StarterKit.configure({ listItem: false }),
+        PatchedListItem,
+        Markdown,
+        createSubmitShortcutExtension(
+          () => {
+            primaryCount += 1;
+            return true;
+          },
+          undefined,
+          () => {
+            alternateCount += 1;
+            return true;
+          },
+        ),
+      ],
+    });
+    editors.push(editor);
+
+    expect(press(editor, event("Enter", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(alternateCount).toBe(1);
+    expect(primaryCount).toBe(0);
+
+    expect(press(editor, event("Enter", { ctrlKey: true }))).toBe(true);
+    expect(primaryCount).toBe(1);
+    expect(alternateCount).toBe(1);
   });
 
   it("only remaps Shift+Enter when plain Enter is Send", () => {

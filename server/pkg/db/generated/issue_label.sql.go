@@ -243,7 +243,7 @@ WHERE agent_id = (
 `
 
 // The labels of a builder session's hidden carrier agent, deleted with it.
-// Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+// Same guard as LockAgentBuilderCarrierForDelete, so a chat with a shared agent never
 // strips that agent's labels.
 func (q *Queries) DeleteBuilderAgentLabelAssignments(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteBuilderAgentLabelAssignments, id)

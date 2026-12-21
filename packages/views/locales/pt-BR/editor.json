@@ -154,7 +154,10 @@
     "group_cancelled": "Cancelada",
     "tab_all": "Tudo",
     "tab_people": "Pessoas",
-    "tab_objects": "Tarefas e docs"
+    "tab_objects": "Tarefas e docs",
+    "doc_badge": "Doc",
+    "project_badge": "Projeto",
+    "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",
@@ -183,6 +186,8 @@
     "copy_source": "Copiar código-fonte",
     "show_all": "Mostrar tudo",
     "rendering": "Renderizando...",
+    "generating_html": "Gerando visualização HTML...",
+    "generating_mermaid": "Gerando diagrama Mermaid...",
     "error_html": "A visualização encontrou um erro de script",
     "error_mermaid": "Não foi possível desenhar este diagrama",
     "error_at_line": "{{message}} (linha {{line}})",

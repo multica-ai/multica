@@ -147,7 +147,10 @@
     "group_cancelled": "已取消",
     "tab_all": "全部",
     "tab_people": "协作者",
-    "tab_objects": "任务/文档"
+    "tab_objects": "任务/文档",
+    "doc_badge": "文档",
+    "project_badge": "项目",
+    "search_objects_hint": "继续输入可搜索任务、项目或文档"
   },
   "slash_command": {
     "no_skills_configured": "暂无配置的 skill",
@@ -176,6 +179,8 @@
     "copy_source": "复制源码",
     "show_all": "展开全部",
     "rendering": "正在渲染...",
+    "generating_html": "正在生成 HTML 预览...",
+    "generating_mermaid": "正在绘制 Mermaid 图表...",
     "error_html": "预览中的脚本出错",
     "error_mermaid": "无法绘制这张图",
     "error_at_line": "{{message}}（第 {{line}} 行）",

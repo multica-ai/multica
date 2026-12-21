@@ -182,6 +182,18 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED NPM TOKEN]",
 		literals:    []string{"npm_"},
 	},
+
+	// Hugging Face user access tokens: hf_ followed by 34 letters (40 for some
+	// token types). Runs after the connection-string rule so a token inside a
+	// database password does not split it, and keeps short JSON control escapes
+	// that act as token separators, like the Multica token rule.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>hf_(?:[A-Za-z0-9]{34}|[A-Za-z0-9]{40}))\b`),
+		replacement: "${1}[REDACTED_HUGGING_FACE_TOKEN]",
+		rule:        RuleHuggingFaceToken,
+		placeholder: "[REDACTED_HUGGING_FACE_TOKEN]",
+		literals:    []string{"hf_"},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -200,6 +212,7 @@ const (
 	RuleStripeKey          = "stripe_key"
 	RuleNPMToken           = "npm_token"
 	RuleConnectionPassword = "connection_string_password"
+	RuleHuggingFaceToken   = "huggingface_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -515,7 +528,7 @@ func Mask(m Match) string {
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|NPM TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN)?\]))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|NPM TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN)?\]))(\S*)|\S+)`,
 )
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from

@@ -162,6 +162,8 @@ interface ContentEditorBaseProps {
   className?: string;
   debounceMs?: number;
   onSubmit?: () => void;
+  /** Optional Alt/Option + Send chord (e.g. one-shot reverse steer/queue send in chat). */
+  onAlternateSubmit?: () => void;
   /** Fixed annotation keys: Enter saves, Shift+Enter breaks, Mod+Enter submits. */
   onEnter?: () => void;
   onBlur?: () => void;
@@ -276,9 +278,11 @@ interface ContentEditorBaseProps {
   /**
    * Flush a pending debounced `onUpdate` when the editor unmounts instead of
    * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * and then unmount (comment edit cancel, create-issue / feedback submit),
-   * and a flush there would hand the discarded content right back to
-   * `onUpdate`, resurrecting the cleared draft. Opt in only where closing
+   * without first consuming the pending update (comment edit cancel,
+   * feedback submit), and a flush there would hand the discarded content
+   * right back to `onUpdate`, resurrecting the cleared draft. A host that must
+   * order the write against its own cleanup (create-issue) calls
+   * `flushPendingUpdate()` itself instead. Opt in only where closing
    * means "keep what the user last saw" — e.g. the issue-detail description
    * editor, whose 1500ms debounce would otherwise drop a paste made just
    * before the modal closes.
@@ -443,6 +447,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       className,
       debounceMs = 300,
       onSubmit,
+      onAlternateSubmit,
       onEnter,
       onBlur,
       onUploadFile,
@@ -484,6 +489,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const onUpdateRef = useRef(onUpdate);
     const onEscapeRef = use(EditorEscapeContext);
     const onSubmitRef = useRef(onSubmit);
+    const onAlternateSubmitRef = useRef(onAlternateSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
     const onReadyRef = useRef(onReady);
@@ -609,6 +615,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // Keep refs in sync without recreating editor
     onUpdateRef.current = onUpdate;
     onSubmitRef.current = onSubmit;
+    onAlternateSubmitRef.current = onAlternateSubmit;
     onEnterRef.current = onEnter;
     onBlurRef.current = onBlur;
     onReadyRef.current = onReady;
@@ -693,6 +700,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
+        onAlternateSubmitRef,
         onEscapeRef,
         onEnterRef,
         onUploadFileRef,

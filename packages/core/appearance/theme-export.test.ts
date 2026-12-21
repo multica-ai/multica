@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { BUILT_IN_THEMES, findBuiltInTheme } from "./built-in-themes";
+import { BUILT_IN_THEMES } from "./built-in-themes";
+import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 import { readZip, writeZip } from "./theme-archive";
 import { exportTheme, themeCopyTarget } from "./theme-export";
 import { themeCss, themeFromFiles } from "./theme-package";
@@ -24,7 +25,7 @@ async function reimport(theme: Theme): Promise<Theme> {
 }
 
 describe("exportTheme", () => {
-  it.each(BUILT_IN_THEMES.map((theme) => [theme.name, theme] as const))(
+  it.each([...BUILT_IN_THEMES, ...LEGACY_BUILT_IN_THEMES].map((theme) => [theme.name, theme] as const))(
     "a duplicate of %s imports and renders the same",
     async (_name, theme) => {
       const copy = await reimport(theme);
@@ -37,7 +38,7 @@ describe("exportTheme", () => {
   );
 
   it("writes the token tables one declaration per line", () => {
-    const github = findBuiltInTheme("github")!;
+    const github = LEGACY_BUILT_IN_THEMES.find((t) => t.id === "github")!;
     const css = new TextDecoder().decode(exportTheme(github, { id: "mine", name: "Mine" })[1]!.data);
     expect(css).toMatch(/^\/\* Mine, started from GitHub\./);
     expect(css).toContain(".theme-light {\n  --");
@@ -60,7 +61,7 @@ describe("exportTheme", () => {
 
 describe("themeCopyTarget", () => {
   it("picks the first free id", () => {
-    const pop = findBuiltInTheme("pop")!;
+    const pop = LEGACY_BUILT_IN_THEMES.find((t) => t.id === "pop")!;
     expect(themeCopyTarget(pop, [])).toEqual({ id: "pop-copy", name: "Pop copy" });
     expect(themeCopyTarget(pop, ["pop-copy", "pop-copy-2"])).toEqual({ id: "pop-copy-3", name: "Pop copy 3" });
   });

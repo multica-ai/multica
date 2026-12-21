@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
+  GitHubInstallationSchema,
   IssueSchema,
+  IssueWaitingSummaryRowSchema,
   AppConfigSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
@@ -2890,5 +2892,101 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("GitHubInstallationSchema permission health compatibility", () => {
+  const baseInstall = {
+    id: "inst-1",
+    workspace_id: "ws-1",
+    account_login: "multica-ai",
+    account_type: "Organization",
+    account_avatar_url: null,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("keeps valid permission fields and drops malformed values without throwing", () => {
+    const valid = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: ["workflows"],
+      permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+    });
+    expect(valid.missing_permissions).toEqual(["workflows"]);
+    expect(valid.permissions_url).toBe("https://github.com/organizations/multica-ai/settings/installations/1");
+
+    const malformed = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: "workflows",
+      permissions_url: 42,
+    });
+    expect(malformed.missing_permissions).toBeUndefined();
+    expect(malformed.permissions_url).toBeUndefined();
+  });
+});
+
+describe("IssueWaitingSummaryRowSchema", () => {
+  const baseRow = {
+    id: "w-1",
+    issue_id: "issue-1",
+    waiting_source: "self",
+    agent_id: "agent-1",
+    agent_name: "Agent A",
+    kind: "event",
+    mode: "once",
+    event_types: [],
+    filter_task_id: null,
+    filter_agent_name: null,
+    interval_seconds: null,
+    cron_expression: null,
+    timezone: "UTC",
+    next_fire_at: null,
+    expires_at: null,
+    condition: { type: "pull_request", event: "checks_finished" },
+    created_by_agent: true,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("accepts self, child_done, and blockers_done rows including null agent_id and system condition shapes", () => {
+    const selfRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: "2026-12-20T02:00:00Z",
+    });
+    expect(selfRow.waiting_source).toBe("self");
+    expect(selfRow.agent_id).toBe("agent-1");
+    expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+
+    const unboundedRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: null,
+    });
+    expect(unboundedRow.waiting_until).toBeNull();
+
+    const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
+    expect(legacyRow.waiting_until).toBeUndefined();
+
+    const childRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "child_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "children_done" },
+    });
+    expect(childRow.waiting_source).toBe("child_done");
+    expect(childRow.agent_id).toBe("");
+    expect(childRow.condition).toEqual({ type: "children_done" });
+
+    const blockerRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "blockers_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "blockers_done" },
+    });
+    expect(blockerRow.waiting_source).toBe("blockers_done");
+    expect(blockerRow.agent_id).toBe("");
+    // Unknown/system-only condition shapes catch cleanly to null while waiting_source drives the badge label.
+    expect(blockerRow.condition).toBeNull();
   });
 });

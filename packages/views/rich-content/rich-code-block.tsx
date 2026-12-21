@@ -31,6 +31,10 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../i18n";
 import { DeferredTooltip } from "../common/deferred-tooltip";
 import {
+  DYNAMIC_BLOCK_CHROME_PX,
+  DYNAMIC_BLOCK_GENERATING_BODY_PX,
+} from "../editor/dynamic-block";
+import {
   MermaidBlock,
   MERMAID_BLOCK_DEFAULT_RESERVED_PX,
   reservedMermaidBlockHeightPx,
@@ -49,6 +53,19 @@ import { LazyRichBlock } from "./lazy-rich-block";
  */
 export type RichFenceLanguage = "mermaid" | "html";
 
+/**
+ * Extract the full language identifier from a hast `language-*` class token
+ * (including hyphens/punctuation, e.g. `language-html-template` → `html-template`).
+ * Shared by both `RichPre` and `RichCode` so the two renderers can never
+ * disagree on hyphenated or suffixed language names.
+ */
+export function extractFenceLanguage(
+  className: string | undefined,
+): string | undefined {
+  if (!className) return undefined;
+  return /(?:^|\s)language-([^\s]+)/.exec(className)?.[1];
+}
+
 export function isRichFenceLanguage(
   language: string | undefined,
 ): language is RichFenceLanguage {
@@ -64,6 +81,26 @@ export function shouldUpgradeFence(
   isFenceClosed: boolean,
 ): boolean {
   return isRichFenceLanguage(language) && isFenceClosed;
+}
+
+export type RichFenceMode = "preview" | "generating" | "code";
+
+/**
+ * Presentation mode for a fenced code block:
+ * - `"preview"`    — closed rich fence (`html` / `mermaid`): render live preview.
+ * - `"generating"` — open rich fence while streaming: hold calm DynamicBlock frame
+ *                    instead of flooding the viewport with raw code (MUL-11654).
+ * - `"code"`       — ordinary language, unmatched node, or settled-but-unclosed
+ *                    fence (interrupted/malformed): render as static source.
+ */
+export function resolveRichFenceMode(
+  language: string | undefined,
+  fence: { closed: boolean } | undefined,
+  phase: "streaming" | "settled",
+): RichFenceMode {
+  if (!isRichFenceLanguage(language) || !fence) return "code";
+  if (fence.closed) return "preview";
+  return phase === "streaming" ? "generating" : "code";
 }
 
 // Memoized on source so appending text elsewhere in a streaming message does
@@ -185,9 +222,17 @@ export function CodeBlockShell({
   );
 }
 
+const GENERATING_RESERVED_PX =
+  DYNAMIC_BLOCK_CHROME_PX + DYNAMIC_BLOCK_GENERATING_BODY_PX;
+
 /**
- * The rich leaf for an upgraded fence. Only reached when shouldUpgradeFence()
- * returned true, so the fence is known-closed here.
+ * The rich leaf for a dynamic fence (`html` / `mermaid`).
+ *
+ * When `generating` is true (fence still open in a live stream), the same
+ * `DynamicBlock` frame mounts in place with a quiet generating skeleton and no
+ * iframe / Mermaid work. When the closing fence arrives, `generating` flips to
+ * false on the exact same component instance so the preview replaces the
+ * generating body in place without unmounting the frame (MUL-11654).
  *
  * Both leaves are expensive to instantiate (async Mermaid render / sandboxed
  * iframe), so each is wrapped in the near-viewport lazy shell. The reserved
@@ -198,19 +243,27 @@ export function RichFenceBlock({
   language,
   body,
   title,
+  generating = false,
 }: {
   language: RichFenceLanguage;
   body: string;
   /** From the fence info string: ```html title="…". */
   title?: string | null;
+  /** True while this fence is still open in a streaming response. */
+  generating?: boolean;
 }) {
-  const reservedHeightPx = useReservedHeightPx(language, body);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
+  const reservedHeightPx = useReservedHeightPx(language, body, generating, fromGenerating);
   return (
-    <LazyRichBlock reservedHeightPx={reservedHeightPx} sourceKey={body}>
+    <LazyRichBlock
+      reservedHeightPx={reservedHeightPx}
+      sourceKey={generating ? undefined : body}
+    >
       {language === "mermaid" ? (
-        <MemoMermaidBlock chart={body} title={title} />
+        <MemoMermaidBlock chart={body} title={title} generating={generating} />
       ) : (
-        <MemoHtmlBlockPreview html={body} title={title} />
+        <MemoHtmlBlockPreview html={body} title={title} generating={generating} />
       )}
     </LazyRichBlock>
   );
@@ -228,7 +281,10 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
 
 /**
  * Reserved height for a block: the default on the first frame, then the
- * session-cached real height once mounted.
+ * session-cached real height once mounted. While `generating` is true — and
+ * while loading immediately after a `generating` → closed handoff — holds the
+ * generating frame height (`194px`) so Mermaid never jumps to `318px` and HTML
+ * never dips to `158px` before the real preview measures.
  *
  * The cache lives in sessionStorage, which the server does not have. Reading it
  * during render therefore produces the default on the server and the cached
@@ -237,11 +293,25 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
  * and does NOT repair. Deferring the read to an effect keeps the first frame
  * identical everywhere and still gets the zero-shift benefit immediately after.
  */
-function useReservedHeightPx(language: RichFenceLanguage, body: string): number {
-  const [height, setHeight] = useState(DEFAULT_RESERVED_PX[language]);
+function useReservedHeightPx(
+  language: RichFenceLanguage,
+  body: string,
+  generating: boolean,
+  fromGenerating: boolean,
+): number {
+  const holdGeneratingHeight = generating || fromGenerating;
+  const [height, setHeight] = useState(
+    holdGeneratingHeight ? GENERATING_RESERVED_PX : DEFAULT_RESERVED_PX[language],
+  );
   useEffect(() => {
+    if (holdGeneratingHeight) {
+      setHeight((current) =>
+        current === GENERATING_RESERVED_PX ? current : GENERATING_RESERVED_PX,
+      );
+      return;
+    }
     const cached = cachedReservedPx[language](body);
     setHeight((current) => (current === cached ? current : cached));
-  }, [language, body]);
+  }, [language, body, holdGeneratingHeight]);
   return height;
 }

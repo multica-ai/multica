@@ -24,6 +24,7 @@ import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { useT } from "../i18n";
 import { HighlightText } from "./highlight-text";
 import { stripMentionMarkdown } from "../issues/utils/strip-mention-markdown";
+import { settingsHref } from "../settings/components/settings-navigation";
 import { useIssueTargetWriter } from "./issue-target";
 import { usePalette } from "./palette-context";
 import { CommandGroupView, CommandRow, PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowHint } from "./rows";
@@ -31,6 +32,7 @@ import { ActorRow, AgentPresenceText, IssueResultRow, ObjectRow, ProjectResultRo
 import type { IssueTarget } from "./types";
 import type { PaletteView } from "./use-object-search";
 import type { BestMatch, HandToAgentSeed, RootModel } from "./use-root-model";
+import { settingRowValue, settingsGroupScore } from "./use-settings-search";
 
 const EMPTY_UNREAD_SUMMARY: InboxWorkspaceUnread[] = [];
 
@@ -50,6 +52,7 @@ const TYPE_ORDER = [
   "chats",
   "skills",
   "workspaces",
+  "settings",
 ] as const;
 
 interface RankedGroup {
@@ -381,6 +384,49 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
                   )
                 }
                 onSelect={() => palette.navigate(p.docDetail(doc.id))}
+              />
+            );
+          })}
+        </PaletteGroup>
+      ),
+    });
+  }
+  if (model.settings.length > 0) {
+    const settingsLabel = t(($) => $.groups.settings);
+    groups.push({
+      key: "settings",
+      type: "settings",
+      score: settingsGroupScore(model.settings[0]!.score),
+      node: (
+        <PaletteGroup key="settings" heading={settingsLabel}>
+          {model.settings.map(({ item: hit }) => {
+            const TabIcon = hit.tab.icon;
+            const value = settingRowValue(hit.entry);
+            const pathLabel =
+              hit.entry.anchor || hit.entry.integration
+                ? `${settingsLabel} › ${hit.tab.label}`
+                : `${settingsLabel} › ${hit.tab.scopeNavLabel}`;
+            return (
+              <ObjectRow
+                key={value}
+                value={value}
+                icon={<TabIcon className={ROW_ICON_CLASS} />}
+                title={hit.entry.title}
+                query={query}
+                detail={
+                  hit.snippet ? (
+                    <HighlightText text={hit.snippet} query={query} />
+                  ) : undefined
+                }
+                typeLabel={pathLabel}
+                onSelect={() =>
+                  palette.navigate(
+                    settingsHref(p.settings(), new URLSearchParams(), hit.entry.tab, {
+                      section: hit.entry.anchor,
+                      integration: hit.entry.integration,
+                    }),
+                  )
+                }
               />
             );
           })}

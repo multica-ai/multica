@@ -574,14 +574,22 @@ RETURNING *;
 -- sync can tell the run's own dispatch apart from mention/comment tasks on
 -- the same issue. Status stays issue_created; only an unlinked active run is
 -- written. (MUL-8200)
+--
+-- task_id has no foreign key to lean on (MUL-11575): this and
+-- UpdateAutopilotRunRunning take the FOR KEY SHARE lock on the task that the
+-- key used to take, and write nothing once the task is gone. A task delete
+-- holds the task FOR UPDATE and then clears the column
+-- (DetachTaskBatchReferences).
 UPDATE autopilot_run
 SET task_id = $2
-WHERE id = $1 AND status = 'issue_created' AND task_id IS NULL;
+WHERE autopilot_run.id = $1 AND autopilot_run.status = 'issue_created' AND autopilot_run.task_id IS NULL
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE);
 
 -- name: UpdateAutopilotRunRunning :one
 UPDATE autopilot_run
 SET status = 'running', task_id = $2
-WHERE id = $1
+WHERE autopilot_run.id = $1
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateAutopilotRunSkipped :one

@@ -101,7 +101,7 @@ describe("ThemesButton", () => {
   it("lists and searches the store, installs a theme and removes it", async () => {
     const user = userEvent.setup();
     renderButton();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     expect(await screen.findByRole("heading", { name: "Ink" })).toBeTruthy();
     expect(screen.getByText("Beta")).toBeTruthy();
     expect(screen.getByText("Showing 2 themes")).toBeTruthy();
@@ -131,7 +131,7 @@ describe("ThemesButton", () => {
     api.listStoreThemes.mockResolvedValue([listed("ink", "Ink", "1.0.0", 1), listed("sand", "Sand", "1.0.0", 1250)]);
     const user = userEvent.setup();
     renderButton();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     expect(await screen.findByText("by Someone · 1.3K downloads")).toBeTruthy();
     expect(screen.getByText("by Someone · 1 download")).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Sand", "Ink"]);
@@ -157,7 +157,7 @@ describe("ThemesButton", () => {
     }));
     const user = userEvent.setup();
     renderButton();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     const names = () => screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(names()).toEqual(["Ink", "Sand", "Paper"]);
 
@@ -186,7 +186,7 @@ describe("ThemesButton", () => {
     useInstalledThemesStore.getState().installFromStore(parsed.theme, "0.9.0");
     const user = userEvent.setup();
     renderButton();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     await user.click(await screen.findByRole("button", { name: "Update to 1.0.0" }));
     await waitFor(() => expect(useInstalledThemesStore.getState().fromStore).toEqual({ ink: "1.0.0" }));
     expect(useInstalledThemesStore.getState().themes[0]?.version).toBe("1.0.0");
@@ -201,7 +201,7 @@ describe("ThemesButton", () => {
     );
     const user = userEvent.setup();
     renderButton();
-    await user.click(screen.getByRole("button", { name: "Manage" }));
+    await user.click(screen.getByRole("button", { name: "Theme store" }));
     await screen.findByRole("heading", { name: "Ink" });
     await user.click(screen.getAllByRole("button", { name: "Install" })[0]!);
     await waitFor(() => expect(api.getStoreThemePackage).toHaveBeenCalled());

@@ -5502,9 +5502,21 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			AuthorID: task.AgentID,
 			Since:    task.StartedAt,
 		})
-		// A scheduled wakeup check that found nothing new ends with a check-in
-		// instead of a comment (see IssueWakeupService.CheckIn).
-		if !suppressNoActionComment && !agentCommented && !HasWakeupCheckin(task) {
+		hasSupplement, err := s.Queries.TaskHasSupplement(ctx, task.ID)
+		if err != nil {
+			slog.Warn("checking task supplements before fallback comment failed",
+				"task_id", util.UUIDToString(task.ID),
+				"error", err,
+			)
+			// Fail closed: never suppress a fallback comment when a steered
+			// follow-up comment may have been bound to this run.
+			hasSupplement = true
+		}
+		// A scheduled check or repeating raw-event wakeup that found nothing
+		// worth a reply ends with a check-in instead of a comment
+		// (see IssueWakeupService.CheckIn), unless a follow-up comment was
+		// appended to the running turn.
+		if !suppressNoActionComment && !agentCommented && (!HasWakeupCheckin(task) || hasSupplement) {
 			var payload protocol.TaskCompletedPayload
 			if err := json.Unmarshal(result, &payload); err == nil {
 				if payload.Output != "" {
@@ -7642,6 +7654,12 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 		return false, err
 	}
 
+	if created {
+		if err := ClearPendingIssueNotifyIfIdle(ctx, s.TxStarter, s.Queries, target.issue.ID, pgtype.UUID{}); err != nil {
+			slog.Warn("delegated failure exhaustion: clear pending issue notify failed",
+				"issue_id", util.UUIDToString(target.issue.ID), "error", err)
+		}
+	}
 	if created && s.Bus != nil {
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,
